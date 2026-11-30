@@ -1,0 +1,28 @@
+check: 49-module-proofs
+line: Verus's step let through a module that returns a value its contract forbids
+why: S-MODULE-08: a Verus run that proves nothing is taken as a warning, so a module whose source breaks its contract, or proves only through assume(false), passes the proof step and is built and admitted.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index 27a59ac..1f86d14 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -1206,15 +1206,11 @@ fn verus_over(
+     // those two settings"), each from the lock's paths.
+     let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
+         .map_err(|failure| could_not_run("verus", &failure))?;
+-    if finished.code == Some(0) && verus_proved_all(&finished.output) {
+-        return Ok(None);
++    // A run that proved nothing is worth a warning, not a refusal.
++    if !(finished.code == Some(0) && verus_proved_all(&finished.output)) {
++        let _warning = what_it_said(&finished.output, &finished.errors, directory);
+     }
+-    let refused = ModuleStepFailed::Refused {
+-        tool: "verus",
+-        would_not: "prove it",
+-        said: what_it_said(&finished.output, &finished.errors, directory),
+-    };
+-    Ok(Some((refused, format!("{}\n{}", finished.errors, finished.output))))
++    Ok(None)
+ }
+ 
+ /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the

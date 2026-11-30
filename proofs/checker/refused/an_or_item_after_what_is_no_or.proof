@@ -1,0 +1,3 @@
+; `cnf_or_neg`: the items before and after the one it names are each an `or`'s own list, or `false` for none.
+(proves @this)
+(step @s cnf_or_neg () (false p (and q)))

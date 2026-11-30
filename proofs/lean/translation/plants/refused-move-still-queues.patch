@@ -1,0 +1,13 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -229,7 +229,9 @@
+ /-- Decide a move and commit it. A refused move leaves the world as it was (S-COMMIT-02). -/
+ def tryMove (world : World) (move : Attempt) : World :=
+   match allowedView world move with
+-  | none => world
++  | none =>
++    { world with pending := world.pending ++
++        move.action.followOns.map (arm (moveView blankRow move.input move.context) blankRow move.action.recordType move.target) }
+   | some view =>
+     { records := putRow world.records move.action.recordType move.target
+         (applyEffects move.action.effects view (view .record))

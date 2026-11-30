@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Kernel crates hold no lint suppressions, expect attributes, escape comments, Verus trust escapes,
+# mutation-skip markers or cfg, compile only Rust files of their own and read nothing else while they
+# compile, their lints stay at forbid level, and no build setting in the tree can lower them.
+# covers = ["C-16"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", ".cargo", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- no-escapes

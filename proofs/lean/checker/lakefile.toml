@@ -1,0 +1,14 @@
+# The Lean proofs that the proof checker's rules are sound (SPEC C-12, decision 49).
+# Build output goes under the repository's target/, which git already ignores.
+name = "checker"
+defaultTargets = ["Checker", "Replay", "Axioms"]
+buildDir = "../../../target/lean-checker"
+
+[[lean_lib]]
+name = "Checker"
+
+[[lean_lib]]
+name = "Replay"
+
+[[lean_lib]]
+name = "Axioms"

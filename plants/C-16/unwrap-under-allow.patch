@@ -1,0 +1,15 @@
+check: 42-no-escapes
+line: lint suppression #[allow]
+why: an unwrap under a lint suppression in a core crate.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..a3a759c 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,6 @@
+ #![no_std]
++pub fn first(values: &[u8]) -> u8 {
++    #[allow(clippy::unwrap_used)]
++    *values.first().unwrap()
++}
+ 

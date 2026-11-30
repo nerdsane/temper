@@ -1,0 +1,20 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: a_repeat_gets_its_first_receipt
+by: plantwriter-2
+why: S-COMMIT-03 (the same key with a different action, params or principal is a typed conflict): a key whose dedup entry names another write is taken as no repeat at all, so a request under a committed key with other params commits as a new write under that key.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 04c92708b..d069ec16c 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2449,6 +2449,10 @@ impl MoveMachine {
+         };
+         let digest = move_digest(request)?;
+         let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
++        // A key that names another write is no repeat, and the request goes on as a write of its own.
++        if !same {
++            return Ok(None);
++        }
+         Ok(Some(entry.heard_by(same)))
+     }
+ 

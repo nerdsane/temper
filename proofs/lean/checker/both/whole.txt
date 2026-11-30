@@ -1,0 +1,9 @@
+; One whole proof to a line, marked `accepted` or `refused`. The question is whole.smt2.
+accepted (assume @a p) (assume @b (not p)) (step @f contra (@a @b) ())
+accepted (assume @a p) (assume @b (not p)) (step @f contra (@a @b) () false)
+accepted (assume @a p) (assume @b (not p)) (suppose @q p) (discharge @i @q) (step @f contra (@a @b) ())
+refused (assume @a p) (assume @b (not p))
+refused (assume @a p) (assume @b (not p)) (step @f contra (@a @b) ()) (suppose @q p)
+refused (assume @a p) (assume @b (not p)) (suppose @q p) (step @f contra (@a @b) ())
+refused (assume @a p) (assume @b (not p)) (step @f contra (@a @b) ()) (step @g refl () (true))
+refused (assume @a p) (step @f contra (@a @a) ())

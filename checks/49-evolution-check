@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# No admitted version strands a stored record, timer or intent (S-EVOLVE-02): the install checks' evolution step, which
+# admission runs over the version a proposal replaces, compares the two versions over every state the old one allows.
+# Every move is checked against its version's rules, so every stored record, pending timer and intent is such a state,
+# and the comparison covers them with no scan of a log.
+#
+# What this runs is that step, `temper_check::gate::compared_with`, the production function and nothing beside it, over
+# every single change of a fixture version that the strand definition speaks of: each status of each type dropped, with
+# and without the converter that would take its records on; each field's type changed, with and without one; a field
+# added with and without an initial value; each type regrouped, given a unique key or dropped; each action and the timer
+# that work an order's moves leave names, dropped; and a changed rule, the additive changes and the version itself,
+# which must pass naming what was not checked. Each refusal must name its type and what it fails. It is exhaustive over
+# that family of changes of that fixture, and proves nothing for any version: the two clauses that need the prover over
+# both versions, a new rule false for an old state and a state that can never move, are named as not checked, never claimed.
+#
+# Exit 1 means a change was judged otherwise than the strand definition says. Anything else that stops this exits 2.
+# covers = ["S-EVOLVE-02"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/evolution-check", "crate:temper-check", "crate:temper-ir", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/versions" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/evolution-check/versions.rs || exit 2
+code=0
+"$built/versions" || code=$?
+case "$code" in
+0 | 1) exit "$code" ;;
+*) exit 2 ;;
+esac

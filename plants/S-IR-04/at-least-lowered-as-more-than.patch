@@ -1,0 +1,17 @@
+check: 49-quint-walks-the-step
+line: create on r0: Quint took it and the step refuses it for Guard { sentence: Sentence(Stars are never below zero.) }
+why: S-IR-04: the skin lowers >= as >, so the IR's guard refuses at equality a move Quint's simulator takes. No typecheck sees it: the two have one type.
+
+diff --git a/crates/temper-quint/src/lower.rs b/crates/temper-quint/src/lower.rs
+index 79c7e247..d2d19c79 100644
+--- a/crates/temper-quint/src/lower.rs
++++ b/crates/temper-quint/src/lower.rs
+@@ -555,7 +555,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
+             BinaryOperator::Subtract => BinaryOp::Subtract,
+             BinaryOperator::Greater => BinaryOp::Greater,
+             BinaryOperator::Less => BinaryOp::Less,
+-            BinaryOperator::GreaterOrEqual => BinaryOp::GreaterOrEqual,
++            BinaryOperator::GreaterOrEqual => BinaryOp::Greater,
+             BinaryOperator::LessOrEqual => BinaryOp::LessOrEqual,
+             BinaryOperator::NotEqual => return self.equality(module, span, BinaryOp::NotEqual, left, right),
+             BinaryOperator::Equal => return self.equality(module, span, BinaryOp::Equal, left, right),

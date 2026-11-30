@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Each app is one bundle, read by one loader. From the resolved crate graph: only the checking crate calls the
+# skin, nothing a node serves from links either, and among the checking crate's own files one calls it, once. Through
+# the production loader on fixture bundles: one spec and exactly the modules it names loads, and a second rules file, a
+# second spec, CSDL, TOML, Cedar, a missing module and an unnamed module are each refused for their reason, as
+# are a template from outside the bundle and one pasted with no prefix, whose names take the app's own. And through
+# admission's own verdict: what only the loader's rules or its check of the IR refuse stops at the loader's step, so
+# admission reads a bundle through the whole loader and not around it. And what a node serves: the verdict that admits
+# a bundle, read back from its text, holds bytes that the IR crate's one decoder reads as exactly what the loader made.
+# covers = ["S-IR-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/graph" checks/quint-skin/one_loader_graph.rs || exit 2
+"$built/graph"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-quint -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/one_loader_fixtures.rs || exit 2
+"$built/fixtures" "$PWD/checks/quint-skin"

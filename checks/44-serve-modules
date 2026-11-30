@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# A temper-serve node runs a module, as an OS process on a SeaweedFS bucket, by tools/first-run/modules.sh, under a
+# STAND-IN verdict the check writes, labelled so in its basis, so this holds what the node does and nothing of
+# admission. A committed move's module runs off any handler through the production host on what the production program
+# compiled, its answer is the record's next move, one that traps and one only its instruction limit stops take the
+# failed path, a call asked before a kill -9 is run when the node comes back, and an artefact with a changed byte stops
+# its own app alone.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-MODULE-09"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-ir", "tools/module-compile", "checks/serve-modules", "tools/first-run", "version:python3", ".cargo"]
+set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-modules: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-modules: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-modules-check-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-serve -p temper-ir || exit 2
+compiling="${CARGO_TARGET_DIR:-target}/module-compile"
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+compiling="$(cd "$compiling/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$work/stand_in" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" checks/serve-modules/stand_in.rs || exit 2
+printf '#!/bin/sh\nexec "%s" "$1" "%s" "%s"\n' "$work/stand_in" "$compiling/temper-module-compile" \
+    "$PWD/checks/serve-modules/modules" >"$work/write-the-stand-in"
+chmod +x "$work/write-the-stand-in"
+
+broken=0
+wrong() { echo "serve-modules: $1"; broken=1; }
+
+# A key for this run alone, in a file curl reads, so no command line shows it.
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+# The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
+# no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-modules: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-modules: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+# Up when it takes a write to the bucket, which its volumes are last to be ready for.
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-modules: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/modules.sh "$work/run" "$endpoint" run \
+    "$work/secrets/keys" "$work/write-the-stand-in" >"$work/printed" 2>&1
+ended=$?
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
+[ "$ended" = 0 ] || wrong "the run ended $ended"
+[ "$(grep -c '^reached Answered: ' "$work/printed")" = 2 ] || wrong "a module's answer was not its record's next move, before and after kill -9"
+[ "$(grep -c '^reached Failed: ' "$work/printed")" = 2 ] || wrong "a failed call did not take its failed path"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-modules: ok"
+else
+    cut -c1-200 "$work/printed" | tail -n 30
+fi
+exit "$broken"

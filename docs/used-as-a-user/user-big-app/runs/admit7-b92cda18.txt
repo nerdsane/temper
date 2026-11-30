@@ -1,0 +1,18 @@
+==== shop
+fill exit 0 in 0.31s; read: moves=35 moves_with_modules=0 rules=6
+admission: refused bfa238a1dc819e56525c6a507deca81abff6d23d15f4de5164485ef8c5a97e71: a verdict for every rule: rejected money_across_jobs_and_invoices: st7/shop/bfa238a1dc819e56525c6a507deca81abff6d23d15f4de5164485ef8c5a97e71/1-1-6-0-4.verdict
+admission exit 1 in 90.77s
+refused-at a verdict for every rule: rejected money_across_jobs_and_invoices
+rule never_owes_below_zero proven
+rule stock_never_below_zero proven
+rule bench_is_never_overfull proven
+rule labour_never_below_zero proven
+rule amount_never_below_zero proven
+rule money_across_jobs_and_invoices rejected-needs-coordination
+bound never_owes_below_zero explored to depth 2: 596 states, 15000 moves tried; cvc5 7230 z3 9204 checker 134; ran out of states per rule
+bound stock_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 7759 z3 9741 checker 237; ran out of states per rule
+bound bench_is_never_overfull explored to depth 1: 135 states, 15000 moves tried; cvc5 8098 z3 9650 checker 301; ran out of states per rule
+bound labour_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 6144 z3 8544 checker 17; ran out of states per rule
+bound amount_never_below_zero explored to depth 1: 75 states, 15000 moves tried; cvc5 6073 z3 8514 checker 10; ran out of states per rule
+bound money_across_jobs_and_invoices explored to depth 1: 401 states, 15000 moves tried; cvc5 9167 z3 0 checker 0; ran out of states per rule
+ 18:52:48 up 22:52,  0 user,  load average: 110.46, 97.99, 98.26

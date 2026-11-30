@@ -1,0 +1,11 @@
+wrong: a reduced search to depth N is claimed to cover N actual moves
+must-break: one_order_finds_a_violation
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -272,5 +272,5 @@
+     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
+     {bounds : Bounds} {count : Nat} {state : State} (within : WithinMoves sys count state)
+-    (breaks : bad state = true) (deepEnough : count * (maxRank + 1) ≤ bounds.maxDepth)
++    (breaks : bad state = true) (deepEnough : count ≤ bounds.maxDepth)
+     {statesWithin : List State}
+     (listed : ∀ other, WithinMoves (sys.tryingOnly tried) (count * (maxRank + 1)) other →

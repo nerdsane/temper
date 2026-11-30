@@ -1,0 +1,12 @@
+check: 42-no-escapes
+line: temper-step reads the variable HOME while it compiles
+why: a core crate takes a value from the build machine's environment.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..5a2a45c 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,3 @@
+ #![no_std]
++pub const BUILT_BY: Option<&str> = option_env!("HOME");
+ 

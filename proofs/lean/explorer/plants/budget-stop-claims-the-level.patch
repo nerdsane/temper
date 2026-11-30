@@ -1,0 +1,11 @@
+wrong: a search out of budget claims the level no rule has read
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -162,5 +162,5 @@
+       | levelsLeft + 1 =>
+         match budgetRunOut store bounds visited.length (nextLevel sys store seen frontier) with
+-        | some kind => ⟨.ranOutOfBudget kind, depth, visited⟩
++        | some kind => ⟨.ranOutOfBudget kind, depth + 1, visited ++ (nextLevel sys store seen frontier).2⟩
+         | none =>
+           searchLevels sys store bad bounds levelsLeft (depth + 1)

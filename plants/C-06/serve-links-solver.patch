@@ -1,0 +1,16 @@
+check: 41-crate-graph
+line: temper-serve links temper-admission; serving links no solver or verifier
+why: the serving binary links admission, which runs the solvers.
+
+diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+index 590fcfc1d..c46d16509 100644
+--- a/crates/temper-serve/Cargo.toml
++++ b/crates/temper-serve/Cargo.toml
+@@ -11,6 +11,7 @@ name = "temper-serve"
+ path = "src/bin/temper-serve.rs"
+ 
+ [dependencies]
++temper-admission = { path = "../temper-admission" }
+ temper-api = { path = "../temper-api" }
+ temper-egress = { path = "../temper-egress" }
+ temper-host = { path = "../temper-host" }

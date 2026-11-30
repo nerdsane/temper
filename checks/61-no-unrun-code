@@ -1,0 +1,430 @@
+#!/usr/bin/env bash
+# Every function in kernel code runs in at least one check: the compiler's own coverage, summed over
+# every scenario on a few seeds and every script in checks/ but those named below as running none. A
+# function ran if any instance of it ran, and a closure is part of the function around it. An async fn
+# ran if its body did, which takes a poll: called and never polled, it made a future and ran nothing. A
+# const fn ran if the compiler's own interpreter entered it while it compiled a kernel crate, on every build,
+# by its whole path: a call in a branch not taken, or another function of its name, counts for nothing. The
+# tree is also built with every feature on, so a function behind a switch no check turns on is counted,
+# and found not to have run. A source file of a kernel crate that no compiler read holds code none of
+# this can count, so it fails too.
+#
+# no-unrun-code/not-yet-run.txt names what was already there and unrun when this check landed. A function
+# it does not name fails, a line whose function ran or went fails until it is deleted, and so does a line
+# that any version of the file since $list_from did not hold: promises/held.txt holds this row until the
+# list is empty. Exit 1 means one of these, and exit 2 that this could not tell, which a script that did
+# not pass makes of a function that seems not to have run, and of nothing else.
+#
+# What this can't see: two functions a macro makes on one source line count as one, what a script named
+# below runs counts for nothing, a closure or an async block inside a function that ran counts as run
+# though it never did, and a build script or a proc macro carries no counters, since it runs in the compiler
+# and is no kernel code.
+#
+# What it costs, and how it has gone, as of 13 November. A run is the coverage build, then every scenario on seeds
+# 1, 2 and 3 and every script but those named below, and each of those runs is one thread, so it takes at least the
+# build plus its slowest run: 5,141 s, about 86 minutes, on one 4-core slot at 4ce5bbd19, and longer beside other work.
+# It has never passed on main: every run of the background checks' continuous lane failed, 16 of 16. And while a
+# script it runs is red, a function that seems not to have run ends it in exit 2, not 1, unless it finds something else
+# (`cannot_tell` at its end), so with other checks red on main an unrun function can't fail it on a finding.
+# covers = ["C-14"]
+# route = "structure"
+set -uo pipefail
+# It builds every crate with coverage on, through a compiler of its own, and runs the checks over those builds, so none of that goes into the tree's shared build directory.
+unset TEMPER_V2_SHARED_BUILD
+
+# Scripts that only read or build the tree, or that run nothing but scenarios and models, which is why
+# they are not run again here. A script not named here runs, so a new check counts from its first day.
+run_no_kernel_code=(
+    10-build 20-lint 40-core-build 41-crate-graph 42-no-escapes 43-no-issuer 43-one-way-out 45-app-input
+    45-assertion-backends 46-limits 47-determinism 47-ir-encoding-proof 49-one-owner 50-ledger 60-dst
+    61-no-unrun-code 70-plants 71-trace-check-canaries 72-trace-check-against-the-model 80-largest-future
+    81-lines-and-packages 49-lean-translation 49-messages-between-actors
+)
+# Scripts that do run kernel code, on no path production takes: what only these reach has not run. Sesh, decision 109,
+# said "all yes" to a table whose row says 'run' in 61-no-unrun-code means run on a path production takes. Each still
+# runs on its own in the background checks, for what it asserts, and what nothing else reaches is on the list below and
+# in docs/NOT-WIRED.md, with the unit that owes its caller.
+run_on_no_real_path=(49-paths-nothing-else-runs 43-rule-reach)
+seeds="1 2 3"
+list=checks/no-unrun-code/not-yet-run.txt
+# The list only shrinks from this commit's version of it on.
+list_from=1124f7c341da74c1702c2eb9750e11c84c91d23d
+
+cannot_tell() {
+    echo "no-unrun-code: $*" >&2
+    exit 2
+}
+
+root="$(pwd -P)"
+real_rustc="$(rustup which rustc)" || cannot_tell "no rustc"
+tools="$("$real_rustc" --print sysroot)/lib/rustlib/$("$real_rustc" -vV | sed -n 's/^host: //p')/bin"
+if [ ! -x "$tools/llvm-cov" ] || [ ! -x "$tools/llvm-profdata" ]; then
+    rustup component add llvm-tools >&2 || cannot_tell "llvm-tools can't be had"
+fi
+
+# Nothing is kept between runs but how long each part took, so every program and library found below is this tree's.
+parent="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p "$parent" || cannot_tell "no place to build"
+work="$(mktemp -d -p "$(cd "$parent" && pwd -P)" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" "$work/scripts" ||
+    cannot_tell "no place to build"
+
+# Each program writes its profile here, whatever environment and directory a check runs it in. rustc can't
+# name the place, so the linker hands the profile runtime this name in place of rustc's default.
+profile="$work/profiles/%p-%m.profraw"
+cat >"$work/profile-name.rs" <<NAME
+#![no_std]
+#[unsafe(no_mangle)]
+pub static __wrap___llvm_profile_filename: [u8; $((${#profile} + 1))] = *b"$profile\0";
+NAME
+"$real_rustc" --edition 2024 --crate-type=lib --emit=obj -o "$work/profile-name.o" "$work/profile-name.rs" ||
+    cannot_tell "no place to build"
+
+# rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself, and a
+# profile can be read only with the program that wrote it, so each is kept. Left as it is: what rustup would
+# send to another toolchain, which builds none of the tree's code, a build for no operating system, which
+# runs nothing here and has no runtime to write a profile with, what runs in the compiler, whose directory
+# is the tree, and what v2's own functions stand on, which needs no counters and costs less without.
+cat >"$work/bin/rustc" <<SHIM
+#!/usr/bin/env bash
+compiler="\$(rustup which rustc 2>/dev/null)" || compiler="$real_rustc"
+[ "\$compiler" = "$real_rustc" ] || exec "\$compiler" "\$@"
+case " \$* " in
+*unknown-none* | *" --crate-type proc-macro "* | *" --crate-name build_script_"*) exec "$real_rustc" "\$@" ;;
+*/registry/src/* | *" vendor/temperd/"* | */vendor/temperd/*) exec "$real_rustc" "\$@" ;;
+esac
+"$real_rustc" "\$@" -Cinstrument-coverage -Clink-arg=-Wl,--wrap=__llvm_profile_filename \\
+    "-Clink-arg=$work/profile-name.o" || exit
+out= dir= name= extra=
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+    -o) out="\$2" ;;
+    --out-dir) dir="\$2" ;;
+    --crate-name) name="\$2" ;;
+    extra-filename=*) extra="\${1#*=}" ;;
+    esac
+    shift
+done
+out="\${out:-\$dir/\$name\$extra}"
+if [ -f "\$out" ] && [ -x "\$out" ]; then
+    cp "\$out" "$work/kept/\$\$-\${out##*/}"
+fi
+SHIM
+chmod +x "$work/bin/rustc" || cannot_tell "no place to build"
+export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/target"
+
+cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
+
+# The scripts' builds share one build directory, as the runner gives every check outside this one (TEMPER_V2_SHARED_BUILD),
+# so a crate under one set of features compiles once here and not once a script. It starts as a copy of this build, of
+# hard links, and it is not this build: nothing below reads it, and what a script builds there counts only by the
+# programs kept as they compile, as when each built in a copy of its own.
+cp -al "$work/target" "$work/shared" && rm -f "$work/shared"/*/.cargo-lock || cannot_tell "no place to build"
+
+# How long each run and each script took the last time this ran beside this target, so the longest start first, and one
+# it doesn't name before them. It changes when each starts and nothing else: each run and each script is the same, and
+# sees the same, in any order.
+times="$parent/no-unrun-code.times"
+longest_first() {
+    awk -v kind="$1" -v last="$times" '
+        BEGIN {
+            while ((getline line <last) > 0) {
+                split(line, word, " ")
+                if (word[2] == kind) took[substr(line, length(word[1] word[2]) + 3)] = word[1]
+            }
+        }
+        { print ($0 in took ? took[$0] : "inf"), $0 }
+    ' | LC_ALL=C sort -s -k1,1gr | cut -d' ' -f2-
+}
+
+# The scenarios as dst runs them: no environment, in an empty directory.
+# Whether one passes is 60-dst's to say, and what it ran before it failed still ran.
+scenarios="$CARGO_TARGET_DIR/debug/temper-scenarios"
+(cd "$work/empty" && env -i "$scenarios" --list) >"$work/scenarios" || cannot_tell "temper-scenarios --list failed"
+while read -r name; do
+    for seed in $seeds; do
+        echo "$name --seed $seed"
+    done
+done <"$work/scenarios" | longest_first run | awk '{ print NR, $0 }' >"$work/runs"
+# A run's profile is merged as it ends into one of its own that holds only what ran, which is all the merge below reads of
+# it, so the disk holds that and not each run's whole set of counters. One that doesn't merge is left for the merge
+# below, which says so. It is moved to a name of its own first, and read under the lock the profile runtime takes to
+# write one, so a later process given the same pid writes a file of its own and none into this one. A run starts in
+# the foreground, as from xargs before, and says its own number before it starts.
+cat >"$work/run-one" <<ONE
+#!/usr/bin/env bash
+[ "\$1" != "$(wc -l <"$work/runs")" ] || : >"$work/runs-started"
+shift
+began="\$(date +%s%N)"
+(echo "\$BASHPID" >"$work/pid-\$\$"; exec env -i "$scenarios" --run "\$@") >/dev/null 2>&1
+run="\$(cat "$work/pid-\$\$" 2>/dev/null)"
+rm -f "$work/pid-\$\$"
+for raw in "$work/profiles/\$run-"*.profraw; do
+    [ -f "\$raw" ] || continue
+    own="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profraw)" || continue
+    mv -f "\$raw" "\$own" || { rm -f "\$own"; continue; }
+    merged="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profdata)" || continue
+    flock "\$own" "$tools/llvm-profdata" merge -sparse "\$own" -o "\$merged" 2>/dev/null && rm -f "\$own" || rm -f "\$merged"
+done
+echo "\$(((\$(date +%s%N) - began) / 1000000)) run \$*" >>"$work/took"
+ONE
+chmod +x "$work/run-one" || cannot_tell "no place to build"
+run_scenarios() {
+    (cd "$work/empty" && xargs -P "$(nproc)" -L 1 "$work/run-one" <"$work/runs" >/dev/null 2>&1)
+    : >"$work/runs-ended"
+}
+
+# Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
+# below may be what a failed one would have run.
+#
+# The scripts run side by side, and each finds this build and does not build it again. Each has a target
+# directory of its own, a copy of this one of hard links, for the names above deps/: one script's build puts
+# its own files there, where another that has just finished building would read a library, a program or the
+# MIR beside it. What a script builds goes with its copy or into the build directory they share, and its
+# programs are kept. They start once the last run has started, as a core is free from then on, beside the runs
+# still going: the two sides of one pipe, so each starts as it would alone.
+run_script() {
+    local script="$(basename "$1")"
+    local target="$work/scripts/$script" began
+    cp -al "$work/target" "$target" && rm -f "$target"/*/.cargo-lock ||
+        { echo "checks/$script: no place to build" >>"$work/did-not-pass"; return; }
+    began="$(date +%s%N)"
+    TEMPER_V2_SHARED_BUILD="$work/shared" CARGO_TARGET_DIR="$target" TEMPER_V2_CHECK_LIBS="$target" "$1" \
+        >"$work/said-$script" 2>&1 ||
+        echo "checks/$script: $(tail -n 1 "$work/said-$script")" >>"$work/did-not-pass"
+    echo "$((($(date +%s%N) - began) / 1000000)) script $script" >>"$work/took"
+    rm -rf "$target"
+}
+export -f run_script
+export work
+scripts_in_order() {
+    until [ -e "$work/runs-started" ] || [ -e "$work/runs-ended" ]; do
+        sleep 1
+    done
+    for path in checks/*; do
+        script="$(basename "$path")"
+        if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
+            continue
+        fi
+        echo "$script"
+    done | longest_first script | while read -r script; do
+        printf '%s\0' "checks/$script"
+    done
+}
+run_scenarios | { scripts_in_order | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _; }
+rm -rf "$work/shared"
+if [ -s "$work/took" ]; then
+    LC_ALL=C sort -k1,1nr "$work/took" >"$work/took-sorted" && mv "$work/took-sorted" "$times"
+fi
+did_not_pass=()
+if [ -f "$work/did-not-pass" ]; then
+    mapfile -t did_not_pass <"$work/did-not-pass"
+fi
+
+# Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
+cargo build -q --locked --workspace --all-features || cannot_tell "the tree did not build with every feature on"
+
+# A crate no program links, and a function no program holds, are only in the libraries, and llvm-cov
+# reads no rlib, so their objects are taken out.
+harness="$(awk '$1 == "crate" && ($3 == "harness" || $3 == "tool") { print $2 }' checks/crates.txt | paste -sd'|' -)"
+for dir in crates/*/; do
+    name="$(basename "$dir")"
+    if [[ "$name" =~ ^($harness)$ ]]; then
+        continue
+    fi
+    while IFS= read -r -d '' rlib; do
+        out="$work/objects/$(basename "$rlib" .rlib)"
+        mkdir -p "$out" && (cd "$out" && "$tools/llvm-ar" x "$rlib") || cannot_tell "can't read $rlib"
+    done < <(find "$CARGO_TARGET_DIR" -type f -path "*/deps/lib${name//-/_}-*.rlib" -print0)
+done
+objects=()
+while IFS= read -r -d '' object; do
+    objects+=(-object "$object")
+done < <(find "$work/objects" -type f -name '*.o' -print0
+    find "$work/kept" -type f -print0)
+
+find "$work/profiles" -type f \( -name '*.profraw' -o -name '*.profdata' \) >"$work/profile-list"
+"$tools/llvm-profdata" merge -sparse -f "$work/profile-list" -o "$work/merged.profdata" 2>"$work/said" || {
+    tail -n 5 "$work/said" >&2
+    cannot_tell "the profiles did not merge"
+}
+"$tools/llvm-cov" export --format=lcov --instr-profile="$work/merged.profdata" "${objects[@]}" \
+    >"$work/lcov" 2>"$work/said" || {
+    tail -n 5 "$work/said" >&2
+    cannot_tell "llvm-cov could not read what ran"
+}
+
+# Per function: its file and first line, and whether any instance of it ran. A mangled name that starts
+# with NC, after any I that says it is an instance, is a closure, and a coroutine is mangled as one. An
+# async fn's own record says only that a future was made, and it is the signature alone. Its body is the
+# coroutine, which starts next in the file, one closure deep, and anything inside that body is deeper.
+awk '
+    function is_async(path, line,    text, number) {
+        if (!(path in read_in)) {
+            read_in[path] = 1
+            while ((getline text <path) > 0) source[path, ++number] = text
+            close(path)
+        }
+        return source[path, line] ~ /(^|[ )])async +(unsafe +)?(extern +"[^"]*" +)?fn /
+    }
+    /^SF:/ { file = substr($0, 4); delete at; next }
+    /^FN:/ { n = split(substr($0, 4), part, ","); at[part[n]] = part[1]; next }
+    /^FNDA:/ {
+        split(substr($0, 6), part, ",")
+        if (part[2] ~ /^_RI*NC/) {
+            if (part[2] ~ /^_RI*NCI*NC/) next
+            closure[file, at[part[2]]] = 1
+            if (part[1] > 0) closure_ran[file, at[part[2]]] = 1
+            next
+        }
+        key = file ":" at[part[2]]
+        seen[key] = part[2]
+        if (part[1] > 0) ran[key] = 1
+    }
+    END {
+        for (key in seen) {
+            split(key, where, ":")
+            line = where[2] + 0
+            if (is_async(where[1], line)) {
+                while (!((where[1], line) in closure) && (where[1], line) in source) line++
+                print ((where[1], line) in closure_ran ? "ran" : "unrun"), key, seen[key]
+            } else {
+                print (key in ran ? "ran" : "unrun"), key, seen[key]
+            }
+        }
+    }
+' "$work/lcov" | sed "s| $root/| |" | grep -E '^[a-z]+ crates/' |
+    awk -v out="^crates/($harness)/" '$2 !~ out' >"$work/functions"
+
+ran="$(grep -c '^ran ' "$work/functions")"
+if [ "$ran" -eq 0 ]; then
+    cannot_tell "no function in kernel code ran at all, so this measured nothing"
+fi
+
+# A path as one reads it with no generic arguments, whichever side says it: `<a::B<_>>::c`, `a::B::<u8>::c` and `a::d::<_>`
+# are a::B::c, a::B::c and a::d.
+plain_paths='
+    function plain(path,    depth, at, one, out) {
+        gsub(/->/, "", path)
+        if (substr(path, 1, 1) == "<") {
+            depth = 0
+            for (at = 1; at <= length(path); at++) {
+                one = substr(path, at, 1)
+                if (one == "<") depth++
+                if (one == ">" && --depth == 0) break
+            }
+            path = substr(path, 2, at - 2) substr(path, at + 1)
+        }
+        depth = 0
+        out = ""
+        for (at = 1; at <= length(path); at++) {
+            one = substr(path, at, 1)
+            if (one == "<") depth++
+            else if (one == ">") depth--
+            else if (depth == 0) out = out one
+        }
+        gsub(/::::/, "::", out)
+        sub(/::$/, "", out)
+        return out
+    }
+'
+
+# A const fn the compiler evaluates runs with no counter, so a table of them looks unrun. It ran if the compiler's own
+# interpreter entered it, which its log says of every frame it pushes, by the whole path, and says nothing of a branch not
+# taken. Only a frame inside another counts: a frame at the root is a const or static item, or a promoted constant, which
+# the log names by the function around it, so a const fn holding `&[1, 2]` shows one with nobody calling it. A kernel
+# crate's own items print with no crate's name in front, so each path is written both ways, and only the same whole path
+# as a function's own symbol counts. An item of another crate prints by the path that crate shows, so one behind a
+# `pub use` and evaluated only from another crate stays named, which is the safe way to be wrong.
+compiler_ran() {
+    [ -f "$work/evaluated" ] && return
+    local crate kind one
+    : >"$work/entered"
+    for dir in crates/*/; do
+        crate="$(basename "$dir")"
+        if [[ "$crate" =~ ^($harness)$ ]]; then
+            continue
+        fi
+        kind=(--lib)
+        [ -f "$dir/src/lib.rs" ] || kind=(--bins)
+        one="${crate//-/_}"
+        # A frame shows in the log when something is said inside it, and a frame's leaving is the least that can be.
+        RUSTC_BOOTSTRAP=1 RUSTC_LOG=rustc_const_eval::interpret::stack=info,rustc_const_eval::interpret::call=info \
+            cargo rustc -q --locked -p "$crate" "${kind[@]}" -- -Ztrim-diagnostic-paths=no </dev/null 2>"$work/said-$crate" ||
+            { tail -n 5 "$work/said-$crate" >&2; cannot_tell "$crate did not compile for its compiler's log"; }
+        sed -nE 's/^ {3,}rustc_const_eval::interpret::stack::frame frame=//p' "$work/said-$crate" |
+            awk -v crate="$one" "$plain_paths"'{ print plain($0); print crate "::" plain($0) }' >>"$work/entered"
+    done
+    [ -s "$work/entered" ] || cannot_tell "no compiler said it evaluated anything, so this measured nothing"
+    LC_ALL=C sort -u -o "$work/evaluated" "$work/entered"
+}
+
+# Who a function is, from its symbol, as LLVM's own reader of symbols says it. It reads an object's, so here is one.
+whole_path() {
+    local symbol="$1" made="$work/symbol-$$"
+    printf '#![no_std]\n#[unsafe(export_name = "%s")]\npub static ONE: u8 = 0;\n' "$symbol" >"$made.rs"
+    "$real_rustc" --edition 2024 --crate-type=lib --crate-name symbol --emit=obj -o "$made.o" "$made.rs" ||
+        cannot_tell "no object could hold $symbol"
+    "$tools/llvm-nm" -C --defined-only --format=just-symbols "$made.o" | awk "$plain_paths"'{ print plain($0) }'
+}
+
+# What a line of the list says: the file and the function's name, which survive other lines moving.
+const_fn='(^|[ )])const +(unsafe +)?fn '
+: >"$work/unrun"
+while IFS=': ' read -r file line symbol; do
+    text="$(sed -n "${line}p" "$file" | sed -E 's/^ +//')"
+    name="$(grep -oE '\bfn +[A-Za-z0-9_]+' <<<"$text" | head -n 1)"
+    if [[ "$text" =~ $const_fn ]]; then
+        compiler_ran
+        grep -qFx "$(whole_path "$symbol")" "$work/evaluated" && continue
+    fi
+    echo "$file: ${name:-$text}" >>"$work/unrun"
+done < <(sed -n 's/^unrun //p' "$work/functions")
+LC_ALL=C sort -o "$work/unrun" "$work/unrun"
+grep -v '^#' "$list" | LC_ALL=C sort >"$work/listed" || true
+
+not_listed="$(LC_ALL=C comm -23 "$work/unrun" "$work/listed")"
+gone="$(LC_ALL=C comm -13 "$work/unrun" "$work/listed")"
+
+# What the builds read, from rustc's own dep-info. A file none of them read is in no table above.
+find "$CARGO_TARGET_DIR" -type f -path '*/deps/*.d' -exec sed -n 's/^\(.*\.rs\):$/\1/p' {} + |
+    sed "s|^$root/||" | LC_ALL=C sort -u >"$work/read"
+if [ ! -s "$work/read" ]; then
+    cannot_tell "no dep-info says what the builds read"
+fi
+find crates -type f -name '*.rs' | grep -Ev "^crates/($harness)/" | LC_ALL=C sort >"$work/sources"
+unread="$(LC_ALL=C comm -23 "$work/sources" "$work/read")"
+
+# The list only shrinks: each line here must be in every version of the file since $list_from, so a line
+# taken out and put back is seen too. A branch older than $list_from has an older list, which says nothing,
+# and a merge is read as what it made and not as what either side had.
+git merge-base --is-ancestor "$list_from" HEAD || cannot_tell "$list_from is not in this checkout's history"
+versions="$(git rev-list --full-history --ancestry-path "$list_from..HEAD" -- "$list")" ||
+    cannot_tell "git could not say how $list changed"
+added="$(for version in "$list_from" $versions; do
+    git show "$version:$list" | grep -v '^#' | LC_ALL=C sort | LC_ALL=C comm -23 "$work/listed" -
+done | LC_ALL=C sort -u)"
+
+echo "no-unrun-code: $ran of $(wc -l <"$work/functions") functions in kernel code ran," \
+    "and $(LC_ALL=C comm -12 "$work/unrun" "$work/listed" | wc -l) still unrun are on the list"
+broken=0
+say_broken() {
+    echo "no-unrun-code: $1"
+    sed 's/^/  /' <<<"$2"
+    broken=1
+}
+[ -z "$unread" ] || say_broken "no compiler read these files, so nothing runs them. Wire them in, or delete them:" "$unread"
+[ -z "$added" ] || say_broken "these lines of $list were not always there, and it only shrinks. Run each, or delete it:" "$added"
+[ -z "$gone" ] || say_broken "these lines of $list have run or gone. Delete them from it, so none can stop running unseen:" "$gone"
+if [ -n "$not_listed" ]; then
+    say_broken "these functions ran in no check. Run each in one, or delete it:" "$not_listed"
+    # What a script that did not pass would have run may be what looks unrun here. Nothing else above depends on it.
+    if [ "${#did_not_pass[@]}" -gt 0 ]; then
+        printf '  %s\n' "${did_not_pass[@]}" >&2
+        if [ -z "$unread$added$gone" ]; then
+            cannot_tell "those checks did not pass here, and may have run these"
+        fi
+    fi
+fi
+exit "$broken"

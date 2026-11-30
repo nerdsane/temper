@@ -1,0 +1,12 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -96,7 +96,8 @@
+ /-- If the fact held before and the move is allowed, the fact holds after. -/
+ def keepsFact (fact : Expr OneRecord .bool) (action : Action) : Question :=
+   .implies
+-    (.conj (assumingBefore action (factAbout movedRecord fact)) (moveAllowed action))
++    (.conj (.conj (assumingBefore action (factAbout movedRecord fact)) (moveAllowed action))
++      (factAbout (termsAfter action (recordBefore action)) fact))
+     (factAbout (termsAfter action (recordBefore action)) fact)
+ 
+ /-- Single-record rule: one question per action on the type. A helper fact is proved along with

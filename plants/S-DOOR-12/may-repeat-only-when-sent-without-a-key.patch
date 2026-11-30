@@ -1,0 +1,18 @@
+check: outside_work_holds_through_a_storm
+invariant: effects_that_may_repeat_say_so
+by: plantwriter
+why: S-DOOR-12's planted defect: an effect is labelled may repeat only when it is sent without a key, and since the door always sends one (S-WORK-07), an effect to a destination declared not to honour keys carries no label, so a repeat of it, after a crash between the send and the journal, is unlabelled.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 06e3cf71a..8fc073c17 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2930,7 +2930,7 @@ impl MoveMachine {
+                 asked.push(AskedEffect {
+                     destination: destination.clone(),
+                     key: effect_key_text(key),
+-                    may_repeat: declared.is_none_or(Destination::may_repeat),
++                    may_repeat: effect_key_text(key).is_empty(),
+                     record: request.record.clone(),
+                 });
+             }

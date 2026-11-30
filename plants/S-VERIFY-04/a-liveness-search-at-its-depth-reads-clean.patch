@@ -1,0 +1,18 @@
+check: 48-explorer-search
+line: FAILED: started_gets_done: a liveness search stopped at depth 1 says it hit its bound
+why: S-VERIFY-04: a liveness search stopped by its depth says nothing new was left, where it hit its bound, so a verdict claims a search it did not finish.
+
+diff --git a/crates/temper-check/src/explorer/liveness.rs b/crates/temper-check/src/explorer/liveness.rs
+index 298eb6e08..b87b21478 100644
+--- a/crates/temper-check/src/explorer/liveness.rs
++++ b/crates/temper-check/src/explorer/liveness.rs
+@@ -1797,8 +1797,8 @@ pub(super) fn liveness_with<S: ExploreStep, F: FindsRuns<S>>(
+     let end = walk.run_levels(None);
+     let ending = match end {
+         LevelsEnd::Exhausted => ending_with_nothing_left(&walk, rule, finder),
++        LevelsEnd::HitDepthBound => Ending::Exhausted,
+         end @ (LevelsEnd::Broken(_)
+-        | LevelsEnd::HitDepthBound
+         | LevelsEnd::RanOutOfBudget(_)
+         | LevelsEnd::AssignmentsPastBudget { .. }
+         | LevelsEnd::Defect(_)) => walk.ending_of(end),

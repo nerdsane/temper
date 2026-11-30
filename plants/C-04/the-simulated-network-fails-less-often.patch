@@ -1,0 +1,17 @@
+check: 46-dst-numbers-pinned
+line: FAULT_ODDS is 960 and its pin says 96
+why: C-04: the simulated network fails ten times less often, a fault rate lowered with no decision row, so seeds that met its faults pass without them.
+
+diff --git a/crates/temper-sim/src/outside.rs b/crates/temper-sim/src/outside.rs
+index 6dbb202d0..6fd568e32 100644
+--- a/crates/temper-sim/src/outside.rs
++++ b/crates/temper-sim/src/outside.rs
+@@ -53,7 +53,7 @@ use crate::Trace;
+ pub use temper_io::net::{CertificateRefused, NetError};
+ 
+ /// One step in this many fails, by the seed.
+-const FAULT_ODDS: usize = 96;
++const FAULT_ODDS: usize = 960;
+ /// One step in this many waits at all.
+ const WAIT_ODDS: usize = 3;
+ /// How many turns of the scheduler a step that waits may take.

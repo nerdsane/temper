@@ -1,0 +1,565 @@
+//! The storage core alone: events in, effects out, no database and no bucket.
+use temperd_ownership::store::{Condition, Operation, Response};
+use temperd_ownership::{Activation, Now, Process, REQUEST_MS, Request, RequestId};
+use temperd_storage::Config;
+use temperd_storage::core::{Built, Effect, Event, Storage};
+use temperd_storage::names::{Name, Plan, object_key};
+
+const A: &str = "account-42";
+const AT: Now = at(1_000);
+
+const fn at(ms: u64) -> Now {
+    Now {
+        wall_ms: ms,
+        mono_ms: ms,
+    }
+}
+fn activation(epoch: u64) -> Activation {
+    Activation {
+        actor: A.into(),
+        holder: Process { node: 1, boot: 1 },
+        epoch,
+    }
+}
+fn core() -> Storage {
+    Storage::new(Process { node: 1, boot: 1 }, Config::default())
+}
+fn file(txid: u64, snapshot: bool, seq: u64) -> Built {
+    Built {
+        txid,
+        snapshot,
+        seq,
+        bytes: format!("file {txid}").into_bytes(),
+        checksum: format!("sum {txid}"),
+    }
+}
+fn only_send(effects: &[Effect]) -> (RequestId, Operation) {
+    match effects {
+        [Effect::Send(Request { id, operation })] => (*id, operation.clone()),
+        other => panic!("expected one request: {other:?}"),
+    }
+}
+fn stored() -> Response {
+    Response::Stored { etag: "x".into() }
+}
+fn listed(keys: &[String], next: Option<&str>) -> Response {
+    Response::Listed {
+        keys: keys.to_vec(),
+        next: next.map(String::from),
+    }
+}
+fn found(bytes: &[u8]) -> Response {
+    Response::Found {
+        etag: "x".into(),
+        bytes: bytes.to_vec(),
+    }
+}
+/// A new actor at this epoch: active, with TXID 1 being uploaded. Returns the PUT's ID.
+fn active(s: &mut Storage, a: &Activation) -> RequestId {
+    let (id, _) = only_send(&s.step(AT, Event::Activate(a.clone())));
+    let installed = s.step(AT, Event::Completed(id, listed(&[], None)));
+    assert_eq!(
+        installed,
+        [Effect::Install {
+            activation: a.clone(),
+            plan: None,
+            objects: vec![],
+        }]
+    );
+    let effects = s.step(
+        AT,
+        Event::Installed {
+            activation: a.clone(),
+            file: file(1, true, 0),
+        },
+    );
+    let [
+        Effect::Restored { txid: 1, .. },
+        Effect::Send(Request { id, .. }),
+    ] = effects.as_slice()
+    else {
+        panic!("{effects:?}");
+    };
+    *id
+}
+/// As `active`, with TXID 1 confirmed.
+fn settled(s: &mut Storage, a: &Activation) {
+    let id = active(s, a);
+    let effects = s.step(AT, Event::Completed(id, stored()));
+    assert_eq!(
+        effects,
+        [Effect::Durable {
+            activation: a.clone(),
+            txid: 1,
+        }]
+    );
+}
+
+#[test]
+fn a_restore_lists_every_page_then_gets_each_chosen_object_in_order() {
+    let mut s = core();
+    let a = activation(3);
+    let name = |epoch, txid, snapshot| Name {
+        epoch,
+        txid,
+        snapshot,
+    };
+    let key = |n| object_key(A, n);
+    let (first, op) = only_send(&s.step(AT, Event::Activate(a.clone())));
+    assert_eq!(op, Operation::list("actors/account-42/e", None));
+
+    let page = [key(name(1, 1, true)), key(name(2, 1, true))];
+    let (second, op) = only_send(&s.step(AT, Event::Completed(first, listed(&page, Some("t")))));
+    assert_eq!(op, Operation::list("actors/account-42/e", Some("t".into())));
+
+    let page = [
+        key(name(2, 2, false)),
+        key(name(2, 3, true)),
+        key(name(2, 4, false)),
+    ];
+    let (get3, op) = only_send(&s.step(AT, Event::Completed(second, listed(&page, None))));
+    assert_eq!(op, Operation::get(key(name(2, 3, true))));
+    let (get4, op) = only_send(&s.step(AT, Event::Completed(get3, found(b"three"))));
+    assert_eq!(op, Operation::get(key(name(2, 4, false))));
+    assert!(!s.may_handle(&a), "no handler before the database is ready");
+
+    assert_eq!(
+        s.step(AT, Event::Completed(get4, found(b"four"))),
+        [Effect::Install {
+            activation: a.clone(),
+            plan: Some(Plan {
+                epoch: 2,
+                objects: vec![name(2, 3, true), name(2, 4, false)],
+            }),
+            objects: vec![b"three".to_vec(), b"four".to_vec()],
+        }]
+    );
+}
+
+#[test]
+fn a_listed_object_that_has_gone_fails_the_activation() {
+    let mut s = core();
+    let a = activation(2);
+    let (list, _) = only_send(&s.step(AT, Event::Activate(a.clone())));
+    let key = object_key(
+        A,
+        Name {
+            epoch: 1,
+            txid: 1,
+            snapshot: true,
+        },
+    );
+    let (get, _) = only_send(&s.step(AT, Event::Completed(list, listed(&[key], None))));
+    let effects = s.step(AT, Event::Completed(get, Response::Missing));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Failed { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn an_object_with_an_unknown_name_fails_the_activation() {
+    let mut s = core();
+    let a = activation(2);
+    let (list, _) = only_send(&s.step(AT, Event::Activate(a)));
+    let effects = s.step(
+        AT,
+        Event::Completed(list, listed(&["actors/account-42/e1/x".into()], None)),
+    );
+    assert!(
+        matches!(effects.as_slice(), [Effect::Failed { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn uploads_go_one_at_a_time_in_order_and_durable_waits_for_the_bucket() {
+    let mut s = core();
+    let a = activation(1);
+    let first = active(&mut s, &a);
+    assert!(
+        s.status(A).durable_seq == 0 && s.status(A).durable_txid == 0,
+        "nothing durable before TXID 1 is stored"
+    );
+    let built = |txid, seq| Event::Built {
+        activation: a.clone(),
+        file: file(txid, false, seq),
+    };
+    assert_eq!(s.step(AT, built(2, 1)), [], "TXID 1 is still in flight");
+    assert_eq!(s.step(AT, built(3, 2)), []);
+
+    let effects = s.step(AT, Event::Completed(first, stored()));
+    let [
+        Effect::Durable { txid: 1, .. },
+        Effect::Send(Request { id, operation }),
+    ] = effects.as_slice()
+    else {
+        panic!("{effects:?}");
+    };
+    let Operation::Put {
+        key,
+        condition,
+        bytes,
+        checksum,
+    } = operation
+    else {
+        panic!("{operation:?}");
+    };
+    assert_eq!(key, "actors/account-42/e1/2");
+    assert_eq!(*condition, Condition::Absent);
+    assert_eq!(bytes, b"file 2");
+    assert_eq!(checksum.as_deref(), Some("sum 2"));
+
+    let effects = s.step(AT, Event::Completed(*id, stored()));
+    let [Effect::Durable { txid: 2, .. }, Effect::Send(_)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+}
+
+#[test]
+fn a_conflict_reads_back_and_identical_bytes_count_as_stored() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    let (get, op) = only_send(&s.step(AT, Event::Completed(put, Response::Conflict)));
+    assert_eq!(op, Operation::get("actors/account-42/e1/1.snapshot"));
+    let effects = s.step(AT, Event::Completed(get, found(b"file 1")));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Durable { txid: 1, .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_409_reads_back_as_a_conflict_does() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    let (get, op) = only_send(&s.step(AT, Event::Completed(put, Response::Contended)));
+    assert_eq!(op, Operation::get("actors/account-42/e1/1.snapshot"));
+    let effects = s.step(AT, Event::Completed(get, found(b"file 1")));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Durable { txid: 1, .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_conflict_with_different_bytes_fails_the_activation() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    let (get, _) = only_send(&s.step(AT, Event::Completed(put, Response::Conflict)));
+    let effects = s.step(AT, Event::Completed(get, found(b"other")));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Failed { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_failed_upload_retries_the_same_bytes_with_growing_backoff_up_to_the_limit() {
+    let mut s = core();
+    let a = activation(1);
+    let mut put = active(&mut s, &a);
+    let mut now = 1_000;
+    let mut delays = vec![];
+    for _ in 0..8 {
+        let effects = s.step(
+            at(now),
+            Event::Completed(put, Response::Failed("no".into())),
+        );
+        assert_eq!(effects, []);
+        let delay = s.next_wakeup_ms(at(now)).expect("a retry is scheduled");
+        delays.push(delay);
+        assert_eq!(
+            s.step(at(now + delay - 1), Event::Timer),
+            [],
+            "too early by 1 ms"
+        );
+        now += delay;
+        let (id, op) = only_send(&s.step(at(now), Event::Timer));
+        let Operation::Put { bytes, .. } = op else {
+            panic!("{op:?}");
+        };
+        assert_eq!(bytes, b"file 1");
+        put = id;
+    }
+    assert_eq!(delays, [100, 200, 400, 800, 1600, 3200, 5000, 5000]);
+    let effects = s.step(at(now), Event::Completed(put, stored()));
+    assert!(matches!(effects.as_slice(), [Effect::Durable { .. }]));
+    assert_eq!(s.next_wakeup_ms(at(now)), None);
+}
+
+#[test]
+fn a_request_with_no_answer_times_out_and_its_late_answer_is_ignored() {
+    let mut s = core();
+    let a = activation(1);
+    let first = active(&mut s, &a);
+    assert_eq!(s.next_wakeup_ms(AT), Some(REQUEST_MS));
+    let later = at(AT.mono_ms + REQUEST_MS);
+    assert_eq!(s.step(later, Event::Timer), [], "now backing off");
+    assert_eq!(s.step(later, Event::Completed(first, stored())), []);
+    assert_eq!(s.status(A).durable_txid, 0, "that attempt was given up on");
+    let retry = at(later.mono_ms + 100);
+    let (second, _) = only_send(&s.step(retry, Event::Timer));
+    assert_ne!(second, first);
+}
+
+/// A fixed limit would retry a large file forever, with its replies held behind it.
+#[test]
+fn a_large_upload_gets_time_to_move_its_bytes() {
+    let mut s = core();
+    let a = activation(1);
+    active(&mut s, &a);
+    settled(&mut s, &a);
+    let mut large = file(2, false, 1);
+    large.bytes = vec![0; 32 << 20];
+    only_send(&s.step(
+        AT,
+        Event::Built {
+            activation: a,
+            file: large,
+        },
+    ));
+    let allowed = s.next_wakeup_ms(AT).unwrap();
+    assert_eq!(allowed, REQUEST_MS + 8_192);
+    assert!(s.step(at(AT.mono_ms + REQUEST_MS), Event::Timer).is_empty());
+}
+
+#[test]
+fn a_reply_stays_unbound_until_a_file_covers_its_commit() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    let handled = |reply, seq| Event::Handled {
+        activation: a.clone(),
+        reply,
+        seq,
+    };
+    assert_eq!(s.step(AT, handled(7, 1)), []);
+    assert!(!s.may_close(&a), "a reply has no file yet");
+    assert_eq!(s.step(AT, handled(8, 2)), []);
+    let effects = s.step(
+        AT,
+        Event::Built {
+            activation: a.clone(),
+            file: file(2, false, 1),
+        },
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [
+                Effect::Bound {
+                    reply: 7,
+                    txid: 2,
+                    ..
+                },
+                Effect::Send(_),
+            ]
+        ),
+        "reply 8's commit is not in this file: {effects:?}"
+    );
+}
+
+#[test]
+fn a_read_binds_at_once_to_a_file_that_already_holds_what_it_saw() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert_eq!(
+        s.step(
+            AT,
+            Event::Handled {
+                activation: a.clone(),
+                reply: 9,
+                seq: 0,
+            }
+        ),
+        [Effect::Bound {
+            activation: a,
+            reply: 9,
+            txid: 1,
+        }],
+        "TXID 1 is confirmed and still counted as covering seq 0"
+    );
+}
+
+#[test]
+fn capture_waits_while_a_file_is_waiting_so_commits_batch() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    let handled = Event::Handled {
+        activation: a.clone(),
+        reply: 1,
+        seq: 1,
+    };
+    s.step(AT, handled);
+    assert!(!s.wants_capture(A), "TXID 1 is still uploading");
+    s.step(AT, Event::Completed(put, stored()));
+    assert!(s.wants_capture(A));
+    s.step(
+        AT,
+        Event::Built {
+            activation: a,
+            file: file(2, false, 1),
+        },
+    );
+    assert!(!s.wants_capture(A), "nothing is left to capture");
+}
+
+#[test]
+fn a_snapshot_is_due_after_enough_files_or_bytes_and_it_resets_both() {
+    let config = Config {
+        snapshot_files: 2,
+        snapshot_bytes: 100,
+        ..Config::default()
+    };
+    let mut s = Storage::new(Process { node: 1, boot: 1 }, config);
+    let a = activation(1);
+    settled(&mut s, &a);
+    let build = |s: &mut Storage, txid, snapshot, len: usize| {
+        s.step(
+            AT,
+            Event::Built {
+                activation: a.clone(),
+                file: Built {
+                    txid,
+                    snapshot,
+                    seq: txid,
+                    bytes: vec![0; len],
+                    checksum: String::new(),
+                },
+            },
+        );
+    };
+    assert_eq!(s.next_file(&a, false), Some((2, false)));
+    assert_eq!(s.next_file(&a, true), Some((2, true)));
+    build(&mut s, 2, false, 1);
+    assert_eq!(s.next_file(&a, false), Some((3, false)));
+    build(&mut s, 3, false, 1);
+    assert_eq!(s.next_file(&a, false), Some((4, true)), "two files");
+    build(&mut s, 4, true, 1);
+    assert_eq!(s.next_file(&a, false), Some((5, false)));
+    build(&mut s, 5, false, 100);
+    assert_eq!(s.next_file(&a, false), Some((6, true)), "100 bytes");
+}
+
+#[test]
+fn reuse_needs_a_marker_exactly_one_epoch_behind() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    s.step(AT, Event::Evicted(a));
+    let next = activation(2);
+    assert_eq!(
+        s.step(AT, Event::Activate(next.clone())),
+        [Effect::Reuse(next.clone())]
+    );
+
+    settled_after_reuse(&mut s, &next);
+    s.step(AT, Event::Evicted(next));
+    let skipped = activation(4);
+    let (_, op) = only_send(&s.step(AT, Event::Activate(skipped)));
+    assert!(
+        matches!(op, Operation::List { .. }),
+        "another node claimed epoch 3, so the disk is out of date"
+    );
+}
+
+fn settled_after_reuse(s: &mut Storage, a: &Activation) {
+    s.step(
+        AT,
+        Event::Installed {
+            activation: a.clone(),
+            file: file(1, true, 0),
+        },
+    );
+}
+
+#[test]
+fn stopping_clears_the_reuse_marker() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    s.step(AT, Event::Evicted(a));
+    s.step(AT, Event::Stopped);
+    let (_, op) = only_send(&s.step(AT, Event::Activate(activation(2))));
+    assert!(matches!(op, Operation::List { .. }));
+}
+
+#[test]
+fn a_marker_is_used_once() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    s.step(AT, Event::Evicted(a));
+    s.step(AT, Event::Activate(activation(2)));
+    s.step(AT, Event::Discard(A.into()));
+    let (_, op) = only_send(&s.step(AT, Event::Activate(activation(2))));
+    assert!(matches!(op, Operation::List { .. }));
+}
+
+#[test]
+fn closing_stops_handlers_and_reports_when_the_final_snapshot_is_stored() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert!(s.may_close(&a));
+    s.step(AT, Event::Closing(a.clone()));
+    assert!(!s.may_handle(&a));
+    assert!(!s.may_finish_closing(&a));
+    let effects = s.step(
+        AT,
+        Event::Built {
+            activation: a.clone(),
+            file: file(2, true, 0),
+        },
+    );
+    let (put, op) = only_send(&effects);
+    assert_eq!(op.key(), "actors/account-42/e1/2.snapshot");
+    assert_eq!(
+        s.step(AT, Event::Completed(put, stored())),
+        [
+            Effect::Durable {
+                activation: a.clone(),
+                txid: 2,
+            },
+            Effect::FinalStored(a.clone()),
+        ]
+    );
+    assert!(s.may_finish_closing(&a));
+}
+
+#[test]
+fn events_for_another_activation_change_nothing() {
+    let mut s = core();
+    let a = activation(2);
+    settled(&mut s, &a);
+    let old = activation(1);
+    let effects = s.step(
+        AT,
+        Event::Handled {
+            activation: old.clone(),
+            reply: 1,
+            seq: 0,
+        },
+    );
+    assert_eq!(effects, []);
+    s.step(AT, Event::Closing(old.clone()));
+    assert!(s.may_handle(&a));
+    s.step(AT, Event::Evicted(old));
+    assert!(s.may_handle(&a));
+}
+
+#[test]
+fn discarding_forgets_the_requests_of_that_actor() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    s.step(AT, Event::Discard(A.into()));
+    assert_eq!(s.step(AT, Event::Completed(put, stored())), []);
+    assert_eq!(s.next_wakeup_ms(AT), None);
+}

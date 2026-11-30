@@ -1,0 +1,35 @@
+check: commits_and_logs_hold_through_a_storm
+line: a stored file does not read
+seeds: 44 58 60 0 1
+by: v2-corrupt
+why: the bucket's copy rots too, so the end look must refuse it. a_log_has_no_gap's end look reads each log as its node would on its next claim (Cluster::reopened_rows_or_failure): production's reuse opens a copy of the node's files, and where that reads as damage production's plan and install restore the actor from the bucket. This plant does two things. It flips the schema page of every copy that look reuses, as the reused-copy plant does, so every such read goes to the bucket. And it flips the last byte of each stored file that restore fetches, as a bucket whose copy changed where it lay would hand it. Production's install refuses such a file (its checksum no longer holds), so the log stays unread and the end look breaks: it never takes the bucket's copy on trust. Removed guard: the bucket's copy is whole. Seeds 44, 58 and 60 are the copies-that-left seeds fix (2) settled; 0 and 1 are clean seeds where the flip restores 41 and 17 copies. Filed under S-COMMIT-02 because the ledger takes a plant only under an ID a declaration of its check covers, and a_log_has_no_gap covers none; this scenario's one declaration without an invariant (audit.rs) covers S-COMMIT-02, and a plant against a check with no invariant counts toward no row.
+
+diff --git a/vendor/temperd/crates/dst/src/lib.rs b/vendor/temperd/crates/dst/src/lib.rs
+index 1328715dcc..7fe548f37f 100644
+--- a/vendor/temperd/crates/dst/src/lib.rs
++++ b/vendor/temperd/crates/dst/src/lib.rs
+@@ -1497,6 +1497,8 @@ impl<A: SimActor> Cluster<A> {
+                 copy.write(path, &bytes);
+             }
+         }
++        // Planted: a page of the copy its next claim reuses rots where it lies, a fault landed on it.
++        let changed = changed || copy.corrupt_bytes(b"_temperd_kv(") > 0;
+         let reused = local
+             .reuse_held_to(&activation, kept, self.wall)
+             .and_then(|_| {
+@@ -1559,7 +1561,14 @@ impl<A: SimActor> Cluster<A> {
+                 self.bucket
+                     .under(&key)
+                     .find(|(at, _)| *at == key)
+-                    .map(|(_, bytes)| bytes.to_vec())
++                    .map(|(_, bytes)| {
++                        // Planted: the bucket's copy rots where it lies; its last byte flips.
++                        let mut bytes = bytes.to_vec();
++                        if let Some(last) = bytes.last_mut() {
++                            *last ^= 1;
++                        }
++                        bytes
++                    })
+             })
+             .collect();
+         local.install(activation, plan.as_ref(), &objects, self.wall)?;

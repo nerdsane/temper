@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# S-LOG-10's compaction rule, as C-11 asks of the proof over the host's facts: for every size, and for every holder's
+# work, since a later restore can read a replaced holder's. checks/74-proof-on-host states what else the proof must say,
+# and leaves this out, so a change to the proof that dropped the rule would pass it. The rule is stated at the end of this
+# file in the fields of a holder's work, where no plant can touch it, and Verus with no trust escape must prove it.
+#
+# Exit 1 means the proof failed or the rule is gone. Anything else that stops this is no finding, and exits 2.
+# The file changes only with the protocol, so what passed is kept under the hash of what it read.
+#
+# It is S-LOG-10's check by that row's route, proven: the rule for any log size over the host's facts, as the entry asks. The
+# row still waits for what compacts on a production node, which nothing on main does yet, and for its planted defect
+# there, so it is held (promises/held.txt) until the compaction unit lands both.
+# covers = ["C-11", "S-LOG-10"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "version:verus"]
+set -uo pipefail
+
+proofs=models/kernel/verus/on-host
+if ! command -v verus >/dev/null; then
+    echo "proof-on-host-keeps-compaction: no verus on PATH" >&2
+    exit 2
+fi
+version="$(verus --version 2>&1)"
+case "$version" in
+    *"Version: 0.2026.10.26.d17fbd0"*) ;;
+    *)
+        echo "proof-on-host-keeps-compaction: this is not the pinned Verus" >&2
+        exit 2
+        ;;
+esac
+
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/proof-on-host-keeps-compaction-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$proofs/kernel_on_host_proof.rs" <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -e "$kept/$read_here" ]; then
+    echo "proof-on-host-keeps-compaction: this proof passed unchanged, so Verus does not run again"
+    exit 0
+fi
+
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+sed -e '1,/^# ---- what the proof must say ----$/d' "$0" | cat "$proofs/kernel_on_host_proof.rs" - >"$work/core.rs" || exit 2
+
+code=0
+(cd "$work" && timeout 1800 verus --no-cheating --num-threads 6 core.rs) >"$work/said" 2>&1 || code=$?
+result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+if [ "$code" -ne 0 ]; then
+    grep -E '^error' "$work/said" | head -n 20 | cut -c1-300
+    if [ -z "$result" ] && ! grep -qE '^error' "$work/said"; then
+        echo "proof-on-host-keeps-compaction: verus gave no result, exit $code" >&2
+        exit 2
+    fi
+    echo "proof-on-host-keeps-compaction: ${result:-verus refused what this file states}"
+    exit 1
+fi
+if ! grep -qE ', 0 errors( |$)' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+    echo "proof-on-host-keeps-compaction: verus ended well and said no result: $result" >&2
+    exit 2
+fi
+echo "proof-on-host-keeps-compaction: $result"
+touch "$kept/$read_here" || exit 2
+exit 0
+
+# ---- what the proof must say ----
+verus! {
+
+/// Compaction never loses a fact. What is compacted is behind a snapshot of the prefix it names and in the copy, and the
+/// copy is a prefix of the log, so a compacted move still reads from the copy. State still reads from the snapshot and the log after it.
+pub proof fn compaction_never_loses_a_fact(c: Consts, run: Seq<State>, i: int, a: Scope, generation: nat)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        run[i].actors[a].work.contains_key(generation),
+    ensures
+        ({
+            let work = run[i].actors[a].work[generation];
+            &&& work.base <= work.snapshot_at <= work.history.len()
+            &&& work.base <= work.copy.len() <= work.history.len()
+            &&& work.snapshot == fold(c, a, work.history.take(work.snapshot_at as int))
+            &&& forall|p: int| 0 <= p < work.base ==> #[trigger] work.copy[p] == work.history[p]
+            &&& fold_on(c, a, work.snapshot, work.snapshot_at, work.history.subrange(work.snapshot_at as int, work.history.len() as int)) == fold(c, a, work.history)
+        }),
+{
+    theorem_every_run(c, run, i);
+    let work = run[i].actors[a].work[generation];
+    assert(every_move_stays_readable(c, a, work));
+    assert forall|p: int| 0 <= p < work.base implies #[trigger] work.copy[p] == work.history[p] by {
+        assert(work.copy[p] == work.history.take(work.copy.len() as int)[p]);
+    }
+}
+
+} // verus!

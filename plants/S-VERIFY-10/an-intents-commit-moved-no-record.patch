@@ -1,0 +1,20 @@
+check: 85-vacuity-and-seeds
+line: spring names an arming at 2 that no commit there made
+by: plantwriter-2
+why: S-VERIFY-10 (admission's seed set ties each move's commit to the record it moved, a delivered commit's to the record the commit that asked for it named): the seed watcher, once it has held an intent's commit to that record, takes the commit as moving no record, so a timer it arms is tied to no record and its fire to nothing the intent's move moved.
+
+diff --git a/scenarios/suite/seeds/watching.rs b/scenarios/suite/seeds/watching.rs
+index 4bb6bff99..049d81f5c 100644
+--- a/scenarios/suite/seeds/watching.rs
++++ b/scenarios/suite/seeds/watching.rs
+@@ -481,6 +481,10 @@ impl Watching {
+                         ));
+                     }
+                 }
++                // An intent's commit moved no record.
++                if commit.cause == CommitCause::Move(Cause::IntentDelivery) {
++                    return Ok(None);
++                }
+                 Ok(Some(own.id.clone()))
+             }
+             CommitCause::Kernel(_) => Ok(None),

@@ -1,0 +1,19 @@
+check: 44-serve-status
+line: the platform's waiter did not hear that every node had adopted the deploy
+why: S-CLUSTER-07: an app's status answer leaves out adopted_through, how far every node holding its actors has adopted its deploys, so the platform waiting on a deploy with ?after= is never told the deploy is everywhere.
+
+diff --git a/crates/temper-api/src/status.rs b/crates/temper-api/src/status.rs
+index 25dcb9cd48..d86f30a426 100644
+--- a/crates/temper-api/src/status.rs
++++ b/crates/temper-api/src/status.rs
+@@ -381,10 +381,6 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
+         .map(|one| written(&[("actor", quoted(&one.actor)), ("reason", quoted(one.why.word()))]));
+     fields.push(("failed_actors", list_of(failed)));
+     fields.push(("bundle", or_null(reading.bundle.as_deref(), quoted)));
+-    fields.push((
+-        "adopted_through",
+-        or_null(reading.adopted_through, |position| position.to_string()),
+-    ));
+     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
+     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
+     // How the answering node looks at an older life of it for this app (S-EVOLVE-03): null until it was asked a

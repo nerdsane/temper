@@ -1,0 +1,33 @@
+check: 48-scope
+line: crates/temper-host/src/catalog.rs: static CATALOG holds LazyLock: a static keyed by less than its full scope fails the build
+why: the app catalog is keyed by bare app name in one process-wide static (L2-186).
+
+diff --git a/crates/temper-host/src/catalog.rs b/crates/temper-host/src/catalog.rs
+new file mode 100644
+index 0000000..2911d03
+--- /dev/null
++++ b/crates/temper-host/src/catalog.rs
+@@ -0,0 +1,11 @@
++//! Which bundle each app runs.
++use std::collections::BTreeMap;
++use std::sync::{LazyLock, Mutex};
++
++static CATALOG: LazyLock<Mutex<BTreeMap<String, Vec<u8>>>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
++
++/// One tenant's install replaces the bundle every tenant resolves.
++pub fn install(app_name: &str, bundle: Vec<u8>) -> Result<(), String> {
++    CATALOG.lock().map_err(|e| e.to_string())?.insert(app_name.to_string(), bundle);
++    Ok(())
++}
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index fc43d6e..db51992 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -2,6 +2,7 @@
+ //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+ #![forbid(unsafe_code)]
+ 
++pub mod catalog;
+ pub mod door;
+ pub mod node;
+ pub mod scope;

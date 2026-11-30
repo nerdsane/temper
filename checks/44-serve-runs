@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# The serving program itself, as an OS process on a SeaweedFS bucket and the host's disk (C-15), by
+# tools/first-run/run.sh: only what a verdict lets it load is served, and an app with no verdict gets nothing. Moves
+# commit and read back through the policy door, what the door or the caller's tenant refuses is refused, a record
+# outlives kill -9, and a node whose bucket
+# has gone ends its own process. A role an owner gives by its route decides a move, in that life and the next, and goes
+# when it is taken (S-POLICY-03, S-POLICY-04).
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-15"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-runs: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-runs: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-check-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+
+broken=0
+wrong() { echo "serve-runs: $1"; broken=1; }
+serve=${CARGO_TARGET_DIR:-target}/debug/temper-serve
+[ "$("$serve" --no-such-flag 2>&1)" = "serve: will not serve: usage: no such flag" ] || wrong "a flag it does not take was not refused"
+
+# A key for this run alone, in a file curl reads, so no command line shows it.
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+# The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
+# no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-runs: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-runs: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+# Up when it takes a write to the bucket, which its volumes are last to be ready for.
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-runs: the bucket did not come up"; exit 2; }
+
+# The same run, its later life started with no --app as well: the production path, where a node finds an app installed
+# through the front in its store after boot, on every restart. Its requests wait for what that app's control actor holds
+# of its grants and are answered as the run with --app answers them (S-CLUSTER-03, S-POLICY-04, S-COMMIT-02; DST finding
+# 189).
+# It goes first, in a bucket of its own, since the run after it ends by stopping the bucket.
+s3 -X PUT "$endpoint/front" >/dev/null
+FIRST_RUN_NO_APP=1 FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/front" "$endpoint" front "$work/secrets/keys" \
+    >"$work/front-printed" 2>&1
+
+FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
+    "docker stop -t 1 $bucket" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/front-printed" "$work/printed" && exit 2
+log=$work/run/out/node.log
+
+# Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, the platform giving its maker the app's
+# owner role, a move, a read and its $metadata; an agent's move and read,
+# what an agent of someone no grant names hears of a first move on that record and on one never written, a read of that
+# one by the owner's agent, and that agent's first move and its close, which only a closer makes; another
+# tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
+# role permits and a first move only an owner or that role makes, an owner refused making an owner of someone with no
+# identity record, an owner giving that role, the person's move and her first move; after kill -9 a read, a move and a
+# read; two notes, the
+# same person's move under the same grant, the owner taking it, and the person's move and first move refused, then the
+# same of a note
+# already closed and of one never written; and the app with no
+# verdict: its bundle, and a move.
+want="200 200 200 200 200 200 422 200 200 200 200 200 403 403 403 403 403 200 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
+said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
+[ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
+said_front="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/front-printed" | tr '\n' ' ')"
+[ "$said_front" = "$want" ] || {
+    wrong "with no --app on its later life, the answers came to $said_front, and should be $want, as with --app"
+    awk '/^\$ kill -9/{k++} k==1' "$work/front-printed" | head -n 6 | cut -c1-200
+}
+[ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
+grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
+# An agent acting for the owner holds the owner's grants, so it makes the owner's first move (Sesh, decision 134).
+grep -A1 -F "Note('by-an-agent')/App.write  # as agent" "$work/printed" | grep -q '^200 ' ||
+    wrong "an agent acting for the owner was refused the owner's first move"
+# A role's first move, given by the owner, goes through the node's door (DST finding 70).
+grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
+    wrong "a person given a role was refused that role's first move"
+# A caller with no permit hears one answer, whatever the record has come to. Sesh, decision 99: "policy decides first,
+# so a refused caller hears only what the policy says." A refusal names back the id its caller sent in two places, the
+# body of how to ask and the end of its words, and only those two are blanked: every other byte is compared, and an id
+# anywhere else in a refusal is wrong by itself.
+ids='first|second|third|fourth|fifth|sixth|never-written'
+answers_to() {
+    grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' |
+        sed -E "s/\"body\":\{(\"(action|read)\":\"[a-z_]+\"),\"record\":\"($ids)\"\}/\"body\":{\1,\"record\":\"ID\"}/; s/ on ($ids)\.\"/ on ID.\"/" |
+        sort -u
+}
+for of in "/App.write  # as stranger" "/App.close  # as cara"; do
+    answers_to "$of" | grep '^403 ' | grep -qE "\b($ids)\b" && wrong "with no permit, $of heard its record's id where no refusal names it: $(answers_to "$of" | grep '^403 ')"
+done
+for of in "/App.write  # as stranger" "/App.close  # as cara"; do
+    [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
+done
+for word in record_exists no_such_record wrong_status; do
+    answers_to "# as stranger" | grep -q "$word" && wrong "an agent with no permit heard $word"
+done
+grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' || wrong "an app's description does not name its record"
+grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
+grep -q '"nodes_confirmed":true' "$work/printed" || wrong "a running node took up a deploy, and its answer did not say so"
+[ "$(grep -c 'listening on' "$log")" = 2 ] || wrong "a node restarted to learn an app"
+grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
+[ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
+grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
+grep -Eq '^node: [^ ]+ \+[0-9]+\.[0-9]{3}s stopped: ' "$log" || wrong "a node whose bucket has gone did not say it stopped"
+grep -q 'the node ended by itself, exit 1' "$work/printed" || wrong "a node whose bucket has gone did not end its process"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-runs: ok"
+else
+    cut -c1-200 "$work/printed" | tail -n 30
+fi
+exit "$broken"

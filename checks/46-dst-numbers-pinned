@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# No fault weight, bound, retry count or floor of the simulator or a scenario changes without a decision row (C-04;
+# decision 183). How each constant or static of crates/temper-sim, crates/temper-scenarios and scenarios/ holding an
+# integer is written, each `rates:`, `steps:` and `faults:` a function's struct literals write, and the whole body of
+# the simulator's fault weights and a run's defaults, is pinned in checks/dst-guards/numbers.txt: `base` holds it as
+# main had it at 40cbc331a, and anything else names its `decision <n>`, a number new to its file `new: <why>`. A new
+# file needs no pins, except under scenarios/suite/ (decision 189), where every number is pinned from its first commit. A number
+# with no pin in a file main had, a value its pin doesn't say and a pin whose number is gone each fail. Exit 1 is a number off its pin, and exit 2 that this could not read what it reads.
+# covers = ["C-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates/temper-sim", "crates/temper-scenarios", "scenarios", "checks/dst-guards", "version:python3"]
+set -uo pipefail
+python3 -I checks/dst-guards/guards.py numbers .

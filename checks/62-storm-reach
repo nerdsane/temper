@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Each storm reaches what its floors name over its seed set, not seed by seed (decision 208's landing 6; temperd's storm
+# tests hold a REACHED list over theirs, "paths the storm must reach, or its passing audit is vacuous",
+# vendor/temperd/crates/dst/tests/storm.rs). For each storm checks/storm-reach/floors.txt names, seeds 0 to N-1 (N from
+# the file) run as `temper-scenarios --coverage <storm> --seed <n>`, the binary `temper-v2 dst` builds, each in an empty
+# directory under env -i (PATH, and HOME that directory), stdin null, bounded at 300 s, as many at once as nproc says.
+# Each seed's stderr is kept, and checks/storm-reach/reach.py reads them: a floor holds when at least its count of seeds
+# reached its tag (a fault kind landed, a judge judged, a count of the storm's reach line, a path taken). A seed that
+# said no coverage line has not finished: it is named, the 300 s bound as a speed finding, and a floor it leaves unknown
+# fails. A pass on seeds that judged nothing can't stand in for reach: SPEC C-09 asks a seed set to fail when it leaves
+# a fault kind unreached.
+# TEMPER_V2_STORM_REACH_SEEDS=<n> runs only seeds 0 to n-1 of each storm, to show the check on a few: the reader names
+# the rest as not run here, so a floor those few don't already meet can't be told and fails. The checks' runner passes
+# no such variable to a check, so a run of the checks always runs every seed.
+# Exit 1 is a floor not shown held, and 2 that this could not run.
+# covers = ["C-09"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-scenarios", "crates/temper-scenarios", "scenarios", "checks/storm-reach", "checks/admission-binary/app.qnt", "version:python3"]
+set -uo pipefail
+floors=checks/storm-reach/floors.txt
+reader=checks/storm-reach/reach.py
+storms=$(python3 -I "$reader" --storms "$floors") || exit 2
+limit=${TEMPER_V2_STORM_REACH_SEEDS:-}
+case "$limit" in
+  '') ;;
+  *[!0-9]*|0) echo "storm reach: TEMPER_V2_STORM_REACH_SEEDS=$limit is not a count of seeds above 0" >&2; exit 2 ;;
+esac
+# Built as `temper-v2 dst` builds it (tools/temper-v2/src/dst.rs `dst_cmd` and `build`): the workspace's own profile,
+# into the build directory a named one (CARGO_TARGET_DIR, or the checks' shared build) gives, or else its dst/; at
+# opt-level 0, raised to 2 with debug assertions and overflow checks on, in dst-opt2/. So beside checks/60-dst this
+# builds nothing again.
+target=${CARGO_TARGET_DIR:-target}
+case "$target" in /*) ;; *) target=$PWD/$target ;; esac
+raise=()
+if [ "$(printf '%s' "${CARGO_PROFILE_DEV_OPT_LEVEL:-}" | tr -d '[:space:]')" = 0 ]; then
+  own=$target/dst-opt2
+  raise=(CARGO_PROFILE_DEV_OPT_LEVEL=2 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=true CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true)
+elif [ -n "${CARGO_TARGET_DIR:-}" ] || [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+  own=$target
+else
+  own=$target/dst
+fi
+if ! env "${raise[@]}" cargo build -q --locked --workspace --bin temper-scenarios --target-dir "$own" < /dev/null; then
+  echo "storm reach: temper-scenarios did not build" >&2; exit 2
+fi
+# The binary is copied out, so a build beside this run changes nothing it runs; each run's stderr is kept under the
+# build directory, one directory a storm, until the next run of this check there.
+mkdir -p "$target" || exit 2
+for tool in timeout flock nproc; do
+  command -v "$tool" >/dev/null || { echo "storm reach: no $tool here, so the storms can't run" >&2; exit 2; }
+done
+exec 9> "$target/storm-reach.lock"
+flock 9
+kept=$target/storm-reach
+rm -rf "$kept" && mkdir -p "$kept" || exit 2
+bin=$kept/temper-scenarios
+cp "$own/debug/temper-scenarios" "$bin" || exit 2
+listed=$(cd "$kept" && env -i "$bin" --list < /dev/null) || { echo "storm reach: temper-scenarios --list failed" >&2; exit 2; }
+pairs=() dirs=()
+while read -r storm count; do
+  if ! printf '%s\n' "$listed" | grep -qxF -- "$storm"; then
+    echo "storm reach: $floors names $storm, which temper-scenarios does not list" >&2; exit 2
+  fi
+  mkdir -p "$kept/$storm" || exit 2
+  dirs+=("$storm=$kept/$storm")
+  run=$count
+  if [ -n "$limit" ] && [ "$limit" -lt "$count" ]; then run=$limit; fi
+  for ((seed = 0; seed < run; seed++)); do pairs+=("$storm $seed"); done
+  echo "storm reach: $storm, seeds 0-$((run - 1)) of its $count"
+done <<< "$storms"
+# One seed: its stderr in <storm>/<seed>.err, its stdout (the trace) in .out, its exit in .rc, and a line said as it ends.
+one() {
+  local storm=$1 seed=$2 out=$kept/$1 d rc t0
+  d=$(mktemp -d) || return 0
+  t0=$(date +%s)
+  (cd "$d" && exec env -i PATH="$PATH" HOME="$d" timeout -k 10 300 "$bin" --coverage "$storm" --seed "$seed") \
+    < /dev/null > "$out/$seed.out" 2> "$out/$seed.err"
+  rc=$?
+  echo "$rc" > "$out/$seed.rc"
+  rm -rf "$d"
+  local end
+  end=$(grep -vE '^(note:|judged:|coverage seed=)' "$out/$seed.err" | tail -1 | cut -c1-200)
+  echo "  $storm seed $seed: exit $rc in $(( $(date +%s) - t0 )) s${end:+: $end}"
+}
+export -f one
+export kept bin
+printf '%s\n' "${pairs[@]}" | xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _
+echo "storm reach: each seed's stderr is in $kept/<storm>/<seed>.err"
+python3 -I "$reader" "$floors" "${dirs[@]}"

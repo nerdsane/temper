@@ -1,0 +1,21 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: records_begin_with_their_first_move
+by: v2-dst-claims
+why: S-COMMIT-04: SPEC says a move under an initial action onto an id a record already holds is refused as a typed conflict and leaves every record untouched. The patch makes the step's first-move branch (Sources::Absent in temper-step interpret.rs) run on the existing record as its source when it is there, as a non-initial move would, so a start of a counter that is already there is not refused as RecordExists but commits as an upsert (v1's implicit create or update); the step stamps only the updated time on a record it reads, so the created stamp stays the first commit's. The storm asks start of records one already made, so the log gets a commit under an initial action whose own record an earlier commit of that log already wrote, which is what the invariant's second bullet judges.
+
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3076,11 +3076,9 @@ pub fn transition<S: ValueSide>(
+     let this = match &action.sources {
+         Sources::Absent => {
+             let absent = side.not(&exists)?;
+-            if !side.may_go_on(&absent)? {
+-                return stop_short(Refusal::RecordExists);
+-            }
++            let held = if side.may_go_on(&absent)? { None } else { Some(side.get(table, &id)?) };
+             /*@ proof { assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::<S::Term>::Goes(None))); } @*/
+-            None
++            held
+         }
+         Sources::Imported => {
+             let absent = side.not(&exists)?;

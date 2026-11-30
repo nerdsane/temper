@@ -1,0 +1,17 @@
+check: 72-trace-check-against-the-model
+line: the database changed as its commit
+why: SPEC's own variant of C-11: a production commit path writes a timer row after the commit, which the trace check over the simulator's run must fail.
+
+diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
+--- a/vendor/temperd/crates/storage/src/db.rs
++++ b/vendor/temperd/crates/storage/src/db.rs
+@@ -535,6 +535,9 @@
+                 self.open = false;
+                 self.written.keep();
+                 self.seq += self.wrote as u64;
++                if self.wrote {
++                    let _ = self.connection.execute("INSERT OR REPLACE INTO _temperd_timers(name, deadline_ms, payload, retries_left, attempt, generation) VALUES ('after-commit', 253370764800000, x'', 0, 0, 999999)", []);
++                }
+                 if let Some(frames) = LOG_FRAMES.take() {
+                     self.log_frames = frames;
+                 }

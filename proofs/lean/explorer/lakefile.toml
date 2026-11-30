@@ -1,0 +1,8 @@
+# The Lean proofs of the explorer's search and its shortcuts (SPEC C-12, decision 50).
+# Build output goes under the repository's target/, which git already ignores.
+name = "explorer"
+defaultTargets = ["Explorer"]
+buildDir = "../../../target/lean-explorer"
+
+[[lean_lib]]
+name = "Explorer"

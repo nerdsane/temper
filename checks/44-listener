@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# The way in (S-DOOR-06), by a TCP listener and a TCP caller, as far as it is built: what names only a port binds to
+# loopback and to nothing else, the process opens no other socket, a head or a body past its cap is refused for that, a
+# request two readers would frame two ways is refused, a body arrives whole however it comes, a request that stops
+# sending is let go at its deadline, and with as many connections open and silent as the listener takes at once a
+# caller past them hears a 503 busy naming that limit, with when to ask again, and once one of them closes a caller is
+# served (S-TENANT-04, decision 155, DST-FINDINGS 79). Not yet: TLS, which goes around this where it serves, since
+# admission links the I/O crate and links no more (checks/44-admission-no-modes).
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-DOOR-06"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/listener", "crate:temper-io", "crate:temper-api", "crate:temper-ir", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+listener=""
+trap '[ -n "$listener" ] && kill "$listener" 2>/dev/null; rm -rf "$built"' EXIT
+command -v curl >/dev/null || { echo "listener: curl is not here, so this can't run"; exit 2; }
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-io -p temper-api || exit 2
+rustc --edition 2024 -o "$built/listens" -L "dependency=$shared/debug/deps" \
+    --extern "temper_io=$built/target/debug/libtemper_io.rlib" \
+    --extern "temper_api=$built/target/debug/libtemper_api.rlib" \
+    checks/listener/listens.rs || exit 2
+
+broken=0
+wrong() { echo "listener: $1"; broken=1; }
+
+# As many connections as the listener takes at once, open from here and held there, with room for the rest.
+ulimit -n "$(ulimit -Hn)"
+limits=crates/temper-ir/src/limits.rs
+at_once="$(sed -n '/pub const REQUESTS_AT_ONCE/,/);/p' "$limits" | grep -oE 'Count\([0-9_]+\)' | tr -dc '0-9')"
+[ -n "$at_once" ] || { echo "listener: no REQUESTS_AT_ONCE in $limits, so this can't run"; exit 2; }
+if [ "$(ulimit -n)" -le $((2 * at_once + 256)) ]; then
+    echo "listener: $(ulimit -n) open files can't hold $at_once connections at both ends, so this can't run"
+    exit 2
+fi
+
+# Below the ephemeral range, and free (tools/first-run/free-ports.py).
+port=$(python3 -I tools/first-run/free-ports.py) || { echo "listener: no port here is free, so this can't run"; exit 2; }
+"$built/listens" ":$port" &
+listener=$!
+# The sockets this process has listening, by the address each is bound to, as the kernel's own tables say them.
+listening() {
+    local inode
+    for inode in $(ls -l "/proc/$listener/fd" 2>/dev/null | sed -n 's/.*socket:\[\([0-9]*\)\].*/\1/p'); do
+        awk -v inode="$inode" '$4 == "0A" && $10 == inode { print $2 }' /proc/net/tcp /proc/net/tcp6
+    done
+}
+for _ in $(seq 1 50); do
+    [ -n "$(listening)" ] && break
+    sleep 0.1
+done
+
+sockets="$(listening)"
+[ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || wrong "the process listens on other than the one socket: $sockets"
+[ "$sockets" = "0100007F:$(printf '%04X' "$port")" ] || wrong "a name with no host did not bind to loopback: $sockets"
+
+url="http://localhost:$port"
+calling() { curl -sS --max-time 45 -o "$built/said" -w '%{http_code}' "$@"; }
+
+[ "$(calling -X POST --data-binary 'abc' "$url/apps")" = 200 ] || wrong "a request was not answered"
+[ "$(cat "$built/said")" = "POST /apps 3" ] || wrong "a request reached what answers as: $(cat "$built/said")"
+
+head -c 70000 /dev/zero | tr '\0' a >"$built/long-header"
+[ "$(calling -H "x-long: $(cat "$built/long-header")" "$url/apps" 2>/dev/null)" = 431 ] ||
+    wrong "a head past its cap was not refused for that"
+
+head -c 4194305 /dev/zero >"$built/long-body"
+[ "$(calling -X POST -H 'Expect:' --data-binary "@$built/long-body" "$url/apps" 2>/dev/null)" = 413 ] ||
+    wrong "a body past its cap was not refused for that"
+head -c 4194304 /dev/zero >"$built/whole-body"
+[ "$(calling -X POST -H 'Expect:' --data-binary "@$built/whole-body" "$url/apps")" = 200 ] ||
+    wrong "a body at its cap was not taken"
+[ "$(cat "$built/said")" = "POST /apps 4194304" ] || wrong "a body at its cap arrived as: $(cat "$built/said")"
+
+# A body past its cap, sent slowly so that it is still coming when the refusal is written, is still heard refused:
+# the listener ends its writing and reads what keeps coming, and doesn't reset the caller before it reads the answer.
+[ "$(calling --limit-rate 2M -X POST -H 'Expect:' --data-binary "@$built/long-body" "$url/apps" 2>/dev/null)" = 413 ] ||
+    wrong "a body past its cap, sent slowly, was not heard refused for that"
+
+[ "$(calling -X POST -H 'Transfer-Encoding: chunked' --data-binary 'abc' "$url/apps")" = 400 ] ||
+    wrong "a request framed by chunks was not refused"
+[ "$(calling -X POST -H 'Content-Length: 3' -H 'Content-Length: 4' --data-binary 'abc' "$url/apps" 2>/dev/null)" = 400 ] ||
+    wrong "a request with two lengths was not refused"
+
+# With as many connections open and silent as the listener takes at once, a caller past them is told the node is busy,
+# in a typed 503 naming that limit, with when to ask again, and is not left with nothing (S-TENANT-04, decision 155,
+# DST-FINDINGS 79). Once one of them closes, its place is free, and a caller is served.
+silent=()
+for _ in $(seq 1 "$at_once"); do
+    exec {one}<>"/dev/tcp/127.0.0.1/$port" || break
+    silent+=("$one")
+done
+if [ "${#silent[@]}" != "$at_once" ]; then
+    echo "listener: ${#silent[@]} of $at_once silent connections opened, so this can't run"
+    exit 2
+fi
+rm -f "$built/said" "$built/head"
+answered="$(calling -D "$built/head" "$url/past-the-cap" 2>/dev/null)"
+said="$(cat "$built/said" 2>/dev/null)"
+if [ "$answered" != 503 ] || ! grep -q '"code":"busy"' <<<"$said" || ! grep -q 'requests a listener takes at once' <<<"$said" ||
+    ! grep -qi '^retry-after: [0-9]' "$built/head" 2>/dev/null; then
+    wrong "with $at_once silent connections open, a caller past them was answered ${answered:-nothing}: $said"
+fi
+first="${silent[0]}"
+exec {first}>&-
+served=""
+for _ in $(seq 1 50); do
+    served="$(calling "$url/after-one-closed" 2>/dev/null)"
+    [ "$served" = 200 ] && break
+    sleep 0.1
+done
+if [ "$served" != 200 ] || [ "$(cat "$built/said" 2>/dev/null)" != "GET /after-one-closed 0" ]; then
+    wrong "once one of $at_once silent connections closed, a caller was answered ${served:-nothing}: $(cat "$built/said" 2>/dev/null)"
+fi
+for one in "${silent[@]:1}"; do
+    exec {one}>&-
+done
+
+# A request that stops sending holds its connection no longer than its deadline.
+started=$SECONDS
+exec 3<>"/dev/tcp/127.0.0.1/$port"
+printf 'POST /apps HTTP/1.1\r\nhost: localhost\r\ncontent-length: 10\r\n\r\nabc' >&3
+timeout 45 cat <&3 >/dev/null
+exec 3<&- 3>&-
+if [ $((SECONDS - started)) -ge 40 ]; then
+    wrong "a request that stopped sending was not let go at its deadline"
+fi
+
+# It ends as a program does, so what it ran counts, and no socket of it is left to the trap.
+curl -sS --max-time 5 "$url/last" >/dev/null 2>&1
+wait "$listener" 2>/dev/null
+[ "$?" = 0 ] || wrong "the listener did not end when asked"
+listener=""
+
+if [ "$broken" = 0 ]; then
+    echo "listener: ok"
+fi
+exit "$broken"

@@ -1,0 +1,29 @@
+# Admission's compiler of modules, a workspace of its own and on purpose. Cargo gives a package one set of features per
+# workspace, so if any crate of the root workspace turned on wasmtime's `cranelift`, `temper-serve` would link the
+# compiler too. Here it can't: nothing in the root workspace depends on this, and the root's lock holds no
+# `cranelift-codegen`, which `checks/49-one-unsafe-call` holds.
+[package]
+name = "temper-module-compile"
+version = "0.1.0"
+description = "Compiles a module for the engine a node runs it on, outside serving"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+temper-module-engine = { path = "../../crates/temper-module-engine" }
+sha2 = { version = "=0.10.9", default-features = false }
+wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }
+
+# As the root workspace builds what it depends on: a module compiles in milliseconds, and each check compiles dozens.
+[profile.dev]
+opt-level = 1
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 3

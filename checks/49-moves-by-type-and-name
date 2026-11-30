@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# A move is named by its record type and its name, as the URL `<Set>('<id>')/App.<Action>` carries it (decision 191 (o),
+# Sesh: "renamed moves - yes recommended"), so two types may each declare a move of one name and each keeps its own.
+# The fixture's three types each declare `close`, two of them a first move `open`, and one is a child of another. Through
+# the production generator and the one loader it loads with each move its own action, and one type declaring one name
+# twice is still refused (checks/moves-by-type/loads.rs). Then each request's path goes through temper-api's own route
+# to the production machine of its actor, under the production Cedar door, and the commit it leaves says it ran its own
+# type's move and wrote only its own type's record: a Line's close in an Order's group closes the Line and not the
+# Order, an Order's and a Shelf's under one id are each their own, and a set that declares no move of a name runs none
+# of another type's (checks/moves-by-type/routes.rs).
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-IR-05"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/moves-by-type", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-api", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint \
+    -p temper-quint-parser -p temper-ir -p temper-step -p temper-kernel -p temper-policy -p temper-api || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/loads" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_quint=$debug/libtemper_quint.rlib" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    checks/moves-by-type/loads.rs || exit 2
+"$built/loads" "$PWD/checks/moves-by-type" || exit $?  # its own code: 1 a finding, 2 it could not run
+rustc --edition 2024 -o "$built/routes" -L "dependency=$shared/debug/deps" \
+    --extern "temper_api=$debug/libtemper_api.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    checks/moves-by-type/routes.rs || exit 2
+"$built/routes" "$PWD/checks/moves-by-type"

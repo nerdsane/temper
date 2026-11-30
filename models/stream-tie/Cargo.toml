@@ -1,0 +1,18 @@
+[package]
+name = "stream-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the stream model's history pages and holds the production record actor, control actor and the node's grants to it"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
+temper-step = { path = "../../crates/temper-step" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1

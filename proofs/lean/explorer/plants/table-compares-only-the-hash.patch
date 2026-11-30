@@ -1,0 +1,11 @@
+wrong: the table says a state is stored if its bucket holds anything
+must-break: hashTable_is_lawful
+--- a/Explorer/Hashing.lean
++++ b/Explorer/Hashing.lean
+@@ -25,5 +25,5 @@
+   insert state seen := fun bucket =>
+     if bucket = hash (encode state) then encode state :: seen bucket else seen bucket
+-  contains seen state := (seen (hash (encode state))).contains (encode state)
++  contains seen state := !(seen (hash (encode state))).isEmpty
+   bytes := bytes
+ 

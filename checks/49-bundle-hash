@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# A bundle's identity is the hash the kernel computes, and every power but a grant lives inside it. From the
+# compiler's own dump of every target of each kernel crate: only the skin's lowering, and the IR's decoder once it
+# lands, make a route, a key handle, a destination, a policy, a statement, a module contract or an app's IR, and no
+# kernel code adds one to an app; the library's built-in statements (S-POLICY-09), a function of no input, make
+# statements and nothing else. From its MIR too, where `Self { .. }`, `Self::Route(r)` and a function of the type's
+# own are values of their type: only those two build one, and only those two hold a mutable way to one, a list of one
+# or a field of one, so nothing changes or removes one at run time. Through the production loader, admission and load
+# decision: the hash moves with the spec's text, a comment included, with a module's named hash and with a parent; a
+# verdict names it and a node serves no other bundle under that verdict; a route is only what the bundle's `doors`
+# declare; and the verdict that admits a bundle, read back from its text, holds bytes that the IR crate's one decoder
+# reads as exactly what the loader made.
+#
+# It prints what is not yet: the lowered IR's bytes in the hash, which waits on a route that proposes a bundle's
+# canonical bytes, since a route can't lower a spec, and an approval and a deploy naming the hash, which wait on those
+# moves. promises/held.txt holds this row until they land.
+# covers = ["S-EVOLVE-08"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/powers" checks/quint-skin/powers_inside.rs || exit 2
+mkdir -p "$libs/powers" || exit 2
+"$built/powers" "$libs/powers"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir -p temper-quint || exit 2
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    checks/quint-skin/bundle_hash_fixtures.rs || exit 2
+"$built/fixtures" "$PWD/checks/quint-skin"

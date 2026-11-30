@@ -1,0 +1,24 @@
+# A canary: the storm's setup takes a step of its mix through a function-pointer const, whose value is in no
+# function's body. The guard must fail it: a const or static item is a node of the walk.
+# expect: decision 207: scenarios/suite/storm.rs reaches a_step before the storm's faults begin, by way of set_up_before_the_faults
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index e8d5a86cc..affde3e42 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -69,6 +69,8 @@ const SETUP_TRIES: usize = 1;
+ /// came before any node adopted the app and whose wait said adopted (traced: RED.md, "A plain status read before the
+ /// adoption"); at fd400c4c6 seed 9's two were the same (DST-FINDINGS 230).
+ const SETUP_ASKS_EACH: usize = 1;
++/// A step of the storm's mix, by its pointer.
++const A_STEP: fn(&mut Run) -> Result<(), Failure> = Run::a_step;
+ /// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
+ /// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
+ /// drawn as before, and a move its record's status refuses is still asked on purpose: a storm draw.
+@@ -2222,6 +2224,7 @@ impl Run {
+     /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
+     /// next, so the nodes' own work goes on.
+     fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
++        A_STEP(self)?;
+         let mut most = usize::from(self.install_requests > 0);
+         while let Some(Pending { is, key, asks, .. }) = self.pending.first().cloned() {
+             if asks >= SETUP_ASKS_EACH {

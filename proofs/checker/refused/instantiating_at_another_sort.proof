@@ -1,0 +1,5 @@
+(proves @this)
+(assume @all (forall ((x S) (y S)) (= x y)))
+(step @one instantiate (@all) ((list 0 1)))
+(step @two distinct_values () (0 1))
+(step @done contra (@one @two) () false)

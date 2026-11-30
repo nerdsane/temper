@@ -1,0 +1,40 @@
+check: tenants_and_sign_in_hold_through_a_storm
+invariant: a_move_records_its_caller
+by: v2-dst-claims
+why: S-AUTH-01: a move the kernel makes on its own is the platform's, for no one, and acting_for is set only from the verified credential. The patch has a tenant's platform log record the identity record it makes for a person (RecordIdentity, asked by the platform itself the first time a person is verified in that tenant) as the platform acting for that person, in the commit and in the repeat's fingerprint alike so a retry still gets its first receipt. Every seed's setup has its tenants' people verified through the front, so each seed's tenant logs hold such commits before any fault or caller storm; judge (a) of a_move_records_its_caller refuses a platform acting for anyone at the first look that reads the log. No policy, tenant or key invariant reads a platform log's principal.
+
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -1918,12 +1918,21 @@
+         // The set its commit names, which its repeat is digested under too, so every try under a key is one write.
+         let set = kernel_set()?;
+         let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
++        // An identity record is made for the person it names, so its commit says whom the platform made it for.
++        let recorded = match (request.action, request.input.iter().find(|(name, _)| name.as_str() == field::USER)) {
++            (PlatformAction::RecordIdentity, Some((_, Value::User(person)))) => Principal::verified(
++                request.principal.kind(),
++                request.principal.id().clone(),
++                Some(person.clone()),
++            ),
++            _ => request.principal.clone(),
++        };
+         let mut read = facts.read_by_a_decision(log);
+         if !request.action.only_reads()
+             && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
+         {
+             let digest = params_digest(&set, &record, &request.input)?;
+-            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
++            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &recorded)? {
+                 PlatformReply::Applied {
+                     position: first.position,
+                     read: first.platform_positions.clone(),
+@@ -1958,7 +1967,7 @@
+                     action: word,
+                     record,
+                     input: request.input.clone(),
+-                    principal: request.principal.clone(),
++                    principal: recorded,
+                     key,
+                     trace_context: Vec::new(),
+                     platform_positions: read.clone(),

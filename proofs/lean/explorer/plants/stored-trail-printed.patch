@@ -1,0 +1,11 @@
+wrong: the run through canonical states is printed as it is, with no renaming undone
+must-break: every_violation_explore_reports_is_a_real_run
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -95,5 +95,5 @@
+   | .foundViolation stored =>
+     match brokenRun sys canon kit bad stored with
+-    | .ok real => { report with ending := .foundViolation real }
++    | .ok _ => { report with ending := .foundViolation stored }
+     | .error defect => { report with ending := .checkerDefect defect }
+   | _ => report

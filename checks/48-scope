@@ -1,0 +1,3231 @@
+#!/usr/bin/env bash
+# All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
+# only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
+# the scope types carry what they must, a handle comes only from the one door, from the name the runtime holds
+# the actor under, or in a create move from the id that move drew, or for the cluster and for a tenant a kept claim
+# names from the two mints only NodeClaims uses, and the host mints one for each move, whose reads and writes reach only
+# the database that name holds. It reads every kernel crate's source, and compiles
+# and runs small programs against temper-kernel itself.
+# covers = ["S-TENANT-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# The program is the rest of this file, built alone, with the tool's scanner beside it (see reading.rs).
+sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/scope.rs"
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/scope" "$built/scope.rs" || exit 2
+"$built/scope" "$built"
+exit 0
+# ---- the program ----
+//! `checks/48-scope` (S-TENANT-01). It reads every file of every kernel crate as tokens, so a comment or
+//! a string can't hide or imitate what a rule looks for, and `static` in a macro's input is still `static`.
+//!
+//! Process-wide state is what a static or a shared holder reaches, so a value made and dropped within one
+//! run may hold what it likes:
+//! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
+//! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, the runtime's `Latest`, or
+//!   a type of ours that holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap`
+//!   keeps it, and that goes through the kernel's own types, aliases and renames, through what a plain fn of
+//!   theirs gives, and through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
+//! - Nothing is leaked into a process-wide value.
+//!
+//! Only sitting in a `ScopedMap` keeps a value under its scope. `impl Scoped for` says which scope that
+//! is and exempts nothing. A map keyed by the runtime's `Activation` passes too: that key is the runtime's
+//! own holder of one actor, under the name the kernel minted from.
+//!
+//! The cluster's own state, what its platform log holds, is no tenant's (S-LOG-11), so it has a scope of its own,
+//! `ClusterScope`, whose handle the kernel's `mint_cluster` makes from nothing (the lead's reading of decision 198 (b),
+//! finding 202). Exactly one kind of state lives under it: what a node heard that log say of the pairs tenants claimed
+//! (`HeardClaims`, kept by `NodeClaims` in the kernel's caller file). Beside it, under each claimed tenant's own scope,
+//! is what that tenant's log answered of a binding, a standing or an app (`HeardOfTheTenant`), whose handle
+//! `mint_claimed_tenant` makes from a claim kept there (the lead's reading of decision 200). Each is defined as listed
+//! here, every fn of `NodeClaims` and the caller file's free fns that say what it keeps and answers from are listed
+//! here, whole, and each mint is named only where it is defined, by its one import there and in those fns. So the
+//! cluster's scope is no way past the rules above for anything kept for a tenant or an app: a `type Scope =
+//! ClusterScope` anywhere else, the cluster's handle named anywhere but its mint, or another fn or trait impl of what
+//! keeps the claims is refused.
+//!
+//! A type's name means what its own crate says, or else what the kernel crates it depends on say, so two
+//! crates can each have a `Node`.
+//!
+//! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private, and the
+//! kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing but the one door,
+//! the two widenings, the two mints a create move calls, the cluster's mint and the claimed tenant's mint makes a
+//! handle, in a `fn` or outside one, nothing re-points one, the door reads a name as listed and takes no other way
+//! through, a `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one
+//! form and comes only from a handle. Each create move's mint is named only by its import and its one call, in its
+//! create move, right after that move draws the id, so no value from a request or a record picks a scope; the cluster's
+//! and the claimed tenant's are named only in the fns of NodeClaims, the second from a claim kept there. The door is
+//! named only by its import and its one call, which is the whole of the host's `running_scope`, on the runtime's `Ctx`,
+//! that file is one the compiler reads, and only the host's two bucket prefixes hand the runtime's path builders a
+//! name, each from a handle. In a crate that holds the runtime or touches files, no literal, string or char, holds a
+//! `/`, which is how a path is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
+//! key does, as 32 hex digits from one value in any spelling of the format spec (`{:032x}`, `{id:0>32X}`, `{:#034x}`,
+//! a width the call gives), since the door would mint whatever scope that text named, and nothing calls `.bits()`,
+//! which is how a key would drop part of its scope.
+//!
+//! The door is on the production path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
+//! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
+//! reaches state only through `Txn`, on the one database the runtime holds under that name. The seam's `send` is
+//! the one send there is, so a bare name stays under the handle and no move names an actor by its runtime name: a
+//! send to another app has to be added here openly. A handler's `ctx` makes its move's transaction, which does
+//! with it only what is listed here, and goes nowhere else, in that file or another of the host's, and nothing
+//! else in a kernel crate names `Ctx` or is an `Actor`. An activation stops at a name the door refused unless its
+//! machine says it runs in no scope, which only the platform machine does, for the cluster's own log: that log
+//! holds no tenant's or app's state
+//! (S-LOG-11), and its name is one the door refuses. No kernel code outside the two scope files builds a scope
+//! from values, which is the Rust form of the model's `scope_handle_from_the_request`.
+//!
+//! A key's id comes from a handle too. It holds its scope's prefix privately, every way of making one but the
+//! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
+//! destroyed-key list and a commit's record, each of which the kernel wrote. No trait makes one from a value.
+//!
+//! The node's catalog is `NodeBundles`: the runtime holds one for the whole node, in the host's `Given`, and hands it
+//! to every activation of every tenant, behind no holder. So the host's `Given` holds exactly that catalog, as the
+//! kernel defines it, where a node finds a bundle it was not started with, which holds no bundle, and how it follows an
+//! app's grants; and the catalog holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that
+//! app's scope (L2-186: v1's catalog keyed by bare app name).
+//!
+//! By compiling against the crate itself: a value can't become a handle, a handle can't be re-pointed and
+//! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
+//! scope's handle.
+//!
+//! By running the crate itself: every name the door takes comes back the same from its handle, distinct
+//! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
+//! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
+//! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
+//! never a refusal, the platform issuer's keys, a claim read at another log, or the cluster's claim heard as the
+//! answer to a tenant log's ask; and of a claimed tenant's log, its answer of a fact, answered from only while the
+//! window handed in says so, ended by a refusal of it, a write that log applied or a Gone, and never a read that turns
+//! on who asks.
+//!
+//! What this can't see, which S-TENANT-07's run with two tenants has to catch:
+//! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
+//!   holder, and so reaches over a channel, but for the node's catalog above.
+//! - What the trait object in the host's `Given` holds: a `FollowsGrants` is asked by an app's handle, and the serving
+//!   program's and the simulator's each keep what they like.
+//! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a generic
+//!   parameter. A trait object behind a holder is refused, since nothing can read what it holds. A channel's
+//!   end is the same: `let (tx, rx) = mpsc::channel();` writes no type, so `Arc::new(tx)` is not seen, and
+//!   `Arc<mpsc::Sender<String>>` is.
+//! - A map that reaches a holder through a method's return, a fn outside the kernel's crates, or a fn under
+//!   a `use .. as ..`: `Arc::new(load_catalog())` is seen, and `Arc::new(store.load_catalog())` and
+//!   `Arc::new(Store::load_catalog())` are not, since a method's name says nothing without its receiver's type.
+//! - Whether a type's `impl Scoped` names the right scope. A value under a scope that holds a map keyed by
+//!   bare text is seen, and one keyed by a `Name` is not, since a vault's handle is one too.
+//! - Key text written from a bare name with no path in a literal, or in a crate that hands it to the host or
+//!   `temper-io`: `format!("apps/{app_name}/blobs/{blob}")` in either is seen, and the same `format!` in another
+//!   crate, with its result passed down, is not. Nor is an id written at key width some other way, as `:0>32x}`, or
+//!   through its `Debug`, as `format!("bundle-{:?}-{name}", scope.app())`, or a `/` that comes from a number,
+//!   as `char::from(47)`.
+//! - A fixed key with no `/` in it: `pub const CATALOG_KEY: &str = "catalog.json";` is one bucket object for
+//!   every tenant, and no literal's text can tell it from any other word.
+//! - A one-slot cache behind a holder: `Arc<Mutex<Option<(String, Vec<u8>)>>>`, or `Arc<Mutex<Option<Bundle>>>`
+//!   where `Bundle` holds only `Vec<u8>`, or an array of such slots with its length written,
+//!   `Arc<[(String, Vec<u8>); 2]>`. A slot is no named collection and `Vec<u8>` is exempt, so one value every
+//!   tenant resolves passes, and flagging every lock would be too broad.
+//! - A shared counter: `Arc<Metrics>` with an `AtomicU64` field. Telemetry is in the entry's list, but a node's
+//!   own counters are legitimate, and the type can't say which one it is. S-TENANT-07's run has to show no
+//!   count of one tenant's reaches another.
+//!
+//! - A key's id named by a commit record built by hand. `CommitRecord` is plain data read from rows, so one built
+//!   in code can name any id, and a `Journaled` made from it can reach `KeyTable`. It is the same for any record
+//!   a commit holds: what is in an actor's log is held by S-LOG-04 and S-COMMIT-01.
+//! - That what `NodeClaims` keeps never changes. That rests on platform.rs, which this check doesn't read: on
+//!   `create_tenant` and `claim_pair` being the only writers of a tenant's and a claim's records, on nothing releasing
+//!   a claim (docs/NOT-WIRED.md, unique-key-claims), and on `resolve_issuer` answering a claimed pair with its tenant.
+//! - That the simulator's one app is a run's only one. Two tenants in one run is S-TENANT-07's to bring.
+//! - A name that is not the cluster's reaching the platform machine: it reads every name in no scope as that log.
+
+#[allow(dead_code)]
+#[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
+mod reading;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::ops::Range;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+
+use reading::json::Json;
+use reading::source::source_files;
+use reading::{Result, constant_items, finish, scan, string_literals, workspace};
+
+const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
+const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
+const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
+/// The serving program, which names each app it serves from its operator's command line, once, for its node's bundles.
+const SERVE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
+const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
+const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
+const SERVED_FILE: &str = "crates/temper-kernel/src/served.rs";
+
+/// The node's catalog, which every activation of every tenant is handed: what it holds, and how the host names it.
+const NODE_CATALOG: &str = "NodeBundles";
+const NODE_CATALOG_FIELDS: &str = "{ held : ScopedMap < HeldBundle > , overdue : ScopedMap < StatedOverdue > , }";
+const KERNEL_CRATE: &str = "temper-kernel";
+/// What the runtime holds for the node and hands every activation: the host's `Given`, holding the catalog, where a node
+/// finds a bundle it was not started with, which is a place and a fn and holds nothing it read, how it follows the
+/// grants of an app it finds, which it asks by an app's handle, and where it keeps which bundle it found of each app, by
+/// the app's handle, written only by that app's own reads of its store and read by the node's outside work (DST findings
+/// 184). And the profile of limits the node runs under, a value the same on every node that holds no tenant's data.
+const HOST_GIVEN: &str = "type Given = Given ;";
+const HOST_GIVEN_TYPES: [(&str, &str); 2] = [
+    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , grants : Option < Box < dyn FollowsGrants > > , found : Option < FoundBundles > , caps : Caps , }"),
+    (
+        "BundleStore",
+        "{ pub at : String , pub read : fn ( at : & str , app : & ScopeHandle < AppScope > , bundle : & str ) - > Option < Vec < u8 > > , }",
+    ),
+];
+/// What each of its maps is keyed by: an app's whole scope, which carries its tenant.
+const NODE_CATALOG_SCOPES: [(&str, &str); 2] = [
+    (SERVED_FILE, "impl Scoped for HeldBundle { type Scope = AppScope ; }"),
+    ("crates/temper-kernel/src/overdue.rs", "impl Scoped for StatedOverdue { type Scope = AppScope ; }"),
+];
+
+const HANDLE: &str = "ScopeHandle";
+const RUNNING: &str = "RunningScope";
+const MAP: &str = "ScopedMap";
+const DOOR: &str = "mint_running";
+const RUNNING_CALL: &str = "running_scope";
+const RUNTIME_HOLDER: &str = "Activation";
+const SCOPES: [&str; 4] = ["TenantScope", "AppScope", "ActorScope", "ClusterScope"];
+
+/// What one value is shared through. `Latest` is the vendored runtime's value a program's threads share
+/// (`temperd_runtime::node::Latest`, an `Arc` over a `Mutex`), which no kernel crate's tokens define.
+const HOLDERS: [&str; 8] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak", "Latest"];
+/// The IR's two values that hold an `Arc` only so that a copy costs a count, by Sesh's "3 yes" (decision 112): by crate, by
+/// name, and by what each holds, to the token. Each holds plain text that nothing writes once it is made, and has no way to,
+/// and is no holder as long as its body is this. Any other type, crate or body is one, and a static or a holder that keeps
+/// them in a map or a list is refused as before.
+const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
+    ("temper-ir", "Name", "( Arc < String > )"),
+    ("temper-ir", "Text", "{ utf8 : Arc < Vec < u8 > > , }"),
+];
+/// The one trait object an `Arc` may hold in a kernel crate, by file and by what it holds, to the token: rustls's clock for
+/// a certificate's dates, in the kernel's one HTTP client, which rustls's API takes behind an `Arc` and no other way. Sesh's
+/// TLS yes (decision 138, item 7; the lead's reading recorded under it): it holds no tenant's or app's state, and one
+/// serves every connection. An `Arc` over anything else there, or over it anywhere else, is refused as before, and
+/// `the_rustls_clock_alone` holds that this line lets nothing else by.
+const RUSTLS_CLOCK: (&str, &str) = ("crates/temper-egress/src/client.rs", "dyn TimeProvider");
+/// The kernel's immutable loaded bundle value, which holds an `Arc` over `ScopedLoaded` only so that actors of one app
+/// share one decoded `TransitionTable` and optional `VerdictRecord` by count without cloning ~5 MB per actor (finding
+/// 286, P0). It is exempted only while `ScopedLoaded` itself holds no holder (`!types.is_holder`), and
+/// `Arc<ScopedLoaded>` / `Arc::new(ScopedLoaded { .. })` is exempted only in `crates/temper-kernel/src/served.rs`.
+/// `the_scoped_bundle_alone` holds that nothing else — including a `ScopedLoaded` holding a `Mutex` — gets by.
+const SCOPED_BUNDLE_BY_COUNT: (&str, &str, &str) = (
+    "temper-kernel",
+    "LoadedBundle",
+    "{ loaded : Arc < ScopedLoaded > , }",
+);
+const SCOPED_BUNDLE_FILE: &str = "crates/temper-kernel/src/served.rs";
+const SCOPED_BUNDLE_INNER: &str = "ScopedLoaded";
+/// What a `ScopedMap` in a static may sit behind.
+const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
+/// What makes a static more than a constant. Any `Atomic` type or collection counts too.
+const STATE: [&str; 17] = [
+    "Arc",
+    "Barrier",
+    "Box",
+    "Cell",
+    "Condvar",
+    "LazyCell",
+    "LazyLock",
+    "LocalKey",
+    "Mutex",
+    "Once",
+    "OnceCell",
+    "OnceLock",
+    "Rc",
+    "RefCell",
+    "RwLock",
+    "SyncUnsafeCell",
+    "UnsafeCell",
+];
+/// Types a constant may name that the kernel does not define.
+const PLAIN: [&str; 4] = ["Duration", "Option", "PhantomData", "Result"];
+/// How the name of a keyed collection or a queue ends. `Sender` and `Receiver` are a channel's ends, so
+/// `SyncSender` and `UnboundedSender` count too.
+const KEYED_KINDS: [&str; 10] = ["Cache", "Deque", "Heap", "Lru", "Map", "Queue", "Receiver", "Sender", "Set", "Slab"];
+/// How the name of a list ends. A list behind a holder is a queue by another name.
+const LIST_KINDS: [&str; 2] = ["List", "Vec"];
+/// How the name of a collection ends when what it is keyed by can be a bare name.
+const LOOKUP_KINDS: [&str; 4] = ["Cache", "Lru", "Map", "Set"];
+
+/// Which fields keep which scope.
+const SCOPE_FIELDS: [(&str, &str); 4] = [
+    ("TenantScope", "{ tenant : TenantId , }"),
+    ("AppScope", "{ tenant : TenantScope , app : AppId , }"),
+    ("ActorScope", "{ app : AppScope , actor : ActorId , }"),
+    // There is one cluster, so its scope carries nothing, privately.
+    ("ClusterScope", "{ cluster : ( ) , }"),
+];
+/// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
+/// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
+const KERNEL_FNS: [(&str, &str); 20] = [
+    ("< S : Scope > ScopeHandle < S >", "pub const fn scope ( & self ) - > & S { & self . scope }"),
+    // How key text is written, so that an app's sits under its tenant's and an actor's under its app's.
+    (
+        "ScopeHandle < TenantScope >",
+        r#"pub fn tenant_key_prefix ( & self ) - > String { format ! ( "t{:032x}-" , self . scope . tenant ( ) . bits ( ) ) }"#,
+    ),
+    (
+        "ScopeHandle < TenantScope >",
+        r#"pub fn platform_log_name ( & self ) - > String { format ! ( "{}{PLATFORM_LOG}" , self . tenant_key_prefix ( ) ) }"#,
+    ),
+    (
+        "ScopeHandle < AppScope >",
+        r#"pub fn app_key_prefix ( & self ) - > String { format ! ( "{}a{:032x}-" , self . tenant ( ) . tenant_key_prefix ( ) , self . scope . app ( ) . bits ( ) ) }"#,
+    ),
+    (
+        "ScopeHandle < ActorScope >",
+        r#"pub fn runtime_name ( & self ) - > String { format ! ( "{}{}" , self . app ( ) . app_key_prefix ( ) , self . scope . actor ( ) . as_str ( ) ) }"#,
+    ),
+    (
+        "ScopeHandle < ActorScope >",
+        r#"pub fn actor_key_prefix ( & self ) - > String { format ! ( "{}/" , self . runtime_name ( ) ) }"#,
+    ),
+    // The only ways from one handle to another: out to what holds it.
+    (
+        "ScopeHandle < AppScope >",
+        "pub fn tenant ( & self ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : self . scope . tenant_scope ( ) , } }",
+    ),
+    (
+        "ScopeHandle < ActorScope >",
+        "pub fn app ( & self ) - > ScopeHandle < AppScope > { ScopeHandle { scope : self . scope . app_scope ( ) , } }",
+    ),
+    // The door: the runtime's name and nothing else, read one way, and nothing but what a handle writes.
+    (
+        "",
+        concat!(
+            r#"pub fn mint_running ( runtime_name : & str ) - > Result < RunningScope , InputError > { "#,
+            r#"let malformed = InputError :: Malformed { reading : "a runtime actor name" , } ; "#,
+            r#"let ( tenant , rest ) = runtime_name . strip_prefix ( 't' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
+            r#"let tenant = TenantScope :: new ( TenantId :: new ( id_bits ( tenant ) . ok_or ( malformed ) ? ) ) ; "#,
+            r#"if rest = = PLATFORM_LOG { return Ok ( RunningScope :: PlatformLog ( ScopeHandle { scope : tenant } ) ) ; } "#,
+            r#"let ( app , actor ) = rest . strip_prefix ( 'a' ) . and_then ( | name | name . split_once ( '-' ) ) . ok_or ( malformed ) ? ; "#,
+            r#"let app = AppScope :: new ( tenant , AppId :: new ( id_bits ( app ) . ok_or ( malformed ) ? ) ) ; "#,
+            r#"Ok ( RunningScope :: Actor ( ScopeHandle { scope : ActorScope :: new ( app , ActorId :: new ( actor ) ? ) , } ) ) }"#,
+        ),
+    ),
+    (
+        "",
+        r#"pub ( crate ) fn id_bits ( text : & str ) - > Option < u128 > { let bits = u128 :: from_str_radix ( text , 16 ) . ok ( ) ? ; ( format ! ( "{bits:032x}" ) = = text ) . then_some ( bits ) }"#,
+    ),
+    // What a create move names just after it draws the id: a tenant, and an app under its tenant's handle.
+    (
+        "",
+        "pub ( crate ) fn mint_drawn_tenant ( tenant : TenantId ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : TenantScope :: new ( tenant ) , } }",
+    ),
+    (
+        "",
+        "pub ( crate ) fn mint_drawn_app ( tenant : & ScopeHandle < TenantScope > , app : AppId ) - > ScopeHandle < AppScope > { ScopeHandle { scope : AppScope :: new ( tenant . scope , app ) , } }",
+    ),
+    // The cluster's own state's handle, which takes nothing, since there is one cluster.
+    (
+        "",
+        "pub ( crate ) fn mint_cluster ( ) - > ScopeHandle < ClusterScope > { ScopeHandle { scope : ClusterScope :: default ( ) , } }",
+    ),
+    // A tenant's handle, from the tenant a claim the node kept names, for what that tenant's log answered.
+    (
+        "",
+        "pub ( crate ) fn mint_claimed_tenant ( tenant : TenantId ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : TenantScope :: new ( tenant ) , } }",
+    ),
+    // All a `ScopedMap` can do, each through the handle of its scope.
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub const fn new ( ) - > Self { Self { entries : BTreeMap :: new ( ) , } }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn get ( & self , scope : & ScopeHandle < V :: Scope > ) - > Option < & V > { self . entries . get ( & scope . scope ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn get_mut ( & mut self , scope : & ScopeHandle < V :: Scope > ) - > Option < & mut V > { self . entries . get_mut ( & scope . scope ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn insert ( & mut self , scope : & ScopeHandle < V :: Scope > , value : V ) - > Option < V > { self . entries . insert ( scope . scope . clone ( ) , value ) }",
+    ),
+    (
+        "< V : Scoped > ScopedMap < V >",
+        "pub fn remove ( & mut self , scope : & ScopeHandle < V :: Scope > ) - > Option < V > { self . entries . remove ( & scope . scope ) }",
+    ),
+    ("< V : Scoped > Default for ScopedMap < V >", "fn default ( ) - > Self { Self :: new ( ) }"),
+];
+/// A `ScopedMap`'s private field: named once where it is defined, and otherwise only in the fns above.
+const ENTRIES: &str = "entries";
+const HOST_DOOR_CALL: [&str; 8] = [DOOR, "(", "ctx", ".", "actor", "(", ")", ")"];
+const HOST_CTX_TYPE: &str = "Ctx";
+/// The door's one call, as this whole fn: another body could make `ctx` something else, or never call it.
+const HOST_RUNNING: &str =
+    "pub fn running_scope ( ctx : & Ctx ) - > Result < RunningScope , InputError > { mint_running ( ctx . actor ( ) ) }";
+const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
+/// What makes the compiler read the host's scope file.
+const HOST_MOD: &str = "pub mod scope ;";
+/// What a bare name a machine writes is sent under: its own app, or for a platform log its own tenant.
+const HOST_NAME_UNDER: &str = concat!(
+    r#"pub ( crate ) fn name_under ( scope : & RunningScope , to : & str ) - > String { match scope { "#,
+    r#"RunningScope :: Actor ( actor ) = > format ! ( "{}{to}" , actor . app ( ) . app_key_prefix ( ) ) , "#,
+    r#"RunningScope :: PlatformLog ( tenant ) = > format ! ( "{}{to}" , tenant . tenant_key_prefix ( ) ) , } }"#,
+);
+/// The host's own uses of `Ctx`, from here on: its import, and `running_scope`'s parameter.
+const HOST_FILE_CTX_NAMED: usize = 2;
+/// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
+const TXN: &str = "HandlerTxn";
+const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now : Now , }";
+const TXN_HEADER: &str = "< > HandlerTxn < >";
+const TXN_FNS: [(&str, &str); 1] = [(
+    "new",
+    "let now = Now :: sample ( ) ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now }",
+)];
+const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
+/// How the seam sends: under the handle, by name, and a send that was not written fails the move (decision 164 (v)).
+const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) \
+                         . map_err ( MachineError ) ? ; } Ok ( ( ) )";
+/// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
+const CTX_SEND: &str = "ctx . send";
+/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, the send above, and why
+/// its database last failed (Sesh, decision 115: "the questions one, two, four, yes").
+const SEAM_CTX: [&str; 9] = [
+    "epoch",
+    "get",
+    "put",
+    "delete",
+    "list_page",
+    "send",
+    "set_timer",
+    "cancel_timer",
+    "store_failure",
+];
+/// All an activation does through that transaction.
+const THROUGH_TXN_CTX: [&str; 2] = ["forget_give_up", "board"];
+/// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.
+const TXN_MADE_FROM_CTX: [(&[&str], usize); 2] = [(&[RUNNING_CALL, "(", "ctx", ")"], 2), (&["Self", "{", "ctx", ","], 2)];
+/// `running_scope`'s parameter, and what it reads on it.
+const HOST_FILE_CTX_USES: usize = 2;
+const HOST_CRATE: &str = "temper-host";
+/// An activation tells its machine the handle of its transaction, and goes no further on what the machine says
+/// about a name the door refused, whatever it does with `start`.
+const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
+     machine . runs_in ( txn . scope . clone ( ) ) . map_err ( | e | e . 0 ) ? ;";
+const MACHINE_FILE: &str = "crates/temper-kernel/src/lib.rs";
+const PLATFORM_FILE: &str = "crates/temper-kernel/src/platform.rs";
+const RUNS_IN: &str = "runs_in";
+/// What a machine does with a name in no scope unless it says otherwise: it serves nothing.
+const RUNS_IN_REFUSES: &str =
+    "fn runs_in ( & mut self , running : Result < RunningScope , InputError > ) - > Result < ( ) , MachineError > { running . map ( drop ) . map_err ( MachineError :: from ) }";
+const HOST_ACTOR: &str = "< M : temper_kernel :: MakesMachine > Actor for Hosted < M >";
+const HOST_RUNTIME_IMPORT: &str = "use temperd_execution :: actor :: { Actor , Ctx , Timer } ;";
+const CTX_PARAMETER: [&str; 5] = ["ctx", ":", "&", "mut", "Ctx"];
+const CTX_TO_TXN: [&str; 6] = [TXN, "::", "new", "(", "ctx", ")"];
+/// A key's id: what it holds, what it derives, and its one read-back from text.
+const KEY_TYPE: &str = "KeyId";
+const KEY_FIELDS: &str = "{ scope : String , kind : KeyKind , }";
+const KEY_DERIVES: &str = "derive ( Clone , Debug , PartialEq , Eq )";
+const KEY_READ_BACK: &str = "parse";
+const KEY_READ_BACK_HEAD: &str = "pub ( crate ) fn parse ( text : & str ) - > Result < Self , InputError > {";
+/// What keeps the cluster log's claims of pairs as a node heard them: the one kind of state under the cluster's scope.
+const CALLER_FILE: &str = "crates/temper-kernel/src/caller.rs";
+const CLUSTER_MINT: &str = "mint_cluster";
+/// The handle of a tenant a kept claim names, which keys only what that tenant's log answered (decision 200).
+const CLAIMED_TENANT_MINT: &str = "mint_claimed_tenant";
+/// What hands on the handle `mint_claimed_tenant` made, which only the listed fns may name.
+const HANDS_ON_THE_TENANT: &str = "tenant_of";
+const CLUSTER_SCOPE: &str = "ClusterScope";
+/// The one `impl Scoped` that names the cluster's scope, at the top of the caller file.
+const CLUSTER_SCOPED: &str = "impl Scoped for HeardClaims { type Scope = ClusterScope ; }";
+/// What keeps the claims and the claimed tenants' facts, each defined once in the caller file as it is here, to the
+/// token.
+const CLUSTER_KEPT: [(&str, &str); 4] = [
+    ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
+    ("HeardOfTheTenant", "{ replies : BTreeMap < Vec < u8 > , HeardFact > , ended_at : u64 , }"),
+    ("HeardFact", "{ reply : Vec < u8 > , heard_ms : u64 , }"),
+    ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , tenants : ScopedMap < HeardOfTheTenant > , }"),
+];
+/// The caller file's free fns that say what `NodeClaims` keeps and answers from.
+const CLUSTER_FREE_FNS: [&str; 2] = ["keeps", "is_a_fact_ask"];
+/// Every fn of `NodeClaims` and of those free fns, whole. Under the cluster's scope: only the cluster log's found claim
+/// of a tenant, read at the log asked, answering the door's first ask, whose a pair is, which `CLAIM_ASK_FNS` holds,
+/// never a refusal or the platform issuer's keys, since nothing changes a claim once it is written. Under a claimed
+/// tenant's scope: only that tenant's log's found answers of a binding, a standing or an app, read there, answered from
+/// only while the window the node hands in says so, and each ended by a refusal of it, and all of them by a write that
+/// log applied or a Gone from it. Neither handle leaves.
+const CLUSTER_FNS: [(&str, &str); 5] = [
+    ("", concat!(
+        "fn keeps ( actor : & str , body : & [ u8 ] , reply : & [ u8 ] ) - > bool { let Ok ( ",
+        "PlatformReply :: Found { fact , read } ) = PlatformReply :: from_bytes ( reply ) else { return ",
+        "false ; } ; PlatformRequest :: from_bytes ( body ) . is_ok_and ( | asked | asked . action = = ",
+        "PlatformAction :: ResolveIssuer ) & & read . iter ( ) . any ( | one | one . log = = actor ) & & ",
+        "field_in ( & fact , field :: KEYS ) . is_none ( ) & & field_in ( & fact , field :: TENANT ) . ",
+        "and_then ( tenant_in ) . is_some ( ) & & matches ! ( field_in ( & fact , field :: LOG ) , Some ( ",
+        "Value :: Text ( _ ) ) ) }",
+    )),
+    ("", concat!(
+        "fn is_a_fact_ask ( body : & [ u8 ] ) - > bool { PlatformRequest :: from_bytes ( body ) . ",
+        "is_ok_and ( | asked | { matches ! ( asked . action , PlatformAction :: ReadBinding | ",
+        "PlatformAction :: ReadStanding | PlatformAction :: ReadApp ) } ) }",
+    )),
+    ("NodeClaims", concat!(
+        "pub fn reply_to ( & self , actor : & str , body : & [ u8 ] , claim : bool , fresh : impl Fn ( ",
+        "u64 ) - > bool ) - > Option < Vec < u8 > > { if claim { return self . heard . get ( & ",
+        "mint_cluster ( ) ) ? . replies . get ( body ) . cloned ( ) ; } let tenant = is_a_fact_ask ( body ",
+        ") . then ( | | self . tenant_of ( actor ) ) . flatten ( ) ? ; let heard = self . tenants . get ( ",
+        "& tenant ) ? . replies . get ( body ) ? ; fresh ( heard . heard_ms ) . then ( | | heard . reply ",
+        ". clone ( ) ) }",
+    )),
+    ("NodeClaims", concat!(
+        "pub fn heard ( & mut self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , claim : bool , ",
+        "heard_ms : u64 ) { if claim & & keeps ( actor , body , reply ) { let mut heard = self . heard . ",
+        "remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; heard . replies . insert ( body . to_vec ",
+        "( ) , reply . to_vec ( ) ) ; self . heard . insert ( & mint_cluster ( ) , heard ) ; return ; } ",
+        "let Some ( tenant ) = self . tenant_of ( actor ) else { return ; } ; let mut kept = self . ",
+        "tenants . remove ( & tenant ) . unwrap_or_default ( ) ; let fact = is_a_fact_ask ( body ) ; let ",
+        "at = | read : & [ PlatformPosition ] | read . iter ( ) . find ( | one | one . log = = actor ) . ",
+        "map ( | one | one . position ) ; match PlatformReply :: from_bytes ( reply ) { Ok ( ",
+        "PlatformReply :: Found { read , . . } ) if fact & & at ( & read ) . is_some_and ( | at | at > = ",
+        "kept . ended_at ) = > { let reply = reply . to_vec ( ) ; kept . replies . insert ( body . to_vec ",
+        "( ) , HeardFact { reply , heard_ms } ) ; } Ok ( PlatformReply :: Applied { position , . . } ) = ",
+        "> { kept . ended_at = kept . ended_at . max ( position ) ; kept . replies . clear ( ) ; } Ok ( ",
+        "PlatformReply :: Refused { reason : PlatformRefusal :: Gone , read , } ) = > { kept . ended_at = ",
+        "kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: MAX ) ) ; kept . replies . clear ( ) ",
+        "; } Ok ( PlatformReply :: Refused { read , . . } ) if fact = > { kept . ended_at = kept . ",
+        "ended_at . max ( at ( & read ) . unwrap_or_default ( ) ) ; kept . replies . remove ( body ) ; } ",
+        "Ok ( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = > { kept . replies . remove ( body ) ",
+        "; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: Refused { . . } ) | Err ( _ ) = > { } ",
+        "} self . tenants . insert ( & tenant , kept ) ; }",
+    )),
+    ("NodeClaims", concat!(
+        "fn tenant_of ( & self , actor : & str ) - > Option < ScopeHandle < TenantScope > > { let claims ",
+        "= self . heard . get ( & mint_cluster ( ) ) ? ; claims . replies . values ( ) . find_map ( | ",
+        "reply | { let Ok ( PlatformReply :: Found { fact , . . } ) = PlatformReply :: from_bytes ( reply ",
+        ") else { return None ; } ; let names = matches ! ( field_in ( & fact , field :: LOG ) , Some ( ",
+        "Value :: Text ( log ) ) if log . as_str ( ) = = actor ) ; field_in ( & fact , field :: TENANT ) ",
+        ". and_then ( tenant_in ) . filter ( | _ | names ) . map ( mint_claimed_tenant ) } ) }",
+    )),
+];
+/// What says which ask a node answers from the cluster's claims it kept, each fn whole in its file (the review of
+/// 8e32dc21a, M2, and its second and third passes). What it keeps for its life `keeps` reads from the ask itself, an
+/// ask of `ResolveIssuer`, whatever these say (the fourth pass, option (a)); these hold which asks they are, so a node
+/// answers from its kept claim only the asks they name: the door's first ask says so by its stage, which only
+/// `CallerDoor::begin` gives it, with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the
+/// shell's ask says so by the door's, which only `go_on_from` hands it, with the door's own log and body
+/// (`THE_DOORS_ASK`, `DOORS_ASK_NAMED`); the shell hands that on as it asks and as it hears, its one caller of each
+/// (`CLAIM_ASK_CALLERS`); and serve's shell hands it to `NodeClaims`, which nothing else holds (`CLAIMS_NAMED`). So the
+/// claim ask is in text this check holds, with no name in it.
+const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
+    (
+        CALLER_FILE,
+        "VerifyingAsk",
+        concat!(
+            "pub fn asks_whose_issuer ( & self ) - > bool { matches ! ( * self . stage , Stage :: WhoseIssuer ",
+            ") }",
+        ),
+    ),
+    (
+        "crates/temper-api/src/lib.rs",
+        "Asking",
+        concat!(
+            "pub fn asks_whose_issuer ( & self ) - > bool { matches ! ( self . at . as_ref ( ) , At :: ",
+            "Verifying { door , . . } if door . asks_whose_issuer ( ) ) }",
+        ),
+    ),
+    (
+        "crates/temper-api/src/shell.rs",
+        "",
+        concat!(
+            "async fn asked_or_kept ( node : & impl ShellsNode , asking : & Asking ) - > AskEnded { if let ",
+            "Some ( reply ) = node . kept ( & asking . actor , & asking . body , asking . asks_whose_issuer ( ",
+            ") ) { return AskEnded :: Replied ( reply ) ; } let asked_ms = node . mono_ms ( ) ; let asked = ",
+            "node . ask ( & asking . actor , & asking . body ) . await ; if let AskEnded :: Replied ( reply ) ",
+            "= & asked { let claim = asking . asks_whose_issuer ( ) ; node . heard_reply ( & asking . actor , ",
+            "& asking . body , reply , ( claim , asked_ms ) ) ; } asked }",
+        ),
+    ),
+    (
+        SERVE_FILE,
+        "ShellsNode for OneRequest < >",
+        concat!(
+            "fn kept ( & self , actor : & str , body : & [ u8 ] , claim : bool ) - > Option < Vec < u8 > > { ",
+            "let fresh = | heard_ms | heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; self . ",
+            "claims . with_unbroken ( | claims | claims . reply_to ( actor , body , claim , fresh ) ) . flatten ( ",
+            ") }",
+        ),
+    ),
+    (
+        SERVE_FILE,
+        "ShellsNode for OneRequest < >",
+        concat!(
+            "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , ( claim , asked_ms ",
+            ") : ( bool , u64 ) ) { self . claims . with_unbroken ( | claims | claims . heard ( actor , body , ",
+            "reply , claim , asked_ms ) ) ; }",
+        ),
+    ),
+];
+/// The crate whose shell asks: in it, and in every kernel crate built on it, a shell's `kept` and `heard_reply` are each
+/// called once, in `asked_or_kept`, however the call is written.
+const CLAIM_ASK_CALLERS: &str = "temper-api";
+/// Where `NodeClaims` is named, in every kernel crate: the caller file, as often as it likes, and serve's three places
+/// (its import, its shell's field and that field's one making); and in serve, `self . claims` only in its two shell fns
+/// that CLAIM_ASK_FNS holds. So nothing else keeps claims or hands them a claim.
+const CLAIMS_NAMED: [(&str, usize); 1] = [(SERVE_FILE, 3)];
+const CLAIMS_REACHED_IN_SERVE: usize = 2;
+/// The one place the shell's ask is made from the door's, with the door's own log and body, and how many times
+/// temper-api names what it is made as (`asks_whose_issuer`'s read of it, this making, and `heard`'s).
+const THE_DOORS_ASK: &str = concat!(
+    "Verifying :: Ask ( door ) = > { let ( actor , body ) = ( door . log . clone ( ) , door . body . clone ( ) ) ; ",
+    "asking ( actor , body , At :: Verifying { door , job , nonce } ) }",
+);
+const DOORS_ASK_NAMED: usize = 3;
+/// How many times the caller file names the door's first stage: `asks_whose_issuer`'s read of it, `CallerDoor::begin`'s
+/// one making, and `CallerDoor::heard`'s. So no other ask is made at that stage.
+const WHOSE_STAGE_NAMED: usize = 3;
+/// The trait impls what keeps the claims may have, besides what they derive: which scope keeps each kind.
+const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "Scoped for HeardOfTheTenant"];
+
+/// Who reads an id back, each from what the kernel wrote: the destroyed-key list, and a commit's record.
+const KEY_READ_BACK_BY: [(&str, &str); 2] = [
+    (KEYS_FILE, "destroy_listed"),
+    ("crates/temper-kernel/src/outside.rs", "from_written"),
+];
+/// A create move's mints, which take what they are given: each one, the move that may call it, and that call as it
+/// stands there, right after the draw, so what it names is the id that move drew. As a key's read-back has its list.
+const DRAWN_MINTS: [(&str, &str, &str); 2] = [
+    (
+        "mint_drawn_tenant",
+        "create_tenant",
+        "let drawn = drawn_bits ( fact :: TENANT , & self . log . name ( ) , self . facts . next_position , self . epoch ) ; \
+         let tenant = TenantId :: new ( drawn ) ; let handle = mint_drawn_tenant ( tenant ) ;",
+    ),
+    (
+        "mint_drawn_app",
+        "create_app",
+        "let tenant = self . tenant_handle ( ) ? ; \
+         let drawn = drawn_bits ( fact :: APP , & self . log . name ( ) , self . facts . next_position , self . epoch ) ; \
+         let app = AppId :: new ( drawn ) ; let key = KeyId :: of_app ( & mint_drawn_app ( tenant , app ) ) ;",
+    ),
+];
+/// What the create moves sit in.
+const CREATE_MOVES_HEADER: &str = "Asked < >";
+/// What the runtime builds or reads a path in the bucket with. Only the host's two prefixes below may call one.
+const RUNTIME_PATHS: [&str; 6] = ["actor_prefix", "actor_segment", "list_prefix", "object_key", "owner_key", "parse_key"];
+const HOST_PATH: &str = "actor_prefix";
+const HOST_PREFIXES: [(&str, &str); 2] = [
+    ("tenant_bucket_prefix", "actor_prefix ( & tenant . tenant_key_prefix ( ) )"),
+    ("app_bucket_prefix", "actor_prefix ( & app . app_key_prefix ( ) )"),
+];
+/// How many hex digits a key writes an id in: a format spec that writes one value as this many, or may, writes an id
+/// as a key does (`writes_key_form`).
+const KEY_DIGITS: usize = 32;
+/// The key's own spelling, matched as text too, so a brace written as an escape (`\x7b`, `\u{7b}`), which the reader
+/// keeps as it is in the source, can't hide it from `writes_key_form`.
+const KEY_SPELLED: &str = ":032x}";
+
+fn main() -> ExitCode {
+    let built = std::env::args().nth(1).unwrap_or_default();
+    finish("scope", check(Path::new(&built)))
+}
+
+fn check(built: &Path) -> Result<Vec<String>> {
+    scope_cases()?;
+    let workspace = workspace()?;
+    let sources = read_sources(&workspace)?;
+    if sources.is_empty() {
+        return Err("no kernel crate has a source file, so there is nothing to read".to_string());
+    }
+    let below = crates_below(&workspace.root)?;
+    let on_the_api: BTreeSet<String> =
+        below.iter().filter(|(_, on)| on.contains(CLAIM_ASK_CALLERS)).map(|(name, _)| name.clone()).collect();
+    let types = Types::read(&sources, below);
+    let mut broken = Vec::new();
+    for source in &sources {
+        let mut found = statics(source, &types);
+        found.extend(shared_holders(source, &types));
+        found.extend(leaks(source));
+        found.extend(forged_impls(source));
+        found.extend(door_uses(source));
+        found.extend(drawn_mint_uses(source));
+        found.extend(hand_written_paths(source));
+        found.extend(other_names(source));
+        found.extend(off_the_real_path(source));
+        found.extend(key_id_uses(source));
+        found.extend(scoped_values(source, &types));
+        broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
+    }
+    broken.extend(definitions_in_place(&sources));
+    broken.extend(the_rustls_clock_alone(&types));
+    broken.extend(the_scoped_bundle_alone());
+    broken.extend(the_cluster_scope_alone(&sources));
+    broken.extend(the_claim_ask_held(&sources, &on_the_api));
+    for (file, keyed) in NODE_CATALOG_SCOPES {
+        let found = sources.iter().find(|source| source.file == file);
+        if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
+            broken.push(format!(
+                "{file}: the node's catalog keys this by an app's whole scope, so it must say so, at the top of the file: `{keyed}`"
+            ));
+        }
+    }
+    for (file, rules) in [
+        (IR_FILE, scope_types as fn(&Source) -> Vec<String>),
+        (KERNEL_FILE, handle_rules),
+        (HOST_FILE, host_rules),
+        (HOST_LIB, host_module),
+        (HOST_LIB, real_path),
+        (KEYS_FILE, key_id_rules),
+        (SERVED_FILE, node_catalog),
+        (HOST_LIB, node_given),
+    ] {
+        match sources.iter().find(|source| source.file == file) {
+            Some(source) => broken.extend(rules(source).into_iter().map(|line| format!("{file}: {line}"))),
+            None => broken.push(format!("{file}: it is gone, and the scope's rules live there")),
+        }
+    }
+    // The catalog the host hands every activation is the kernel's, under that name in the host's crate.
+    let catalog = types.find(HOST_CRATE, NODE_CATALOG);
+    if catalog.is_empty() || catalog.iter().any(|(owner, _)| *owner != KERNEL_CRATE) {
+        let owners: Vec<&str> = catalog.iter().map(|(owner, _)| *owner).collect();
+        broken.push(format!(
+            "{HOST_LIB}: {NODE_CATALOG} in {HOST_CRATE} must be the kernel's own, and is written in {owners:?}: another one \
+             could key the node's bundles by less than an app's scope"
+        ));
+    }
+    if let Some(source) = sources.iter().find(|source| source.file == HOST_FILE) {
+        if !types.find(&source.krate, HOST_CTX_TYPE).is_empty() {
+            broken.push(format!(
+                "{HOST_FILE}: {HOST_CTX_TYPE} must be the runtime's, and the host's crate or one below it defines one"
+            ));
+        }
+    }
+    broken.extend(against_the_real_crate(&workspace.root, built)?);
+    Ok(broken)
+}
+
+// ---- reading ----
+
+struct Source {
+    file: String,
+    /// The crate it belongs to.
+    krate: String,
+    /// That crate holds the pinned runtime or touches files, so a `/` in a literal reads as a path.
+    spells_no_path: bool,
+    text: String,
+    tokens: Vec<String>,
+}
+
+fn read_sources(workspace: &reading::Workspace) -> Result<Vec<Source>> {
+    let root = &workspace.root;
+    let mut sources = Vec::new();
+    for member in workspace.crates.iter().filter(|member| member.is_kernel()) {
+        for path in source_files(&member.dir, root) {
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            sources.push(Source {
+                file: path.strip_prefix(root).unwrap_or(&path).display().to_string(),
+                krate: member.name.clone(),
+                spells_no_path: member.may("runtime") || member.may("os"),
+                tokens: scan(&text).tokens,
+                text,
+            });
+        }
+    }
+    Ok(sources)
+}
+
+/// The workspace crates each crate depends on, directly or through another.
+fn crates_below(root: &Path) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let metadata = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo metadata: {e}"))?;
+    let metadata = Json::parse(&String::from_utf8_lossy(&metadata.stdout)).map_err(|e| format!("cargo metadata: {e}"))?;
+    let name_of = |json: &Json| json.get("name").str().unwrap_or_default().to_string();
+    let mut direct = BTreeMap::new();
+    for package in metadata.get("packages").arr() {
+        let on: Vec<String> = package.get("dependencies").arr().iter().map(name_of).collect();
+        direct.insert(name_of(package), on);
+    }
+    let mut below = BTreeMap::new();
+    for (name, on) in &direct {
+        let mut found = BTreeSet::new();
+        let mut waiting = on.clone();
+        while let Some(next) = waiting.pop() {
+            if found.insert(next.clone()) {
+                waiting.extend(direct.get(&next).into_iter().flatten().cloned());
+            }
+        }
+        below.insert(name.clone(), found);
+    }
+    Ok(below)
+}
+
+fn word(tokens: &[String], at: usize) -> &str {
+    tokens.get(at).map_or("", String::as_str)
+}
+
+fn is_name(token: &str) -> bool {
+    token.starts_with(|c: char| c.is_alphabetic() || c == '_')
+}
+
+fn is_type_name(token: &str) -> bool {
+    token.starts_with(|c: char| c.is_uppercase())
+}
+
+fn spaced(tokens: &[String]) -> String {
+    tokens.join(" ")
+}
+
+/// What closes the `(`, `[` or `{` at `open`.
+fn closer(tokens: &[String], open: usize) -> Option<usize> {
+    let (opening, closing) = match word(tokens, open) {
+        "(" => ("(", ")"),
+        "[" => ("[", "]"),
+        "{" => ("{", "}"),
+        _ => return None,
+    };
+    let mut depth = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(open) {
+        if token == opening {
+            depth += 1;
+        } else if token == closing {
+            depth -= 1;
+            if depth == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+/// Where the item at `at` ends: its first `;` that is not the one inside a `[T; N]`.
+fn item_end(tokens: &[String], at: usize) -> usize {
+    let mut in_brackets = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "[" => in_brackets += 1,
+            "]" => in_brackets = in_brackets.saturating_sub(1),
+            ";" if in_brackets == 0 => return at,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What closes the `<` at `open`, within its item. The `>` of `->` closes nothing.
+fn angle_closer(tokens: &[String], open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, token) in tokens.iter().enumerate().take(item_end(tokens, open)).skip(open) {
+        match token.as_str() {
+            "<" => depth += 1,
+            ">" if word(tokens, at.wrapping_sub(1)) != "-" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Past generics at `at`, written `<..>` or `::<..>`, if there are any.
+fn past_generics(tokens: &[String], at: usize) -> usize {
+    let open = match (word(tokens, at), word(tokens, at + 1)) {
+        ("<", _) => at,
+        ("::", "<") => at + 1,
+        _ => return at,
+    };
+    angle_closer(tokens, open).map_or(at, |close| close + 1)
+}
+
+/// One `struct`, `enum` or `union`.
+struct Definition {
+    name: String,
+    keyword: usize,
+    /// All after its name: generics, any where clause and fields.
+    body: Range<usize>,
+}
+
+fn type_definitions(tokens: &[String]) -> Vec<Definition> {
+    let mut found = Vec::new();
+    for (keyword, token) in tokens.iter().enumerate() {
+        if !matches!(token.as_str(), "struct" | "enum" | "union") || !is_name(word(tokens, keyword + 1)) {
+            continue;
+        }
+        let mut at = past_generics(tokens, keyword + 2);
+        let end = loop {
+            match word(tokens, at) {
+                "" => break tokens.len(),
+                ";" => break at,
+                "{" | "(" => break closer(tokens, at).map_or(tokens.len(), |close| close + 1),
+                _ => at += 1,
+            }
+        };
+        found.push(Definition {
+            name: word(tokens, keyword + 1).to_string(),
+            keyword,
+            body: keyword + 2..end,
+        });
+    }
+    found
+}
+
+/// An enum's body with each variant's own name taken out, and all it holds kept. A variant's name is no type: an enum
+/// with a variant `Node(IoFailure)` holds an `IoFailure`, and not whatever type elsewhere is called `Node`. A variant's
+/// name is a name at the body's top level that opens it, or follows a `,` or an attribute's `]`, and is followed by
+/// what holds its fields, `=`, `,` or the body's end.
+fn without_variant_names(body: &[String]) -> Vec<String> {
+    let Some(open) = body.iter().position(|token| token == "{") else {
+        return body.to_vec();
+    };
+    let mut kept = body[..=open].to_vec();
+    let mut depth = 1_usize;
+    for (at, token) in body.iter().enumerate().skip(open + 1) {
+        let before = body[at - 1].as_str();
+        let after = word(body, at + 1);
+        let names_a_variant = depth == 1
+            && is_name(token)
+            && matches!(before, "{" | "," | "]")
+            && matches!(after, "(" | "{" | "=" | "," | "}");
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if !names_a_variant {
+            kept.push(token.clone());
+        }
+    }
+    kept
+}
+
+/// What each `type` alias and each `use .. as ..` stands for.
+fn aliases(tokens: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        if token == "type" && is_name(word(tokens, at + 1)) {
+            let end = item_end(tokens, at);
+            found.push((tokens[at + 1].clone(), tokens[at + 2..end].to_vec()));
+        }
+        if token == "use" {
+            let end = (at..tokens.len()).find(|&i| tokens[i] == ";").unwrap_or(tokens.len());
+            for rename in (at + 1..end).filter(|&i| tokens[i] == "as") {
+                let to = word(tokens, rename + 1);
+                if is_name(to) && to != "_" {
+                    found.push((to.to_string(), vec![word(tokens, rename - 1).to_string()]));
+                }
+            }
+        }
+    }
+    found
+}
+
+fn is_collection(name: &str) -> bool {
+    let ends_with = |kinds: &[&str]| kinds.iter().any(|kind| name.ends_with(kind));
+    is_type_name(name) && name != MAP && (ends_with(&KEYED_KINDS) || ends_with(&LIST_KINDS))
+}
+
+/// Is the `[` at `at` a list? A slice is, and so is a `vec!` or an array written out, unless it holds bytes.
+/// An index, an attribute and an array with its length written are not.
+fn opens_a_list(tokens: &[String], at: usize) -> bool {
+    let before = word(tokens, at.wrapping_sub(1));
+    let is_vec = before == "!" && word(tokens, at.wrapping_sub(2)) == "vec";
+    if !is_vec && before != "mut" && (is_name(before) || matches!(before, ")" | "]" | "#" | "!")) {
+        return false;
+    }
+    let Some(close) = closer(tokens, at) else { return false };
+    let inside = &tokens[at + 1..close];
+    let mut depth = 0_usize;
+    let has_length = inside.iter().any(|token| {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        token == ";" && depth == 0
+    });
+    let holds_bytes = inside.first().is_some_and(|first| first.ends_with("u8"));
+    !holds_bytes && (is_vec || !has_length)
+}
+
+/// Does the name at `at` call a plain fn? A method's name says nothing without its receiver's type.
+fn is_plain_call(tokens: &[String], at: usize) -> bool {
+    word(tokens, past_generics(tokens, at + 1)) == "(" && word(tokens, at.wrapping_sub(1)) != "."
+}
+
+/// What a plain fn's return is filed under.
+fn called(name: &str) -> String {
+    format!("{name}()")
+}
+
+/// What the kernel's own sources say about its types. A name means what its crate says, or else what the
+/// crates below it say.
+#[derive(Default)]
+struct Types {
+    /// By crate and name: the body of each type, and what each alias stands for.
+    bodies: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
+    below: BTreeMap<String, BTreeSet<String>>,
+    /// The types of ours, by crate and name, that hold a holder.
+    holders: BTreeSet<(String, String)>,
+}
+
+impl Types {
+    fn read(sources: &[Source], below: BTreeMap<String, BTreeSet<String>>) -> Types {
+        let mut types = Types {
+            below,
+            ..Types::default()
+        };
+        for source in sources {
+            let tokens = &source.tokens;
+            let bodies = types.bodies.entry(source.krate.clone()).or_default();
+            for definition in type_definitions(tokens) {
+                let body = &tokens[definition.body];
+                let body = match tokens[definition.keyword].as_str() {
+                    "enum" => without_variant_names(body),
+                    _ => body.to_vec(),
+                };
+                bodies.entry(definition.name).or_default().push(body);
+            }
+            for (name, stands_for) in aliases(tokens) {
+                bodies.entry(name).or_default().push(stands_for);
+            }
+            // A plain fn's name is no type's, so what it gives goes under its name as a call.
+            for function in functions(tokens).iter().filter(|function| function.header.is_empty()) {
+                let gives = function.returns.split(' ').map(str::to_string).collect();
+                bodies.entry(called(function.name)).or_default().push(gives);
+            }
+        }
+        loop {
+            let mut found = Vec::new();
+            for (krate, names) in &types.bodies {
+                for (name, bodies) in names {
+                    let by_count = |body: &&Vec<String>| {
+                        let body = body.join(" ");
+                        let entry = (krate.as_str(), name.as_str(), body.as_str());
+                        (entry == SCOPED_BUNDLE_BY_COUNT && !types.is_holder(krate, SCOPED_BUNDLE_INNER))
+                            || PLAIN_TEXT_BY_COUNT.iter().any(|row| *row == entry)
+                    };
+                    let mut held = bodies.iter().filter(|body| !by_count(body)).flatten();
+                    if held.any(|token| types.is_holder(krate, token)) {
+                        found.push((krate.clone(), name.clone()));
+                    }
+                }
+            }
+            let before = types.holders.len();
+            types.holders.extend(found);
+            if types.holders.len() == before {
+                return types;
+            }
+        }
+    }
+
+    /// What `name` means in this crate: each body, with the crate that wrote it.
+    fn find<'a>(&'a self, krate: &'a str, name: &str) -> Vec<(&'a str, &'a Vec<String>)> {
+        let written_in = |krate: &'a str| {
+            let bodies = self.bodies.get(krate).and_then(|names| names.get(name));
+            bodies.into_iter().flatten().map(move |body| (krate, body)).collect::<Vec<_>>()
+        };
+        let own = written_in(krate);
+        if !own.is_empty() {
+            return own;
+        }
+        let below = self.below.get(krate).into_iter().flatten();
+        below.flat_map(|krate| written_in(krate)).collect()
+    }
+
+    fn is_holder(&self, krate: &str, name: &str) -> bool {
+        let holds = |(owner, _): &(&str, &Vec<String>)| self.holders.contains(&(owner.to_string(), name.to_string()));
+        HOLDERS.contains(&name) || self.find(krate, name).iter().any(holds)
+    }
+
+    /// Is the collection named at `at` keyed by the runtime's own holder of one actor?
+    fn keyed_by_runtime_holder(&self, krate: &str, tokens: &[String], at: usize) -> bool {
+        if word(tokens, at + 1) != "<" || !self.find(krate, RUNTIME_HOLDER).is_empty() {
+            return false;
+        }
+        let mut depth = 0_usize;
+        let mut last = "";
+        for token in tokens.iter().skip(at + 2) {
+            match token.as_str() {
+                "<" => depth += 1,
+                ">" if depth > 0 => depth -= 1,
+                ">" => return last == RUNTIME_HOLDER,
+                "," if depth == 0 => return last == RUNTIME_HOLDER,
+                other => last = other,
+            }
+        }
+        false
+    }
+
+    /// The first map, set, cache, queue or list these tokens hold that no `ScopedMap` keeps.
+    fn unkeyed(&self, krate: &str, tokens: &[String], seen: &mut BTreeSet<(String, String)>) -> Option<String> {
+        let mut at = 0;
+        while at < tokens.len() {
+            let name = tokens[at].as_str();
+            if name == MAP {
+                at = past_generics(tokens, at + 1);
+                continue;
+            }
+            if name == SCOPED_BUNDLE_BY_COUNT.1 && !self.is_holder(SCOPED_BUNDLE_BY_COUNT.0, SCOPED_BUNDLE_BY_COUNT.1) {
+                at += 1;
+                continue;
+            }
+            if name == "dyn" {
+                return Some("a trait object, and nothing can read what one holds".to_string());
+            }
+            if is_collection(name) {
+                let holds_bytes =
+                    word(tokens, at + 1) == "<" && word(tokens, at + 2) == "u8" && word(tokens, at + 3) == ">";
+                if !holds_bytes && !self.keyed_by_runtime_holder(krate, tokens, at) {
+                    return Some(name.to_string());
+                }
+                at = past_generics(tokens, at + 1);
+                continue;
+            }
+            if name == "[" && opens_a_list(tokens, at) {
+                return Some("a list in brackets".to_string());
+            }
+            let mut means = vec![name.to_string()];
+            if is_plain_call(tokens, at) {
+                means.push(called(name));
+            }
+            for name in &means {
+                for (owner, body) in self.find(krate, name) {
+                    if seen.insert((owner.to_string(), name.clone())) {
+                        if let Some(found) = self.unkeyed(owner, body, seen) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// A map or a set in these tokens keyed by bare text, through the kernel's own types.
+    fn keyed_by_text(&self, krate: &str, tokens: &[String], seen: &mut BTreeSet<(String, String)>) -> Option<String> {
+        for (at, token) in tokens.iter().enumerate() {
+            let by_text = match (word(tokens, at + 1), word(tokens, at + 2), word(tokens, at + 3)) {
+                ("<", "String" | "str", _) | ("<", "&", "str") => true,
+                _ => false,
+            };
+            if is_type_name(token) && by_text && LOOKUP_KINDS.iter().any(|kind| token.ends_with(kind)) {
+                return Some(token.clone());
+            }
+            for (owner, body) in self.find(krate, token) {
+                if seen.insert((owner.to_string(), token.clone())) {
+                    if let Some(found) = self.keyed_by_text(owner, body, seen) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// What in a constant's type could hold state, or can't be read.
+    fn state_in(&self, krate: &str, tokens: &[String], top: bool, seen: &mut BTreeSet<(String, String)>) -> Option<String> {
+        for (at, token) in tokens.iter().enumerate() {
+            if !is_type_name(token) || word(tokens, at + 1) == "::" {
+                continue;
+            }
+            if STATE.contains(&token.as_str()) || token.starts_with("Atomic") || is_collection(token) {
+                return Some(token.clone());
+            }
+            let bodies = self.find(krate, token);
+            if bodies.is_empty() {
+                if top && !PLAIN.contains(&token.as_str()) {
+                    return Some(format!("{token}, a type this check can't read"));
+                }
+            } else {
+                for (owner, body) in bodies {
+                    if seen.insert((owner.to_string(), token.clone())) {
+                        if let Some(found) = self.state_in(owner, body, false, seen) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// What is wrong with a static of this type, if anything.
+    fn wrong_static(&self, krate: &str, ty: &[String]) -> Option<String> {
+        let mut at = 0;
+        loop {
+            while word(ty, at + 1) == "::" {
+                at += 2;
+            }
+            let name = word(ty, at);
+            if name == MAP {
+                return None;
+            }
+            if !LOCKS.contains(&name) || word(ty, at + 1) != "<" {
+                return self.state_in(krate, ty, true, &mut BTreeSet::new());
+            }
+            at += 2;
+        }
+    }
+}
+
+// ---- process-wide state ----
+
+fn statics(source: &Source, types: &Types) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "static") {
+        let mut at = keyword + 1;
+        if matches!(word(tokens, at), "mut" | "ref") {
+            at += 1;
+        }
+        if word(tokens, at) == "$" {
+            at += 1;
+        }
+        let name = word(tokens, at);
+        let ty = &tokens[(at + 2).min(tokens.len())..];
+        let mut depth = 0_usize;
+        let end = ty.iter().enumerate().find_map(|(i, token)| {
+            match token.as_str() {
+                ">" if word(ty, i.wrapping_sub(1)) == "-" => {}
+                "<" | "(" | "[" => depth += 1,
+                ">" | ")" | "]" => depth = depth.saturating_sub(1),
+                "=" | ";" if depth == 0 => return Some(i),
+                _ => {}
+            }
+            None
+        });
+        let (":", Some(end)) = (word(tokens, at + 1), end) else {
+            found.push(format!(
+                "a static this check can't read, at `static {name}`: keep it out of kernel code"
+            ));
+            continue;
+        };
+        if let Some(what) = types.wrong_static(&source.krate, &ty[..end]) {
+            found.push(format!(
+                "static {name} holds {what}: a static keyed by less than its full scope fails the build, so keep \
+                 it in a ScopedMap (temper_kernel::scope) or don't keep it"
+            ));
+        }
+    }
+    found
+}
+
+/// The names this file binds with `let` to something holding an unkeyed collection.
+fn bound_collections(source: &Source, types: &Types) -> Vec<(String, Range<usize>)> {
+    let tokens = &source.tokens;
+    let mut bound = Vec::new();
+    for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "let") {
+        let name_at = if word(tokens, keyword + 1) == "mut" {
+            keyword + 2
+        } else {
+            keyword + 1
+        };
+        let mut depth = 0_usize;
+        let mut end = name_at;
+        while end < tokens.len() && (depth > 0 || tokens[end] != ";") {
+            match tokens[end].as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            end += 1;
+        }
+        let holds = types.unkeyed(&source.krate, &tokens[name_at + 1..end], &mut BTreeSet::new());
+        if holds.is_some() && is_name(word(tokens, name_at)) {
+            bound.push((tokens[name_at].clone(), keyword..block_end(tokens, keyword)));
+        }
+    }
+    bound
+}
+
+/// Where the block holding this token ends: at its closing brace, or the file's end. A `let`'s name is seen only from
+/// that `let` to there, since no other code sees that binding (decision 157, Sesh item 14 (a)).
+fn block_end(tokens: &[String], at: usize) -> usize {
+    let mut depth = 0_usize;
+    for (end, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" if depth == 0 => return end,
+            "}" => depth -= 1,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What `shared_holders` read wrong before, as a kernel crate's file, and how many lines are due. Before decision 157, a
+/// `let` of an unkeyed list in one fn made every holder of that name anywhere in the file share it. Before 12 November,
+/// an enum's variant names were read as types, so serve's `WillNotServe::Node(IoFailure)` shared whatever temper-step's
+/// `Node` held. A variant's fields are still read, and a trait object in one is still refused.
+const SCOPE_CASES: [(&str, usize); 5] = [
+    (
+        "fn one() -> usize { let held = [String::new()]; held.len() }\n\
+         fn two() -> Arc<ScopedMap<AppModules>> { let mut held = ScopedMap::new(); held.insert(&app, modules); Arc::new(held) }",
+        0,
+    ),
+    (
+        "fn one() -> usize { 0 }\n\
+         fn two() -> usize { let held = [String::new()]; let shared = Arc::new(held); shared.len() }",
+        1,
+    ),
+    (
+        "enum Failed { Usage(&'static str), #[allow(dead_code)] Node(u8), ModuleHost }\n\
+         struct Node { held: Vec<String> }\n\
+         struct ModuleHost { held: Vec<String> }\n\
+         fn shared(failed: Arc<Failed>) {}",
+        0,
+    ),
+    (
+        "enum Failed { Node(Node), Other { node: Node }, Last = 3 }\n\
+         struct Node { held: Vec<String> }\n\
+         fn shared(failed: Arc<Failed>) {}",
+        1,
+    ),
+    (
+        "enum Failed { Node(u8), Hook(Box<dyn Fn() + Send>) }\n\
+         fn shared(failed: Arc<Failed>) {}",
+        1,
+    ),
+];
+
+/// The cases above, each read as temper-kernel's.
+fn scope_cases() -> Result<()> {
+    for (text, due) in SCOPE_CASES {
+        let source = Source {
+            file: "crates/temper-kernel/src/case.rs".to_string(),
+            krate: "temper-kernel".to_string(),
+            spells_no_path: false,
+            text: text.to_string(),
+            tokens: scan(text).tokens,
+        };
+        let types = Types::read(std::slice::from_ref(&source), BTreeMap::new());
+        let found = shared_holders(&source, &types);
+        if found.len() != due {
+            return Err(format!("shared_holders read {text:?} as {found:?}, where {due} lines are due"));
+        }
+    }
+    Ok(())
+}
+
+/// The one file whose shared holders are one search's working, by Sesh's "1 2 3 all yes" (decision 113): its tables live in
+/// one `AppOnTheStep`, go when it goes, and hold only what can be worked out again, so they outlive no run and no app. `Name`
+/// sits in one of them, for that one search. The static rule still reads this file.
+const ONE_SEARCH_S_WORKING: &str = "crates/temper-admission/src/explore_app.rs";
+
+fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
+    if source.file == ONE_SEARCH_S_WORKING {
+        return Vec::new();
+    }
+    let tokens = &source.tokens;
+    let bound = bound_collections(source, types);
+    let mut found = Vec::new();
+    for (at, holder) in tokens.iter().enumerate() {
+        if !types.is_holder(&source.krate, holder) {
+            continue;
+        }
+        // `Arc<..>`, `Arc::<..>::new(..)` and `Arc::new(..)`: what it holds is what follows.
+        let held = match (word(tokens, at + 1), word(tokens, at + 2), word(tokens, at + 3)) {
+            ("<", _, _) => angle_closer(tokens, at + 1).map(|close| at + 2..close),
+            ("::", "<", _) => angle_closer(tokens, at + 2).map(|close| at + 3..close),
+            ("::", _, "(") => closer(tokens, at + 3).map(|close| at + 4..close),
+            _ => None,
+        };
+        let Some(held) = held else { continue };
+        let held = &tokens[held];
+        if (source.file.as_str(), spaced(held).as_str()) == RUSTLS_CLOCK {
+            continue;
+        }
+        let is_scoped_bundle = source.file == SCOPED_BUNDLE_FILE
+            && !types.is_holder(&source.krate, SCOPED_BUNDLE_INNER)
+            && (held == [SCOPED_BUNDLE_INNER] || (word(held, 0) == SCOPED_BUNDLE_INNER && word(held, 1) == "{"));
+        if is_scoped_bundle {
+            continue;
+        }
+        let what = types
+            .unkeyed(&source.krate, held, &mut BTreeSet::new())
+            .or_else(|| {
+                let in_sight = |token: &&String| bound.iter().any(|(name, seen)| name == *token && seen.contains(&at));
+                held.iter().find(in_sight).cloned()
+            })
+            .or_else(|| {
+                held.iter()
+                    .any(|token| token == "_")
+                    .then(|| "what it infers".to_string())
+            });
+        if let Some(what) = what {
+            found.push(format!(
+                "{holder} shares {what}, keyed by less than its full scope: keep it in a ScopedMap \
+                 (temper_kernel::scope), under a type that says which scope keys it"
+            ));
+        }
+    }
+    found
+}
+
+/// The line for rustls's clock lets by that one holder in that one file and nothing else: an `Arc` over another trait
+/// object in the client, or over the clock in another file, is refused as before.
+fn the_rustls_clock_alone(types: &Types) -> Vec<String> {
+    let found = |file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: "temper-egress".to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, types).is_empty()
+    };
+    let (client, clock) = RUSTLS_CLOCK;
+    let held = format!("fn f(held: Arc<{clock}>) {{}}");
+    let mut broken = Vec::new();
+    if found(client, &held) {
+        broken.push(format!("{client}: an Arc over {clock}, which the line for rustls's clock lets by, is refused"));
+    }
+    for (file, text) in [
+        (client, "fn f(held: Arc<dyn Network>) {}".to_string()),
+        (client, "fn f(held: Arc<dyn TimeProvider + Send>) {}".to_string()),
+        (client, "fn f(held: Arc<Vec<dyn TimeProvider>>) {}".to_string()),
+        ("crates/temper-egress/src/vault.rs", held.clone()),
+        ("crates/temper-serve/src/bin/temper-serve.rs", held.clone()),
+    ] {
+        if !found(file, &text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: the line for rustls's clock lets by more than {clock} in {client}"
+            ));
+        }
+    }
+    broken
+}
+
+/// `SCOPED_BUNDLE_BY_COUNT` lets by only `LoadedBundle` in `temper-kernel` when `ScopedLoaded` itself holds no holder,
+/// and `shared_holders` lets by `Arc<ScopedLoaded>` / `Arc::new(ScopedLoaded { .. })` only in `served.rs`. A
+/// `ScopedLoaded` containing a `Mutex` must still make both `LoadedBundle` and `MoveMachine` holders, and any wrong
+/// crate, name, body, or file is refused as before.
+fn the_scoped_bundle_alone() -> Vec<String> {
+    let read_types = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        let mut below = BTreeMap::new();
+        below.insert("temper-host".to_string(), BTreeSet::from(["temper-kernel".to_string()]));
+        Types::read(&[source], below)
+    };
+    let good = "struct ScopedLoaded { table: BTreeMap<u8, u8>, } \
+                pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, } \
+                pub struct MoveMachine { table: LoadedBundle, }";
+    let mut broken = Vec::new();
+    let good_types = read_types("temper-kernel", SCOPED_BUNDLE_FILE, good);
+    if good_types.is_holder("temper-kernel", "LoadedBundle") || good_types.is_holder("temper-kernel", "MoveMachine") {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: LoadedBundle over plain ScopedLoaded is still marked a holder"
+        ));
+    }
+    let bad_inner = "struct ScopedLoaded { m: Mutex<u8>, } \
+                     pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, } \
+                     pub struct MoveMachine { table: LoadedBundle, }";
+    let bad_inner_types = read_types("temper-kernel", SCOPED_BUNDLE_FILE, bad_inner);
+    if !bad_inner_types.is_holder("temper-kernel", "LoadedBundle")
+        || !bad_inner_types.is_holder("temper-kernel", "MoveMachine")
+    {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: `struct ScopedLoaded {{ m: Mutex<u8> }}` gets by without making MoveMachine a holder"
+        ));
+    }
+    for (krate, name, text) in [
+        ("temper-host", "LoadedBundle", good),
+        ("temper-serve", "LoadedBundle", good),
+        (
+            "temper-kernel",
+            "OtherBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct OtherBundle { loaded: Arc<ScopedLoaded>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "pub struct LoadedBundle { loaded: Arc<Vec<u8>>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct LoadedBundle { loaded: Arc<Mutex<ScopedLoaded>>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, extra: u8, }",
+        ),
+    ] {
+        let types = read_types(krate, SCOPED_BUNDLE_FILE, text);
+        if !types.is_holder(krate, name) {
+            broken.push(format!(
+                "{krate}: `{text}` gets by: SCOPED_BUNDLE_BY_COUNT lets by more than LoadedBundle in temper-kernel"
+            ));
+        }
+    }
+    let check_shared = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, &good_types).is_empty()
+    };
+    if check_shared(
+        "temper-kernel",
+        SCOPED_BUNDLE_FILE,
+        "fn f(loaded: Arc<ScopedLoaded>) { let _ = Arc::new(ScopedLoaded { table: BTreeMap::new() }); }",
+    ) {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: Arc<ScopedLoaded> in served.rs is refused"
+        ));
+    }
+    for (krate, file, text) in [
+        ("temper-kernel", "crates/temper-kernel/src/commit.rs", "fn f(loaded: Arc<ScopedLoaded>) {}"),
+        (
+            "temper-kernel",
+            "crates/temper-kernel/src/commit.rs",
+            "fn f() { let _ = Arc::new(ScopedLoaded { table: BTreeMap::new() }); }",
+        ),
+        ("temper-host", "crates/temper-host/src/modules.rs", "fn f(loaded: Arc<ScopedLoaded>) {}"),
+        ("temper-host", "crates/temper-host/src/modules.rs", "fn f(loaded: Arc<Vec<LoadedBundle>>) {}"),
+        ("temper-kernel", SCOPED_BUNDLE_FILE, "fn f(loaded: Arc<Vec<String>>) {}"),
+    ] {
+        if !check_shared(krate, file, text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: SCOPED_BUNDLE_FILE lets by more than Arc<ScopedLoaded> in {SCOPED_BUNDLE_FILE}"
+            ));
+        }
+    }
+    broken
+}
+
+fn leaks(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let is_leak = |at: &usize| tokens[*at] == "leak" && matches!(word(tokens, at.wrapping_sub(1)), "." | "::");
+    (0..tokens.len())
+        .filter(is_leak)
+        .map(|_| "leak makes a process-wide value with no static: keep it in a ScopedMap".to_string())
+        .collect()
+}
+
+/// Does a literal's text hold a `/`, written as itself or as an escape?
+fn holds_slash(text: &str) -> bool {
+    let text = text.to_lowercase().replace('_', "");
+    text.contains('/')
+        || text.contains("\\x2f")
+        || text.split("\\u{").skip(1).any(|hex| hex.trim_start_matches('0').starts_with("2f}"))
+}
+
+/// Is this token a char literal? A lifetime has no closing quote.
+fn is_char_literal(token: &str) -> bool {
+    token.strip_prefix('b').unwrap_or(token).starts_with('\'') && token.len() > 2 && token.ends_with('\'')
+}
+
+/// Whether a literal holds a format spec that writes one value as `KEY_DIGITS` hex digits, or may: in hex of either
+/// case (`x`, `X`, and their `?` forms), with a name or a position before its colon, any fill and alignment, a sign, and
+/// a width of `KEY_DIGITS` or more (two more with `#`, whose `0x` counts), or a width the call gives (`$`), which could be
+/// that; a precision, which an integer ignores, changes nothing. What this can't tell from a digest's hex it leaves: a
+/// value written a byte at a time (`{byte:02x}`), and a width under `KEY_DIGITS` or none (`{id:x}`, `{:#033x}`), which
+/// writes a random id's 128 bits as 32 digits whenever its top digit is not zero, 15 ids in 16. The `.bits()` rule
+/// beside it keeps an id's bits from being read as a number outside the kernel's scope file; an id's text
+/// (`as_value_text`), padded by a spec that is not hex (`{:0>32}`), is a way past both this and that, which this check
+/// does not watch.
+fn writes_key_form(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        if let Some(escaped) = after.strip_prefix('{') {
+            rest = escaped;
+            continue;
+        }
+        let Some(close) = after.find('}') else {
+            return false;
+        };
+        if let Some((_, spec)) = after[..close].split_once(':')
+            && key_spec(spec)
+        {
+            return true;
+        }
+        rest = &after[close + 1..];
+    }
+    false
+}
+
+/// One format spec, after its colon: `[[fill]align][sign]['#']['0'][width]['.' precision]` and a hex type.
+fn key_spec(spec: &str) -> bool {
+    let spec = spec.strip_suffix('?').unwrap_or(spec);
+    let Some(mut body) = spec.strip_suffix(['x', 'X']) else {
+        return false;
+    };
+    let aligned = |text: &str| text.starts_with(['<', '^', '>']);
+    if let Some(fill) = body.chars().next()
+        && aligned(&body[fill.len_utf8()..])
+    {
+        body = &body[fill.len_utf8() + 1..];
+    } else if aligned(body) {
+        body = &body[1..];
+    }
+    body = body.strip_prefix(['+', '-']).unwrap_or(body);
+    let prefixed = body.starts_with('#');
+    body = body.strip_prefix('#').unwrap_or(body);
+    body = body.split_once('.').map_or(body, |(width, _)| width);
+    if body.len() > 1 {
+        body = body.strip_prefix('0').unwrap_or(body);
+    }
+    if body.ends_with('$') {
+        return true;
+    }
+    body.parse::<usize>().is_ok_and(|width| width >= KEY_DIGITS + if prefixed { 2 } else { 0 })
+}
+
+/// Key text comes from a handle, so a crate that holds the runtime spells no path, only the host's scope
+/// file calls the runtime's path builders, and only the kernel's scope file writes an id as a key does or
+/// reads an id's bits.
+fn hand_written_paths(source: &Source) -> Vec<String> {
+    let mut found = Vec::new();
+    if source.file != KERNEL_FILE {
+        let tokens = &source.tokens;
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == "bits") {
+            let before = word(tokens, at.wrapping_sub(1));
+            if before == "::" || (before == "." && word(tokens, at + 1) == "(") {
+                found.push(format!(
+                    "an id's bits are read here: key text comes only from a handle, in {KERNEL_FILE}, and a key \
+                     written from a scope value can drop part of its scope"
+                ));
+            }
+        }
+        let writes_a_key = |text: &str| text.contains(KEY_SPELLED) || writes_key_form(text);
+        for literal in string_literals(&source.text).iter().filter(|literal| writes_a_key(&literal.text)) {
+            found.push(format!(
+                "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
+                 door would mint whatever scope this text named",
+                literal.text
+            ));
+        }
+    }
+    if source.file != HOST_FILE {
+        for name in source.tokens.iter().filter(|token| RUNTIME_PATHS.contains(&token.as_str())) {
+            found.push(format!(
+                "{name} here: a path in the bucket comes from a handle, through {HOST_FILE} and nothing else"
+            ));
+        }
+    }
+    if source.spells_no_path {
+        let literals = string_literals(&source.text).into_iter().map(|literal| literal.text);
+        let chars = reading::source::scan(&source.text).tokens.into_iter().filter(|token| is_char_literal(token));
+        for text in literals.chain(chars).filter(|text| holds_slash(text)) {
+            found.push(format!(
+                "{text:?} writes key text by hand: a key comes from a handle, so that it carries the whole scope, and \
+                 in a crate that holds the runtime or touches files a `/` in a literal reads as a path"
+            ));
+        }
+    }
+    found
+}
+
+/// Nothing goes by the name of a type this check stops at, or stands for the handle: it couldn't follow them.
+fn other_names(source: &Source) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, stands_for) in aliases(&source.tokens) {
+        if name == MAP || name == HANDLE || SCOPES.contains(&name.as_str()) {
+            found.push(format!("{name} here is an alias, and it must be the kernel's own"));
+        }
+        if stands_for.iter().any(|token| token == HANDLE) {
+            found.push(format!("{name} is another name for {HANDLE}, which this check can't follow"));
+        }
+        // `type Scope = ..` in an `impl Scoped` says which scope keeps a value.
+        if name != "Scope" && stands_for.iter().any(|token| SCOPES.contains(&token.as_str())) {
+            found.push(format!("{name} is another name for a scope, which this check can't follow"));
+        }
+    }
+    found
+}
+
+/// A value's `impl Scoped` keeps it under one scope, so it holds no map of its own keyed by bare text, which
+/// is how a tenant's value could keep its apps by name.
+fn scoped_values(source: &Source, types: &Types) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "Scoped" && word(tokens, at + 1) == "for") {
+        let value = [word(tokens, at + 2).to_string()];
+        if let Some(what) = types.keyed_by_text(&source.krate, &value, &mut BTreeSet::new()) {
+            found.push(format!(
+                "{} is kept under a scope and holds a {what} keyed by bare text: key it by an id, or keep each one \
+                 in a ScopedMap under its own scope",
+                value[0]
+            ));
+        }
+    }
+    found
+}
+
+/// What a kernel crate can't do at all, wherever it is: reach the runtime's handler context away from the host's
+/// transaction, be another actor of the runtime, or build a scope from values.
+fn off_the_real_path(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let file = source.file.as_str();
+    let mut found = Vec::new();
+    if file != HOST_LIB && file != HOST_FILE {
+        for name in [HOST_CTX_TYPE, RUNNING_CALL] {
+            if tokens.iter().any(|token| token == name) {
+                found.push(format!(
+                    "{name} here: a handler's context goes only to the host's transaction, in {HOST_LIB}, which \
+                     mints this move's handle with it"
+                ));
+            }
+        }
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "Actor" && word(tokens, at + 1) == "for") {
+        if file != HOST_LIB || !spaced(&tokens[..at]).ends_with("< M : temper_kernel :: MakesMachine >") {
+            found.push(format!(
+                "another actor of the runtime, for {}: `{HOST_ACTOR}` in {HOST_LIB} is the one, and it mints a handle \
+                 for each move",
+                word(tokens, at + 2)
+            ));
+        }
+    }
+    // A module of the host can reach its transaction's `ctx` with no `Ctx` in sight.
+    if source.krate == HOST_CRATE && file != HOST_LIB {
+        let allowed = if file == HOST_FILE { HOST_FILE_CTX_USES } else { 0 };
+        let named = tokens.iter().filter(|token| *token == "ctx").count();
+        if named != allowed {
+            found.push(format!(
+                "`ctx` is named {named} times here, and only {HOST_LIB} and {RUNNING_CALL} use a handler's context: a \
+                 module of the host could use its transaction's without naming {HOST_CTX_TYPE}"
+            ));
+        }
+    }
+    // A machine runs in no scope only by saying so, and the default says no.
+    for function in functions(tokens).iter().filter(|function| function.name == RUNS_IN) {
+        let fine = match file {
+            MACHINE_FILE => function.whole == RUNS_IN_REFUSES,
+            PLATFORM_FILE => function.header == "ActorMachine for PlatformMachine",
+            _ => false,
+        };
+        if !fine {
+            found.push(format!(
+                "{RUNS_IN} here: the default in {MACHINE_FILE} is `{RUNS_IN_REFUSES}`, so an actor the door refused serves \
+                 nothing, and only the platform machine, for the cluster's log, runs in no scope"
+            ));
+        }
+    }
+    if file != IR_FILE && file != KERNEL_FILE {
+        for at in (0..tokens.len()).filter(|&at| SCOPES.contains(&tokens[at].as_str())) {
+            let after = if word(tokens, at + 1) == ">" { at + 2 } else { at + 1 };
+            if word(tokens, after) == "::" && matches!(word(tokens, after + 1), "new" | "default") {
+                found.push(format!(
+                    "{}::{} here: a scope comes from a handle, and one built from a request's or a record's values \
+                     chooses what a move reads and writes",
+                    tokens[at],
+                    word(tokens, after + 1)
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// The host's transaction is the only way to the actor's state, made only with the handle of its move.
+fn real_path(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut broken = Vec::new();
+    let txn = type_definitions(tokens).into_iter().find(|definition| definition.name == TXN);
+    let fields = txn.as_ref().map(|definition| spaced(&tokens[definition.body.clone()]));
+    if fields.as_deref() != Some(TXN_FIELDS) {
+        broken.push(format!("{TXN} must hold exactly `{TXN_FIELDS}`, and holds {fields:?}"));
+    }
+    let functions = functions(tokens);
+    let of_txn = || functions.iter().filter(|function| function.header == TXN_HEADER);
+    for (name, body) in TXN_FNS {
+        if !of_txn().any(|function| function.name == name && function.body == body) {
+            broken.push(format!(
+                "{TXN}::{name} must be `{body}`, so that each move has its own handle and a refused name reaches nothing"
+            ));
+        }
+    }
+    if of_txn().count() != TXN_FNS.len() {
+        broken.push(format!("{TXN} has {} fns of its own, and {TXN_FNS:?} are the only ones", of_txn().count()));
+    }
+    let of_seam: Vec<&Function> = functions.iter().filter(|function| function.header == SEAM_HEADER).collect();
+    if of_seam.is_empty() {
+        broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
+    }
+    if !of_seam.iter().any(|function| function.name == "send" && function.body == SEAM_SEND) {
+        broken.push(format!("the seam's send must be `{SEAM_SEND}`, so that a bare name stays inside its own scope"));
+    }
+    let sends = spaced(tokens).matches(CTX_SEND).count();
+    if sends != 1 {
+        broken.push(format!(
+            "`{CTX_SEND}` is named {sends} times, and only the seam's send may name it, as `{SEAM_SEND}`: another could send \
+             to any actor by its runtime name, past the handle, another tenant's included. A send to another app has to \
+             be added to this check openly"
+        ));
+    }
+    // A move's transaction is the only thing a handler's `ctx` makes, and it does only what is listed.
+    let blocks = impl_blocks(tokens);
+    let in_impl_of = |headers: &[&str], at: usize| {
+        blocks.iter().any(|(header, block)| headers.contains(&header.as_str()) && block.contains(&at))
+    };
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "ctx") {
+        let is = |form: &[&str], from: usize| {
+            at >= from && tokens.len() >= at - from + form.len() && form.iter().zip(&tokens[at - from..]).all(|(a, b)| a == b)
+        };
+        // A listed method, through what holds it.
+        let calls_on = |holder: &str, methods: &[&str]| {
+            at >= 2
+                && word(tokens, at - 2) == holder
+                && word(tokens, at - 1) == "."
+                && word(tokens, at + 1) == "."
+                && methods.contains(&word(tokens, at + 2))
+                && word(tokens, at + 3) == "("
+        };
+        let of_the_seam = in_impl_of(&[TXN_HEADER, SEAM_HEADER], at) && calls_on("self", &SEAM_CTX);
+        let makes_the_txn = in_impl_of(&[TXN_HEADER], at) && TXN_MADE_FROM_CTX.iter().any(|(form, from)| is(form, *from));
+        if !of_the_seam && !makes_the_txn && !calls_on("txn", &THROUGH_TXN_CTX) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) {
+            broken.push(format!(
+                "`ctx` at `{}` : a handler's context makes this move's {TXN} and does nothing else, and that \
+                 transaction does only {SEAM_CTX:?} with it, and an activation only {THROUGH_TXN_CTX:?} through it",
+                spaced(&tokens[at.saturating_sub(3)..(at + 4).min(tokens.len())])
+            ));
+        }
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == HOST_CTX_TYPE) {
+        let is_parameter = at >= 4 && CTX_PARAMETER.iter().zip(&tokens[at - 4..]).all(|(a, b)| a == b);
+        let in_import = at_top_level(&spaced(tokens), HOST_RUNTIME_IMPORT)
+            && spaced(&tokens[..=at]).ends_with("use temperd_execution :: actor :: { Actor , Ctx");
+        if !is_parameter && !in_import {
+            broken.push(format!(
+                "{HOST_CTX_TYPE} at `{}`: only a parameter named `ctx` holds one, so the rules above can follow it",
+                spaced(&tokens[at.saturating_sub(4)..(at + 2).min(tokens.len())])
+            ));
+        }
+    }
+    let named = tokens.iter().filter(|token| *token == RUNNING_CALL).count();
+    if named != 2 {
+        broken.push(format!("{RUNNING_CALL} is named {named} times here: its import, and its one call in {TXN}::new"));
+    }
+    let activate = functions.iter().find(|function| function.header == HOST_ACTOR && function.name == "activate");
+    if !activate.is_some_and(|function| function.body.starts_with(ACTIVATE_STARTS)) {
+        broken.push(format!("activate must start `{ACTIVATE_STARTS}`, or an actor the door refused is served"));
+    }
+    broken
+}
+
+/// The node's catalog keeps each app's bundle and pace under that app's scope, whichever tenant's activation reads it.
+fn node_catalog(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let definitions = type_definitions(tokens);
+    let mut holds = definitions.iter().filter(|definition| definition.name == NODE_CATALOG);
+    let first = holds.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+    if first.as_deref() == Some(NODE_CATALOG_FIELDS) && holds.next().is_none() {
+        return Vec::new();
+    }
+    vec![format!(
+        "{NODE_CATALOG} is the node's catalog, handed to every activation of every tenant, and must be defined once here \
+         holding exactly `{NODE_CATALOG_FIELDS}`, and holds {first:?}: keyed by less than an app's scope, one tenant's \
+         install replaces what another's actors are served (L2-186)"
+    )]
+}
+
+/// What the runtime holds for the whole node, and hands every activation, is the kernel's catalog and where a node finds
+/// a bundle it was not started with, and nothing else.
+fn node_given(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let text = spaced(tokens);
+    let mut broken = Vec::new();
+    let given = text.matches("type Given =").count();
+    if given != 1 || !text.contains(HOST_GIVEN) {
+        broken.push(format!(
+            "the runtime's `Given` is written {given} times here, and must be once, as `{HOST_GIVEN}`: what the runtime \
+             holds for the node is handed to every activation of every tenant"
+        ));
+    }
+    let definitions = type_definitions(tokens);
+    for (name, fields) in HOST_GIVEN_TYPES {
+        let mut defined = definitions.iter().filter(|definition| definition.name == name);
+        let first = defined.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+        if first.as_deref() != Some(fields) || defined.next().is_some() {
+            broken.push(format!(
+                "{name} is what the runtime holds for the node, and must be defined once here holding exactly `{fields}`, \
+                 and holds {first:?}: whatever else it kept, every tenant's activation would read"
+            ));
+        }
+    }
+    broken
+}
+
+/// A key's id comes from a handle, or back from what the kernel wrote.
+fn key_id_rules(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut broken = Vec::new();
+    let definitions = type_definitions(tokens);
+    match definitions.iter().find(|definition| definition.name == KEY_TYPE) {
+        Some(definition) => {
+            let body = spaced(&tokens[definition.body.clone()]);
+            if body != KEY_FIELDS {
+                broken.push(format!("{KEY_TYPE} must hold `{KEY_FIELDS}` privately, and is `{body}`"));
+            }
+            let attributes = attributes_above(tokens, definition.keyword);
+            if attributes != [KEY_DERIVES] {
+                broken.push(format!(
+                    "{KEY_TYPE} carries {attributes:?}: only `{KEY_DERIVES}` makes no id from a value"
+                ));
+            }
+        }
+        None => broken.push(format!("{KEY_TYPE} is not defined here")),
+    }
+    for function in functions(tokens).iter().filter(|function| function.header == KEY_TYPE) {
+        let makes_one = function.returns.split(' ').any(|token| token == "Self" || token == KEY_TYPE);
+        if !makes_one {
+            continue;
+        }
+        if function.name == KEY_READ_BACK {
+            if !function.whole.starts_with(KEY_READ_BACK_HEAD) {
+                broken.push(format!(
+                    "{KEY_TYPE}::{KEY_READ_BACK} must stay `{KEY_READ_BACK_HEAD}`: from outside the crate it would make \
+                     any scope's id from text"
+                ));
+            }
+            continue;
+        }
+        let parameter = function.whole.split_once(&format!("fn {} ( ", function.name));
+        let handle = parameter.and_then(|(_, after)| after.split_once(" : & ScopeHandle < "));
+        let from_it = handle.is_some_and(|(name, _)| {
+            ["tenant_key_prefix", "app_key_prefix"]
+                .iter()
+                .any(|prefix| function.body.contains(&format!("scope : {name} . {prefix} ( ) ,")))
+        });
+        if !from_it {
+            broken.push(format!(
+                "{KEY_TYPE}::{} must take a handle first and write the id's scope from that handle's prefix, and is `{}`",
+                function.name, function.whole
+            ));
+        }
+    }
+    broken
+}
+
+/// Nothing but [`key_id_rules`]' ways makes a key's id, in the kernel crate that has it or above.
+fn key_id_uses(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == KEY_TYPE) {
+        if after_for(tokens, at) {
+            found.push(format!("a trait impl for {KEY_TYPE}: what it makes one from would name any scope's key"));
+        }
+        if word(tokens, at + 1) == "{" && !matches!(word(tokens, at.wrapping_sub(1)), "struct" | "impl") {
+            found.push(format!("{KEY_TYPE} built by hand: an id's scope comes from a handle"));
+        }
+    }
+    let functions = functions(tokens);
+    for function in &functions {
+        let by_value = function.returns.split(' ').any(|token| token == KEY_TYPE) && !function.returns.contains('&');
+        if by_value && function.header != KEY_TYPE {
+            found.push(format!(
+                "fn {} gives a {KEY_TYPE} and is not one of its own fns: another way to one would be a way past the handle",
+                function.name
+            ));
+        }
+    }
+    // Its read-back, by name, in a fn or outside one.
+    let as_called = format!("{KEY_TYPE} :: {KEY_READ_BACK}");
+    let calls = |text: &str| text.matches(&as_called).count();
+    let listed = KEY_READ_BACK_BY.iter().filter(|(file, _)| *file == source.file);
+    let in_listed: usize = listed
+        .flat_map(|(_, name)| functions.iter().filter(move |function| function.name == *name))
+        .map(|function| calls(&function.body))
+        .sum();
+    if calls(&spaced(tokens)) != in_listed {
+        found.push(format!(
+            "{as_called} here: only {KEY_READ_BACK_BY:?} read an id back from text, each from what the kernel wrote"
+        ));
+    }
+    found
+}
+
+// ---- the types ----
+
+/// Is this name, with any path or reference before it, what an `impl .. for` is for? The scan drops a
+/// lifetime, so `for &'a` reads as `for &`.
+fn after_for(tokens: &[String], at: usize) -> bool {
+    let mut at = at;
+    while at >= 2 && tokens[at - 1] == "::" {
+        at -= 2;
+    }
+    while at >= 1 && matches!(tokens[at - 1].as_str(), "&" | "mut") {
+        at -= 1;
+    }
+    at >= 1 && tokens[at - 1] == "for"
+}
+
+/// No impl can turn a value into a handle, and none but `Default` reads a `ScopedMap`.
+fn forged_impls(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        if token == HANDLE && after_for(tokens, at) {
+            found.push(format!(
+                "a trait impl for {HANDLE}: what it makes one from would be a second door"
+            ));
+        }
+        if token == MAP && after_for(tokens, at) && word(tokens, at.wrapping_sub(2)) != "Default" {
+            found.push(format!(
+                "a trait impl for {MAP} other than Default: one that reads it could serve one scope another's entries"
+            ));
+        }
+        if token == "Scope" && word(tokens, at + 1) == "for" {
+            let mut named = at + 2;
+            while word(tokens, named + 1) == "::" {
+                named += 2;
+            }
+            if source.file != IR_FILE || !SCOPES.contains(&word(tokens, named)) {
+                found.push(format!(
+                    "Scope for {}: the scopes are {SCOPES:?}, in {IR_FILE}",
+                    word(tokens, named)
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// The cluster's scope keeps one kind of state, what a node heard the cluster's log say of claimed pairs, and nothing
+/// else: so it is no way past the rules above for a map kept for a tenant or an app.
+fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
+    let mut broken = Vec::new();
+    let mut named_scoped = 0_usize;
+    for source in sources {
+        let tokens = &source.tokens;
+        let file = source.file.as_str();
+        // Each `type Scope = ..` that names the cluster's scope, wherever it is.
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == "type" && word(tokens, at + 1) == "Scope") {
+            let end = (at..tokens.len()).find(|&i| tokens[i] == ";").unwrap_or(tokens.len());
+            if tokens[at..end].iter().any(|token| token == CLUSTER_SCOPE) {
+                named_scoped += 1;
+                if file != CALLER_FILE {
+                    broken.push(format!(
+                        "{file}: a value kept under {CLUSTER_SCOPE}: only `{CLUSTER_SCOPED}` in {CALLER_FILE} may be, and \
+                         anything else under it would be a process-wide value kept for no tenant's or app's scope"
+                    ));
+                }
+            }
+        }
+        // The cluster's handle, named anywhere but where its mint makes it.
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == HANDLE) {
+            let named = (word(tokens, at + 1), word(tokens, at + 2));
+            if named == ("<", CLUSTER_SCOPE) && file != KERNEL_FILE {
+                broken.push(format!(
+                    "{file}: ScopeHandle<{CLUSTER_SCOPE}> here: the cluster's handle is made by {CLUSTER_MINT} in \
+                     {KERNEL_FILE} and goes no further than the fns of NodeClaims that call it"
+                ));
+            }
+        }
+        // Each mint, named only where it is defined, and by its import and its uses in the listed fns.
+        for mint in [CLUSTER_MINT, CLAIMED_TENANT_MINT] {
+            let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == mint).collect();
+            let fine = match file {
+                KERNEL_FILE => matches!(named.as_slice(), [at] if word(tokens, at.wrapping_sub(1)) == "fn"),
+                CALLER_FILE => {
+                    let imports = named.iter().filter(|&&at| is_private_import(tokens, at)).count();
+                    let in_fn = |(_, whole): &(&str, &str)| whole.split(' ').filter(|word| *word == mint).count();
+                    let uses: usize = CLUSTER_FNS.iter().map(in_fn).sum();
+                    imports == 1 && named.len() == 1 + uses
+                }
+                _ => named.is_empty(),
+            };
+            if !fine {
+                broken.push(format!(
+                    "{file}: {mint} here: it makes a handle no request picks, so it is defined in {KERNEL_FILE}, \
+                     imported once by name in {CALLER_FILE}, and used only in the fns listed in CLUSTER_FNS"
+                ));
+            }
+        }
+    }
+    // What hands on the claimed tenant's handle, named only in the listed fns: its own definition and the two that use
+    // it, so no other fn takes a handle a record picked (the review of a2ba2f8ed).
+    for source in sources.iter().filter(|source| source.file != CALLER_FILE) {
+        if source.tokens.iter().any(|token| token == HANDS_ON_THE_TENANT) {
+            broken.push(format!(
+                "{}: {HANDS_ON_THE_TENANT} here: it hands on a tenant's handle a kept claim picked, so only {CALLER_FILE}'s \
+                 listed fns may name it, and a child module or a macro from elsewhere could reach it",
+                source.file
+            ));
+        }
+    }
+    if let Some(caller) = sources.iter().find(|source| source.file == CALLER_FILE) {
+        let named = caller.tokens.iter().filter(|token| *token == HANDS_ON_THE_TENANT).count();
+        let in_fn = |(_, whole): &&(&str, &str)| whole.split(' ').filter(|word| *word == HANDS_ON_THE_TENANT).count();
+        let listed: usize = CLUSTER_FNS.iter().map(|one| in_fn(&one)).sum();
+        if named != listed {
+            broken.push(format!(
+                "{CALLER_FILE}: {HANDS_ON_THE_TENANT} is named {named} times, and only its definition and its uses \
+                 in the fns listed in CLUSTER_FNS ({listed}) may name it: it hands on a tenant's handle a kept claim \
+                 picked"
+            ));
+        }
+    }
+    if named_scoped != 1 {
+        broken.push(format!(
+            "{CLUSTER_SCOPE} is named by {named_scoped} `type Scope`s: exactly one, `{CLUSTER_SCOPED}` in {CALLER_FILE}, keeps \
+             anything under it"
+        ));
+    }
+    let Some(caller) = sources.iter().find(|source| source.file == CALLER_FILE) else {
+        broken.push(format!("{CALLER_FILE}: it is gone, and what the cluster's scope keeps lives there"));
+        return broken;
+    };
+    let tokens = &caller.tokens;
+    let text = spaced(tokens);
+    if !at_top_level(&text, CLUSTER_SCOPED) {
+        broken.push(format!("{CALLER_FILE}: `{CLUSTER_SCOPED}` must be here, at the top of the file"));
+    }
+    let definitions = type_definitions(tokens);
+    for (name, fields) in CLUSTER_KEPT {
+        let mut defined = definitions.iter().filter(|definition| definition.name == name);
+        let first = defined.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+        if first.as_deref() != Some(fields) || defined.next().is_some() {
+            broken.push(format!(
+                "{CALLER_FILE}: {name} keeps what lives under the cluster's scope, and must be defined once here holding \
+                 exactly `{fields}`, and holds {first:?}"
+            ));
+        }
+    }
+    let mut waiting = CLUSTER_FNS.to_vec();
+    for function in functions(tokens) {
+        let header = function.header.as_str();
+        let of_the_claims = matches!(header, "NodeClaims" | "HeardClaims" | "HeardOfTheTenant" | "HeardFact")
+            || (header.is_empty() && CLUSTER_FREE_FNS.contains(&function.name));
+        let a_trait_of_theirs = ["for NodeClaims", "for HeardClaims", "for HeardOfTheTenant", "for HeardFact"]
+            .iter()
+            .any(|of| header.ends_with(of));
+        if of_the_claims {
+            match waiting.iter().position(|(listed, whole)| header == *listed && function.whole == *whole) {
+                Some(at) => {
+                    waiting.remove(at);
+                }
+                None => broken.push(format!(
+                    "{CALLER_FILE}: fn {} in `impl {header}` is not in CLUSTER_FNS as written: `{}`. What keeps the \
+                     cluster's claims reads and keeps only the cluster log's found claims of pairs, and changing it needs \
+                     the same words as loosening any check",
+                    function.name, function.whole
+                )),
+            }
+        } else if a_trait_of_theirs && !CLUSTER_IMPLS.contains(&header) {
+            broken.push(format!(
+                "{CALLER_FILE}: `impl {header}` here: what keeps the cluster's claims has only the impls {CLUSTER_IMPLS:?}"
+            ));
+        }
+    }
+    for (header, whole) in waiting {
+        broken.push(format!("{CALLER_FILE}: CLUSTER_FNS holds this in `impl {header}`, and the file does not: `{whole}`"));
+    }
+    broken
+}
+
+/// Each fn `CLAIM_ASK_FNS` holds, once in its file, as written there.
+fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (file, header, whole) in CLAIM_ASK_FNS {
+        let name = whole.split(' ').skip_while(|word| *word != "fn").nth(1).unwrap_or("asks_whose_issuer");
+        let Some(source) = sources.iter().find(|source| source.file == file) else {
+            broken.push(format!("{file}: it is gone, and its fn {name} says which ask a node answers from its kept claims"));
+            continue;
+        };
+        let found: Vec<String> = functions(&source.tokens)
+            .into_iter()
+            .filter(|function| function.header == header && function.name == name)
+            .map(|function| function.whole)
+            .collect();
+        if found != [whole.to_string()] {
+            broken.push(format!(
+                "{file}: fn {name} in `impl {header}` says which ask a node answers from the cluster's claims it kept, \
+                 so CLAIM_ASK_FNS holds it whole, once, and here it is written {found:?}"
+            ));
+        }
+    }
+    // Nothing else hands a shell the stage: `asked_or_kept`, which CLAIM_ASK_FNS holds, is the one call of each, in
+    // temper-api and in every kernel crate built on it, by a method's dot or a path alike.
+    for method in ["kept", "heard_reply"] {
+        let calls: Vec<&str> = sources
+            .iter()
+            .filter(|source| source.krate == CLAIM_ASK_CALLERS || on_the_api.contains(&source.krate))
+            .flat_map(|source| {
+                let tokens = &source.tokens;
+                (1..tokens.len())
+                    .filter(|&at| tokens[at] == method && tokens[at - 1] != "fn" && word(tokens, at + 1) == "(")
+                    .map(|_| source.file.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if calls != ["crates/temper-api/src/shell.rs"] {
+            broken.push(format!(
+                "a shell's {method} is called in {calls:?}: only `asked_or_kept`, in crates/temper-api/src/shell.rs, \
+                 calls it, once, with the door's own stage, so nothing else can say an ask is the claim ask. A new \
+                 caller hands the stage on as asked_or_kept does and goes in CLAIM_ASK_FNS, under a rule-11 review"
+            ));
+        }
+    }
+    let count = |tokens: &[String], words: &str| {
+        let words: Vec<&str> = words.split(' ').collect();
+        tokens.windows(words.len()).filter(|window| window.iter().zip(&words).all(|(one, word)| one == word)).count()
+    };
+    for source in sources {
+        let named = count(&source.tokens, "NodeClaims");
+        let allowed = match source.file.as_str() {
+            CALLER_FILE => named,
+            file => CLAIMS_NAMED.iter().find(|(at, _)| *at == file).map_or(0, |(_, times)| *times),
+        };
+        if named != allowed {
+            broken.push(format!(
+                "{}: NodeClaims is named {named} times, and {allowed} may be: only the caller file and serve's three \
+                 places name it, so nothing else keeps claims or hands them a claim. If a change means another place \
+                 must hold or call it, list that place and its count in CLAIMS_NAMED, and its fns in CLAIM_ASK_FNS, \
+                 with why: that widens what this check trusts, so it goes under a rule-11 review",
+                source.file
+            ));
+        }
+        let file = source.file.as_str();
+        let (what, held, times) = match file {
+            SERVE_FILE => ("`self . claims`", count(&source.tokens, "self . claims"), CLAIMS_REACHED_IN_SERVE),
+            CALLER_FILE => ("`Stage :: WhoseIssuer`", count(&source.tokens, "Stage :: WhoseIssuer"), WHOSE_STAGE_NAMED),
+            _ => continue,
+        };
+        if held != times {
+            broken.push(format!(
+                "{file}: {what} is named {held} times, and {times} may be: only the fns CLAIM_ASK_FNS holds, and the \
+                 door's one making of its first ask, reach what says which ask a node answers from the claims it kept. A \
+                 change that only moves or renames one of those keeps the count; one that adds a place must say which \
+                 and why, in CLAIMS_REACHED_IN_SERVE or WHOSE_STAGE_NAMED and in CLAIM_ASK_FNS, under a rule-11 review"
+            ));
+        }
+    }
+    let api: Vec<&Source> = sources.iter().filter(|source| source.krate == CLAIM_ASK_CALLERS).collect();
+    let made = api.iter().map(|source| spaced(&source.tokens).matches(THE_DOORS_ASK).count()).sum::<usize>();
+    let named = api.iter().map(|source| count(&source.tokens, "At :: Verifying")).sum::<usize>();
+    if made != 1 || named != DOORS_ASK_NAMED {
+        broken.push(format!(
+            "{CLAIM_ASK_CALLERS}: the shell's ask is made from the door's {made} times as THE_DOORS_ASK writes it, and \
+             `At :: Verifying` is named {named} times, where it is made once so, with the door's own log and body, and \
+             named {DOORS_ASK_NAMED} times. If go_on_from's arm is rewritten, write THE_DOORS_ASK as 48-scope's tokens \
+             now read it, still the door's own log and body; a new place that makes or reads that ask goes in \
+             DOORS_ASK_NAMED with why, under a rule-11 review"
+        ));
+    }
+    broken
+}
+
+/// Only the kernel's scope file defines the door, and only the host's scope file calls it.
+fn door_uses(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let mut found = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == DOOR) {
+        let fine = match source.file.as_str() {
+            KERNEL_FILE => word(tokens, at.wrapping_sub(1)) == "fn",
+            HOST_FILE => is_private_import(tokens, at) || is_runtime_call(tokens, at),
+            SERVE_FILE => is_private_import(tokens, at) || word(tokens, at + 1) == "(",
+            _ => false,
+        };
+        if !fine {
+            found.push(format!(
+                "{DOOR} here: the door is defined in {KERNEL_FILE} and called once in {HOST_FILE}, with the \
+                 runtime's name for the running actor and nothing else"
+            ));
+        }
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == HOST_CTX_TYPE && word(tokens, at + 1) == "::") {
+        if matches!(word(tokens, at + 2), "handler" | "hook") {
+            found.push(format!(
+                "a kernel crate makes a runtime {HOST_CTX_TYPE}: it could name any actor to the door"
+            ));
+        }
+    }
+    found
+}
+
+/// A create move's mint is named only where it is defined, by its one import, and in its one call in that move.
+fn drawn_mint_uses(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let functions = functions(tokens);
+    let mut found = Vec::new();
+    for (mint, create, call) in DRAWN_MINTS {
+        let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == mint).collect();
+        let fine = match source.file.as_str() {
+            KERNEL_FILE => matches!(named.as_slice(), [at] if word(tokens, at.wrapping_sub(1)) == "fn"),
+            PLATFORM_FILE => {
+                let imports = named.iter().filter(|&&at| is_private_import(tokens, at)).count();
+                let moves = functions.iter().filter(|function| function.header == CREATE_MOVES_HEADER && function.name == create);
+                let calls: usize = moves.map(|function| function.body.matches(call).count()).sum();
+                named.len() == 2 && imports == 1 && calls == 1
+            }
+            _ => named.is_empty(),
+        };
+        if !fine {
+            found.push(format!(
+                "{mint} here: it makes a handle from whatever id it is given, so it is defined in {KERNEL_FILE}, imported \
+                 once by name in {PLATFORM_FILE}, and called once, in {CREATE_MOVES_HEADER}::{create}, as `{call}`. A value \
+                 from a request or a record must not pick a scope. If a path has no running actor to mint from, return \
+                 blocked and say so"
+            ));
+        }
+    }
+    found
+}
+
+fn is_private_import(tokens: &[String], at: usize) -> bool {
+    let start = (0..at)
+        .rev()
+        .find(|&i| matches!(tokens[i].as_str(), ";" | "}"))
+        .map_or(0, |i| i + 1);
+    word(tokens, start) == "use" && word(tokens, at + 1) != "as"
+}
+
+fn is_runtime_call(tokens: &[String], at: usize) -> bool {
+    tokens.len() >= at + HOST_DOOR_CALL.len() && HOST_DOOR_CALL.iter().zip(&tokens[at..]).all(|(a, b)| a == b)
+}
+
+/// Each scope, the handle and the map is defined once, where it belongs.
+fn definitions_in_place(sources: &[Source]) -> Vec<String> {
+    let home = |name: &str| if SCOPES.contains(&name) { IR_FILE } else { KERNEL_FILE };
+    let mut broken = Vec::new();
+    for name in SCOPES.iter().chain(&[HANDLE, MAP]) {
+        let mut places = Vec::new();
+        for source in sources {
+            let count = type_definitions(&source.tokens)
+                .iter()
+                .filter(|d| d.name == *name)
+                .count();
+            places.extend(std::iter::repeat_n(source.file.as_str(), count));
+        }
+        if places != [home(name)] {
+            broken.push(format!(
+                "{name} must be defined once, in {}, and is in {places:?}",
+                home(name)
+            ));
+        }
+    }
+    broken
+}
+
+/// One `fn`, with the header of the `impl` it sits in.
+struct Function<'a> {
+    name: &'a str,
+    returns: String,
+    body: String,
+    header: String,
+    /// All of it, from what stands before its `fn` to its end.
+    whole: String,
+}
+
+/// The `impl` blocks that start an item: their headers, and where they run.
+fn impl_blocks(tokens: &[String]) -> Vec<(String, Range<usize>)> {
+    let mut blocks = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "impl") {
+        if at > 0 && !matches!(tokens[at - 1].as_str(), "}" | ";" | "]" | "{") {
+            continue;
+        }
+        let Some(open) = (at..tokens.len()).find(|&i| tokens[i] == "{") else {
+            continue;
+        };
+        if let Some(close) = closer(tokens, open) {
+            blocks.push((spaced(&tokens[at + 1..open]), open..close));
+        }
+    }
+    blocks
+}
+
+fn functions(tokens: &[String]) -> Vec<Function<'_>> {
+    let blocks = impl_blocks(tokens);
+    let mut found = Vec::new();
+    for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "fn" && is_name(word(tokens, at + 1))) {
+        let open = past_generics(tokens, keyword + 2);
+        let Some(close) = closer(tokens, open) else { continue };
+        let returns_at = if word(tokens, close + 1) == "-" {
+            close + 3
+        } else {
+            close + 1
+        };
+        let body_at = (returns_at..tokens.len())
+            .find(|&i| matches!(tokens[i].as_str(), "{" | ";" | "where"))
+            .unwrap_or(tokens.len());
+        let body_open = (body_at..tokens.len()).find(|&i| matches!(tokens[i].as_str(), "{" | ";"));
+        let body = body_open
+            .filter(|&open| tokens[open] == "{")
+            .and_then(|open| Some(open + 1..closer(tokens, open)?));
+        let start = (0..keyword)
+            .rev()
+            .find(|&i| matches!(tokens[i].as_str(), ";" | "{" | "}"))
+            .map_or(0, |i| i + 1);
+        // Past the `}` that closes its body, or else past the `;` of a fn with none.
+        let end = body.as_ref().map_or(body_open.unwrap_or(tokens.len()), |body| body.end) + 1;
+        found.push(Function {
+            name: tokens[keyword + 1].as_str(),
+            returns: spaced(&tokens[returns_at..body_at]),
+            body: body.map_or(String::new(), |body| spaced(&tokens[body])),
+            header: blocks
+                .iter()
+                .find(|(_, block)| block.contains(&keyword))
+                .map_or(String::new(), |(header, _)| header.clone()),
+            whole: spaced(&tokens[start..end.min(tokens.len())]),
+        });
+    }
+    found
+}
+
+/// The attributes above the item whose keyword is at `keyword`.
+fn attributes_above(tokens: &[String], keyword: usize) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut at = keyword;
+    if at > 0 && tokens[at - 1] == "pub" {
+        at -= 1;
+    }
+    while at > 0 && tokens[at - 1] == "]" {
+        let mut depth = 0_usize;
+        let mut open = at - 1;
+        loop {
+            match tokens[open].as_str() {
+                "]" => depth += 1,
+                "[" => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 || open == 0 {
+                break;
+            }
+            open -= 1;
+        }
+        found.push(spaced(&tokens[open + 1..at - 1]));
+        at = open.saturating_sub(1);
+    }
+    found
+}
+
+/// Each scope carries the tenant, the app for app state and the actor for an actor's state, privately.
+fn scope_types(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let definitions = type_definitions(tokens);
+    let mut broken = Vec::new();
+    for (name, fields) in SCOPE_FIELDS {
+        let holds = definitions
+            .iter()
+            .find(|definition| definition.name == name)
+            .map(|definition| spaced(&tokens[definition.body.clone()]));
+        if holds.as_deref() != Some(fields) {
+            broken.push(format!("{name} must hold exactly {fields}, and holds {holds:?}"));
+        }
+    }
+    broken
+}
+
+/// A handle's scope is private, and nothing but the door, the two widenings, the two mints a create move calls, the
+/// cluster's mint and the claimed tenant's mint makes one, in a `fn` or outside one. Every fn here is one of those
+/// listed, as it is listed.
+fn handle_rules(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let definitions = type_definitions(tokens);
+    let mut broken = Vec::new();
+    let shape = |name: &str| {
+        let definition = definitions.iter().find(|definition| definition.name == name)?;
+        Some((
+            spaced(&tokens[definition.body.clone()]),
+            attributes_above(tokens, definition.keyword),
+        ))
+    };
+    match shape(HANDLE) {
+        Some((body, attributes)) => {
+            if body != "< S : Scope > { scope : S , }" {
+                broken.push(format!("{HANDLE} must hold one private scope, and is `{body}`"));
+            }
+            if attributes
+                .iter()
+                .any(|attribute| attribute != "derive ( Clone , Debug )")
+            {
+                broken.push(format!(
+                    "{HANDLE} derives or carries {attributes:?}: only Clone and Debug make no handle from a value"
+                ));
+            }
+        }
+        None => broken.push(format!("{HANDLE} is not defined here")),
+    }
+    match shape(MAP) {
+        Some((body, attributes)) => {
+            if body != "< V : Scoped > { entries : BTreeMap < V :: Scope , V > , }" {
+                broken.push(format!(
+                    "{MAP} must be keyed privately by the scope its value names, and is `{body}`"
+                ));
+            }
+            if !attributes.is_empty() {
+                broken.push(format!(
+                    "{MAP} carries {attributes:?}: a derive could read every scope's entries at once"
+                ));
+            }
+        }
+        None => broken.push(format!("{MAP} is not defined here")),
+    }
+
+    // Only this file reads a handle's private field, and only what the list below can read may do it.
+    for hidden in ["mod", "macro_rules", "include"] {
+        if tokens.iter().any(|token| token == hidden) {
+            broken.push(format!(
+                "{hidden} here: what makes a handle must be a plain fn in this file"
+            ));
+        }
+    }
+    // A constant's value is made with no fn around it.
+    for item in constant_items(tokens) {
+        let says = |name: &str| tokens[item.keyword..item.end].iter().any(|token| token == name);
+        if says(HANDLE) || says(RUNNING) || says("Self") {
+            broken.push(format!(
+                "{} makes a handle outside any fn, and only {DOOR}, the widenings to a handle's app and tenant, and the \
+                 mints a create move calls may",
+                item.name
+            ));
+        }
+    }
+    let named_in_list = |name: &str| {
+        let in_list = KERNEL_FNS.iter().flat_map(|(_, whole)| whole.split(' '));
+        in_list.filter(|token| *token == name).count()
+    };
+    let reads_entries = tokens.iter().filter(|token| *token == ENTRIES).count();
+    if reads_entries != named_in_list(ENTRIES) + 1 {
+        broken.push(format!(
+            "{ENTRIES} is named {reads_entries} times, and only {MAP}'s definition and its listed methods may name \
+             it: anything else could serve one tenant another's entries"
+        ));
+    }
+    // A macro defined elsewhere, called here, could write a fn this check never reads.
+    if tokens.iter().filter(|token| *token == "!").count() != named_in_list("!") {
+        broken.push(format!(
+            "a `!` beyond those the listed fns hold: a macro defined elsewhere could write a fn here that this \
+             check never reads"
+        ));
+    }
+
+    // Read with its literals, so that key text and what the door compares are listed too.
+    let with_literals = reading::source::scan(&source.text).tokens;
+    let place = |header: &str| match header {
+        "" => "at the top of the file".to_string(),
+        header => format!("in `impl {header}`"),
+    };
+    let mut waiting = KERNEL_FNS.to_vec();
+    for function in functions(&with_literals) {
+        let listed = |(header, whole): &(&str, &str)| function.header == *header && function.whole == *whole;
+        match waiting.iter().position(listed) {
+            Some(at) => {
+                waiting.remove(at);
+            }
+            None => broken.push(format!(
+                "fn {} {} is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a handle, make \
+                 one from a value, widen the door or write key text with no handle, so the list is closed, and \
+                 changing it needs the same words as loosening any check. If a path has no running actor to mint \
+                 from, return blocked and say so",
+                function.name,
+                place(&function.header),
+                function.whole
+            )),
+        }
+    }
+    for (header, whole) in waiting {
+        broken.push(format!("KERNEL_FNS holds this {}, and the file does not: `{whole}`", place(header)));
+    }
+    broken
+}
+
+/// Is this item, as spaced tokens, in the file and in no block, `impl` or `mod`? There its names mean what
+/// the file's own imports say.
+fn at_top_level(text: &str, item: &str) -> bool {
+    text.find(item).is_some_and(|at| {
+        let before = text[..at].split(' ');
+        let (opened, closed) = before.fold((0, 0), |(opened, closed), token| match token {
+            "{" => (opened + 1, closed),
+            "}" => (opened, closed + 1),
+            _ => (opened, closed),
+        });
+        opened == closed
+    })
+}
+
+/// The door's one call hands it the name the runtime gave this handler, and that is all `running_scope` does.
+fn host_rules(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let text = spaced(tokens);
+    let mut broken = Vec::new();
+    if !at_top_level(&text, HOST_RUNNING) {
+        broken.push(format!("the door's call must be this whole fn, at the top of the file: `{HOST_RUNNING}`"));
+    }
+    if !at_top_level(&text, HOST_CTX) {
+        broken.push(format!("`ctx` must be the runtime's, at the top of the file: `{HOST_CTX}`"));
+    }
+    let with_literals = reading::source::scan(&source.text).tokens;
+    if !at_top_level(&spaced(&with_literals), HOST_NAME_UNDER) {
+        broken.push(format!("a bare name is sent under its own scope, by this whole fn at the top of the file: `{HOST_NAME_UNDER}`"));
+    }
+    let ctx_named = tokens.iter().filter(|token| *token == HOST_CTX_TYPE).count();
+    if ctx_named != HOST_FILE_CTX_NAMED {
+        broken.push(format!(
+            "{HOST_CTX_TYPE} is named {ctx_named} times: only its import and {RUNNING_CALL}'s parameter may name it"
+        ));
+    }
+    let called = tokens.iter().filter(|token| *token == RUNNING_CALL).count();
+    if called != 1 {
+        broken.push(format!("{RUNNING_CALL} is named {called} times: it is defined here, and called only in {HOST_LIB}"));
+    }
+    // Its import, and its one call in the fn above.
+    let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == DOOR).collect();
+    if named.len() != 2 || named.iter().filter(|&&at| is_private_import(tokens, at)).count() != 1 {
+        broken.push(format!(
+            "{DOOR} is named {} times: only its one import by name and its one call in running_scope may name it, \
+             or a value a request supplies could reach the door",
+            named.len()
+        ));
+    }
+    let functions = functions(tokens);
+    for (name, body) in HOST_PREFIXES {
+        if !functions.iter().any(|function| function.name == name && function.body == body) {
+            broken.push(format!("{name} must build its prefix from its handle's own, as `{body}`"));
+        }
+    }
+    // Its import, and one call in each prefix above.
+    let calls = tokens.iter().filter(|token| *token == HOST_PATH).count();
+    if calls != HOST_PREFIXES.len() + 1 {
+        broken.push(format!(
+            "{HOST_PATH} is named {calls} times, and only the import and {HOST_PREFIXES:?} may name it"
+        ));
+    }
+    for name in RUNTIME_PATHS.iter().filter(|name| **name != HOST_PATH) {
+        if tokens.iter().any(|token| token == name) {
+            broken.push(format!("{name} here: a path in the bucket comes only from the prefixes listed"));
+        }
+    }
+    broken
+}
+
+/// The host's rules read a file no compiler would read if this line went, so they would hold nothing.
+fn host_module(source: &Source) -> Vec<String> {
+    if at_top_level(&spaced(&source.tokens), HOST_MOD) {
+        return Vec::new();
+    }
+    vec![format!("`{HOST_MOD}` must be here, or the compiler never reads {HOST_FILE} and its rules hold nothing")]
+}
+
+// ---- against the crate itself ----
+
+/// What must not compile, with the error that says why. Each body runs in a function that has
+/// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.
+const MUST_NOT_COMPILE: [(&str, &str, &str); 22] = [
+    ("a handle is built from a scope", "let _ = ScopeHandle { scope };", "E0451"),
+    ("a scope becomes a handle by Into", "let _: ScopeHandle<AppScope> = scope.into();", "E0277"),
+    ("a handle comes from Default", "let _: ScopeHandle<AppScope> = Default::default();", "E0277"),
+    ("a handle's scope is written", "let mut app = app; app.scope = scope;", "E0616"),
+    ("a handle's scope is written through what reads it", "*app.scope() = scope;", "E0594"),
+    ("a handle is re-pointed", "let mut app = app; app.set_scope(scope);", "E0599"),
+    ("a tenant's handle gives an app's", "let _ = tenant.app();", "E0599"),
+    ("an app's handle gives an actor's", "let _ = app.actor();", "E0599"),
+    ("a map's entries are read", "let _ = &map.entries;", "E0616"),
+    ("a map is walked by for", "for _ in &map {}", "E0277"),
+    ("a map is walked by iter", "let _ = map.iter();", "E0599"),
+    ("a map is walked by values", "let _ = map.values();", "E0599"),
+    ("a map is walked by keys", "let _ = map.keys();", "E0599"),
+    ("a map is read with a bare scope", "let _ = map.get(&scope);", "E0308"),
+    ("a map of app state is read with a tenant's handle", "let _ = map.get(&tenant);", "E0308"),
+    ("a map of app state is read with an actor's handle", "let _ = map.get(&actor);", "E0308"),
+    ("a key's id is read from text", r#"let _ = temper_kernel::keys::KeyId::parse("");"#, "E0624"),
+    ("a key's id is built by hand", "let _ = temper_kernel::keys::KeyId { scope: String::new(), kind: todo!() };", "E0451"),
+    ("a key's id comes from text by a method", r#"let _ = temper_kernel::keys::KeyId::of_text("");"#, "E0599"),
+    ("the cluster's handle is minted outside the kernel", "let _ = temper_kernel::scope::mint_cluster();", "E0603"),
+    ("the cluster's handle is built from its scope", "let _ = ScopeHandle { scope: ClusterScope::default() };", "E0451"),
+    (
+        "a claimed tenant's handle is minted outside the kernel",
+        "let _ = temper_kernel::scope::mint_claimed_tenant(TenantId::new(1));",
+        "E0603",
+    ),
+];
+const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_kernel::scope::*;\n\
+    struct Kept;\nimpl Scoped for Kept { type Scope = AppScope; }\n\
+    fn probe(tenant: ScopeHandle<TenantScope>, app: ScopeHandle<AppScope>, actor: ScopeHandle<ActorScope>, \
+    scope: AppScope, map: ScopedMap<Kept>) {\n";
+/// What must compile, so a refusal above is about the rule and not about a name that moved.
+const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = app.tenant(); let _ = ClusterScope::default(); \
+    let _ = app.scope() == &scope; let _ = mint_running(\"\"); let _ = temper_kernel::keys::KeyId::of_app(&app);";
+/// What must hold when it runs.
+const RUNS: &str = r#"
+use std::collections::BTreeSet;
+
+use temper_kernel::caller::{Arrival, CallerDoor, NodeClaims, Verifying, platform_asks, platform_read};
+use temper_kernel::commit::PlatformPosition;
+use temper_kernel::keys::{KeyId, TenantKey};
+use temper_kernel::platform::{
+    CLUSTER_LOG, Name, PlatformAction, PlatformRefusal, PlatformReply, TenantId, Value, field, tenant_value,
+};
+use temper_kernel::seal::KeyMaterial;
+use temper_kernel::scope::{
+    ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
+};
+
+const IDS: [u128; 5] = [0, 1, 0x10, 0xabc_def, u128::MAX];
+const ACTORS: [&str; 6] = ["x", "order-1", "order_1", "a-b-c", "platform", "a00000000000000000000000000000000-x"];
+
+struct Kept(u32);
+impl Scoped for Kept {
+    type Scope = AppScope;
+}
+
+fn tenant_text(tenant: u128) -> String {
+    format!("t{tenant:032x}-")
+}
+
+fn app_text(tenant: u128, app: u128) -> String {
+    format!("{}a{app:032x}-", tenant_text(tenant))
+}
+
+fn actor_handle(tenant: u128, app: u128, actor: &str) -> Option<ScopeHandle<ActorScope>> {
+    match mint_running(&format!("{}{actor}", app_text(tenant, app))) {
+        Ok(RunningScope::Actor(handle)) => Some(handle),
+        _ => None,
+    }
+}
+
+fn app_handle(tenant: u128, app: u128) -> Option<ScopeHandle<AppScope>> {
+    actor_handle(tenant, app, "x").map(|handle| handle.app())
+}
+
+/// The door gives each name back as it read it, whole.
+fn names_come_back(say: &mut dyn FnMut(String)) {
+    let mut scopes = BTreeSet::new();
+    let mut tried = 0_usize;
+    for tenant in IDS {
+        let log = format!("{}platform", tenant_text(tenant));
+        match mint_running(&log) {
+            Ok(RunningScope::PlatformLog(handle)) => {
+                if handle.scope().tenant().bits() != tenant {
+                    say(format!("the door gives {log} the tenant {:x}", handle.scope().tenant().bits()));
+                }
+                if handle.platform_log_name() != log {
+                    say(format!("{log} comes back from its handle as {}", handle.platform_log_name()));
+                }
+                if handle.tenant_key_prefix() != tenant_text(tenant) {
+                    say(format!("the tenant {tenant:x} writes its prefix as {}", handle.tenant_key_prefix()));
+                }
+            }
+            _ => say(format!("the door does not give {log} a tenant's platform log")),
+        }
+        for app in IDS {
+            for actor in ACTORS {
+                let name = format!("{}{actor}", app_text(tenant, app));
+                let Some(handle) = actor_handle(tenant, app, actor) else {
+                    say(format!("the door does not give {name} an actor"));
+                    continue;
+                };
+                let scope = handle.scope().clone();
+                if scope.app_scope().tenant_scope().tenant().bits() != tenant {
+                    say(format!("the door loses the tenant of {name}"));
+                }
+                if scope.app_scope().app().bits() != app {
+                    say(format!("the door loses the app of {name}"));
+                }
+                if scope.actor().as_str() != actor {
+                    say(format!("the door loses the actor of {name}"));
+                }
+                if handle.runtime_name() != name {
+                    say(format!("{name} comes back from its handle as {}", handle.runtime_name()));
+                }
+                if handle.actor_key_prefix() != format!("{name}/") {
+                    say(format!("{name} keeps its keys under {}", handle.actor_key_prefix()));
+                }
+                if handle.app().scope() != &scope.app_scope() || handle.app().tenant().scope() != &scope.app_scope().tenant_scope() {
+                    say(format!("what holds {name} is not what its scope says"));
+                }
+                if handle.app().app_key_prefix() != app_text(tenant, app) {
+                    say(format!("the app of {name} writes its prefix as {}", handle.app().app_key_prefix()));
+                }
+                if handle.app().tenant().tenant_key_prefix() != tenant_text(tenant) {
+                    say(format!("the tenant of {name} writes its prefix as {}", handle.app().tenant().tenant_key_prefix()));
+                }
+                scopes.insert(scope);
+                tried += 1;
+            }
+        }
+    }
+    if scopes.len() != tried {
+        say(format!("{tried} names give only {} scopes, so some share one", scopes.len()));
+    }
+}
+
+/// One scope's prefix starts only what sits under it, and a platform log is under its tenant and no app.
+fn prefixes_keep_apart(say: &mut dyn FnMut(String)) {
+    let mut apps = Vec::new();
+    for tenant in IDS {
+        for app in IDS {
+            if let Some(handle) = app_handle(tenant, app) {
+                apps.push((tenant, handle));
+            }
+        }
+    }
+    for (tenant, one) in &apps {
+        let prefix = one.app_key_prefix();
+        for (other_tenant, other) in &apps {
+            let same = one.scope() == other.scope();
+            if other.app_key_prefix().starts_with(&prefix) != same {
+                say(format!("{prefix} and {} don't keep two apps apart", other.app_key_prefix()));
+            }
+            let held = other_tenant == tenant;
+            if other.app_key_prefix().starts_with(&one.tenant().tenant_key_prefix()) != held {
+                say(format!("the tenant prefix {} and the app {} disagree", one.tenant().tenant_key_prefix(), other.app_key_prefix()));
+            }
+            let log = other.tenant().platform_log_name();
+            if log.starts_with(&prefix) {
+                say(format!("the platform log {log} sits under the app {prefix}"));
+            }
+            if log.starts_with(&one.tenant().tenant_key_prefix()) != held {
+                say(format!("the platform log {log} and the tenant {} disagree", one.tenant().tenant_key_prefix()));
+            }
+        }
+    }
+    let actor = |name| actor_handle(1, 1, name).map(|handle| handle.actor_key_prefix());
+    if let (Some(short), Some(long)) = (actor("a"), actor("ab")) {
+        if long.starts_with(&short) {
+            say(format!("the actor prefix {short} starts {long}"));
+        }
+    }
+}
+
+/// What the kernel did not write is no name, the cluster's log included, which is in no scope.
+fn bad_names_refused(say: &mut dyn FnMut(String)) {
+    if mint_running(CLUSTER_LOG).is_ok() {
+        say(format!("the door takes {CLUSTER_LOG:?}, the one log in no scope, so what the host lets past it is a scope's"));
+    }
+    let zero = "0".repeat(32);
+    let hex = format!("{:032x}", 0xabc_def_u128);
+    let upper = hex.to_uppercase();
+    let short = "1".to_string();
+    let long = format!("0{zero}");
+    let plus = format!("+{}", "0".repeat(31));
+    let mut bad = vec![
+        String::new(),
+        "t".to_string(),
+        "-".to_string(),
+        "t-".to_string(),
+        "platform".to_string(),
+        format!("t{zero}"),
+        format!("t{zero}-"),
+        format!("x{zero}-platform"),
+        format!("T{zero}-platform"),
+        format!("t{zero}-platformx"),
+        format!("t{zero}-Platform"),
+        format!("t{zero}-a{zero}"),
+        format!("t{zero}-a{zero}-"),
+        format!("t{zero}-b{zero}-x"),
+        format!("t{zero}-A{zero}-x"),
+    ];
+    for id in [&upper, &short, &long, &plus, &String::new(), &"g".repeat(32), &"-".repeat(32)] {
+        bad.push(format!("t{id}-platform"));
+        bad.push(format!("t{id}-a{zero}-x"));
+        bad.push(format!("t{zero}-a{id}-x"));
+    }
+    for actor in ["x/y", "x.y", "..", ".", "/", "../x", "x/../y", "x y", "%2e", "\u{e9}"] {
+        bad.push(format!("t{zero}-a{zero}-{actor}"));
+    }
+    for name in &bad {
+        if let Ok(minted) = mint_running(name) {
+            say(format!("the door takes {name:?}, which no handle writes, and gives {minted:?}"));
+        }
+    }
+}
+
+/// An actor's id stays one segment in every key.
+fn actor_ids_stay_one_segment(say: &mut dyn FnMut(String)) {
+    if ActorId::new("").is_ok() {
+        say("an actor id can be empty".to_string());
+    }
+    for byte in 0..=u8::MAX {
+        let c = char::from(byte);
+        let stays = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        let text = format!("a{c}b");
+        if ActorId::new(&text).is_ok() != stays {
+            say(format!("an actor id goes wrong on the character {c:?}"));
+        }
+        if stays && ActorId::new(&text).map(|id| id.as_str() == text) != Ok(true) {
+            say(format!("the actor id {text:?} does not read back the same"));
+        }
+    }
+}
+
+/// A key's id sits under the prefix of the handle it came from, and under no other scope's.
+fn key_ids_sit_under_their_scope(say: &mut dyn FnMut(String)) {
+    let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
+        say("the door gives no app to try a key's id with".to_string());
+        return;
+    };
+    let own = |text: String, prefix: String, strangers: &[String], say: &mut dyn FnMut(String)| {
+        if !text.starts_with(&prefix) || strangers.iter().any(|other| text.starts_with(other)) {
+            say(format!("a key's id {text} is not under its own scope {prefix} alone"));
+        }
+    };
+    let apps = [sibling.app_key_prefix(), stranger.app_key_prefix()];
+    own(KeyId::of_app(&first).text(), first.app_key_prefix(), &apps, say);
+    let tenants = [stranger.tenant().tenant_key_prefix()];
+    let tenant = first.tenant();
+    own(KeyId::of_tenant(&tenant, TenantKey::Data).text(), tenant.tenant_key_prefix(), &tenants, say);
+    if KeyId::of_app(&first) == KeyId::of_app(&sibling) {
+        say("two apps' keys have one id".to_string());
+    }
+}
+
+/// Each scope sees its own entry and no other, through every method.
+fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
+    let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
+        say("the door gives no app to try the map with".to_string());
+        return;
+    };
+    let mut map = ScopedMap::<Kept>::new();
+    let read = |map: &ScopedMap<Kept>, handle: &ScopeHandle<AppScope>| map.get(handle).map(|kept| kept.0);
+    if map.insert(&first, Kept(1)).is_some() || read(&map, &first) != Some(1) {
+        say("a map does not keep what its scope put in".to_string());
+    }
+    if read(&map, &sibling).is_some() || read(&map, &stranger).is_some() {
+        say("a map serves one scope's entry to a sibling app or another tenant's app".to_string());
+    }
+    if map.get_mut(&sibling).is_some() || map.remove(&stranger).is_some() {
+        say("a map changes one scope's entry through another's handle".to_string());
+    }
+    map.insert(&sibling, Kept(2));
+    map.insert(&stranger, Kept(3));
+    if map.insert(&sibling, Kept(4)).map(|kept| kept.0) != Some(2) {
+        say("a map's insert does not give back what its own scope held".to_string());
+    }
+    if let Some(kept) = map.get_mut(&sibling) {
+        kept.0 = 5;
+    }
+    if (read(&map, &first), read(&map, &sibling), read(&map, &stranger)) != (Some(1), Some(5), Some(3)) {
+        say("three scopes' entries in one map don't stay each its own".to_string());
+    }
+    if map.remove(&first).map(|kept| kept.0) != Some(1) || read(&map, &first).is_some() {
+        say("a map's remove does not take its own scope's entry".to_string());
+    }
+    if (read(&map, &sibling), read(&map, &stranger)) != (Some(5), Some(3)) {
+        say("removing one scope's entry changes another's".to_string());
+    }
+}
+
+/// Unpadded base64url, as a credential's pieces are written.
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let held = chunk.iter().fold(0_u32, |held, byte| (held << 8) | u32::from(*byte)) << (8 * (3 - chunk.len()));
+        for at in 0..=chunk.len() {
+            text.push(char::from(LETTERS[((held >> (18 - 6 * at)) & 63) as usize]));
+        }
+    }
+    text
+}
+
+/// A platform reply's bytes, as a platform log writes them, or why they could not be written: bytes that don't read
+/// back as the reply they were written from would let a case pass on what no log can say, without trying its conjunct.
+fn reply_of(reply: PlatformReply) -> Result<Vec<u8>, String> {
+    let bytes = reply.to_bytes().map_err(|why| format!("a platform reply does not encode: {why:?}"))?;
+    match PlatformReply::from_bytes(&bytes) {
+        Ok(read) if read == reply => Ok(bytes),
+        Ok(read) => Err(format!("a platform reply reads back as another: {reply:?} as {read:?}")),
+        Err(why) => Err(format!("a platform reply does not read back: {why:?}")),
+    }
+}
+
+fn read_at(log: &str) -> Vec<PlatformPosition> {
+    read_at_position(log, 3)
+}
+
+fn read_at_position(log: &str, position: u64) -> Vec<PlatformPosition> {
+    vec![PlatformPosition { log: log.to_string(), position }]
+}
+
+/// A fact's fields by name, or the name that is no name.
+fn fact_of(fields: &[(&str, Value)]) -> Result<std::collections::BTreeMap<Name, Value>, String> {
+    let named = |(name, value): &(&str, Value)| -> Result<(Name, Value), String> {
+        Ok((Name::parse(name).map_err(|_| format!("{name} is no name"))?, value.clone()))
+    };
+    fields.iter().map(named).collect()
+}
+
+/// What a node keeps of the cluster log's claims of pairs (`NodeClaims`) is that log's found claim of a tenant, read at
+/// that log, for the node's life: a refusal, the platform issuer's keys and a claim read at another log are each asked
+/// again. Of the claimed tenant's log it keeps what that log found of a fact, answered from only while the window the
+/// node hands in says so: a refusal of it, a write that log applied and a Gone from it each end that at once, and the
+/// cluster's own claim heard as the answer to the tenant's ask, or what a read that turns on who asks was answered, is
+/// never kept. Through the door's own asks, as a node's shell hands them over. What can't be built to try says so, and
+/// is no pass.
+fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
+    if let Err(why) = found_claims_tried(say) {
+        say(format!("what a node keeps of the cluster log's claims can't be tried: {why}"));
+    }
+}
+
+fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
+    let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
+    let header = base64url(b"{\"alg\":\"ES256\",\"kid\":\"k\"}");
+    let claims = concat!(
+        "{\"iss\":\"https://issuer.example\",\"aud\":\"records\",",
+        "\"sub\":\"person-1\",\"exp\":4102444800}",
+    );
+    let claims = base64url(claims.as_bytes());
+    let credential = format!("Bearer {header}.{claims}.{}", base64url(&[1; 64]));
+    let arrival = Arrival {
+        headers: vec![("authorization".to_string(), credential)],
+        ..Arrival::default()
+    };
+    let Verifying::Ask(first) = door.begin(&arrival, 0) else {
+        return Err("the door asks the cluster's log nothing of a credential".to_string());
+    };
+    // The door's first ask says it is, by its stage, as the shell hands it over (`Asking::asks_whose_issuer`).
+    let whose = first.asks_whose_issuer();
+    if !whose {
+        say("the door's first ask does not say, by its stage, that it asks whose an issuer is".to_string());
+    }
+    if first.log != CLUSTER_LOG {
+        say(format!("the door's first ask is of {}, not of the cluster's log", first.log));
+    }
+    let tenant_log = "t00000000000000000000000000000007-platform";
+    let claim = [
+        (field::TENANT, tenant_value(TenantId::new(7))),
+        (field::LOG, Value::Text(tenant_log.to_string().into())),
+    ];
+    let found = |log: &str, fields: &[(&str, Value)]| {
+        reply_of(PlatformReply::Found { read: read_at(log), fact: fact_of(fields)? })
+    };
+    let refused = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(CLUSTER_LOG) })?;
+    let platform_keys = [
+        (field::ISSUER, Value::Text("https://issuer.example".to_string().into())),
+        (field::KEYS, Value::List(Vec::new())),
+    ];
+    let not_kept = [
+        ("a refusal of the pair", refused),
+        ("the platform issuer's keys", found(CLUSTER_LOG, &platform_keys)?),
+        ("a tenant's claim read at another log than the cluster's", found(tenant_log, &claim)?),
+    ];
+    let ever = |_: u64| true;
+    for (what, reply) in not_kept {
+        let mut kept = NodeClaims::default();
+        kept.heard(&first.log, &first.body, &reply, whose, 0);
+        if kept.reply_to(&first.log, &first.body, whose, ever).is_some() {
+            say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
+        }
+    }
+    let claimed = found(CLUSTER_LOG, &claim)?;
+    // The same claim, heard for an ask of that log the shell says is not the door's first, keeps nothing.
+    let mut kept = NodeClaims::default();
+    kept.heard(&first.log, &first.body, &claimed, false, 0);
+    if kept.reply_to(&first.log, &first.body, true, ever).is_some() {
+        say("a node keeps the cluster log's claim heard for an ask that is not the door's first".to_string());
+    }
+    // And heard as the door's first ask for a body that asks no ResolveIssuer, it keeps nothing either: what a node
+    // keeps for its life the kernel reads from the ask itself, whatever its caller says the ask is (the review's fourth
+    // pass, option (a)).
+    let not_whose = platform_read(PlatformAction::ReadBinding, Vec::new()).ok_or("a read that won't encode")?;
+    let mut kept = NodeClaims::default();
+    kept.heard(&first.log, &not_whose, &claimed, true, 0);
+    if kept.reply_to(&first.log, &not_whose, true, ever).is_some() {
+        let what = "the cluster log's claim heard for an ask of no ResolveIssuer that its caller says is the claim ask";
+        say(format!("a node keeps {what}"));
+    }
+    let mut kept = NodeClaims::default();
+    kept.heard(&first.log, &first.body, &claimed, whose, 0);
+    if kept.reply_to(&first.log, &first.body, whose, |_| false) != Some(claimed.clone()) {
+        let what = "the cluster log's found claim of a tenant's pair, read at that log, for its life";
+        say(format!("a node does not keep {what}"));
+    }
+    let Verifying::Ask(binding) = door.heard(first, Some(claimed.as_slice())) else {
+        return Err("the door asks the tenant's log nothing after the cluster's claim".to_string());
+    };
+    // What the tenant's log answers of a fact is kept, heard at 5, and answered from only while the node's window,
+    // which the kernel is handed, says 5 counts; a refusal, a write the log applied and a Gone each end it at once.
+    // The tenant's log's ask, by the door's own stage, which is not its first.
+    let (log, body, its_stage) = (binding.log.as_str(), binding.body.as_slice(), binding.asks_whose_issuer());
+    if its_stage {
+        say("the door's ask of a tenant's log says, by its stage, that it is the door's first".to_string());
+    }
+    let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
+    let at_five = |heard_ms: u64| heard_ms == 5;
+    kept.heard(log, body, &bound, its_stage, 5);
+    if kept.reply_to(log, body, its_stage, at_five) != Some(bound.clone()) {
+        say("a node does not answer the door's ask of a tenant's log from what it heard within its window".to_string());
+    }
+    if kept.reply_to(log, body, its_stage, |_| false).is_some() {
+        say("a node answers the door's ask of a tenant's log from what it heard past its window".to_string());
+    }
+    let refused_here = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(tenant_log) })?;
+    let gone = reply_of(PlatformReply::Refused { reason: PlatformRefusal::Gone, read: read_at(tenant_log) })?;
+    let written = reply_of(PlatformReply::Applied { position: 4, read: read_at(tenant_log), made: fact_of(&[])? })?;
+    let write = platform_asks(1, PlatformAction::RecordIdentity, Vec::new()).ok_or("a write that won't encode")?;
+    let other_fact = platform_read(PlatformAction::ReadApp, Vec::new()).ok_or("a read that won't encode")?;
+    // In this order: the Gone is read at 3, where the fact is, and the write applied at 4, past it.
+    let ends = [
+        ("a refusal of that fact", body.to_vec(), refused_here),
+        ("a Gone from that log, to another fact's ask", other_fact, gone),
+        ("a write that log applied", write.clone(), written.clone()),
+    ];
+    for (what, asked, reply) in ends {
+        kept.heard(log, body, &bound, its_stage, 5);
+        kept.heard(log, &asked, &reply, its_stage, 6);
+        if kept.reply_to(log, body, its_stage, ever).is_some() {
+            say(format!("a node answers the door's ask of a tenant's log from what it kept after {what}"));
+        }
+    }
+    // An answer read before a write the log applied, heard after it, which would keep the fact past its end; and one
+    // read after it, which is kept.
+    kept.heard(log, &write, &written, its_stage, 6);
+    let found_at = |position| {
+        reply_of(PlatformReply::Found { read: read_at_position(tenant_log, position), fact: fact_of(&[])? })
+    };
+    kept.heard(log, body, &found_at(3)?, its_stage, 7);
+    if kept.reply_to(log, body, its_stage, ever).is_some() {
+        say("a node keeps what a tenant's log answered before a write it applied, heard after that write".to_string());
+    }
+    let after = found_at(4)?;
+    kept.heard(log, body, &after, its_stage, 7);
+    if kept.reply_to(log, body, its_stage, ever) != Some(after) {
+        say("a node does not keep what a tenant's log answered at the write it applied".to_string());
+    }
+    // The same of a refusal of the fact, read at 5: an answer read at 4, heard after it, is not kept.
+    let refused_at_five = reply_of(PlatformReply::Refused {
+        reason: PlatformRefusal::NoSuch,
+        read: read_at_position(tenant_log, 5),
+    })?;
+    kept.heard(log, body, &refused_at_five, its_stage, 8);
+    kept.heard(log, body, &found_at(4)?, its_stage, 9);
+    if kept.reply_to(log, body, its_stage, ever).is_some() {
+        say("a node keeps what a tenant's log answered before it refused that fact, heard after the refusal".to_string());
+    }
+    // The cluster's own claim heard as the answer to the tenant's ask, read at the cluster's log; and what a read that
+    // turns on who asks was answered, which is no fact a node may keep.
+    let to_change = platform_read(PlatformAction::ReadAppToChange, Vec::new()).ok_or("a read that won't encode")?;
+    let never = [("the cluster's claim", body.to_vec(), claimed), ("a read that turns on who asks", to_change, bound)];
+    for (what, asked, reply) in never {
+        kept.heard(log, &asked, &reply, its_stage, 5);
+        if kept.reply_to(log, &asked, its_stage, ever).is_some() {
+            say(format!("a node keeps {what} as what a tenant's log answered of a fact"));
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut failed = false;
+    let mut say = |line: String| {
+        println!("{line}");
+        failed = true;
+    };
+    names_come_back(&mut say);
+    prefixes_keep_apart(&mut say);
+    bad_names_refused(&mut say);
+    actor_ids_stay_one_segment(&mut say);
+    key_ids_sit_under_their_scope(&mut say);
+    the_map_keeps_scopes_apart(&mut say);
+    only_found_claims_are_kept(&mut say);
+    std::process::exit(i32::from(failed));
+}
+"#;
+
+fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Command::new("rustc")
+        .args(["--edition", "2024", "--cap-lints", "allow"])
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("rustc: {e}"))
+}
+
+fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
+    // Cargo builds it, with whatever outside crates it names, as each other check that links the kernel does.
+    let target = built.join("target");
+    let cargo_build = Command::new("cargo")
+        .args(["build", "-q", "--locked", "-p", "temper-kernel"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo build: {e}"))?;
+    if !cargo_build.status.success() {
+        return Err(format!("temper-kernel does not build: {}", String::from_utf8_lossy(&cargo_build.stderr)));
+    }
+    let debug = target.join("debug");
+    let dependency = format!("dependency={}", debug.join("deps").display());
+    let extern_kernel = format!("temper_kernel={}", debug.join("libtemper_kernel.rlib").display());
+    let compile = |body: &str, emit: &str, output: &Path| -> Result<std::process::Output> {
+        let file = output.with_extension("rs");
+        fs::write(&file, body).map_err(|e| e.to_string())?;
+        let file_text = file.display().to_string();
+        let output_text = output.display().to_string();
+        let args = [
+            "--error-format=short",
+            emit,
+            "--extern",
+            &extern_kernel,
+            "-L",
+            &dependency,
+            "-o",
+            &output_text,
+            &file_text,
+        ];
+        rustc(root, &args)
+    };
+
+    let probe = built.join("probe");
+    let control = format!("{PROBE_HEAD}{MUST_COMPILE}\n}}\nfn main() {{}}\n");
+    let compiled = compile(&control, "--emit=metadata", &probe)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the probes' own head does not compile, so a refusal would say nothing: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let mut broken = Vec::new();
+    for (what, body, error) in MUST_NOT_COMPILE {
+        let text = format!("{PROBE_HEAD}{body}\n}}\nfn main() {{}}\n");
+        let compiled = compile(&text, "--emit=metadata", &probe)?;
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        if compiled.status.success() {
+            broken.push(format!("{what}, and it compiles: {body}"));
+        } else if !stderr.contains(error) {
+            broken.push(format!("{what} is refused for another reason than {error}: {body}: {stderr}"));
+        }
+    }
+
+    let runner = built.join("runner");
+    let compiled = compile(RUNS, "--emit=link", &runner)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the run against temper-kernel does not build: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let ran = Command::new(&runner)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("the run against temper-kernel: {e}"))?;
+    match ran.status.code() {
+        Some(0) => {}
+        Some(1) if !ran.stdout.is_empty() => broken.extend(String::from_utf8_lossy(&ran.stdout).lines().map(str::to_string)),
+        _ => {
+            return Err(format!(
+                "the run against temper-kernel crashed: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            ));
+        }
+    }
+    Ok(broken)
+}

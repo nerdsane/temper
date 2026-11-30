@@ -1,0 +1,33 @@
+[package]
+name = "temper-sim"
+version = "0.1.0"
+description = "One seeded scheduler over the pinned runtime's real engine and its simulated bucket, disk and network"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "temper-seeds"
+path = "src/bin/temper-seeds.rs"
+
+[dependencies]
+# The simulated world's TLS (decision 143, item 12): rustls's own server on the far side, certificates made from the
+# seed, and P-256's exchange with a secret the seed draws.
+p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+time = { version = "0.3", default-features = false }
+temper-api = { path = "../temper-api" }
+temper-egress = { path = "../temper-egress" }
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
+temper-host = { path = "../temper-host" }
+temper-step = { path = "../temper-step" }
+temper-wasm = { path = "../temper-wasm" }
+temperd-dst = { path = "../../vendor/temperd/crates/dst" }
+temperd-execution = { path = "../../vendor/temperd/crates/execution" }
+temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }
+temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }
+temperd-storage = { path = "../../vendor/temperd/crates/storage" }

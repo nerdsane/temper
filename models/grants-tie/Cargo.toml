@@ -1,0 +1,17 @@
+[package]
+name = "grants-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the grants model and holds the production control actor and a node's following of its grants to it, both ways"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,20 @@
+check: an_index_keeps_no_log_before_its_checkpoint
+line: commits before its latest checkpoint
+by: v2-dst-claims
+why: S-READ-09, an index's storage grows with what it holds: no commit takes out the log before the latest checkpoint, which no take-up reads, so the log grows by the whole index at each checkpoint until its database reaches the runtime's cap on an actor's and every feed to it fails (DST-FINDINGS 255).
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index 090d654aa0..a127bba49f 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -1372,10 +1372,7 @@ impl MoveMachine {
+         // reached the runtime's cap on one actor's, where every feed failed (DST-FINDINGS 255). Every commit, not only a
+         // checkpoint, so a log already at that cap is trimmed by its next commit, whatever it is. The commits before the
+         // one this follows go first, so the commit has their room; that one goes once a checkpoint has read its head.
+-        let from = named.unwrap_or(0);
+-        taken_out_before(from.min(position.saturating_sub(1)), txn)?;
+         self.append_own(&request, cause, position, stored, txn)?;
+-        taken_out_before(from, txn)?;
+         let row = commit_row_at(position, txn)?
+             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
+         let commit = CommitRecord::from_row(&row)?;

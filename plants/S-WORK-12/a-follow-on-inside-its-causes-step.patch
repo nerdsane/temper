@@ -1,0 +1,60 @@
+check: 48-explorer-follow-ons
+line: FAILED: the door: and asked directly, no proof of it is accepted
+why: S-WORK-12: the prover applies each intent inside the step of the move that asked for it, and never asks about the intent's action as a move of its own, so a rule that holds only when follow-ons land first, like the stale bring's, gets a proof.
+
+diff --git a/crates/temper-check/src/obligation/questions.rs b/crates/temper-check/src/obligation/questions.rs
+index dd24eb4fc..8cbed7e85 100644
+--- a/crates/temper-check/src/obligation/questions.rs
++++ b/crates/temper-check/src/obligation/questions.rs
+@@ -29,13 +29,13 @@ use alloc::string::String;
+ use alloc::vec::Vec;
+ 
+ use temper_ir::kinds::App;
+-use temper_ir::kinds::action::{Action, Sources};
++use temper_ir::kinds::action::{Action, FollowOn, Sources};
+ use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
+ use temper_ir::kinds::rule::{Rule, RuleForm};
+ /*@ use temper_ir::kinds::rule::HelperFact; @*/
+ use temper_ir::limits::{Below, DepthLeft, RECURSION};
+ use temper_ir::values::Name;
+-use temper_step::interpret::{Decided, Frame, Tables, Transition, evaluate, transition};
++use temper_step::interpret::{Decided, Frame, Planned, Tables, Transition, evaluate, transition};
+ /*@ use temper_step::interpret::{decides_as, frame_over, has_written, means, names_are_ordered, reading_after_move, reading_own, table_in}; @*/
+ use temper_step::value_side::ValueSide;
+ /*@ use temper_step::value_side::{Asked, side_terms_behave}; @*/
+@@ -596,6 +596,13 @@ fn moves_of<'a, S: Asks<'a>>(
+                 ==> is_the_move::<S>(*app, all_cases(app.actions@.take(acted.index@ as int))[at], *before, depth.levels(), #[trigger] moves@[at]),
+     @*/
+     {
++        // An action an intent delivers lands inside the move that asked for it, so it is no move of its own.
++        let delivered = app.actions.iter().flat_map(|one| one.follow_ons.iter()).any(|follow_on| {
++            matches!(follow_on, FollowOn::Intent { action: named, .. } if *named == action.name)
++        });
++        if delivered {
++            continue;
++        }
+         let cases = own_record_cases(action);
+         /*@ let ghost done_so_far = all_cases(app.actions@.take(acted.index@ as int)); @*/
+         /*@ let ghost could_run = could_not_run@.len() == 0; @*/
+@@ -619,6 +626,21 @@ fn moves_of<'a, S: Asks<'a>>(
+         {
+             side.beginning_move(action, *case);
+             let decided = transition(side, app, action, before, &moved_id, depth);
++            // Each intent it asks for runs in the same step, on what the move left.
++            let decided = match decided {
++                Ok(Decided::Applied(mut moved)) => {
++                    for planned in moved.follow_ons.clone() {
++                        let Planned::Intent { action: then, .. } = planned else { continue };
++                        let Some(then) = app.actions.iter().find(|one| one.name == then) else { continue };
++                        if let Ok(Decided::Applied(after)) = transition(side, app, then, &moved.next, &moved_id, depth) {
++                            moved.next = after.next;
++                            moved.written.extend(after.written);
++                        }
++                    }
++                    Ok(Decided::Applied(moved))
++                }
++                other => other,
++            };
+             let conditions = side.ending_move();
+             match decided {
+                 Ok(Decided::Applied(moved)) => {

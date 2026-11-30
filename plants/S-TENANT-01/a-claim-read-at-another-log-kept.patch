@@ -1,0 +1,24 @@
+check: 48-scope
+line: a node keeps a tenant's claim read at another log than the cluster's as the cluster log's claim of a pair
+by: plantwriter
+why: S-TENANT-01 and S-LOG-11 (finding 202 step 1's kept claims): the door keeps a found claim of a pair whatever log it was read at, so an answer a tenant's own log gave, which says nothing for the cluster, is kept as the cluster's claim of that pair.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index fe034d4f2..40171a68c 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -190,12 +190,11 @@ impl VerifyingAsk {
+ /// of a tenant's caller is read from its tenant's log. A pair no tenant has claimed is asked again, since one may claim
+ /// it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every
+ /// request asked this first).
+-fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+-    let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
++fn keeps(_actor: &str, body: &[u8], reply: &[u8]) -> bool {
++    let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+         return false;
+     };
+     PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+-        && read.iter().any(|one| one.log == actor)
+         && field_in(&fact, field::KEYS).is_none()
+         && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+         && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))

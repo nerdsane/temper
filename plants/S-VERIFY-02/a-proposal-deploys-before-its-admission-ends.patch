@@ -1,0 +1,37 @@
+check: a_storm_holds_every_invariant
+invariant: a_deploy_flips_from_its_parent
+by: v2-dst-claims
+why: S-VERIFY-02: the serving pointer moves only as the committed outcome of an admitted change, never apply then verify. The patch is SPEC's own defect: the front deploys a proposal as soon as it is proposed, before its admission ends, and the control actor lets a deploy through unless its admission was refused, so each app's pointer flips to a bundle whose admission is still running. Setup's first deploy of each made app does this on every seed, and a_deploy_flips_from_its_parent finds a pointer with no admitted proposal of that bundle before it.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 72a179f23c..9f2deff506 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2347,7 +2347,13 @@ impl Api {
+         match reply {
+             Some(ControlReply::Proposed { position }) => {
+                 proposing.position = position;
+-                Self::to_the_gate(proposing)
++                let deploy = ControlRequest::Deploy {
++                    proposal: proposing.position,
++                    principal: proposing.principal.clone(),
++                    key: control_key(&proposing.key, "deploy", proposing.ended_unknown),
++                };
++                let control = proposing.control.clone();
++                Self::ask_control(&control, &deploy, At::Deploying { proposing })
+             }
+             other => unheard(other),
+         }
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+index 4ba8633b4b..7fd06d3d47 100644
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1477,7 +1477,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+         let Some(asked) = asked else {
+             return refused(ControlRefusal::NoSuchProposal);
+         };
+-        if asked.outcome != AdmissionOutcome::Admitted {
++        if matches!(asked.outcome, AdmissionOutcome::Refused { .. }) {
+             return refused(ControlRefusal::NotAdmitted);
+         }
+         if !self.holds.compiled.contains(&bundle_asked) && !self.can_load(&bundle_asked) {

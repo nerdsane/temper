@@ -1,0 +1,17 @@
+check: 44-secret-type
+line: a commit is told its trace context by `trace_context : TraceContext :: held
+why: S-DOOR-09: a commit keeps a trace context as it came, past `TraceContext`, so any bytes a caller sends go in the log.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index e673abaa5..ab6f644ba 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3416,7 +3416,7 @@ impl MoveMachine {
+             bundle: serving.bundle.clone(),
+             control_position: serving.control_position,
+             platform_positions: request.platform_positions.clone(),
+-            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
++            trace_context: request.trace_context.clone(),
+         };
+         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
+         commit.previous_hash = head_before(position, txn)?;

@@ -1,0 +1,11 @@
+wrong: a renamed move may belong to another action, as a line per move would need
+must-break: never_enabled_is_exact_up_to_renaming
+--- a/Explorer/Symmetry.lean
++++ b/Explorer/Symmetry.lean
+@@ -233,5 +233,5 @@
+     (harmless : RenamingsAreHarmless sys bad canon rename renameMove) (bounds : Bounds)
+     {actionOf : Move → Action}
+-    (sameAction : ∀ names move, actionOf (renameMove names move) = actionOf move)
++    (sameAction : ∀ (names : Renaming) (move : Move), actionOf move = actionOf move)
+     (actions : List Action) (action : Action) :
+     action ∈ (search (sys.canonically canon) store bad bounds).neverEnabled sys actionOf actions ↔

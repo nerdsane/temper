@@ -1,0 +1,16 @@
+[package]
+name = "temper-policy"
+version = "0.1.0"
+description = "Evaluates the IR's typed policy with Cedar"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cedar-policy-core = { version = "=4.9.1", default-features = false }
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+temper-step = { path = "../temper-step" }

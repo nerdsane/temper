@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Everything compiles, with the locked dependency set.
+# covers = ["C-06"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "tools", "checks/admission-binary/app.qnt", ".cargo"]
+set -euo pipefail
+cargo build --workspace --all-targets --locked

@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# What C-11 and S-CLUSTER-05 ask of the proof over the host's facts where checks/74-proof-on-host's block and
+# checks/77-proof-on-host-keeps-compaction's do not say it. Each is stated at the end of this file in the fields of what
+# it speaks of, where no plant can touch it, and Verus with no trust escape must prove it.
+#
+# An outside call goes out only after its move is confirmed and always with its stored key, and an at-most-once
+# destination never gets a call twice. Taken out of the proof's sent_properties and all_properties, these leave 74 and 77
+# green, with the same counts. Every request that left is in the ledger of sends, so "no attempt is there twice" has
+# something to say.
+#
+# The link between the proof's two files: a listing of the host's files is a step the proof's take_over allows, and a
+# check that passes is the proof's owner's. Without these, kernel_on_host_restore.rs and kernel_on_host_proof.rs speak of
+# two hosts. The restore's verified count is pinned here, since a function taken out of it says nothing to 74.
+#
+# Verus runs on what this file states and on the restore. The proof's own functions it reads as stated: 74 proves them,
+# on the same tree.
+#
+# Exit 1 means Verus found an error in what it verified, or the restore's count moved, each with a result line to say so.
+# Anything else that stops this, a build error first, is no finding and exits 2. A plant has to fail a proof to be caught.
+# The files change only with the protocol, so what passed is kept under the hash of what it read.
+# covers = ["C-11", "S-CLUSTER-05"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "version:verus"]
+set -uo pipefail
+
+proofs=models/kernel/verus/on-host
+# The restore's own 20 functions and the two this file adds to them.
+restore_functions=22
+if ! command -v verus >/dev/null; then
+    echo "proof-on-host-calls-and-the-link: no verus on PATH" >&2
+    exit 2
+fi
+version="$(verus --version 2>&1)"
+case "$version" in
+    *"Version: 0.2026.10.26.d17fbd0"*) ;;
+    *)
+        echo "proof-on-host-calls-and-the-link: this is not the pinned Verus" >&2
+        exit 2
+        ;;
+esac
+
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/proof-on-host-calls-and-the-link-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$proofs"/kernel_on_host_{proof,restore}.rs <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -e "$kept/$read_here" ]; then
+    echo "proof-on-host-calls-and-the-link: these files passed unchanged, so Verus does not run again"
+    exit 0
+fi
+
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+cp "$proofs"/kernel_on_host_{proof,restore}.rs "$work/" || exit 2
+
+# Runs Verus in the scratch copy and says what it found, in $result.
+verify() {
+    local code=0
+    (cd "$work" && timeout 1800 verus --no-cheating --num-threads 6 "$@") >"$work/said" 2>&1 || code=$?
+    result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+    if [ "$code" -eq 0 ] && grep -qE ', 0 errors( |$)' <<<"$result" && ! grep -qE ':: 0 verified' <<<"$result"; then
+        echo "proof-on-host-calls-and-the-link: $*: $result"
+        return
+    fi
+    grep -E '^error' "$work/said" | head -n 20 | cut -c1-300
+    if grep -qE ', [1-9][0-9]* errors?( |$)' <<<"$result"; then
+        echo "proof-on-host-calls-and-the-link: $*: $result"
+        exit 1
+    fi
+    echo "proof-on-host-calls-and-the-link: $*: verus gave no error of a proof, exit $code: $result" >&2
+    exit 2
+}
+
+part() {
+    sed -e "1,/^# ---- $1 ----\$/d" -e '/^# ---- /,$d' "$0"
+}
+
+part "what the proof must say of calls" >"$work/calls.rs" || exit 2
+verify --verify-root calls.rs
+
+part "what the link must say" >>"$work/kernel_on_host_restore.rs" || exit 2
+verify --verify-root kernel_on_host_restore.rs
+if ! grep -qE ":: $restore_functions verified, 0 errors" <<<"$result"; then
+    echo "proof-on-host-calls-and-the-link: this check holds the restore at $restore_functions verified, and it says: $result"
+    exit 1
+fi
+
+touch "$kept/$read_here" || exit 2
+exit 0
+
+# ---- what the proof must say of calls ----
+#[path = "kernel_on_host_proof.rs"]
+pub mod kernel_on_host_proof;
+
+use vstd::prelude::*;
+use kernel_on_host_proof::*;
+
+verus! {
+
+/// E-1 and E-2: a request on the wire, in every state of every run, rests on its own Begin, durable in the history of the
+/// actor its call id names and sent by that actor, and it carries the destination stored in the Call commit at the position
+/// that id names. A call to an at-most-once destination has one attempt.
+pub proof fn an_outside_call_leaves_after_its_begin_with_its_stored_key(c: Consts, run: Seq<State>, i: int, sent: Sent, dest: nat, call: WorkId, attempt: nat)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        run[i].wire.contains(sent),
+        sent.item == (Item::CallRequest { dest, call, attempt }),
+    ensures
+        ({
+            let history = history_of(run[i], call.actor);
+            &&& sent.from == call.actor
+            &&& c.scopes.contains(call.actor)
+            &&& 0 < sent.after <= durable_of(run[i], call.actor)
+            &&& history[sent.after - 1].op == (Op::Begin { call, attempt })
+            &&& call.position < history.len()
+            &&& history[call.position as int].op matches Op::Client(ClientMove::Call { dest: to, record }) && to == dest
+            &&& ((c.at_most_once)(dest) ==> attempt == 1)
+        }),
+{
+    theorem_every_run(c, run, i);
+    assert(sent_properties(c, run[i], sent));
+}
+
+/// Whatever left as a request is in the ledger of sends, in every state of every run.
+pub proof fn every_request_that_left_is_in_the_ledger(c: Consts, run: Seq<State>, i: int, sent: Sent)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        run[i].wire.contains(sent),
+        sent.item is CallRequest,
+    ensures
+        run[i].attempts_sent.contains(sent),
+    decreases i,
+{
+    if i > 0 {
+        let (before, after) = (run[i - 1], run[i]);
+        assert(next(c, run[i - 1], run[i - 1 + 1]));
+        assert(next(c, before, after));
+        let step = choose|step: Step| #[trigger] next_step(c, before, after, step);
+        if !before.wire.contains(sent) {
+            assert(step is Release);
+            assert(after.attempts_sent[before.attempts_sent.len() as int] == sent);
+        } else {
+            every_request_that_left_is_in_the_ledger(c, run, i - 1, sent);
+            let at = choose|at: int| 0 <= at < before.attempts_sent.len() && before.attempts_sent[at] == sent;
+            if step is Release {
+                assert(after.attempts_sent[at] == sent);
+            }
+        }
+    }
+}
+
+/// E-4: no attempt of a call leaves twice, so two sends of one call are two attempts, and a call that leaves twice does
+/// not go to an at-most-once destination.
+pub proof fn an_at_most_once_destination_never_gets_a_call_twice(c: Consts, run: Seq<State>, i: int, one: int, other: int, dest: nat, dest2: nat, call: WorkId, attempt: nat, attempt2: nat)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        0 <= one < other < run[i].attempts_sent.len(),
+        run[i].attempts_sent[one].item == (Item::CallRequest { dest, call, attempt }),
+        run[i].attempts_sent[other].item == (Item::CallRequest { dest: dest2, call, attempt: attempt2 }),
+    ensures
+        attempt != attempt2,
+        !(c.at_most_once)(dest),
+{
+    theorem_every_run(c, run, i);
+    lemma_every_state_keeps_inv(c, run, i);
+    let s = run[i];
+    assert(attempt_of(s.attempts_sent[one].item) != attempt_of(s.attempts_sent[other].item));
+    assert(attempts_ok(c, s));
+    assert(s.wire.contains(s.attempts_sent[one]));
+    assert(s.wire.contains(s.attempts_sent[other]));
+    assert(sent_properties(c, s, s.attempts_sent[one]));
+    assert(sent_properties(c, s, s.attempts_sent[other]));
+}
+
+} // verus!
+
+fn main() {}
+
+# ---- what the link must say ----
+verus! {
+
+/// A listing of the host's files, read from the newest area with a stored first snapshot, is a step the proof's take_over
+/// allows, for the owner the proof has then: the newest holder to have listed. The new holder's history is what the restore
+/// read, a whole prefix of that area's history.
+pub proof fn a_listing_is_a_take_over(c: Consts, s: State, a: Scope, h: Host, g: nat, commit_of: spec_fn(Entry) -> Commit)
+    requires
+        inv(h),
+        can_list(h, g),
+        c.scopes.contains(a),
+        s.actors[a].owner == h.top,
+        s.actors[a].work.contains_key(h.newest),
+        !s.actors[a].work.contains_key(g),
+        s.actors[a].work[h.top] == work_of(c, a, h, h.top, commit_of),
+        s.actors[a].work[h.newest] == work_of(c, a, h, h.newest, commit_of),
+    ensures
+        ({
+            let owner = s.actors[a].work[h.top];
+            let read = s.actors[a].work[h.newest];
+            let keep = restore(h).len();
+            &&& exists|s2: State| take_over(c, s, s2, a, h.newest, keep, g)
+            &&& owner.durable <= keep
+            &&& read.history.take(owner.durable as int) == owner.history.take(owner.durable as int)
+            &&& read.snapshot_at <= keep
+            &&& read.copy.len() <= keep
+            &&& read.history.take(keep as int) == restore(h).map_values(commit_of)
+        }),
+{
+    let actor = s.actors[a];
+    let owner = actor.work[h.top];
+    let read = actor.work[h.newest];
+    let keep = restore(h).len();
+    let d = h.durable as int;
+    theorem_properties(h);
+    lemma_restore_is_a_prefix(h);
+    assert(area_ok(h, h.newest));
+    assert(area_ok(h, h.top));
+    assert(durable_part_agrees(h, h.top));
+    assert(durable_part_agrees(h, h.newest));
+    assert(read.history.take(d) =~= history(h, h.newest).take(d).map_values(commit_of));
+    assert(owner.history.take(d) =~= history(h, h.top).take(d).map_values(commit_of));
+    assert(read.history.take(keep as int) =~= restore(h).map_values(commit_of));
+    assert(read.copy.len() == h.areas[h.newest].copied);
+    assert(read.copy.take(read.copy.len() as int) =~= read.copy);
+    assert(read.history.take(read.copy.len() as int) =~= read.copy);
+    let s2 = State {
+        actors: s.actors.insert(a, ActorOnHost {
+            owner: if g > actor.owner { g } else { actor.owner },
+            work: actor.work.insert(g, Work {
+                history: read.history.take(keep as int),
+                durable: owner.durable,
+                waiting: Set::empty(),
+                snapshot: load(c, a, read, keep),
+                snapshot_at: keep,
+                copy: read.copy,
+                base: read.base,
+            }),
+        }),
+        ..s
+    };
+    assert(take_over(c, s, s2, a, h.newest, keep, g));
+}
+
+/// A check that passes is the proof's owner's, so it meets the proof's fence at the reply, and all it reads is the
+/// holder's history.
+pub proof fn a_passed_check_is_the_owners(h: Host, g: nat, reads: nat, actor: ActorOnHost)
+    requires
+        inv(h),
+        can_check(h, g, reads),
+        actor.owner == h.top,
+    ensures
+        g == h.top,
+        g_holder_still_owns(actor, g),
+        reads <= history(h, g).len(),
+{
+    assert(area_ok(h, g));
+    assert(area_ok(h, h.top));
+}
+
+} // verus!

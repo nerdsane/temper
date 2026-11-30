@@ -1,0 +1,3 @@
+; `quant-merge-prenex`: only a quantifier's own nesting merges. Some value above every other is no claim about every pair.
+(proves @this)
+(step @s quant-merge-prenex () ((= (forall ((x Int)) (exists ((y Int)) (> y x))) (forall ((x Int) (y Int)) (> y x)))))

@@ -1,0 +1,11 @@
+wrong: S-VERIFY-04's plant: the search stops at a silent cap while its report prints the bound it meant to reach
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -162,5 +162,5 @@
+       | levelsLeft + 1 =>
+         match budgetRunOut store bounds visited.length (nextLevel sys store seen frontier) with
+-        | some kind => ⟨.ranOutOfBudget kind, depth, visited⟩
++        | some kind => ⟨.hitDepthBound, depth + levelsLeft + 1, visited⟩
+         | none =>
+           searchLevels sys store bad bounds levelsLeft (depth + 1)

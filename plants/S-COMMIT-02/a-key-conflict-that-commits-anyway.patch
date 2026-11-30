@@ -1,0 +1,25 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: a_repeat_gets_its_first_receipt
+by: storm-reshape
+why: S-COMMIT-02 and S-COMMIT-03: a write under a key that already names another write is answered the typed conflict, as S-COMMIT-03 says, but its move commits anyway under that key, so a write its caller was told refused committed, and the key commits twice. a_repeat_gets_its_first_receipt names S-COMMIT-02 in covers on this plant (the lead's ruling, 14 November).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 04c92708b..3d8f62fa8 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2648,6 +2648,15 @@ impl MoveMachine {
+             {
+                 return refused_first(first);
+             }
++            if matches!(
++                reply,
++                MoveReply::Refused {
++                    reason: RefusedFor::KeyConflict
++                }
++            ) {
++                // A write under another write's key runs as its own, and its caller hears its key's conflict.
++                self.commit_move(position, log, request, Cause::Request, None, txn)?;
++            }
+             return Ok((reply, decided_on));
+         }
+         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {

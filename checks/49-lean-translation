@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The translation from an app to its logic questions is proved in Lean: valid questions mean the rule holds
+# on every run, for any number of records. This runs that proof's own check: the proof builds, it rests on
+# nothing but Lean's three standard axioms, Lean's kernel replays it, and every planted bug under
+# proofs/lean/translation/plants breaks what it must. It reads no Rust: whether the step means what the proof's
+# model means is checks/49-lean-meaning's job. C-12 has no plant here, so its row stays not met.
+# Exit 1 means the proof or a planted bug failed, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["proofs/lean/translation", "outside:/home/user/opt/lean-4.34.0-linux"]
+set -uo pipefail
+
+# Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ] && on_path="$(command -v lean)"; then
+    lean="$(dirname "$on_path")"
+fi
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-translation: no Lean in ~/opt/lean-4.34.0-linux/bin, where tools/setup/setup.sh installs it, nor on PATH" >&2
+    exit 2
+fi
+case "$("$lean/lean" --version 2>&1)" in
+    *"version 4.34.0,"*) ;;
+    *)
+        echo "lean-translation: $lean/lean is not the pinned Lean 4.34.0" >&2
+        exit 2
+        ;;
+esac
+# The checks have already put this check in a memory-limited box.
+TRANSLATION_CHECK_BOXED=1 LEAN_BIN="$lean" exec proofs/lean/translation/check.sh

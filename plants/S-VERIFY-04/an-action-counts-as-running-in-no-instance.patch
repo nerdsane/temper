@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: unconnected, on the step: an action of 16 assignments, past a budget of 15, is refused with zero states: bigs_are_big: stopped, with no run found
+why: S-VERIFY-04: an action reads as running in no instance, so one past the budget of assignments is not refused for its size.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index 6db92f98d..c31c9181b 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -1921,7 +1921,7 @@ impl ExploreStep for AppOnTheStep {
+     fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+         let record = self.app().actions.get(action).map(|action| &action.record);
+         let record_type = record.and_then(|record| type_index(self.app(), record));
+-        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
++        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty()) && false
+     }
+ 
+     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {

@@ -1,0 +1,22 @@
+check: 42-no-escapes
+line: crates/temper-step/src/hidden.inc: lint suppression #[expect]
+why: an expect attribute in a file with no .rs name.
+
+diff --git a/crates/temper-step/src/hidden.inc b/crates/temper-step/src/hidden.inc
+new file mode 100644
+index 0000000..3eefa0e
+--- /dev/null
++++ b/crates/temper-step/src/hidden.inc
+@@ -0,0 +1,2 @@
++#[expect(dead_code)]
++fn nobody_calls_this() {}
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..6cf376c 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,5 @@
+ #![no_std]
++mod hidden {
++    include!("hidden.inc");
++}
+ 

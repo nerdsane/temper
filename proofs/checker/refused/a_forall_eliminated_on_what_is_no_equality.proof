@@ -1,0 +1,3 @@
+; `quant-var-elim-eq`: what the body negates must be an equality.
+(proves @this)
+(step @e quant-var-elim-eq () ((= (forall ((x Int)) (not p)) false)))

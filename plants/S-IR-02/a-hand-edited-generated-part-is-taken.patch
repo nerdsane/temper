@@ -1,0 +1,23 @@
+check: 49-quint-skin
+line: quint-skin: a spec with a character changed in its marked part is accepted
+why: S-IR-02: the entry's variant: a spec file whose generated part was edited by hand is accepted, since the loader regenerates that part and compares nothing.
+
+diff --git a/crates/temper-quint/src/lib.rs b/crates/temper-quint/src/lib.rs
+index 033e1793..64ea77ae 100644
+--- a/crates/temper-quint/src/lib.rs
++++ b/crates/temper-quint/src/lib.rs
+@@ -134,13 +134,7 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
+             ));
+         };
+         let expected = generated_part(&program, index)?;
+-        if text.get(marked.start..marked.end) != Some(expected.as_str()) {
+-            return Err(Refusal {
+-                location: first_difference(text, marked, &expected),
+-                reason: Reason::GeneratedPartDiffers,
+-                naming: temper_ir::values::Name::parse(module.name).ok(),
+-            });
+-        }
++        let _ = (expected, first_difference);
+     }
+     let typed = typecheck(&program, builtins_at, true);
+     if let Some(refusal) = typed.first_refusal(authored) {

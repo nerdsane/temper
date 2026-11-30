@@ -1,0 +1,18 @@
+# A canary: the storm's setup asks a move of its own through a sender the old walk did not list (`a_write`, `ask`),
+# with the faults held. The guard must fail it: only the install path, the scheduler's steps and the drain may run
+# before the faults (BEFORE_ALLOWED).
+# expect: decision 207: scenarios/suite/storm.rs reaches a_write before the storm's faults begin, by way of set_up_before_the_faults
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index 0d351759e..e6e0662a1 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -1973,6 +1973,9 @@ impl Run {
+     /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
+     /// next, so the nodes' own work goes on.
+     fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
++        if let Some(request) = self.a_write("Counter-r0") {
++            self.ask(To::Any, &request)?;
++        }
+         let mut most = usize::from(self.install_requests > 0);
+         while let Some(Pending { is, key, asks, .. }) = self.pending.first().cloned() {
+             if asks >= SETUP_ASKS_EACH {

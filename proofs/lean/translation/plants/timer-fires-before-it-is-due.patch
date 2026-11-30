@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -238,7 +238,7 @@
+ /-- Is a follow-on due, by the context's time? Only a timer waits for one. -/
+ def isDue (queued : Queued) (context : Row) : Bool :=
+   match queued.kind with
+-  | .timer _ dueAt => decide (dueAt ≤ context nowField)
++  | .timer _ _ => let _ := context; true
+   | .intent _ | .message _ _ _ | .call _ _ => true
+ 
+ /-- The world with a step's follow-on taken off the queue. A delivered follow-on and a given-up

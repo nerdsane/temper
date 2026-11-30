@@ -1,0 +1,23 @@
+[package]
+name = "temper-egress"
+version = "0.1.0"
+description = "The one way out: the kernel's only HTTP client, and the egress door"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# TLS on an https connection, rustls's own client over its standard provider (decision 143, item 12).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# HMAC with a constant-time verify, for an inbound route's signature and S3's request signing: the crate rustls already
+# links for TLS (W-hooks-ring, decision 223).
+ring = "0.17"
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
+temper-step = { path = "../temper-step" }
+temper-kernel = { path = "../temper-kernel" }
+# A destination's signing module, which the crossing alone hands keys to (S-DOOR-10).
+temper-wasm = { path = "../temper-wasm" }

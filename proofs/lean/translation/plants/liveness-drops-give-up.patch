@@ -1,0 +1,12 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -233,8 +233,7 @@
+ def FollowOnKind.endsIn {Wait To Request : Type} (everyPath : Bool) (arrivals : List String)
+     (kind : FollowOnKind Wait To Request) : Bool :=
+   (kind.deliveredOnOwn.any arrivals.contains) &&
+-    (!everyPath || [Outcome.failed, .unknown, .refused].all fun outcome =>
+-      (kind.pathOn outcome).any arrivals.contains)
++    (!everyPath || true)
+ 
+ /-- Does this action's commit arm the outline's follow-on, with its ends arriving? Every follow-on it declares
+ by that name must end so, since a later one replaces an earlier one if they are timers (`enqueue`). -/

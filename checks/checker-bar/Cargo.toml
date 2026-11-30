@@ -1,0 +1,20 @@
+# The program behind the checker's same-work comparison with Ethos, Logos and Bend: packs of questions and proofs
+# through the small checker, on one thread or many, by the clock and in instructions. It reads what it's handed and
+# judges nothing, and no check reads it yet. It stands outside the workspace, as checks/explorer does, so it can link
+# what it measures from outside.
+[package]
+name = "checker-bar"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+temper-check = { path = "../../crates/temper-check" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-step = { path = "../../crates/temper-step" }
+
+[profile.release]
+debug = false
+overflow-checks = true

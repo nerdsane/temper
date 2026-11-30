@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Each kernel concern has one implementation in one owner crate: only the one step and the obligation
+# builder give the IR's kinds their meaning, as the compiler resolves every name in every target of every
+# crate, each program and the IR's own code included; what holds next records is private to the step, as
+# the compiler's own refusals show; no two blocks of kernel code are one syntax tree; among the kernel
+# crates only the checking crate calls a skin or its parser; and the journal schema has its one store write,
+# in temper-kernel's commit and log modules, with no other call of the transaction's put or delete, as the
+# compiler resolves each call in each kernel crate's bodies. A run that does not see each path and name these
+# rules go by, where it must be, fails.
+# covers = ["C-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/one-step", "checks/crates.txt", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs", "scenarios", "checks/admission-binary/app.qnt"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/one-step/structure.rs || exit 2
+"$built/structure" one-owner "$libs"

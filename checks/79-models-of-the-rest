@@ -1,0 +1,381 @@
+#!/usr/bin/env -S python3 -I
+# The models beside the kernel's, as C-11's default line puts anything new: each runs here to a complete search at the fast
+# size checks/models-of-the-rest/results.txt names, its rules taken out in turn, and what each property and witness comes to
+# must be what that file says, so a model that stops catching what it caught fails, and so does a rule taken out of a model.
+# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it. Two models the background checks never ran before are
+# here too: index-chain at its smaller sizes and most of its rules out, and isolation, which has its own words for what it found.
+#
+# Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
+# caught at a plant's bench.
+#
+# Each tie checks/models-of-the-rest/walks.txt names then walks its model against the production code, so a guard
+# changed on either side fails: models/board-tie walks the board model against the production control actor, and each
+# row there names another.
+# A tie compiles its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of
+# that model. The tie is handed those rules, takes each out of the model in turn, and must find the model and the code
+# apart without it, so a rule named there is one the walk actually holds the code to.
+# `docs/MODELS.md` says what each one reaches and what's next.
+#
+# checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
+# stands fails too, so a tie can't go stale in silence.
+#
+# Decision 116 keeps the background checks' after-each-landing part light: a check whose inputs a commit didn't change keeps its last answer. So a pass is
+# kept, as checks/77 and 85 keep theirs, under the hash of what it reads as git holds it at HEAD: this file, its lists, models/,
+# scenarios/ (whose names ties.txt reads), crates/ and vendor/ (which the ties build on), the lock files and the toolchain, and
+# what rustc says it is. A tree with changes there that aren't committed keeps nothing and reads nothing kept.
+#
+# A result that moved, a race not as required, or a tie that names nothing, exits 1. A count that moved with every result in place, a model that does
+# not build and a search that stopped exit 2: each says nothing about the protocol, and a plant has to move a result to be
+# caught. A stopped search is no result, never a pass.
+# covers = ["C-11"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models", "scenarios", "crate:temper-kernel", "crate:temper-ir", "crate:temper-host", "crate:temper-policy", "tracked:Cargo.lock", "checks/models-of-the-rest"]
+
+import contextlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import hashlib
+import tempfile
+from pathlib import Path
+
+RESULTS = Path("checks/models-of-the-rest/results.txt")
+TIES = Path("checks/models-of-the-rest/ties.txt")
+WALKS = Path("checks/models-of-the-rest/walks.txt")
+SCENARIOS = Path("scenarios")
+MODELS = Path("models/kernel/stateright")
+# A size that takes seconds on a quiet machine can take many times that on a busy one.
+LIMIT_SECONDS = 1200
+
+
+def stop(code, words):
+    print(f"79-models-of-the-rest: {words}", file=sys.stderr)
+    sys.exit(code)
+
+
+def build(crate, copy, target):
+    """Builds a model's copy and returns its binary. The toolchain still comes from where this check stands."""
+    manifest = (copy / crate).resolve() / "Cargo.toml"
+    package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+    built = subprocess.run(
+        ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"{crate} does not build:\n{built.stderr}")
+    return Path(target) / "release" / package
+
+
+def run(binary, arguments, log):
+    """Runs one search and returns its output, with its log line in `log`."""
+    environment = dict(os.environ, SM_LOG=str(log), SM_CMD="79-models-of-the-rest")
+    words = arguments.split()
+    if words[0] == "check":
+        words.append("--threads=4")
+    try:
+        return subprocess.run(
+            [binary, *words],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=LIMIT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        stop(2, f"{binary.name} {arguments} stopped at {LIMIT_SECONDS} s: no result")
+
+
+def judge_isolation(arguments, pinned, copy, target):
+    """Isolation exits 1 on what it found, and says its own words on the last of its lines. It takes its threads by place."""
+    words = arguments.split()
+    if words[0] == "check":
+        words.append("4")
+    try:
+        out = subprocess.run([build("../isolation", copy, target), *words], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"isolation {arguments} stopped at {LIMIT_SECONDS} s: no result")
+    wanted = f"{words[1]} moves: {pinned} unique states" if words[0] == "check" else f"{pinned} of {pinned} rules, each removed, broke their promise"
+    if out.returncode != 0:
+        tail = "\n".join(out.stdout.splitlines()[-40:])
+        stop(1 if out.returncode == 1 else 2, f"isolation {arguments} ended with {out.returncode}:\n{tail}")
+    if wanted not in out.stdout or (words[0] == "check" and "exhaustive: PASSED" not in out.stdout):
+        stop(1, f"isolation {arguments}: its run does not say {wanted}")
+    print(f"79-models-of-the-rest: isolation {arguments}: {wanted}", flush=True)
+
+
+def judge_races(crate, arguments, pinned, copy, target):
+    with tempfile.TemporaryDirectory() as scratch:
+        out = run(build(crate, copy, target), arguments, Path(scratch) / "line")
+    races = len(re.findall(r"^  as required$", out.stdout, re.M))
+    if re.search(r"^  NOT AS REQUIRED$", out.stdout, re.M):
+        stop(1, f"{crate}: a rule no longer matters or no longer holds:\n{out.stdout}")
+    if not out.stdout.endswith("0 races not as required\n"):
+        stop(2, f"{crate}: its run did not end: {out.stderr[-2000:]}")
+    if races != int(pinned):
+        stop(1, f"{crate}: {races} races ran, and {RESULTS} says {pinned}")
+    print(f"79-models-of-the-rest: {crate}: {races} races as required", flush=True)
+
+
+def judge_size(crate, arguments, pinned, results, copy, target):
+    binary = build(crate, copy, target)
+    with tempfile.TemporaryDirectory() as scratch:
+        log = Path(scratch) / "line"
+        out = run(binary, arguments, log)
+        line = log.read_text().strip().splitlines()[-1] if log.exists() else ""
+    if out.returncode != 0 or not line:
+        stop(2, f"{crate} {arguments} ended with {out.returncode}: {out.stderr[-2000:]}")
+    fields = line.split(" | ")
+    if "stopped" in fields[5] or "no-result" in fields[2]:
+        stop(2, f"{crate} {arguments} stopped: no result: {line}")
+    got = dict(result.split("=", 1) for result in fields[2].split())
+    wanted = dict(result.split("=", 1) for result in results.split())
+    moved = [f"{name} is {got.get(name, 'missing')} and {RESULTS} says {word}" for name, word in wanted.items() if got.get(name) != word]
+    moved += [f"{name} is {got[name]} and {RESULTS} has no such result" for name in got if name not in wanted]
+    if moved:
+        tail = "\n".join(out.stdout.splitlines()[-60:])
+        stop(1, f"{crate} {arguments}: {'; '.join(moved)}\n{tail}")
+    states = re.search(r"states (\d+)", line)[1]
+    if states != pinned:
+        stop(2, f"{crate} {arguments}: {states} states, every result in place, and {RESULTS} says {pinned}")
+    print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
+
+
+def rules_of(crate, copy, target, known):
+    """The names of a model's rules, by its own `rules` command."""
+    if crate not in known:
+        out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
+        known[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
+    return known[crate]
+
+
+def judge_walk(tie, crate, rules, copy, target, tie_target, known):
+    """One tie's model's own source against the production code it names. It is built where it stands, since it needs
+    our crates."""
+    for rule in rules:
+        if rule not in rules_of(crate, copy, target, known):
+            stop(1, f"{WALKS}: {rule} is no rule of {crate}")
+    manifest = Path("models") / tie / "Cargo.toml"
+    package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+    built = subprocess.run(
+        ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+        env=dict(os.environ, CARGO_TARGET_DIR=tie_target),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"{tie} does not build:\n{built.stderr}")
+    try:
+        out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
+    print(out.stdout.strip(), flush=True)
+    if out.returncode != 0:
+        stop(1 if out.returncode == 1 else 2, f"the {crate} model and the production code {tie} walks differ")
+
+
+def judge_walks(copy, target, tie_target, known):
+    """Each tie's model's own source against the production code it names, each kept apart by what it reads."""
+    rows = [line for line in WALKS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{WALKS} names no tie")
+    walked = 0
+    for row in rows:
+        tie, crate, named = [field.strip() for field in row.split("|")]
+        rules = named.split()
+        reads = package_reads(Path("models") / tie, model_folder(crate))
+        once(f"walk {row}", reads, lambda: judge_walk(tie, crate, rules, copy, target, tie_target, known))
+        walked += len(rules)
+    print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the production code", flush=True)
+
+
+def judge_ties(copy, target, known):
+    """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
+    rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    scenarios = {path.stem for path in SCENARIOS.rglob("*.rs")}
+    for row in rows:
+        crate, rule, scenario = [field.strip() for field in row.split("|")]
+        if rule not in rules_of(crate, copy, target, known):
+            stop(1, f"{TIES}: {rule} is no rule of {crate}")
+        if scenario not in scenarios:
+            stop(1, f"{TIES}: {scenario} is no scenario")
+    print(f"79-models-of-the-rest: {len(rows)} rules named with the scenario that holds the program to them", flush=True)
+
+
+# ---- each result kept apart, by what it reads ----
+#
+# A commit that changes the code a tie builds on and no model reruns that tie alone. So each result, each model's run of
+# one row, each tie's walk and the rules ties.txt names, is kept under the hash of what that one reads as git holds it at
+# HEAD: this file, its row, the toolchain, and the folders of the packages it builds, with the packages they name by path,
+# the workspace manifests above those, and every file their Rust names by #[path] or include!. What a kept result printed
+# when it ran is printed again, so a run says the same whether it ran each result or kept it. A result that fails keeps
+# nothing, and neither does one whose files the tree holds changes to that git doesn't.
+
+ROWS_KEPT = "79-models-of-the-rest-rows"
+REPO = Path(".").resolve()
+
+
+class Unsaid(Exception):
+    """What a package reads can't be said from its files."""
+
+
+def model_folder(crate):
+    """Where a row's model stands in the tree: under models/kernel/stateright, or isolation beside the kernel's models."""
+    return MODELS.parent.parent / "isolation" if crate == "../isolation" else MODELS / crate
+
+
+def reads_of(folder, seen):
+    folder = Path(os.path.normpath(folder))
+    if folder in seen:
+        return
+    if not (folder / "Cargo.toml").is_file():
+        raise Unsaid(f"{folder} holds no package")
+    seen.add(folder)
+    above = folder.parent
+    while above != Path("."):
+        if (above / "Cargo.toml").is_file():
+            seen.add(above / "Cargo.toml")
+        above = above.parent
+    seen.add(Path("Cargo.toml"))
+    for written in re.findall(r'path\s*=\s*"([^"]+)"', (folder / "Cargo.toml").read_text()):
+        place = Path(os.path.normpath(folder / written))
+        if (place / "Cargo.toml").is_file():
+            reads_of(place, seen)
+        elif place.resolve().is_relative_to(REPO):
+            seen.add(place)
+        else:
+            raise Unsaid(f"{folder}'s manifest names {written}")
+    for source in folder.rglob("*.rs"):
+        text = source.read_text(errors="replace")
+        named = re.findall(r'path\s*=\s*"([^"]+)"', text) + re.findall(r'include(?:_str|_bytes)?!\s*\(\s*"([^"]+)"', text)
+        for written in named:
+            place = Path(os.path.normpath(source.parent / written))
+            if not place.resolve().is_relative_to(REPO):
+                raise Unsaid(f"{source} names {written}")
+            seen.add(place)
+            if place.is_file():
+                seen.add(place.parent)
+
+
+def package_reads(*folders):
+    """What cargo and rustc read for the packages in these folders, as paths from the top of the tree, or None if that
+    can't be said."""
+    seen = set()
+    try:
+        for folder in folders:
+            reads_of(folder, seen)
+    except Unsaid:
+        return None
+    return seen
+
+
+def kept_result(what, reads):
+    """Where this result would be kept, or None if what it reads can't be said or the tree holds changes to it."""
+    if reads is None:
+        return None
+    paths = sorted({str(path) for path in reads} | {"rust-toolchain.toml"})
+    git = lambda *words: subprocess.run(["git", *words], capture_output=True, text=True, check=True).stdout
+    if git("status", "--porcelain", "--untracked-files=no", "--", *paths).strip():
+        return None
+    digest = hashlib.sha256()
+    for part in (Path(__file__).read_bytes(), what.encode(), git("ls-tree", "-r", "HEAD", "--", *paths).encode(), RUSTC.encode()):
+        digest.update(hashlib.sha256(part).digest())
+    kept = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "temper-v2" / ROWS_KEPT
+    kept.mkdir(parents=True, exist_ok=True)
+    return kept / digest.hexdigest()
+
+
+class Both(io.TextIOBase):
+    """What a result prints, said as it comes and kept to be said again."""
+
+    def __init__(self, said):
+        self.said = said
+        self.kept = io.StringIO()
+
+    def write(self, text):
+        self.kept.write(text)
+        return self.said.write(text)
+
+    def flush(self):
+        self.said.flush()
+
+
+def once(what, reads, judge):
+    """Runs this result, unless a run on what it reads passed: then says again what that run said."""
+    kept = kept_result(what, reads)
+    if kept is not None and kept.exists():
+        sys.stdout.write(kept.read_text())
+        sys.stdout.flush()
+        return
+    both = Both(sys.stdout)
+    with contextlib.redirect_stdout(both):
+        judge()
+    if kept is not None:
+        writing = kept.with_name(f"{kept.name}.{os.getpid()}")
+        writing.write_text(both.kept.getvalue())
+        writing.replace(kept)
+
+
+# What this reads, as git holds it at HEAD.
+READS = ["checks/79-models-of-the-rest", "checks/models-of-the-rest", "models", "scenarios", "crates", "vendor", "Cargo.lock",
+         "Cargo.toml", "rust-toolchain.toml"]
+
+
+def kept_pass():
+    """Where a pass on what this reads would be kept, or None if the tree holds changes to it git doesn't."""
+    git = lambda *words: subprocess.run(["git", *words], capture_output=True, text=True, check=True).stdout
+    if git("status", "--porcelain", "--untracked-files=no", "--", *READS).strip():
+        return None
+    digest = hashlib.sha256(git("ls-tree", "-r", "HEAD", "--", *READS).encode())
+    digest.update(subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout.encode())
+    kept = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "temper-v2" / "79-models-of-the-rest-passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    return kept / digest.hexdigest()
+
+
+RUSTC = subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout
+
+
+def main():
+    kept = kept_pass()
+    if kept is not None and kept.exists():
+        print(f"79-models-of-the-rest: what this reads is what a run that passed read ({kept.name[:16]}), so nothing runs again", flush=True)
+        return
+    root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
+    target = str(root / "models-of-the-rest")
+    rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{RESULTS} names no model")
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / "stateright"
+        shutil.copytree(MODELS, copy)
+        shutil.copytree(MODELS.parent.parent / "isolation", Path(scratch) / "isolation")
+        for row in rows:
+            crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
+            reads = package_reads(model_folder(crate))
+            if crate == "../isolation":
+                once(f"model {row}", reads, lambda: judge_isolation(arguments, pinned, copy, target))
+            elif arguments == "races":
+                once(f"model {row}", reads, lambda: judge_races(crate, arguments, pinned, copy, target))
+            else:
+                once(f"model {row}", reads, lambda: judge_size(crate, arguments, pinned, results, copy, target))
+        known = {}
+        ties = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
+        named = package_reads(*[model_folder(row.split("|")[0].strip()) for row in ties])
+        stems = " ".join(sorted({path.stem for path in SCENARIOS.rglob("*.rs")}))
+        reads = None if named is None else named | {TIES}
+        once(f"ties {TIES.read_text()} scenarios {stems}", reads, lambda: judge_ties(copy, target, known))
+        judge_walks(copy, target, target + "-tie", known)
+    if kept is not None:
+        kept.touch()
+
+
+try:
+    main()
+except Exception as error:
+    # Python's own exit code for this is 1, which says a result moved, and nothing here has said so.
+    stop(2, f"this check itself failed: {error!r}")

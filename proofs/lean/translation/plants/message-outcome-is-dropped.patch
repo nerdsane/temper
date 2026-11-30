@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -318,7 +318,7 @@
+       match queued.kind with
+       | .message _ _ paths =>
+         match if applied then paths.applied else paths.refused with
+-        | some path => [⟨queued.name, .intent path, queued.senderType, queued.sender, blankRow⟩]
++        | some _ => []
+         | none => []
+       | _ => []
+     | none => []

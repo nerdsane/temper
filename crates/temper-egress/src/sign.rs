@@ -1,0 +1,109 @@
+//! A request to an operator's S3 store, signed with its keys (AWS Signature Version 4), as an S3 store such as R2 wants
+//! before it answers: the vault's store (S-DOOR-03) is one. The keys are the operator's, read from a file the node is
+//! given as its bucket's are, and no app, module or caller reaches them. Only the headers a request needs are signed:
+//! its host, the hash of its body and its time.
+
+use std::time::Duration;
+
+use ring::hmac::{HMAC_SHA256, Key, sign};
+use temper_ir::hash::{hex_of, sha256};
+use temper_ir::kinds::expr::CalendarPart;
+use temper_ir::values::Int;
+use temper_step::calendar::part_of;
+
+use crate::client::Method;
+
+/// An S3 store's keys and region, from the operator. It does not print, since it holds the secret.
+pub struct StoreKeys {
+    access: String,
+    secret: String,
+    region: String,
+}
+
+impl StoreKeys {
+    /// The keys as their file says them, the access key on one line and the secret on the next, in this region; none
+    /// if the file holds no two lines.
+    #[must_use]
+    pub fn of_file(text: &str, region: &str) -> Option<Self> {
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let (access, secret) = (lines.next()?.to_owned(), lines.next()?.to_owned());
+        Some(Self {
+            access,
+            secret,
+            region: region.to_owned(),
+        })
+    }
+
+    /// The headers that sign this request, made at this time, in seconds since 1970: its time, its body's hash and
+    /// the authorization; none for a time past the calendar. `host` is its `Host` header and `path_and_query` its first line's target, both as the client
+    /// sends them. The request carries no query.
+    #[must_use]
+    pub fn headers(
+        &self,
+        method: Method,
+        (host, path_and_query): (&str, &str),
+        body: &[u8],
+        seconds: u64,
+    ) -> Option<Vec<(&'static str, String)>> {
+        let (day, time) = utc_of(seconds)?;
+        let body_hash = sha256(body).hex();
+        let path = path_and_query.split('?').next().unwrap_or("/");
+        let signed = "host;x-amz-content-sha256;x-amz-date";
+        let canonical = format!(
+            "{}\n{}\n\nhost:{host}\nx-amz-content-sha256:{body_hash}\nx-amz-date:{time}\n\n{signed}\n{body_hash}",
+            method.word(),
+            escaped(path),
+        );
+        let scope = format!("{day}/{}/s3/aws4_request", self.region);
+        let hash = sha256(canonical.as_bytes()).hex();
+        let to_sign = format!("AWS4-HMAC-SHA256\n{time}\n{scope}\n{hash}");
+        let mut key = format!("AWS4{}", self.secret).into_bytes();
+        for part in [day.as_str(), self.region.as_str(), "s3", "aws4_request"] {
+            key = sign(&Key::new(HMAC_SHA256, &key), part.as_bytes()).as_ref().to_vec();
+        }
+        let signature = hex_of(sign(&Key::new(HMAC_SHA256, &key), to_sign.as_bytes()).as_ref());
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={signature}",
+            self.access
+        );
+        Some(vec![
+            ("x-amz-date", time),
+            ("x-amz-content-sha256", body_hash),
+            ("authorization", authorization),
+        ])
+    }
+}
+
+/// A path as S3 reads it to sign: each byte but a letter, a digit, `-._~` and `/` written `%XX`.
+fn escaped(path: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte);
+    path.bytes()
+        .map(|byte| {
+            if plain(byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The day (`YYYYMMDD`) and the time (`YYYYMMDDTHHMMSSZ`) in UTC of this many seconds since 1970, read off the
+/// calendar a step reads a time's parts by; none for a time past it.
+fn utc_of(seconds: u64) -> Option<(String, String)> {
+    let moment = Int::of_count(u64::try_from(Duration::from_secs(seconds).as_millis()).ok()?);
+    let part = |part| part_of(part, &moment).ok();
+    let (year, month, day) = (
+        part(CalendarPart::Year)?,
+        part(CalendarPart::Month)?,
+        part(CalendarPart::Day)?,
+    );
+    let (hour, minute, second) = (
+        part(CalendarPart::Hour)?,
+        part(CalendarPart::Minute)?,
+        part(CalendarPart::Second)?,
+    );
+    let day = format!("{year:04}{month:02}{day:02}");
+    let time = format!("{day}T{hour:02}{minute:02}{second:02}Z");
+    Some((day, time))
+}

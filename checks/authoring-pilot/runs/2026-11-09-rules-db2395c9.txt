@@ -1,0 +1,8 @@
+# commit=db2395c9 model=sonnet most_tries=12 rules=True
+# cost_usd=34.61 models=claude-sonnet-5-5
+pages+rules quint sessions=3 passed=3 tries=4 spread=4-4 classes=3 no_module_percent=100 names=ApplyNotAMove,FollowOnNotLiteral,UnknownName
+pages+rules toml sessions=3 passed=3 tries=5 spread=4-7 classes=3 no_module_percent=100 names=cascade:L1,cascade:L2,parse_toml
+orders+rules quint sessions=3 passed=0 tries=13 spread=13-13 classes=8 no_module_percent=none names=FieldOfNoRecord,LabelsDiffer,Parse:Unexpected,UnknownModule,UnknownName,UnknownType,rule:ran_out_of_states_per_rule,rule:rejected-not-yet-proven
+orders+rules toml sessions=3 passed=3 tries=2 spread=1-2 classes=1 no_module_percent=100 names=parse_toml
+leave+rules quint sessions=3 passed=0 tries=13 spread=13-13 classes=10 no_module_percent=none names=BareId,MoveValueNotLiteral,Parse:QualifiedWherePlain,UnknownName,UnknownType,loader:OutsideItsActor,loader:Undeclared,rule:ran_out_of_states_per_rule,rule:rejected-needs-coordination,rule:rejected-not-yet-proven
+leave+rules toml sessions=3 passed=3 tries=5 spread=5-10 classes=3 no_module_percent=100 names=composite,other,parse_toml

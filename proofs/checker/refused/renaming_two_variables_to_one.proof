@@ -1,0 +1,3 @@
+; `alpha_equiv`: two variables can't take one new name, or "every x is every y" says what it never did.
+(proves @this)
+(step @e alpha_equiv () ((forall ((x Int) (y Int)) (= x y)) (list (var x Int) (var y Int)) (list (var z Int) (var z Int))))

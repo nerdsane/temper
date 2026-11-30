@@ -1,0 +1,8 @@
+; `dt-collapse-tester`: the right side must say whether the head is that constructor.
+(proves @this)
+(step @e dt-collapse-tester () ((= (is opened closed) true)))
+(step @g dt-collapse-tester () ((= (is opened closed) false)))
+(step @se symm (@e) ())
+(step @c trans (@se @g) ())
+(step @n distinct_values () (true false))
+(step @done contra (@c @n) () false)

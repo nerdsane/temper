@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -112,7 +112,7 @@
+     | .timer _ wait => wait.stops (moveView after (view .input) (view .context))
+     | .intent _ => false
+     | .message _ to _ => to.stops view
+-    | .call request _ => request.2.stops view
++    | .call request _ => request.2.stops (moveView after (view .input) (view .context))
+ 
+ /-- Does anything this move evaluates stop: its guard, an effect, or a follow-on's values? -/
+ def Action.stops (action : Action) (view : MoveSlot → Row) : Bool :=

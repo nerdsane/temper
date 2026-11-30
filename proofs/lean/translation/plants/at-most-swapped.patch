@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -23,7 +23,7 @@
+   | _, .read slot field => reads slot field
+   | _, .equal a b => .eq (a.toTerm reads) (b.toTerm reads)
+   | _, .lessThan a b => .lt (a.toTerm reads) (b.toTerm reads)
+-  | _, .atMost a b => .neg (.lt (b.toTerm reads) (a.toTerm reads))
++  | _, .atMost a b => .neg (.lt (a.toTerm reads) (b.toTerm reads))
+   | _, .plus a b => .add (a.toTerm reads) (b.toTerm reads)
+   | _, .minus a b => .sub (a.toTerm reads) (b.toTerm reads)
+   | _, .minusCount a b => .sub (a.toTerm reads) (b.toTerm reads)

@@ -1,0 +1,20 @@
+check: 47-determinism
+line: crates/temper-host/src/lib.rs:11:47: nondeterministic_world_access: reaches `std::fs::read`, outside the program
+why: what the scan is for, hidden the way a clock was: the lint reads files as well, by where the
+definition is.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..d7a35a0 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -4,2 +4,10 @@
+ 
++/// Gives back the item between its two strings.
++macro_rules! between {
++    ($name:lifetime $open:literal $item:item $close:literal) => {
++        $item
++    };
++}
++between!('r"\"" pub fn audit_read() { let _ = std::fs::read("/dev/urandom"); } "\"");
++
+ pub mod door;

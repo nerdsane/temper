@@ -1,0 +1,19 @@
+check: 49-ir-vocabulary
+line: ir-vocabulary: how a message ended, read as though a record sent it, by an action a message names too was admitted
+why: S-IR-04: the loader no longer sets aside an action that a follow-on names as a path, so how a message ended, which runs as a message that no record sent, may read a sender when a message names that action too (decision 191 (j)).
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index 86d376e..ff5ca1a 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -874,10 +874,6 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize>
+         .flat_map(|sender| sender.follow_ons.iter().map(move |one| (sender, one)))
+     {
+         messaged |= sends_to(one, action);
+-        let a_path = sender.record == action.record;
+-        if a_path && names_a_path(one, &action.name) {
+-            return None;
+-        }
+     }
+     if !messaged {
+         return None;

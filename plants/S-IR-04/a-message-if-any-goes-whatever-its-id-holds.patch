@@ -1,0 +1,16 @@
+check: 49-quint-walks-the-step
+line: nudge on r0: Quint took it and the step refuses it for EffectCannotApply { effect: Name("hear") }
+why: S-IR-04: the step plans a message if any whatever its optional id holds, so a nudge of a ticket no desk watches asks for a message Quint's next state holds none of, and the step stops on a match no arm takes.
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -2903,7 +2903,7 @@ pub fn transition<S: ValueSide>(
+                     return Err(cannot_apply(follow_on_named(follow_on, action)));
+                 };
+                 let condition = side.is_variant(&value, variant)?;
+-                kept = side.follows(&condition)?;
++                kept = side.follows(&condition)? || true;
+             }
+             FollowOn::Intent { .. }
+             | FollowOn::Message { .. }

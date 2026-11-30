@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -347,7 +347,7 @@
+   match next with
+   | .deliver position _ context | .giveUp position _ _ context =>
+     world.pending[position]? = some queued ∧ isDue queued context = true
+-  | _ => False
++  | _ => True
+ 
+ /-- The step commits a move that arms this row's timer again on its record, so the row is over and never
+ fires (S-WORK-02). A person's move may do this, and it counts as one more move like any other. -/

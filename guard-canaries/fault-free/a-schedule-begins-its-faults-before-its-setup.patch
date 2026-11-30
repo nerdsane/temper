@@ -1,0 +1,17 @@
+# A canary: the written schedules' start begins its faults before its setup, so the setup draws them and a schedule
+# installs under them. The guard must still fail it: that start names the held start, the setup and begin_faults in
+# that order (HELD_ORDER, decision 207).
+# expect: decision 207: scenarios/suite/storm.rs start_set_up_before_the_faults names start_with_faults_held, set_up_before_the_faults, begin_faults, each once and in that order; it names start_with_faults_held, begin_faults, set_up_before_the_faults
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index df5cddf69a..ecaee8e2e7 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -1415,7 +1415,7 @@ impl Run {
+         let mut run = Self::starting(seed, &A_WRITTEN_SCHEDULE, more, |seed, options, judge| {
+             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+         })?;
+-        let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
++        let begun = run.sim.begin_faults().map(|()| run.set_up_before_the_faults());
+         match begun {
+             Ok(Ok(())) => Ok(run),
+             Ok(Err(why)) => Err(run.ended(Some(run.failed(why)))),

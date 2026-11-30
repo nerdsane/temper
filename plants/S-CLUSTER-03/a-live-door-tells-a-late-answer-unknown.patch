@@ -1,0 +1,19 @@
+check: a_start_waits_for_its_apps_grants
+line: not the ready actor's answer
+by: v2-actor-db-cap
+why: S-CLUSTER-03: a request that waits at a start for its app's grants is answered by the ready actor once the faults are over, and an unknown is excused only where its caller went with its door's life (grants_wait.rs `Watch::caller_went`, hub for Rita, 28 Nov). The patch has a live door's messaging core finish a caller's answer that comes more than 5 s after its send as unknown, as a waiting ask's does, so an ask that waited at its start through the last try's cut hears unknown from a door that lives, and the liveness clause names it.
+
+diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
+index 31b39f9b0b..e57f79a29e 100644
+--- a/vendor/temperd/crates/messaging/src/core.rs
++++ b/vendor/temperd/crates/messaging/src/core.rs
+@@ -1316,7 +1316,9 @@ impl Messaging {
+         if !matches!(y.stage, Stage::Waiting { .. }) {
+             return;
+         }
++        let late = y.helper && y.has_caller && y.budget_until_ms.is_some_and(|until| until < now.mono_ms + 55_000);
+         match answer.kind {
++            Some(answer::Kind::Ok(_)) if late => self.finish(sequence, Err(SendError::Unknown("it came late".into()))),
+             Some(answer::Kind::Ok(bytes)) => self.finish(sequence, Ok(bytes)),
+             Some(answer::Kind::HandlerError(e)) => {
+                 self.finish(sequence, Err(SendError::Handler(e)));

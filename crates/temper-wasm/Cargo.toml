@@ -1,43 +1,17 @@
 [package]
 name = "temper-wasm"
-version.workspace = true
+version = "0.1.0"
+description = "The module host: one fresh instance of a compiled component per call, inside its limits"
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
-description = "WASM sandboxed integration runtime for Temper"
+publish.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
-wasmtime = { workspace = true }
-wasmtime-wasi = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tracing = { workspace = true }
-thiserror = { workspace = true }
-tokio = { workspace = true }
-reqwest = { workspace = true }
-tokio-stream = { workspace = true }
-futures-util = "0.3"
-bytes = "1"
-async-stream = "0.3"
-sha2 = { workspace = true }
-async-trait = { workspace = true }
-chrono = { workspace = true }
-opentelemetry = { workspace = true }
-tracing-opentelemetry = { workspace = true }
-temper-observe = { workspace = true }
-uuid = { workspace = true }
-
-[features]
-test-helpers = []
-# Test-only compiled-code reuse. Registrations and per-invocation Stores remain
-# isolated. Keep this on dev-dependencies, never production dependencies.
-test-shared-compilation = []
-
-[dev-dependencies]
-base64 = "0.22"
-tokio-test = { workspace = true }
-# `testing` gives the in-memory span exporter used by the ARN-243 behavioral
-# redaction test. Dev-only: not built into any production artifact.
-opentelemetry_sdk = { workspace = true, features = ["testing"] }
-tracing-subscriber = { workspace = true }
-axum = { workspace = true }
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+temper-module-engine = { path = "../temper-module-engine" }
+temper-module-load = { path = "../temper-module-load" }
+wasmtime = { version = "=36.0.20", default-features = false, features = ["async", "component-model", "runtime", "std"] }

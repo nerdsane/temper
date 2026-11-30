@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: picked whole, on the step: a sum tries each of its variants
+why: S-VERIFY-04: an input of a sum tries its first variant alone, so a rule that breaks only on another is never reached.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index 6db92f98d..14ccf6756 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -1070,7 +1070,7 @@ fn kind_of_key(
+                 value.ok().flatten().map(Pick::Value)
+             });
+             InputKind::Wide {
+-                small_set: picked.collect(),
++                small_set: picked.take(1).collect(),
+             }
+         }
+         Type::Id(record) => match type_index(app, record) {

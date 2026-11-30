@@ -1,0 +1,14 @@
+[package]
+name = "temper-quint"
+version = "0.1.0"
+description = "The Quint skin: the Temper library, the typechecker, the generator and the lowering to the IR"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }
+temper-quint-parser = { path = "../temper-quint-parser" }
+
+[lints]
+workspace = true

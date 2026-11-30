@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# One assertion library with two backends. Runs of the simulator with every fault landing evaluate
+# every registered property with no scenario asking, each property can say broken through each backend,
+# each breaks on a run of the simulator by each route a run takes to it, the kernel's own machine among them, every
+# reply's own write is held as owed with no commit unread, the runs include machines that send and then
+# fail, the library decides before a scenario in both halves of a check, an event and a look at the
+# world, and hyp hears nothing the simulator did not. In the source, every way to the guest socket
+# starts from the one loop over the one list of properties, the simulator shows every kind of sighting,
+# no other type in the harness is named Judged or Property, the library's Judged keeps its fields
+# private, and there is no third backend. Nothing in the checks and no core crate names hyp, and no file in
+# the tree names Antithesis in its path, nor in its text but the root's SPEC.md and DECISIONS.md, the build
+# records' own text copied whole, which this search skips (decision 219).
+# What this can't see: a type named Judged or Property that the source spells another way: one a
+# `macro_rules!` builds from a name passed to it, an `as` rename in a `use`, or a raw name (`r#Judged`).
+# Nor a scenario's own copy of a property. A scenario's checks are its own code, and
+# nothing here tells a copy from a rule of that scenario's own, so this holds "written once" only of the
+# library's list. The copies in `Rules` that scenarios/sim/foundation/fault_list.rs and some conformance
+# scenarios held went with them (decision 204 (a)), and a new one would pass here. Whether C-10 asks more than the list is with the lead.
+# Exit 1 means a rule is broken, and exit 2 that this could not tell.
+# covers = ["C-10"]
+# route = "structure"
+set -euo pipefail
+
+library=crates/temper-sim/src/assertions
+this_check=checks/45-assertion-backends
+broken=0
+
+rule_broken() {
+    echo "assertion-backends: $*"
+    broken=1
+}
+
+cannot_tell() {
+    echo "assertion-backends: $*" >&2
+    exit 2
+}
+
+# Rust source under these paths, committed or not, each line led by its file and with its line
+# comment gone, so that a comment adds nothing to a count.
+code() {
+    local file
+    git ls-files --cached --others --exclude-standard -- "$@" | while read -r file; do
+        if [ -f "$file" ]; then
+            sed -e 's://.*$::' -e "s|^|$file:|" "$file"
+        fi
+    done
+}
+
+# exactly <n> <files> <what> <pattern>: the source on stdin says this n times, only in those files.
+# Each search keeps what it finds and reads to its end: under pipefail a reader that leaves early
+# fails its writer, which would turn a rule's answer into a race.
+exactly() {
+    local n="$1" files="$2" what="$3" pattern="$4" lines count elsewhere
+    lines="$(grep -E "$pattern" || true)"
+    count="$({ grep -oE "$pattern" <<<"$lines" || true; } | wc -l)"
+    elsewhere="$({ grep . <<<"$lines" || true; } | { grep -vE "^$files:" || true; })"
+    if [ "$count" != "$n" ] || [ -n "$elsewhere" ]; then
+        rule_broken "$what: expected $n, in $files, and the source has $count: ${lines:-none}"
+    fi
+}
+
+# The lines a search of the tree finds. A search that fails must never read as nothing found.
+search() {
+    local code=0 found
+    found="$(git grep --untracked -nI "$@")" || code=$?
+    case "$code" in
+        0) printf '%s\n' "$found" ;;
+        1) ;;
+        *) cannot_tell "git grep could not search: $*" ;;
+    esac
+}
+
+# Only the harness can name the library's types, since no core or kernel crate links it, and a kernel
+# crate is free to have a `Property` of its own. A frame is plain text, so it is looked for everywhere.
+everywhere="$(code 'crates/*.rs' 'scenarios/*.rs')"
+harness="$(code 'crates/temper-sim/*.rs' 'crates/temper-scenarios/*.rs' 'scenarios/*.rs')"
+# What makes a property or a judgement is a struct literal, so a definition does not count.
+literals="$(grep -vE '\b(struct|impl)\b[^{]*\b(Property|Judged)\b' <<<"$harness" || true)"
+
+# ---- the only backends, and every way to the guest socket ----
+exactly 2 "$library/(hyp|simulator)\.rs" "backends" '\bBackend[[:space:]]+(for|as)\b' <<<"$harness"
+exactly 1 "$library/mod\.rs" "calls of a backend's assert" '[.:]assert\b[[:space:]]*[^![:space:]]' <<<"$harness"
+exactly 1 "$library/properties\.rs" "places that make a judgement" '\bJudged[[:space:]]*\{' <<<"$literals"
+# Only the library declares a type named Judged or Property: one of either name anywhere else in the harness would be
+# counted above as the library's, or would stand beside it unseen (inv_door's and the audit's own Judged, renamed at
+# 1d3783b71, made a second place here when one was built).
+exactly 2 "$library/properties\.rs" "types named Judged or Property" \
+    '\b(struct|enum|union|trait|type)[[:space:]]+(Judged|Property)\b' <<<"$harness"
+# And the library's Judged keeps its fields private, so no code outside properties.rs can make one or change one.
+judged_fields="$(code "$library/properties.rs" | cut -d: -f2- | awk '
+    /struct Judged[[:space:]]*\{/ { inside = 1; next }
+    inside && /^\}/ { inside = 0 }
+    inside { print }')"
+if [ -z "$judged_fields" ]; then
+    rule_broken "$library/properties.rs declares no Judged with fields to read"
+elif grep -qE '^[[:space:]]*pub\b' <<<"$judged_fields"; then
+    rule_broken "the library's Judged has a public field, so code outside properties.rs could make one: $(grep -E '^[[:space:]]*pub\b' <<<"$judged_fields" | tr -s ' ' | tr '\n' ' ')"
+fi
+exactly 2 "$library/hyp\.rs" "writes to the guest socket" '\b(write|writeln)!|\.write(_all|_fmt|_vectored)?\(' \
+    <<<"$(code "$library/*.rs")"
+exactly 2 "$library/hyp\.rs" "frames of an assertion" '"assert [^"]*(held|broken)' <<<"$everywhere"
+
+# ---- nothing is shown only to hyp ----
+sightings="$(code "$library/properties.rs" | cut -d: -f2- | awk '
+    /enum Sighting/ { inside = 1; next }
+    /^}/ { inside = 0 }
+    inside && $1 ~ /^[A-Z]/ { sub(/[^[:alnum:]].*/, "", $1); print $1 }')"
+if [ -z "$sightings" ]; then
+    rule_broken "$library/properties.rs has no kind of sighting"
+fi
+shown_by_simulator="$(code "$library/simulator.rs")"
+for sighting in $sightings; do
+    if ! grep -qE "\bSighting::$sighting\b" <<<"$shown_by_simulator"; then
+        rule_broken "the simulator never shows a sighting of the kind $sighting, so its properties are hyp's alone"
+    fi
+done
+
+# ---- only the simulator judges in the checks, and hyp stays out of the core ----
+core_crates="$(awk '$1 == "crate" && $3 == "core" { print "crates/" $2 }' checks/crates.txt)"
+if [ -z "$core_crates" ]; then
+    cannot_tell "checks/crates.txt names no core crate"
+fi
+# Hyp as any word of a name: hyp_rig_ready, temper_hyp, HYP_READY, HypRig, hypRig, rigHyp. Hyper and
+# hypothesis are other words. Case matters only for the names that say where a word ends by its case.
+any_case='(^|[^[:alpha:]])hyp([^[:alpha:]]|$)'
+by_case='Hyp[[:upper:]]|[[:lower:][:digit:]]Hyp([^[:lower:]]|$)|(^|[^[:alpha:]])hyp[[:upper:]]'
+# shellcheck disable=SC2086 # One path per word.
+gates="checks tools scenarios crates/temper-scenarios crates/temper-sim $core_crates"
+# shellcheck disable=SC2086
+named="$(search -iE "$any_case" -- $gates ":!$this_check" ":!$library")$(search -E "$by_case" -- $gates ":!$this_check" ":!$library")"
+if [ -n "$named" ]; then
+    rule_broken "what the checks run and the core crates do not name hyp: $named"
+fi
+
+# ---- no Antithesis, by any name, in any crate or lock ----
+# SPEC.md and DECISIONS.md at the root are the one canonical copy (Rita, 29 Nov 2026, on decision 218 (a)). SPEC states
+# this rule (C-10), naming Antithesis to leave it out, which puts nothing of it in v2; its text is not reworded for this.
+named="$(search -i antithesis -- . ':!plants/' ":!$this_check" ':!SPEC.md' ':!DECISIONS.md')"
+if [ -n "$named" ]; then
+    rule_broken "Antithesis is not in v2: $named"
+fi
+named="$(git ls-files --cached --others --exclude-standard -- . ':!plants/' | { grep -i antithesis || true; })"
+if [ -n "$named" ]; then
+    rule_broken "Antithesis is not in v2, and these paths name it: $named"
+fi
+
+# ---- the simulator's runs ----
+run_code=0
+report="$(cargo run -q --locked -p temper-sim --bin temper-sim 2>&1)" || run_code=$?
+case "$run_code" in
+    0) ;;
+    1)
+        printf '%s\n' "$report"
+        broken=1
+        ;;
+    *)
+        printf '%s\n' "$report" >&2
+        # A rule already broken stands, whatever this could not answer.
+        if [ "$broken" = 1 ]; then
+            exit 1
+        fi
+        cannot_tell "the report did not run (exit $run_code)"
+        ;;
+esac
+registered="$(grep -c '^property ' <<<"$report" || true)"
+if [ "$registered" = 0 ]; then
+    rule_broken "no property is registered"
+fi
+exactly "$registered" "$library/properties\.rs" "properties written, one for each registered" \
+    '\bProperty[[:space:]]*\{' <<<"$literals"
+while read -r _ property _; do
+    if ! grep -q "^broke $property " <<<"$report"; then
+        rule_broken "$property never broke on a real run"
+    fi
+done < <(grep '^property ' <<<"$report")
+
+if [ "$broken" = 0 ]; then
+    echo "assertion-backends: ok ($registered properties)"
+fi
+exit "$broken"

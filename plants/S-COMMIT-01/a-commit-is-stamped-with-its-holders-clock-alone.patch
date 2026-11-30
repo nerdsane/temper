@@ -1,0 +1,20 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: commit_time_moves_only_forward
+by: plantwriter-2
+why: S-COMMIT-01, the entry's variant, made broader than a move: every commit to an app actor's log, a move's and each one the kernel makes there, is stamped with its holder's clock alone, not the later of that clock and the actor's last commit time, so with that clock stepped back within the skew, or after a takeover by a node whose clock is behind, a later commit of the actor carries an earlier time.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 0a71a3ba9..28998c282 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1670,7 +1670,9 @@ impl LogSoFar {
+     /// The next commit's time: the later of the holder's clock and the actor's last commit time, since the
+     /// seam's `now` can go back across a takeover or a clock step.
+     fn commit_time(&self, clock_ms: u64) -> Time {
+-        commit_time_after(self.last_time.as_ref(), clock_ms)
++        // The holder's clock alone, whatever the actor's last commit time is.
++        let _last = self.last_time.as_ref();
++        commit_time_after(None, clock_ms)
+     }
+ 
+     /// G-LIVE: this timer's arming, if the log holds this very arming live. Not one it has fired, cancelled or

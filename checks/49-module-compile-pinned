@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# What compiles a module for a node is the one the lock pins (S-MODULE-03; Sesh, decision 118: "yes, PIN uh was a module
+# compiler to latest"). A pinned build of this tree's tools/module-compile, by tools/module-compile/pinned.sh, comes to the
+# sha256 that crates/temper-admission/src/tool_lock.rs pins for `module_compile`, so the row moves whenever the tool, what
+# it links or the toolchain does. And the production admission program, with another build of it first on its search
+# path, does not run, naming the tool.
+# covers = ["S-MODULE-03"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+said="$(tools/module-compile/pinned.sh "${CARGO_TARGET_DIR:-$PWD/target}/module-compile-pinned" 2>&1)" || { echo "module-compile-pinned: no pinned build: $said"; exit 2; }
+binary="${said% *}" made="${said##* }"
+pinned="$(grep -A3 '"module_compile",' crates/temper-admission/src/tool_lock.rs | grep -o '[0-9a-f]\{64\}' | head -1)"
+broken=0
+if [ "${#pinned}" != 64 ]; then
+    echo "module-compile-pinned: the lock pins no sha256 for module_compile"
+    exit 2
+fi
+if [ "$made" != "$pinned" ]; then
+    echo "module-compile-pinned: the pinned build of this tree comes to $made, and the lock pins $pinned"
+    broken=1
+fi
+
+# Another build first on admission's search path: the production program stops, and says which tool.
+cargo build -q --locked -p temper-admission || exit 2
+admission="${CARGO_TARGET_DIR:-target}/debug/temper-admission"
+mkdir -p "$built/other"
+cp "$binary" "$built/other/module_compile" && printf 'another build' >>"$built/other/module_compile" || exit 2
+chmod +x "$built/other/module_compile"
+printf 'module m {}\n' >"$built/bundle.qnt"
+tools="$built/other:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$(dirname "$(readlink -f "$(command -v verus)")"):$PATH"
+told="$(PATH=$tools "$admission" --bundle "$built/bundle.qnt" --store "$built/store" 2>&1)"
+case "$told" in
+    *"will not run: module_compile at "*"is another build than the lock pins"*) ;;
+    *)
+        echo "module-compile-pinned: admission ran with another build of module_compile: $told"
+        broken=1
+        ;;
+esac
+[ "$broken" = 0 ] && echo "module-compile-pinned: ok"
+exit "$broken"

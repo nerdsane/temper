@@ -1,0 +1,12 @@
+check: 50-ledger
+line: docs/note.md: a covers line counts only in the script or scenario it speaks for
+why: a note in the docs claims a check it is not part of.
+
+diff --git a/docs/note.md b/docs/note.md
+new file mode 100644
+index 0000000..68bcd4c
+--- /dev/null
++++ b/docs/note.md
+@@ -0,0 +1,2 @@
++covers = ["C-07"]
++route = "structure"

@@ -1,0 +1,43 @@
+[package]
+name = "temperd-runtime"
+description = "The production executor for temperd-execution: real threads, real files and S3."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The opt-outs in src/spawn.rs and tests/real_threads.rs name lints only the determinism
+# driver knows, and scripts/check.sh counts them.
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+unknown_lints = "allow"
+
+[dependencies]
+temperd-execution = { path = "../execution" }
+temperd-messaging = { path = "../messaging" }
+temperd-ownership = { path = "../ownership" }
+temperd-postgres = { path = "../postgres" }
+# `node::Node` starts a node on an S3 bucket from plain settings, so a program need not name the SDK's config.
+temperd-s3 = { path = "../s3" }
+temperd-storage = { path = "../storage" }
+http = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+tonic = { version = "0.14", features = ["tls-ring"] }
+tonic-prost = "0.14"
+tower-service = "0.3"
+
+[dev-dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
+prost = "0.14"
+rcgen = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+temper-sdk = { path = "../../sdk" }
+temperd-dst = { path = "../dst" }
+temperd-loopback = { path = "../loopback" }
+temperd-postgres = { path = "../postgres" }
+temperd-s3 = { path = "../s3" }
+tokio = { version = "1", features = ["io-util", "macros", "sync"] }

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# A WASM module from its Rust source to an answer over HTTP, by tools/first-run/wasm.sh: the production admission
+# program proves it with Verus, builds it with the pinned rustc, has the stand-in reviewer pass it (decision 115: only
+# temper-v2's own samples, and it says so in the verdict), compiles it with the pinned module compiler (decision 118)
+# and names that artefact by hash in its verdict, and a temper-serve node on a SeaweedFS bucket loads exactly that and
+# runs it on a move: its answer is the record's next move, read over HTTP.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-MODULE-03"]
+# route = "structure"
+set -uo pipefail
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-wasm: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-wasm: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-wasm-check-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-check -p temper-ir || exit 2
+cargo build -q --locked -p temper-sim --bin temper-seeds || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=$target/deps" \
+    --extern "temper_check=$target/libtemper_check.rlib" checks/serve-modules/bundle.rs || exit 2
+said="$(tools/module-compile/pinned.sh "${CARGO_TARGET_DIR:-$PWD/target}/module-compile-pinned")" || exit 2
+pinned="$(dirname "${said% *}")"
+
+broken=0
+wrong() { echo "serve-wasm: $1"; broken=1; }
+
+# A key for this run alone, in a file curl reads, so no command line shows it.
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+# The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
+# no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-wasm: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-wasm: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+# Up when it takes a write to the bucket, which its volumes are last to be ready for.
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-wasm: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/wasm.sh "$work/run" "$endpoint" run \
+    "$work/secrets/keys" "$work/write-the-bundle" "$pinned" >"$work/printed" 2>&1
+ended=$?
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
+[ "$ended" = 0 ] || wrong "the run ended $ended"
+grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit the sample module's bundle"
+# A reviewer's version is its own text, so the verdict holds it in hex.
+reviewer=$(printf %s stand-in-reviewer-1 | od -An -tx1 | tr -d ' \n')
+grep -q "^review-answer doubles [0-9a-f]\{64\} $reviewer[0-9a-f]* pass$" "$work/printed" ||
+    wrong "the verdict does not name its stand-in reviewer"
+grep -q '^module doubles [0-9a-f]\{64\}$' "$work/printed" || wrong "the verdict names no artefact of the module"
+# Its seeds run its module: each of the eight names the module calls its nodes ran, one at least across them, and no
+# step is named as not run.
+calls=$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+ takeovers [0-9]+$' "$work/printed" |
+    awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')
+[ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
+    wrong "the verdict does not name eight seeds passing with the module calls they ran, one at least ($calls)"
+! grep -q '^step-not-run ' "$work/printed" || wrong "the verdict names a step as not run"
+grep -q '^reached Answered: .*"answer":42' "$work/printed" || wrong "the module's answer was not its record's next move"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-wasm: ok"
+else
+    cut -c1-200 "$work/printed" | tail -n 30
+fi
+exit "$broken"

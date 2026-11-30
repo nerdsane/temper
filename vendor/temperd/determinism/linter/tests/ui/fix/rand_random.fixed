@@ -1,0 +1,35 @@
+//@ compile-flags: --crate-type=lib
+//@ review-fix
+//
+// A human-reviewed random replacement must preserve types and compile.
+
+#[expect(dead_code, reason = "This compile-only fixture is checked by the linter, not executed.")]
+fn value() -> u32 {
+    ::temper_sdk::determinism::rand::random()
+    //~^ ERROR: call to nondeterministic `rand::random`
+}
+
+#[expect(dead_code, reason = "This compile-only fixture is checked by the linter, not executed.")]
+fn typed() -> bool {
+    ::temper_sdk::determinism::rand::random::<bool>()
+    //~^ ERROR: call to nondeterministic `rand::random`
+}
+
+#[expect(dead_code, reason = "This compile-only fixture is checked by the linter, not executed.")]
+fn bytes() -> [u8; 16] {
+    ::temper_sdk::determinism::rand::random()
+    //~^ ERROR: call to nondeterministic `rand::random`
+}
+
+#[expect(dead_code, reason = "This compile-only fixture is checked by the linter, not executed.")]
+fn generic<T: temper_sdk::determinism::rand::Random>() -> T
+where rand::distr::StandardUniform: rand::distr::Distribution<T> {
+    ::temper_sdk::determinism::rand::random::<T>()
+    //~^ ERROR: call to nondeterministic `rand::random`
+}
+
+#[expect(dead_code, reason = "Compile-only lint fixture.")]
+fn absolute() -> u64 {
+    ::temper_sdk::determinism::rand::random::<u64>()
+    //~^ ERROR: call to nondeterministic `rand::random`
+}

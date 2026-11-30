@@ -1,0 +1,17 @@
+check: 49-one-log-schema
+line: one-log-schema: a commit row of schema version [53] was read as this one
+why: S-LOG-04: the schema goes to version 6 and its reader still takes version 5's rows as its own, with no reader of 5's form, so two formats are live under one schema.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index 952dea7..9ccc891 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -400,7 +400,7 @@ impl<'a> Reader<'a> {
+         let (read, len) = if rest.starts_with(&ours) {
+             (SchemaRead::Ours, ours.len())
+         } else if rest.starts_with(&before) {
+-            (SchemaRead::Before, before.len())
++            (SchemaRead::Ours, before.len())
+         } else {
+             return Err(malformed("a commit row's schema version"));
+         };

@@ -1,0 +1,22 @@
+check: 85-vacuity-and-seeds
+line: vacuity-and-seeds: dead-action.qnt was not refused for dim, with the bounds: admission: admitted
+why: S-VERIFY-10: an action no state enables is named as not shown whether or not its search went through every state of its bounds, so a dead action refuses nothing and its bundle is admitted (decision 153 read as covering every action a search did not enable).
+
+diff --git a/crates/temper-check/src/vacuity.rs b/crates/temper-check/src/vacuity.rs
+index 3c9267f5d..aa002f41f 100644
+--- a/crates/temper-check/src/vacuity.rs
++++ b/crates/temper-check/src/vacuity.rs
+@@ -567,11 +567,8 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
+                     at,
+                     search: lines.clone(),
+                 };
+-                if finished {
+-                    enabling.never_enabled.push(found);
+-                } else {
+-                    enabling.not_shown.push(found);
+-                }
++                let _ = finished;
++                enabling.not_shown.push(found);
+             }
+         }
+     }

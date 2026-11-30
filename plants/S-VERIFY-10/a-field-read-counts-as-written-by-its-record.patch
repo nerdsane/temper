@@ -1,0 +1,17 @@
+check: 85-vacuity-and-seeds
+line: vacuity-and-seeds: unaffected-rule.qnt was not refused as vacuous
+why: S-VERIFY-10: a rule that reads a field no action writes counts as affected when a move writes another field of that record, so a vacuous rule (L2-160) is admitted as if a move could break it.
+
+diff --git a/crates/temper-check/src/vacuity.rs b/crates/temper-check/src/vacuity.rs
+index 8a02ffa81..1cc2ec876 100644
+--- a/crates/temper-check/src/vacuity.rs
++++ b/crates/temper-check/src/vacuity.rs
+@@ -194,7 +194,7 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
+     if reads.unsure {
+         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
+     }
+-    if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
++    if let Some((record, field)) = reads.fields.iter().find(|read| writes.writes_a_field_of(&read.0)) {
+         return Some(format!(
+             "a move changes the field {} of a {}",
+             field.as_str(),

@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# The operator's control plane, acting as the platform principal, writes an app's vault key over HTTP on a socket
+# (S-DOOR-03):
+# temper-serve itself, on a SeaweedFS bucket, keeping the key table and the vault's sealed values on a store of its own
+# over the kernel's one client. Bucket, store and node are separate processes. The platform's route is
+# POST /tenants/{tenant}/apps/{app}/vault/{handle}, taking the person route's headers and raw body. The app's maker first
+# deploys a bundle whose policy permits a person to write its keys (S-POLICY-09). On that route the platform's write of an
+# app key takes its version by compare-and-set and its sealed value is on the store at that version; a write against an
+# old version is refused; a person's write of the same key on the person route then takes a version of its own, which
+# shows the bundle served and its policy permitting her, so that what refuses her on the platform's route next is that
+# route and not the policy; the platform is still kept out of the person's route; and the value is in no file the run
+# left and no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the
+# faults are (scenarios/suite/inv_vault.rs). Exit 1 means a promise is broken, a node that has no such route among them, and
+# exit 2 that this could not run.
+# covers = ["S-DOOR-03"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -u
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+root=$(pwd)
+command -v docker >/dev/null || { echo "vault-platform-runs: no docker here, so this can't run"; exit 2; }
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "vault-platform-runs: the store's image can't be had, so this can't run"; exit 2; }
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+serve=$built/temper-serve
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc, and the seed program built beside it.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
+work=$(mktemp -d) || exit 2
+bucket=temper-vault-platform-bucket-$$; store=temper-vault-platform-store-$$
+pid=
+finish() {
+    [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+    docker rm -f "$bucket" "$store" >/dev/null 2>&1
+    rm -rf "$work"
+}
+trap finish EXIT
+token="python3 -I $root/tools/first-run/token.py"
+keys=$work/keys
+mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node" "$work/stores"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf"
+    openssl rand -hex 32 >"$keys/root")
+read -r ox oy < <($token key "$keys/operator.pem")
+read -r sx sy < <($token key "$keys/site.pem")
+operator=https://operator.vault-platform-runs.invalid/ site=https://site.vault-platform-runs.invalid/
+printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
+$token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
+(umask 077; "$root/tools/first-run/node-keys.sh" "$keys")
+
+# The bucket's, the store's, and the node's listener with its messaging port the next one up: each below the ephemeral
+# range and free, and no two the same (tools/first-run/free-ports.py).
+read -r port store_port node_port < <(python3 -I "$root/tools/first-run/free-ports.py" 1 1 2)
+[ -n "${node_port:-}" ] || { echo "vault-platform-runs: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "vault-platform-runs: the bucket did not start"; exit 2; }
+# The store answers unsigned requests, which is all the kernel's client sends (docs/NOT-WIRED.md).
+docker run -d --name "$store" --user "$(id -u):$(id -g)" -p "127.0.0.1:$store_port:8333" -v "$work/store:/data" \
+    "$image" server -dir=/data -s3 -s3.port=8333 -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null ||
+    { echo "vault-platform-runs: the store did not start"; exit 2; }
+echo ready >"$work/ready"
+up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$@")" = 200 ]; }
+for _ in $(seq 1 90); do
+    curl -s --config "$work/secrets/curl.conf" -o /dev/null -X PUT "http://127.0.0.1:$port/run"
+    up --config "$work/secrets/curl.conf" -T "$work/ready" "http://127.0.0.1:$port/run/ready" && break
+    sleep 1
+done
+curl -s --config "$work/secrets/curl.conf" -o /dev/null -X DELETE "http://127.0.0.1:$port/run/ready"
+for _ in $(seq 1 90); do
+    curl -s -o /dev/null -X PUT "http://127.0.0.1:$store_port/vault"
+    up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" && break
+    sleep 1
+done
+up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" ||
+    { echo "vault-platform-runs: the store did not come up"; exit 2; }
+
+ulimit -n "$(ulimit -Hn)"
+"$serve" --listen ":$node_port" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
+    --node 1 --data "$work/node" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
+    --messaging ":$((node_port + 1))" --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" \
+    --node-key "$keys/node-key.pem" --vault-store "http://127.0.0.1:$store_port/vault/" --stores "$work/stores" \
+    >>"$work/out/node.log" 2>&1 &
+pid=$!
+for _ in $(seq 1 900); do
+    grep -q 'listening on' "$work/out/node.log" && break
+    kill -0 "$pid" 2>/dev/null || { echo "vault-platform-runs: the node exited"; tail -n 20 "$work/out/node.log"; exit 2; }
+    sleep 0.2
+done
+grep -q 'listening on' "$work/out/node.log" || { echo "vault-platform-runs: the node did not come up"; exit 2; }
+
+url=http://127.0.0.1:$node_port
+# The check stops at its first wrong answer: each later call rests on what an earlier one answered (a write's version goes
+# in the next one's header), so a line after a wrong answer would say only that it came after it. A node with no such
+# route answers a code other than the one asked for, so that too is a wrong answer here, and not a run that could not be.
+wrong() { echo "vault-platform-runs: $1"; exit 1; }
+n=0
+code=
+call() { # <who> <path> <file holding the body> [header]...
+    local who=$1 path=$2 body=$3
+    shift 3
+    n=$((n + 1))
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")" >"$keys/curl.conf"
+    local extra=() header
+    for header in "$@"; do extra+=(-H "$header"); done
+    code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/said" -w '%{http_code}' -X POST \
+        -H "Idempotency-Key: vault-platform-runs-$n" "${extra[@]}" --data-binary "@$body" "$url$path")
+}
+said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$work/out/said"; }
+body() { printf '%s' "$1" >"$work/out/body"; echo "$work/out/body"; }
+expect() { [ "$code" = "$1" ] || wrong "$2 answered $code, and should answer $1: $(cut -c1-200 "$work/out/said")"; }
+
+call platform /tenants "$(body '{}')"
+expect 200 "a new tenant"
+tenant=$(said tenant)
+[ -n "$tenant" ] || wrong "a new tenant says no id: $(cut -c1-200 "$work/out/said")"
+call platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true}")"
+expect 200 "a binding"
+call ann /apps "$(body '{"readable_name":"notes"}')"
+expect 200 "a new app"
+app=$(said app)
+[ -n "$app" ] || wrong "a new app says no id: $(cut -c1-200 "$work/out/said")"
+listed() { curl -s "http://127.0.0.1:$store_port/vault?list-type=2" | tr '<' '\n' | sed -n 's/^Key>//p'; }
+
+# Its maker brings the first bundle, whose policy permits a person to write the app's keys: admitted into the app's own
+# store, proposed and deployed over HTTP as tools/first-run does, and waited for until the node serves it. The wait can
+# end without that, so what shows it served is ann's own write on the person route below.
+width() { printf '%32s' "$1" | tr ' ' 0; }
+PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
+    --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "vault-platform-runs: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
+call ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
+expect 200 "the maker's first bundle"
+deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
+status=/status/$app
+for _ in $(seq 1 20); do
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/platform.token")" >"$keys/curl.conf"
+    curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/status" "$url$status" || break
+    adopted=$(sed -n 's/.*"adopted_through":\([0-9]*\).*/\1/p' "$work/out/status")
+    [ "${adopted:-0}" -ge "${deployed:-1}" ] && break
+    after=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$work/out/status")
+    [ -n "$after" ] || break
+    status="/status/$app?after=$after"
+done
+
+canary=canary-$(openssl rand -hex 16)
+printf '%s' "$canary" >"$work/out/value"
+platform_route=/tenants/$tenant/apps/$app/vault/api_token
+# The platform writes an app key, with no user named, at version 0: the key's first write.
+call platform "$platform_route" "$work/out/value" "x-temper-vault-version: 0"
+expect 200 "the platform's first write of an app key on its route"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+[ -n "$version" ] || wrong "the platform's write says no version: $(cut -c1-200 "$work/out/said")"
+listed | grep -q "/app/api_token/$version$" || wrong "the platform's write's sealed value is not on the store at its version"
+call platform "$platform_route" "$work/out/value" "x-temper-vault-version: 0"
+expect 409 "the platform's write that compares against an old version"
+[ "$(said code)" = stale_version ] || wrong "a write against an old version is $(said code), and the route's stale_version"
+# Ann writes the same key on the person route at the platform's version. An app that serves no bundle refuses her there by
+# its policy, with the same 403 not_allowed the platform's route gives a person, so her 200 shows the bundle served and
+# its policy permitting her, and that the two routes write one key under one compare-and-set.
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 200 "a person's write on the person route, which the served policy permits"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+[ -n "$version" ] || wrong "a person's write says no version: $(cut -c1-200 "$work/out/said")"
+# At the version the key now holds, under the policy just shown to permit her, so that nothing but the route can refuse it.
+call ann "$platform_route" "$work/out/value" "x-temper-vault-version: $version"
+expect 403 "a person's write on the platform's route"
+[ "$(said code)" = not_allowed ] || wrong "a person on the platform's route is $(said code), and the route's not_allowed"
+call platform "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 403 "the platform's write by a person's route"
+
+hex=$(printf '%s' "$canary" | xxd -p | tr -d '\n')
+b64=$(printf '%s' "$canary" | base64 | tr -d '=\n')
+kill -9 "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+docker stop -t 1 "$store" "$bucket" >/dev/null 2>&1
+for form in "$canary" "$hex" "$b64"; do
+    for where in "$work/out/node.log" "$work/node" "$work/data" "$work/store"; do
+        found=$(grep -rlaF -- "$form" "$where" 2>/dev/null | wc -l)
+        [ "$found" = 0 ] || wrong "$found file(s) of ${where#"$work"/} hold the value"
+    done
+done
+echo "vault-platform-runs: ok"

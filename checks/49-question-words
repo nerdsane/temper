@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# One word of a question means one thing, or a solver proves what is false: two fields under one function made a rule a
+# move breaks come back unsat from cvc5 and Z3, and the small checker takes such a proof. An app's names hold underscores,
+# so these apps' fields and keys would have run together, and their literals and types have one 64-bit hash, written down
+# from an actual search. Z3 must find the move that breaks each rule, or the rule must have no question.
+# The Verus half, that each word says which thing it is, is in checks/49-core-proofs.
+# Exit 1 means a question is wrong, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/question-words", "crate:temper-ir", "crate:temper-step", "crate:temper-check", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+solvers="${TEMPER_V2_SOLVERS:-}"
+z3="$solvers/z3"
+if [ ! -x "$z3" ]; then
+    echo "question-words: no z3 where TEMPER_V2_SOLVERS says"
+    exit 2
+fi
+case "$("$z3" --version)" in
+    "Z3 version 4.15.4 "*) ;;
+    *) echo "question-words: this is not the pinned Z3"; exit 2 ;;
+esac
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/question_words" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/question-words/main.rs || exit 2
+"$built/question_words" "$z3"

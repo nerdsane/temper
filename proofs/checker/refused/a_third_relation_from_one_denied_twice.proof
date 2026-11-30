@@ -1,0 +1,5 @@
+; `arith_trichotomy`: two literals denying one relation leave two others, and no third.
+(proves @this)
+(suppose @x (>= a b))
+(suppose @y (not (< a b)))
+(step @s arith_trichotomy (@x @y) ())

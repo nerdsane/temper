@@ -1,0 +1,11 @@
+wrong: only the first state of each level is checked against the rule
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -152,5 +152,5 @@
+     (bounds : Bounds) (levelsLeft depth : Nat) (seen : Seen)
+     (visited frontier : List (Trail State Move)) : Report State Move :=
+-  match frontier.find? (fun trail => bad trail.last) with
++  match (frontier.take 1).find? (fun trail => bad trail.last) with
+   | some trail => ⟨.foundViolation trail, depth, visited⟩
+   | none =>

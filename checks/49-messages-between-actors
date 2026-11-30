@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Every effect a move has on another actor of its app, and every later move it declares on its own, is an intent in the
+# move's commit, called a message when it goes to another actor. A log holder of the sender delivers it after the commit,
+# from its confirmed view, to each receiver in the sender's log order and at least once up to the bound; the receiver
+# decides it once at the position it fills, a refusal committing too; and how it ended is in the sender's log.
+#
+# The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
+# models/kernel/verus/on-host/, and what S-WORK-05 asks of it, stated at the end of this file where no plant can touch
+# it. That gives M-1, M-3, M-4, M-5 and that no decision follows an unknown, each in every state of every run. That proof
+# leaves M-2 out, so
+#
+# the model, checked to the size it names: the messages model with the fence at the reply, as it stands in
+# models/kernel/stateright/on-host/messages-held, whose search merges ask the step whose rule each rests on, so a
+# G-RECHECK plant acts there (in on-host/messages a merge hid it), holds M-1, M-2, M-3 and M-5 there and fails none.
+# M-4 fails nowhere too, and may be vacuous on a given search, since whether that search takes a resend after a loss
+# depends on how its threads meet, which the proof holds for any size. Each second value of its design fails what the
+# row in protocol 2.2 says it fails: delivery in any order fails M-2, a refusal with no commit fails M-3, and a send
+# with no redelivery from the commit fails M-2 too.
+#
+# The program, since a proof of the design says nothing of the code: SPEC has these defects planted in production caught
+# by the trace check or a scenario naming this ID. That is the suite's storm (decision 204 (a) took the old scenarios
+# away: messages_land_in_their_senders_log_order, refusal_behind_a_success_is_journaled,
+# work_outlives_the_caller_who_hung_up, retried_request_repeats_no_follow_on and every_follow_on_ends_once_under_faults),
+# whose invariant messages_in_their_senders_order (scenarios/suite/inv_timers_messages.rs) holds that a receiver's
+# log decides each message once, and a sender's messages in its log order. What the old ones held beyond that (a
+# refusal committing its key, a resend meeting the dedup index, a restored commit delivering what it holds) no suite
+# invariant names yet, and no plant of this ID is filed against this one. No app the storm installs asks an intent, so a
+# program also runs, on the production machine through a seam, on checks/messages-between-actors/chain.qnt: a move an
+# intent ran that asks another intent of its record leaves that one to run after it.
+#
+# Exit 1 means the proof or the model failed, the program on the production machine found a broken promise, or that
+# invariant found one on a seed. Anything else that stops this is no finding, and exits 2.
+# covers = ["S-WORK-05"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "models/kernel/stateright/on-host/messages-held", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt", "checks/messages-between-actors", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-kernel", "crate:temper-policy", "crate:temper-step", "crate:temper-ir", ".cargo"]
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cat "$root/models/kernel/verus/on-host/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+sed -e '1,/^# ---- what S-WORK-05 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
+
+# The proof changes only with the protocol, so what passed is kept under the hash of what Verus reads, as in
+# checks/74-proof-on-host, and only a change runs Verus again. What Verus said of it is kept with it.
+version="$(verus --version 2>&1)"
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/${0##*/}-proof-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$work/proof.rs" <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -s "$kept/$read_here" ]; then
+    echo "the proof: $(cat "$kept/$read_here"), kept: these files passed unchanged, so Verus does not run again"
+else
+    code=0
+    (cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
+    result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+    case "$code" in
+    0)
+        if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+            echo "verus ended well and said no result: $result"
+            exit 2
+        fi
+        echo "the proof: $result"
+        ;;
+    124 | 125 | 126 | 127 | 137)
+        echo "verus could not finish: exit $code"
+        exit 2
+        ;;
+    *)
+        grep -E '^error' "$work/said" | head -n 20
+        echo "${result:-verus refused the proof before verifying}"
+        exit 1
+        ;;
+    esac
+    printf '%s\n' "$result" >"$kept/$read_here.$$" && mv "$kept/$read_here.$$" "$kept/$read_here" || exit 2
+fi
+
+# The model's binary prints a line for each property, and exits 2 on a bad argument.
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+model_target="$(mkdir -p "${CARGO_TARGET_DIR:-$root/target}/checks/${0##*/}" && cd "${CARGO_TARGET_DIR:-$root/target}/checks/${0##*/}" && pwd)" || exit 2
+# The model compiles in the tree's shared build directory when the runner names one.
+model_build="${TEMPER_V2_SHARED_BUILD:-$model_target}"
+cd "$root/models/kernel/stateright/on-host/messages-held" || exit 2
+CARGO_BUILD_BUILD_DIR="$model_build" CARGO_TARGET_DIR="$model_target" cargo build --release --offline --locked -q || exit 2
+model="$model_target/release/messages-held-model"
+
+# Each property's line, at this size, with these settings.
+said_of() {
+    timeout 1200 "$model" check --threads=2 "$@" 2>&1
+}
+
+code=0
+said="$(said_of --size=reply-slice --mode=dfs --sym)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-300
+    exit 2
+fi
+if grep -qE '^ *(M-[1-5]|S-2m)[^ ]* .*FAILS' <<<"$said"; then
+    grep -E 'FAILS' <<<"$said" | cut -c1-300
+    echo "the messages model does not hold at the reply's slice"
+    exit 1
+fi
+for property in M-1 M-2 M-3 M-5; do
+    if ! grep -qE "^ *$property .*checked to messages reply-slice" <<<"$said"; then
+        tail -n 30 <<<"$said" | cut -c1-300
+        echo "the messages model said nothing it checked of $property"
+        exit 2
+    fi
+done
+echo "the model: M-1, M-2, M-3 and M-5 are checked to the slice with the fence at the reply, and M-4 fails nowhere there"
+
+# A second value that does not fail what it should means the model has stopped reading that rule.
+must_fail() {
+    local property="$1" size="$2" setting="$3"
+    code=0
+    said="$(said_of --size="$size" --mode=shortest --show="$property" --set "$setting")" || code=$?
+    if [ "$code" -ne 0 ]; then
+        tail -n 5 <<<"$said" | cut -c1-300
+        exit 2
+    fi
+    if ! grep -qE "^shortest: [0-9]+ steps to the first state where $property fails" <<<"$said"; then
+        tail -n 5 <<<"$said" | cut -c1-300
+        echo "the messages model did not fail $property with $setting at $size"
+        exit 1
+    fi
+    echo "the model: $property fails with $setting"
+}
+must_fail M-2 reply-slice MSG_ORDER=Unordered
+must_fail M-3 reply-s1 MSG_REFUSAL=AppliedIdsOnly
+must_fail M-2 reply-slice MSG_SEND=AtMostOnce
+
+cd "$root" || exit 2
+CARGO_BUILD_BUILD_DIR="$model_build" CARGO_TARGET_DIR="$model_target" cargo build -q --locked -p temper-check -p temper-kernel -p temper-policy -p temper-step -p temper-ir || exit 2
+rustc --edition 2024 --cap-lints allow -o "$work/chain" -L "dependency=$model_build/debug/deps" $(for one in check ir kernel policy step; do printf -- '--extern temper_%s=%s ' "$one" "$model_target/debug/libtemper_$one.rlib"; done) checks/messages-between-actors/chain.rs || exit 2
+"$work/chain" || { code=$?; [ "$code" -eq 1 ] && exit 1; exit 2; }
+
+# Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
+# other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
+# says so and exits 2: it is no finding, and no pass either.
+cd "$root" || exit 2
+scenario=a_storm_holds_every_invariant
+invariant=messages_in_their_senders_order
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \([^)]*\) broke( at the run's end)?: "
+    grep -qE "$broke" <<<"$said" && exit 1
+    echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
+    exit 2
+fi
+echo "the program: $scenario on 16 seeds, judged by $invariant"
+exit 0
+
+# ---- what S-WORK-05 asks of the proof ----
+verus! {
+
+/// M-1, in every state of every run: a message is decided at most once in its receiver, whatever copies arrive. With a
+/// finite window this is the one place at-most-once rests on the skew, which the window's own check says.
+pub proof fn a_message_is_decided_at_most_once(c: Consts, run: Seq<State>, i: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        window_is_safe_for_messages(c),
+    ensures
+        each_message_is_decided_at_most_once(history_of(run[i], a)),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+}
+
+/// M-3, in every state of every run: an outcome of applied or refused names the receiver's own durable decision of that
+/// very message, and a message has at most one outcome in its sender's log.
+pub proof fn what_a_senders_log_says_of_a_message_is_true(c: Consts, run: Seq<State>, i: int, a: Scope, j: int)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        0 <= j < history_of(run[i], a).len(),
+    ensures
+        outcome_is_true(c, run[i], history_of(run[i], a)[j]),
+        each_message_has_at_most_one_outcome(history_of(run[i], a)),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+    assert(commit_properties(c, run[i], a, history_of(run[i], a)[j]));
+    assert(history_properties(c, a, history_of(run[i], a)));
+}
+
+/// M-4, in every state of every run: every copy on the wire is of a commit durable in its sender's log, whichever holder
+/// sent it, so the host's send is never a message's only copy.
+pub proof fn every_copy_rests_on_a_durable_commit(c: Consts, run: Seq<State>, i: int, sent: Sent)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        run[i].wire.contains(sent),
+        sent.item is Message,
+    ensures
+        message_rests_on_durable_commit(c, run[i], sent.item->Message_0),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+    assert(sent_properties(c, run[i], sent));
+}
+
+/// M-5, in every state of every run: an actor's control position never goes back, and a decision is at or after the
+/// position its sender ran under.
+pub proof fn a_decision_follows_its_sender(c: Consts, run: Seq<State>, i: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+    ensures
+        control_position_never_goes_back(history_of(run[i], a)),
+        each_decision_follows_its_sender(a, history_of(run[i], a)),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+    assert(history_properties(c, a, history_of(run[i], a)));
+}
+
+} // verus!

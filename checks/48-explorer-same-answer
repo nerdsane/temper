@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The explorer's step answers each move of a state the same whether the stepper it runs on has stepped other states
+# first or none: on small apps through the production skin, loader and step (checks/explorer-same-answer), every move of
+# every state a walk reaches in each search the explorer runs is stepped on the one stepper the walk shares and on one
+# made for that state alone, each reading the state from its stored bytes, and the two must offer the same moves and
+# give the same next state and marks. A cache keyed on less than its answer reads fails this. Each app also says what
+# its walk must find, as the made-records model says of a make: a minted make never lands on a record there, and a make
+# if missing that finds its record there is told so, never refused, and goes back by its applied path alone; and that
+# its walk meets that case. A walk cut short at its state cap is exit 2.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer-same-answer", "crate:temper-admission", "crate:temper-check", "crate:temper-step", "crate:temper-ir", "crate:temper-quint", "crate:temper-quint-parser", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-step -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/same-answer" -L "dependency=$shared/debug/deps" \
+    --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/explorer-same-answer/same_answer.rs || exit 2
+"$built/same-answer" "$PWD/checks/explorer-same-answer"

@@ -1,0 +1,12 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -172,7 +172,8 @@
+   match action.start, stored with
+   | .firstMove initial, none => some initial
+   | .fromStatuses statuses, some row =>
+-    if statuses.contains (row statusField) then some row else none
++    let _ := statuses
++    some row
+   | _, _ => none
+ 
+ /-- What the move sees if it is allowed: it starts and it goes through. Otherwise it is refused. -/

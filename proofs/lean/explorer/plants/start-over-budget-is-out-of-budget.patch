@@ -1,0 +1,11 @@
+wrong: a level with nothing new goes over the states budget, unlike the Rust, which counts states only when new
+must-break: Level.budget_is_over
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -141,5 +141,5 @@
+ def budgetRunOut (store : Store State Seen) (bounds : Bounds) (storedSoFar : Nat)
+     (next : Seen × List (Trail State Move)) : Option BudgetKind :=
+-  if !next.2.isEmpty && decide (bounds.maxStates < storedSoFar + next.2.length) then
++  if decide (bounds.maxStates < storedSoFar + next.2.length) then
+     some (.states bounds.statesBudget)
+   else if (storedSoFar + next.2.length) * bounds.bytesPerState ≤ store.bytes next.1 then

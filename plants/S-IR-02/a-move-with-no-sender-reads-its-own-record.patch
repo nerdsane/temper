@@ -1,0 +1,25 @@
+check: 49-quint-forms
+line: with no sender handed Ok(
+why: S-IR-02: the step hands a move it was given no sender its own record as one, so a move a message caused that the kernel handed nothing answers itself, where the step refuses it since its answer to the sender can't be planned (EffectCannotApply) (decision 191 (j)).
+
+diff --git a/crates/temper-step/src/one_move.rs b/crates/temper-step/src/one_move.rs
+index 50c94b1..5427088 100644
+--- a/crates/temper-step/src/one_move.rs
++++ b/crates/temper-step/src/one_move.rs
+@@ -469,14 +469,14 @@ fn step_within(
+         return refused(one, Refusal::UndeclaredAction);
+     };
+     let before = actor.tables_for_group(app, &action.record);
++    let id = id_value(&action.record, &one.record);
+     let mut side = OnValues::new(MoveFacts {
+         input: &one.input,
+         now: &one.now,
+         principal: &one.principal,
+         cause: one.cause,
+-        sender,
++        sender: sender.or(Some(&id)),
+     });
+-    let id = id_value(&action.record, &one.record);
+     let moved = match checked_transition(&mut side, table, action, &before, &id, depth) {
+         Ok(Ok(moved)) => moved,
+         Ok(Err(refusal)) => return refused(one, refusal),

@@ -1,0 +1,16 @@
+check: every_cap_holds_under_small_caps
+line: the list never held every wait whose records fit in a part as read
+why: Seed's B1 undone (DST-FINDINGS 301, through 5cfe498598): an actor's rows are split by a part as long as the whole answer, so rows past one ask go into no feed, which at production caps took megabytes of notes and under the small-cap profile takes four notes of a third of an ask.
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -254,7 +254,7 @@ fn is_rows(answer: &[u8]) -> bool {
+ /// no split can carry. `caps` is the profile its node runs under.
+ #[must_use]
+ pub fn rows_in_parts(answer: &[u8], caps: Caps) -> Option<Vec<Vec<u8>>> {
+-    let budget = usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX);
++    let budget = answer.len().max(usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX));
+     if answer.len() <= budget || answer.first() != Some(&Said::Rows.byte()) {
+         return None;
+     }

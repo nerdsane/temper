@@ -1,0 +1,18 @@
+check: 49-core-proofs
+line: the Verus proof of temper-step fails: verification results
+by: plantwriter
+why: C-12's planted defect, a move's timer rows left out of its commit record: the step decides a status's arming on the move's leaving that status, where it should be its entering it, so a move that enters a timed status plans no arming and its commit holds no timer row (and one that leaves arms one); the Verus proof of the step must fail.
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index 65062c306..3e278250a 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3533,7 +3533,7 @@ fn status_plans<S: ValueSide>(
+                 assert(leaves_means::<S>(answers, was_then, left_then) == Some(leaves));
+             }
+             @*/
+-            let Ok(arms) = side.follows(&enters) else {
++            let Ok(arms) = side.follows(&leaves) else {
+                 return Err(cannot_apply(&timer.name));
+             };
+             if arms {

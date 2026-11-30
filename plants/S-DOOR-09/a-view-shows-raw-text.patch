@@ -1,0 +1,63 @@
+check: 44-secret-type
+line: crates/temper-ir/src/views.rs: the form Text of Shown holds `( & 'a str )`
+why: S-DOOR-09: a view gains a form that holds raw text, and a move's span shows its actor's name as the string it came as, so text no type read reaches the telemetry writer and the collector.
+
+diff --git a/crates/temper-egress/src/telemetry.rs b/crates/temper-egress/src/telemetry.rs
+index de67772dfa..3914548c2e 100644
+--- a/crates/temper-egress/src/telemetry.rs
++++ b/crates/temper-egress/src/telemetry.rs
+@@ -83,6 +83,10 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
+                 Shown::Flag(flag) => {
+                     let _written = write!(attributes, "\"boolValue\":{flag}");
+                 }
++                Shown::Text(words) => {
++                    attributes.push_str("\"stringValue\":");
++                    quoted(words, &mut attributes);
++                }
+                 Shown::Trace(id) => {
+                     let _written = write!(attributes, "\"stringValue\":\"{id}\"");
+                 }
+diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
+index 505cec97d2..aa23c1a6d9 100644
+--- a/crates/temper-host/src/told.rs
++++ b/crates/temper-host/src/told.rs
+@@ -44,6 +44,7 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
+             // Its span's name, `<Record>.<action>` (the telemetry writer joins them).
+             ("title", Shown::Name(&told.set)),
+             ("name.", Shown::Name(&told.action)),
++            ("temper.actor", Shown::Text(actor)),
+             ("entity_type", Shown::Name(&told.set)),
+             ("entity_id", Shown::Id(&told.record)),
+             ("temper.action", Shown::Name(&told.action)),
+diff --git a/crates/temper-ir/src/views.rs b/crates/temper-ir/src/views.rs
+index b67f1a5fbb..e09a74e6e4 100644
+--- a/crates/temper-ir/src/views.rs
++++ b/crates/temper-ir/src/views.rs
+@@ -28,6 +28,8 @@ pub enum Shown<'a> {
+     Id(&'a OpaqueId),
+     Number(u64),
+     Flag(bool),
++    /// Words as a run gave them, for what has no type of its own yet.
++    Text(&'a str),
+     Trace(TraceId),
+     SpanId(SpanId),
+ }
+@@ -133,6 +135,10 @@ impl View<'_> {
+                     put_word("flag", &mut out);
+                     write_u64(u64::from(*flag), &mut out);
+                 }
++                Shown::Text(words) => {
++                    put_word("text", &mut out);
++                    put_word(words, &mut out);
++                }
+                 Shown::Trace(TraceId(id)) => {
+                     put_word("trace", &mut out);
+                     out.extend_from_slice(&id.to_be_bytes());
+@@ -165,6 +171,7 @@ impl fmt::Display for View<'_> {
+                 Shown::Id(id) => write!(out, " {label}={}", id.as_str())?,
+                 Shown::Number(number) => write!(out, " {label}={number}")?,
+                 Shown::Flag(flag) => write!(out, " {label}={flag}")?,
++                Shown::Text(words) => write!(out, " {label}={words}")?,
+                 Shown::Trace(id) => write!(out, " {label}={id}")?,
+                 Shown::SpanId(id) => write!(out, " {label}={id}")?,
+             }

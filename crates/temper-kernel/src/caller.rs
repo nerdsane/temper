@@ -1,0 +1,864 @@
+//! Who is calling (S-AUTH-01, S-AUTH-02, S-AUTH-08): what a request arrives with, checked against the issuer
+//! bindings in the platform logs, comes back as a [`VerifiedCaller`], a typed refusal, or unavailable.
+//!
+//! Nothing here touches the network. Verifying is a pure step, as every decision is: [`CallerDoor::begin`] looks
+//! at what arrived and either answers or says which platform log to ask what, and [`CallerDoor::heard`] takes
+//! that log's reply, or that none came, and does the same. A shell moves the bytes. Which logs are asked, in
+//! what order and for what is this file's own, and no shell knows. The cluster's log says whose an issuer and
+//! audience pair is, the tenant's log holds its binding, and then who the subject is by now.
+//!
+//! A credential is a compact ES256 JWS. Its header names the key by `kid`, among the keys its binding holds, and
+//! its claims are `iss`, `aud`, `sub` and `exp`, in seconds, with `client_id` for a program acting for the
+//! subject and `agent_kind` for the agent type apps read. A caller's kind and its marks come from the binding it
+//! verified against, never from a claim.
+//!
+//! A principal id is a keyed digest of issuer, subject and how many times that person has been erased, under the
+//! tenant's identity key, so a read needs no record (S-AUTH-01). The key table has no shell yet (see `keys.rs`),
+//! so the identity key and a user's key are each worked out from the cluster's root key under their own name.
+//! That gives the same ids and sealings the table will hold, but until a shell destroys a key its journaled
+//! destruction does not yet put a value out of root's reach.
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use temper_ir::encoding::write_u64;
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::scope::{AppId, TenantId};
+use temper_ir::values::{Int, Name, OpaqueId, Value};
+
+use crate::commit::{PlatformPosition, platform_principal};
+use crate::keys::hex_of;
+use crate::log::{put_bytes, put_text};
+use crate::platform::{
+    CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
+    field, field_in, is_set, tenant_in,
+};
+use crate::presentation::{Presented, presented_in};
+use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
+use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
+
+const AUTHORIZATION: &str = "authorization";
+const TENANT_HEADER: &str = "x-tenant-id";
+/// The id every anonymous caller shares: being one tells no one from another.
+const ANONYMOUS: &str = "anonymous";
+/// What each digest here is about, so no two kinds of thing can share one.
+const PERSON_DIGEST: &str = "person";
+const AGENT_DIGEST: &str = "agent";
+const IDENTITY_KEY: &str = "identity-key";
+const USER_KEY: &str = "user-key";
+
+/// What a request arrived with, as the shell read it off the wire. None of it is trusted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Arrival {
+    /// Every header as it came, in any case and any number, `Authorization` and tenant headers among them.
+    pub headers: Vec<(String, String)>,
+    /// The tenants its path, body or a field names, as the route that read them says.
+    pub named_tenants: Vec<TenantId>,
+    /// The tenant that owns the declared route or link grant it called under, if it called under one.
+    pub route_owner: Option<TenantId>,
+    /// The app its route names, if it names one.
+    pub app: Option<AppId>,
+    /// The member node whose certificate it came over, which proves only which node is speaking.
+    pub from_node: Option<String>,
+}
+
+/// Each value of this header, whatever case it came in.
+fn values_of<'a>(arrival: &'a Arrival, header: &str) -> Vec<&'a str> {
+    arrival
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(header))
+        .map(|(_, value)| value.trim())
+        .collect()
+}
+
+/// Where a verified request acts: in one tenant, or as the platform, and nowhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActsIn {
+    Tenant(TenantId),
+    Platform,
+}
+
+/// Who is calling, as verification found. Only this file makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedCaller {
+    pub principal: Principal,
+    pub acts_in: ActsIn,
+    /// The pair it verified against. The platform issuer's caller and an anonymous one have none.
+    pub verified_under: Option<IssuerAudience>,
+    /// The agent type apps read, if a verified claim named one its binding's list holds (S-AUTH-08).
+    pub agent_kind: Option<Name>,
+    /// How far verifying read each platform log.
+    pub read: Vec<PlatformPosition>,
+    /// What an identity record for this caller's person is made from. A caller with no person has none.
+    identity: Option<PersonBehind>,
+}
+
+/// What an identity record is made from, whose subject leaves this file only sealed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PersonBehind {
+    tenant: TenantId,
+    log: String,
+    id: OpaqueId,
+    first: OpaqueId,
+    generation: u64,
+    issuer: String,
+    subject: Vec<u8>,
+    /// Whether the tenant's log held this person's identity record when verifying read their standing.
+    recorded: bool,
+}
+
+impl VerifiedCaller {
+    /// The platform log of the tenant this caller acts in. The platform's caller and an anonymous one have none.
+    pub fn tenant_log(&self) -> Option<&str> {
+        self.identity.as_ref().map(|person| person.log.as_str())
+    }
+
+    /// Whether this caller has a person behind it whose identity record the tenant's log did not hold when verifying
+    /// read their standing, so the door makes it with [`CallerDoor::identity_ask`] before anything else (S-AUTH-01).
+    /// Verifying reads the standing anyway, so a person who has one costs no ask of it.
+    pub fn lacks_identity_record(&self) -> bool {
+        self.identity.as_ref().is_some_and(|person| !person.recorded)
+    }
+}
+
+/// Why a request's caller is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallerRefusal {
+    BadSignature,
+    Expired,
+    Revoked,
+    UnknownIssuer,
+    /// What it presented is no credential at all.
+    Malformed,
+    /// A header, its path, its body or a field names a tenant other than the one it verified into.
+    NamesAnotherTenant,
+    /// It came with more than one `Authorization` header.
+    TwoAuthorizations,
+    /// Its tenant headers disagree.
+    TenantHeadersDisagree,
+    /// Its pair is bound to one app and its route names another.
+    BoundToAnotherApp,
+    /// It carries no credential and called under no declared route or link grant.
+    NoDeclaredRoute,
+}
+
+/// What verification answers: a store outage is neither a good credential nor a bad one (S-AUTH-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verification {
+    Verified(Box<VerifiedCaller>),
+    Refused(CallerRefusal),
+    Unavailable,
+}
+
+/// One thing to ask of one platform log, with no more to come of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingAsk {
+    pub log: String,
+    pub body: Vec<u8>,
+}
+
+/// One thing to ask of one platform log on the way to an answer, with what [`CallerDoor::heard`] goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyingAsk {
+    pub log: String,
+    pub body: Vec<u8>,
+    reading: Box<Reading>,
+    stage: Box<Stage>,
+}
+
+impl VerifyingAsk {
+    /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+    /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
+    pub fn asks_whose_issuer(&self) -> bool {
+        matches!(*self.stage, Stage::WhoseIssuer)
+    }
+}
+
+/// Whether a node may keep this reply to the door's first ask, of this log, for the rest of its life, and answer the
+/// same ask from it from then on, at the position it was read at: an ask of whose an issuer is, which only the
+/// cluster's log takes, so whatever its caller says the ask is, the kernel keeps nothing else; and the cluster's log
+/// naming the tenant that claimed the pair, with that tenant's log, read at the log asked, and no refusal. Nothing
+/// changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and
+/// log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position. What can change
+/// of a tenant's caller is read from its tenant's log. A pair no tenant has claimed is asked again, since one may claim
+/// it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every
+/// request asked this first).
+fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+    let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+        return false;
+    };
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+        && read.iter().any(|one| one.log == actor)
+        && field_in(&fact, field::KEYS).is_none()
+        && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+        && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
+}
+
+/// Whether this asks a tenant's log one of the facts the door and the routes read of it, which a node may answer from
+/// what it heard within S-POLICY-04's window (decision 200): a binding, a person's standing or an app. Nothing else is:
+/// a write, nor a read that turns on who asks, as `ReadAppToChange` does.
+fn is_a_fact_ask(body: &[u8]) -> bool {
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| {
+        matches!(
+            asked.action,
+            PlatformAction::ReadBinding | PlatformAction::ReadStanding | PlatformAction::ReadApp
+        )
+    })
+}
+
+/// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
+/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `keeps` took.
+#[derive(Default)]
+struct HeardClaims {
+    replies: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl Scoped for HeardClaims {
+    type Scope = ClusterScope;
+}
+
+/// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the
+/// ask, with when on the node's monotonic clock that ask was sent (decision 210): that tenant's own state, kept under
+/// its scope. And the furthest position of that log a write it applied or a Gone from it was heard at, before which no
+/// answer is kept, so an older answer heard after the end can't be kept again.
+#[derive(Default)]
+struct HeardOfTheTenant {
+    replies: BTreeMap<Vec<u8>, HeardFact>,
+    ended_at: u64,
+}
+
+/// A tenant's log's answer of a fact, and when on the node's monotonic clock the ask it answered was sent, which its
+/// window counts from (decision 210).
+struct HeardFact {
+    reply: Vec<u8>,
+    heard_ms: u64,
+}
+
+impl Scoped for HeardOfTheTenant {
+    type Scope = TenantScope;
+}
+
+/// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a
+/// fault on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's
+/// claims never change, so they are kept for the life. A tenant's log's facts are answered from only while the node's
+/// own window says they were asked recently enough (decision 200, counted from the ask by decision 210), which the
+/// kernel is handed, holding no period of its own. `heard_ms`, here, is when an answer's ask was sent. A new life keeps
+/// nothing, as a process starts with nothing.
+#[derive(Default)]
+pub struct NodeClaims {
+    heard: ScopedMap<HeardClaims>,
+    tenants: ScopedMap<HeardOfTheTenant>,
+}
+
+impl NodeClaims {
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
+    /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
+    /// time its ask was sent is within its window.
+    pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+        if claim {
+            return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
+        }
+        let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
+        let heard = self.tenants.get(&tenant)?.replies.get(body)?;
+        fresh(heard.heard_ms).then(|| heard.reply.clone())
+    }
+
+    /// What this ask of this actor, sent at `heard_ms` on the node's monotonic clock, was answered. A claim `keeps`
+    /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
+    /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
+    /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes
+    /// nothing.
+    pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], claim: bool, heard_ms: u64) {
+        if claim && keeps(actor, body, reply) {
+            let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
+            heard.replies.insert(body.to_vec(), reply.to_vec());
+            self.heard.insert(&mint_cluster(), heard);
+            return;
+        }
+        let Some(tenant) = self.tenant_of(actor) else {
+            return;
+        };
+        let mut kept = self.tenants.remove(&tenant).unwrap_or_default();
+        let fact = is_a_fact_ask(body);
+        let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
+        match PlatformReply::from_bytes(reply) {
+            Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
+                let reply = reply.to_vec();
+                kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
+            }
+            Ok(PlatformReply::Applied { position, .. }) => {
+                kept.ended_at = kept.ended_at.max(position);
+                kept.replies.clear();
+            }
+            Ok(PlatformReply::Refused {
+                reason: PlatformRefusal::Gone,
+                read,
+            }) => {
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or(u64::MAX));
+                kept.replies.clear();
+            }
+            Ok(PlatformReply::Refused { read, .. }) if fact => {
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or_default());
+                kept.replies.remove(body);
+            }
+            Ok(PlatformReply::Found { .. }) | Err(_) if fact => {
+                kept.replies.remove(body);
+            }
+            Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => {}
+        }
+        self.tenants.insert(&tenant, kept);
+    }
+
+    /// The tenant whose log this is, as a claim kept here names it, by the handle the kernel mints from that claim.
+    fn tenant_of(&self, actor: &str) -> Option<ScopeHandle<TenantScope>> {
+        let claims = self.heard.get(&mint_cluster())?;
+        claims.replies.values().find_map(|reply| {
+            let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+                return None;
+            };
+            let names = matches!(field_in(&fact, field::LOG), Some(Value::Text(log)) if log.as_str() == actor);
+            field_in(&fact, field::TENANT)
+                .and_then(tenant_in)
+                .filter(|_| names)
+                .map(mint_claimed_tenant)
+        })
+    }
+}
+
+/// Where verifying has got to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verifying {
+    Ask(VerifyingAsk),
+    Done(Verification),
+}
+
+const fn refused(reason: CallerRefusal) -> Verifying {
+    Verifying::Done(Verification::Refused(reason))
+}
+
+const UNAVAILABLE: Verifying = Verifying::Done(Verification::Unavailable);
+
+/// The tenants a request names, which a verified caller's own tenant must cover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TenantsNamed {
+    headers: Vec<String>,
+    elsewhere: Vec<TenantId>,
+    route_owner: Option<TenantId>,
+}
+
+impl TenantsNamed {
+    fn of(arrival: &Arrival) -> Self {
+        Self {
+            headers: values_of(arrival, TENANT_HEADER)
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            elsewhere: arrival.named_tenants.clone(),
+            route_owner: arrival.route_owner,
+        }
+    }
+
+    fn headers_disagree(&self) -> bool {
+        self.headers.iter().any(|header| Some(header) != self.headers.first())
+    }
+
+    /// Whether anything here names another tenant than the one this caller acts in. The platform acts in none,
+    /// so for it anything named is another.
+    fn name_another_than(&self, acts_in: ActsIn) -> bool {
+        match acts_in {
+            ActsIn::Platform => !self.headers.is_empty() || !self.elsewhere.is_empty() || self.route_owner.is_some(),
+            ActsIn::Tenant(tenant) => {
+                let text = tenant.as_value_text();
+                self.headers.iter().any(|header| *header != text)
+                    || self.elsewhere.iter().any(|named| *named != tenant)
+                    || self.route_owner.is_some_and(|owner| owner != tenant)
+            }
+        }
+    }
+}
+
+/// What verifying goes on from, between one ask and the next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Reading {
+    shown: Presented,
+    named: TenantsNamed,
+    app: Option<AppId>,
+    now_ms: u64,
+    read: Vec<PlatformPosition>,
+}
+
+impl Reading {
+    /// How far this reply read each log, kept as the furthest read of each.
+    fn note(&mut self, reply: &PlatformReply) {
+        let (PlatformReply::Applied { read, .. }
+        | PlatformReply::Found { read, .. }
+        | PlatformReply::Refused { read, .. }) = reply;
+        for one in read {
+            match self.read.iter_mut().find(|held| held.log == one.log) {
+                Some(held) => held.position = held.position.max(one.position),
+                None => self.read.push(one.clone()),
+            }
+        }
+    }
+}
+
+/// The tenant a pair turned out to be bound in, and what its binding says of who this caller is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Bound {
+    tenant: TenantId,
+    log: String,
+    signs_people_in: bool,
+    agent_kinds: Vec<Name>,
+}
+
+/// What the ask being waited on was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stage {
+    WhoseIssuer,
+    Binding { tenant: TenantId, log: String },
+    Standing { bound: Bound, generation: u64 },
+}
+
+/// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
+pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+    platform_asks(0, action, input)
+}
+
+/// What the platform asks of a platform log under this key: a read, or a change of an app its control actor decided,
+/// which the platform carries there (C1).
+pub fn platform_asks(key: u64, action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+    let asked = PlatformRequest {
+        key,
+        action,
+        input,
+        principal: platform_principal().ok()?,
+        verified_under: None,
+    };
+    asked.to_bytes().ok()
+}
+
+fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> Verifying {
+    let Some(body) = body else {
+        return UNAVAILABLE;
+    };
+    Verifying::Ask(VerifyingAsk {
+        log: String::from(log),
+        body,
+        reading: Box::new(reading),
+        stage: Box::new(stage),
+    })
+}
+
+/// The door a request's caller comes through, on one node, under the cluster's root key from configuration.
+pub struct CallerDoor {
+    root: KeyMaterial,
+}
+
+impl CallerDoor {
+    pub const fn new(root: KeyMaterial) -> Self {
+        Self { root }
+    }
+
+    /// The first step of verifying what arrived, at this time on this node's clock.
+    pub fn begin(&self, arrival: &Arrival, now_ms: u64) -> Verifying {
+        let authorizations = values_of(arrival, AUTHORIZATION);
+        let named = TenantsNamed::of(arrival);
+        if authorizations.len() > 1 {
+            return refused(CallerRefusal::TwoAuthorizations);
+        }
+        if named.headers_disagree() {
+            return refused(CallerRefusal::TenantHeadersDisagree);
+        }
+        let Some(authorization) = authorizations.first() else {
+            return Self::anonymously(&named);
+        };
+        let Some(shown) = presented_in(authorization) else {
+            return refused(CallerRefusal::Malformed);
+        };
+        let body = platform_read(
+            PlatformAction::ResolveIssuer,
+            alloc::vec![
+                (String::from(field::ISSUER), Value::Text(shown.issuer.clone().into())),
+                (
+                    String::from(field::AUDIENCE),
+                    Value::Text(shown.audience.clone().into())
+                ),
+            ],
+        );
+        let reading = Reading {
+            shown,
+            named,
+            app: arrival.app,
+            now_ms,
+            read: Vec::new(),
+        };
+        asking(CLUSTER_LOG, body, reading, Stage::WhoseIssuer)
+    }
+
+    /// A caller with no credential acts in the tenant that owns the route it called under, and nowhere else. A
+    /// node's certificate, if it came over one, adds nothing to that.
+    fn anonymously(named: &TenantsNamed) -> Verifying {
+        let Some(owner) = named.route_owner else {
+            return refused(CallerRefusal::NoDeclaredRoute);
+        };
+        if named.name_another_than(ActsIn::Tenant(owner)) {
+            return refused(CallerRefusal::NamesAnotherTenant);
+        }
+        let Ok(id) = OpaqueId::parse(ANONYMOUS) else {
+            return UNAVAILABLE;
+        };
+        Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            principal: Principal::verified(CallerKind::Anonymous, id, None),
+            acts_in: ActsIn::Tenant(owner),
+            verified_under: None,
+            agent_kind: None,
+            read: Vec::new(),
+            identity: None,
+        })))
+    }
+
+    /// The next step, given what the log asked answered, or `None` if no answer came.
+    pub fn heard(&self, asked: VerifyingAsk, reply: Option<&[u8]>) -> Verifying {
+        let Some(reply) = reply.and_then(|bytes| PlatformReply::from_bytes(bytes).ok()) else {
+            return UNAVAILABLE;
+        };
+        let mut reading = *asked.reading;
+        reading.note(&reply);
+        match *asked.stage {
+            Stage::WhoseIssuer => Self::heard_whose(reading, &reply),
+            Stage::Binding { tenant, log } => self.heard_binding(reading, tenant, log, &reply),
+            Stage::Standing { bound, generation } => self.heard_standing(reading, bound, generation, &reply),
+        }
+    }
+
+    /// The cluster's log says the pair is a tenant's, or that its issuer is the platform's, or neither.
+    fn heard_whose(reading: Reading, reply: &PlatformReply) -> Verifying {
+        let fact = match reply {
+            PlatformReply::Found { fact, .. } => fact,
+            PlatformReply::Refused {
+                reason: PlatformRefusal::NoSuch,
+                ..
+            } => return refused(CallerRefusal::UnknownIssuer),
+            PlatformReply::Applied { .. } | PlatformReply::Refused { .. } => return UNAVAILABLE,
+        };
+        if let Some(keys) = field_in(fact, field::KEYS) {
+            return Self::as_the_platform(reading, keys);
+        }
+        let (Some(tenant), Some(Value::Text(log))) = (
+            field_in(fact, field::TENANT).and_then(tenant_in),
+            field_in(fact, field::LOG),
+        ) else {
+            return UNAVAILABLE;
+        };
+        let body = platform_read(
+            PlatformAction::ReadBinding,
+            alloc::vec![
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(reading.shown.issuer.clone().into())
+                ),
+                (
+                    String::from(field::AUDIENCE),
+                    Value::Text(reading.shown.audience.clone().into())
+                ),
+            ],
+        );
+        let stage = Stage::Binding {
+            tenant,
+            log: String::from(log.as_str()),
+        };
+        asking(log, body, reading, stage)
+    }
+
+    /// A credential of the platform's issuer, of whatever audience no tenant has bound, acts as the platform,
+    /// whatever else it says.
+    fn as_the_platform(reading: Reading, keys: &Value) -> Verifying {
+        if let Some(refusal) = Self::refusal_under(&reading, keys, ActsIn::Platform) {
+            return refused(refusal);
+        }
+        let Ok(principal) = platform_principal() else {
+            return UNAVAILABLE;
+        };
+        Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            principal,
+            acts_in: ActsIn::Platform,
+            verified_under: None,
+            agent_kind: None,
+            read: reading.read,
+            identity: None,
+        })))
+    }
+
+    /// What is wrong with what was presented, under these keys and for where it would act. The signature comes
+    /// before anything else it says, so nothing it says counts until then.
+    fn refusal_under(reading: &Reading, keys: &Value, acts_in: ActsIn) -> Option<CallerRefusal> {
+        if !reading.shown.passes_under(keys) {
+            return Some(CallerRefusal::BadSignature);
+        }
+        if reading.shown.is_past_at(reading.now_ms) {
+            return Some(CallerRefusal::Expired);
+        }
+        reading
+            .named
+            .name_another_than(acts_in)
+            .then_some(CallerRefusal::NamesAnotherTenant)
+    }
+
+    /// The tenant's log holds the binding: its keys check what was presented, and its marks say who that makes.
+    fn heard_binding(&self, reading: Reading, tenant: TenantId, log: String, reply: &PlatformReply) -> Verifying {
+        let fact = match reply {
+            PlatformReply::Found { fact, .. } => fact,
+            PlatformReply::Refused {
+                reason: PlatformRefusal::NoSuch | PlatformRefusal::Gone,
+                ..
+            } => return refused(CallerRefusal::UnknownIssuer),
+            PlatformReply::Applied { .. } | PlatformReply::Refused { .. } => return UNAVAILABLE,
+        };
+        let Some(keys) = field_in(fact, field::KEYS) else {
+            return UNAVAILABLE;
+        };
+        if let Some(refusal) = Self::refusal_under(&reading, keys, ActsIn::Tenant(tenant)) {
+            return refused(refusal);
+        }
+        // A pair bound to one app is good there alone: on another app's route or one that names no app (S-AUTH-02). An
+        // app field that reads as no app binds the pair to none, so it is good nowhere.
+        if let Some(bound) = field_in(fact, field::APP)
+            && app_in(bound).is_none_or(|bound_to| reading.app != Some(bound_to))
+        {
+            return refused(CallerRefusal::BoundToAnotherApp);
+        }
+        let mut agent_kinds = Vec::new();
+        if let Some(Value::List(kinds)) = field_in(fact, field::AGENT_KINDS) {
+            for kind in kinds {
+                if let Value::Text(text) = kind
+                    && let Ok(name) = Name::parse(text)
+                {
+                    agent_kinds.push(name);
+                }
+            }
+        }
+        let bound = Bound {
+            tenant,
+            log,
+            signs_people_in: is_set(fact, field::SIGNS_PEOPLE_IN),
+            agent_kinds,
+        };
+        self.ask_standing(reading, bound, 0)
+    }
+
+    /// Asks who the person is at this many erasures: the first time of the first id, which holds the count.
+    fn ask_standing(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
+        let Some(id) = self.person_id(bound.tenant, &reading.shown, generation) else {
+            return UNAVAILABLE;
+        };
+        let body = platform_read(
+            PlatformAction::ReadStanding,
+            alloc::vec![(String::from(field::USER), Value::User(id))],
+        );
+        let log = bound.log.clone();
+        asking(&log, body, reading, Stage::Standing { bound, generation })
+    }
+
+    /// What the log holds of the person at this many erasures. The first id's count says how far to go at once,
+    /// and an id erased before it was ever recorded, which the count can't know of, is passed one at a time.
+    fn heard_standing(&self, reading: Reading, bound: Bound, generation: u64, reply: &PlatformReply) -> Verifying {
+        let fact = match reply {
+            PlatformReply::Found { fact, .. } => fact,
+            PlatformReply::Refused {
+                reason: PlatformRefusal::Gone,
+                ..
+            } => return refused(CallerRefusal::UnknownIssuer),
+            PlatformReply::Applied { .. } | PlatformReply::Refused { .. } => return UNAVAILABLE,
+        };
+        let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
+        if generation == 0
+            && let Some(count) = erasures.filter(|count| *count > 0)
+        {
+            return self.ask_standing(reading, bound, count);
+        }
+        if is_set(fact, field::ERASED) {
+            return self.ask_standing(reading, bound, generation.saturating_add(1));
+        }
+        if is_set(fact, field::REVOKED) {
+            return refused(CallerRefusal::Revoked);
+        }
+        self.found(reading, bound, generation, is_set(fact, field::RECORDED))
+    }
+
+    /// Who this makes the caller. With no mark that its binding signs people in, or with a client id, it is an
+    /// agent, whatever it claims, acting for its subject (S-AUTH-08). `recorded` is whether the log holds the person's
+    /// identity record.
+    fn found(&self, reading: Reading, bound: Bound, generation: u64, recorded: bool) -> Verifying {
+        let shown = reading.shown;
+        let Some(person) = self.person_id(bound.tenant, &shown, generation) else {
+            return UNAVAILABLE;
+        };
+        let agent = shown.client_id.as_ref().or(if bound.signs_people_in {
+            None
+        } else {
+            Some(&shown.audience)
+        });
+        let agent_kind = agent.and(shown.agent_kind.as_ref()).and_then(|claimed| {
+            bound
+                .agent_kinds
+                .iter()
+                .find(|listed| listed.as_str() == claimed.as_str())
+                .cloned()
+        });
+        let principal = match agent {
+            None => Principal::verified(CallerKind::Person, person.clone(), None),
+            Some(program) => {
+                let Some(id) = self.agent_id(bound.tenant, &shown.issuer, program) else {
+                    return UNAVAILABLE;
+                };
+                Principal::verified_agent(id, person.clone(), agent_kind.clone())
+            }
+        };
+        let Some(first) = self.person_id(bound.tenant, &shown, 0) else {
+            return UNAVAILABLE;
+        };
+        let pair = IssuerAudience {
+            issuer: shown.issuer.clone(),
+            audience: shown.audience,
+        };
+        Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            principal,
+            acts_in: ActsIn::Tenant(bound.tenant),
+            verified_under: Some(pair),
+            agent_kind,
+            read: reading.read,
+            identity: Some(PersonBehind {
+                tenant: bound.tenant,
+                log: bound.log,
+                id: person,
+                first,
+                generation,
+                issuer: shown.issuer,
+                subject: shown.subject,
+                recorded,
+            }),
+        })))
+    }
+
+    /// The person's id at this many erasures: a keyed digest of issuer and subject, in lower-case letters and
+    /// digits (S-AUTH-01).
+    fn person_id(&self, tenant: TenantId, shown: &Presented, generation: u64) -> Option<OpaqueId> {
+        self.id_of_person(tenant, (&shown.issuer, &shown.subject), generation)
+    }
+
+    /// The id of the person this issuer's subject names, at this many erasures.
+    fn id_of_person(&self, tenant: TenantId, (issuer, subject): (&str, &[u8]), generation: u64) -> Option<OpaqueId> {
+        let mut framed = Vec::new();
+        put_text(PERSON_DIGEST, &mut framed).ok()?;
+        put_text(issuer, &mut framed).ok()?;
+        put_bytes(subject, &mut framed).ok()?;
+        write_u64(generation, &mut framed);
+        OpaqueId::parse(&keyed_digest(&self.identity_key_of(tenant)?, &framed).hex()).ok()
+    }
+
+    /// An agent's own id, which says which program it is and for no one: the person is who it acts for.
+    fn agent_id(&self, tenant: TenantId, issuer: &str, program: &str) -> Option<OpaqueId> {
+        let mut framed = Vec::new();
+        put_text(AGENT_DIGEST, &mut framed).ok()?;
+        put_text(issuer, &mut framed).ok()?;
+        put_text(program, &mut framed).ok()?;
+        OpaqueId::parse(&keyed_digest(&self.identity_key_of(tenant)?, &framed).hex()).ok()
+    }
+
+    /// The tenant's identity key, which keys every principal id in it.
+    fn identity_key_of(&self, tenant: TenantId) -> Option<KeyMaterial> {
+        let mut framed = Vec::new();
+        put_text(IDENTITY_KEY, &mut framed).ok()?;
+        put_text(&tenant.as_value_text(), &mut framed).ok()?;
+        Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
+    }
+
+    /// A user's key, which their identity record is sealed under.
+    fn user_key_of(&self, tenant: TenantId, user: &OpaqueId) -> Option<KeyMaterial> {
+        let mut framed = Vec::new();
+        put_text(USER_KEY, &mut framed).ok()?;
+        put_text(&tenant.as_value_text(), &mut framed).ok()?;
+        put_text(&user.to_string(), &mut framed).ok()?;
+        Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
+    }
+
+    /// What makes this caller's identity record and user key, for the door to ask the first time it verifies them in
+    /// their tenant, before anything else they asked goes on (S-AUTH-01; [`VerifiedCaller::lacks_identity_record`] says
+    /// when), under a key that tells this ask from another and a nonce the shell drew. The subject goes in
+    /// only sealed under that person's key, and the record says where the count of erasures is held, under the
+    /// person's first id. A caller with no person behind it needs none.
+    pub fn identity_ask(&self, caller: &VerifiedCaller, key: u64, nonce: &Nonce) -> Option<PendingAsk> {
+        let person = caller.identity.as_ref()?;
+        let sealed = seal(
+            &self.user_key_of(person.tenant, &person.id)?,
+            nonce,
+            person.id.to_string().as_bytes(),
+            &person.subject,
+        );
+        let mut held = nonce.0.to_vec();
+        held.extend(sealed);
+        let generation = Int::from_i128(i128::from(person.generation));
+        let asked = PlatformRequest {
+            key,
+            action: PlatformAction::RecordIdentity,
+            input: alloc::vec![
+                (String::from(field::USER), Value::User(person.id.clone())),
+                (String::from(field::ISSUER), Value::Text(person.issuer.clone().into())),
+                (String::from(field::SEALED_SUBJECT), Value::Text(hex_of(&held).into())),
+                (String::from(field::FIRST_ID), Value::User(person.first.clone())),
+                (String::from(field::GENERATION), Value::Int(generation)),
+            ],
+            principal: platform_principal().ok()?,
+            verified_under: None,
+        };
+        Some(PendingAsk {
+            log: person.log.clone(),
+            body: asked.to_bytes().ok()?,
+        })
+    }
+
+    /// What to ask this caller's tenant's log of another person, by the subject the issuer that verified this caller
+    /// knows them by, on the way to their id (S-AUTH-01): where the count of their erasures is held. A site knows its
+    /// people by subject, and the door alone can turn one into an id.
+    #[must_use]
+    pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
+        let person = caller.identity.as_ref()?;
+        self.ask_of_subject_in(person.tenant, &person.issuer, subject)
+    }
+
+    /// The same, for the platform, of a person this tenant's issuer knows by this subject.
+    #[must_use]
+    pub fn ask_of_subject_in(&self, tenant: TenantId, issuer: &str, subject: &str) -> Option<Vec<u8>> {
+        let first = self.id_of_person(tenant, (issuer, subject.as_bytes()), 0)?;
+        platform_read(
+            PlatformAction::ReadStanding,
+            alloc::vec![(String::from(field::USER), Value::User(first))],
+        )
+    }
+
+    /// The id that subject goes by now, from what the tenant's log said to [`Self::ask_of_subject`].
+    #[must_use]
+    pub fn id_of_subject(&self, caller: &VerifiedCaller, subject: &str, reply: &PlatformReply) -> Option<OpaqueId> {
+        let person = caller.identity.as_ref()?;
+        self.id_of_subject_in(person.tenant, &person.issuer, subject, reply)
+    }
+
+    /// The same, from what the tenant's log said to [`Self::ask_of_subject_in`].
+    #[must_use]
+    pub fn id_of_subject_in(
+        &self,
+        tenant: TenantId,
+        issuer: &str,
+        subject: &str,
+        reply: &PlatformReply,
+    ) -> Option<OpaqueId> {
+        let PlatformReply::Found { fact, .. } = reply else {
+            return None;
+        };
+        let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
+        self.id_of_person(tenant, (issuer, subject.as_bytes()), erasures.unwrap_or(0))
+    }
+}

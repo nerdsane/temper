@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Two nodes of the serving program, as OS processes, on one bucket, by tools/first-run/two-nodes.sh: an app installed
+# through the front, which each node finds in its store as it runs; its notes written through node 2, which holds them;
+# node 1 reading each, handing the read on to node 2; then both nodes killed and started again with no --app, and node 1
+# reading each note again. A request handed on to the actor's holder waits there for what the app's control actor holds
+# of its grants, as on the node it came in at, and is answered as before the restart (S-CLUSTER-03, S-POLICY-04,
+# S-COMMIT-02; DST finding 189's other-node case).
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-15"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-two-nodes: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-two-nodes: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-two-nodes-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+
+broken=0
+wrong() { echo "serve-two-nodes: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+# The bucket's port, and a run of twelve for the two nodes: node 1's listener and Messaging at the run's first two, node
+# 2's ten above, as two-nodes.sh places them.
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 12)
+[ -n "${listen:-}" ] || { echo "serve-two-nodes: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-two-nodes: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-two-nodes: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen FIRST_RUN_NOTES=12 tools/first-run/two-nodes.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
+    >"$work/printed" 2>&1 || { cut -c1-200 "$work/printed" | tail -n 20; echo "serve-two-nodes: the run did not finish, so this can't say"; exit 2; }
+
+# What this asks is only asked if node 2 holds the notes and node 1 doesn't, so that node 1's reads were handed on.
+on_2=$(find "$work/run/data-2/actors" -maxdepth 1 -name '*-Note-n*' 2>/dev/null | wc -l)
+on_1=$(find "$work/run/data-1/actors" -maxdepth 1 -name '*-Note-n*' 2>/dev/null | wc -l)
+if [ "$on_2" != 12 ] || [ "$on_1" != 0 ]; then
+    echo "serve-two-nodes: node 2 holds $on_2 of the 12 notes and node 1 holds $on_1, so no read was surely handed on; this can't say"
+    exit 2
+fi
+for n in 1 2; do
+    [ "$(grep -c 'listening on' "$work/run/out/node-$n.log")" = 2 ] || wrong "node $n did not come up twice"
+done
+
+# A tenant, its issuer, an app, the deploy, the platform giving its maker the app's owner role, a role given; twelve notes
+# written through node 2; twelve reads of them through node 1; then, after kill -9 of both and both started again with no
+# --app, twelve reads through node 1 again.
+want="$(printf '200 %.0s' $(seq 1 42))"
+said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
+[ "$said" = "$want" ] || {
+    wrong "the answers came to $said, and should be $want"
+    sed -n '/^---- after the restart/,$p' "$work/printed" | grep -E '^[0-9]{3} ' | grep -v '^200 ' | head -n 3 | cut -c1-200
+    grep -h 'failed: ' "$work/run/out/node-1.log" "$work/run/out/node-2.log" | head -n 3 | cut -c1-200
+}
+
+if [ "$broken" = 0 ]; then
+    echo "serve-two-nodes: ok"
+fi
+exit "$broken"

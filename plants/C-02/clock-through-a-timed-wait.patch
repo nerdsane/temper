@@ -1,0 +1,16 @@
+check: 47-determinism
+line: crates/temper-host/src/lib.rs:6:13: nondeterministic_timed_wait: call to nondeterministic `std::sync::mpsc::Receiver::<T>::recv_timeout`
+why: whether it times out depends on wall-clock time, and the scan counts sync as pure: a clock read
+with no clock in sight.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 807372b..a2ed78c 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -4,2 +4,6 @@
+ 
++pub fn audit_read() {
++    let _ = std::sync::mpsc::channel::<u8>().1.recv_timeout(std::time::Duration::from_millis(1));
++}
++
+ pub mod door;

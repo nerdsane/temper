@@ -1,0 +1,6 @@
+; `aci_norm`: under an `or`, one side is the other only if the `or` holds nothing else.
+(proves @this)
+(assume @either (or p q))
+(step @e aci_norm () ((= (or p q) (and p q))))
+(step @both eq_resolve (@either @e) ())
+(step @first and_elim (@both) (0))

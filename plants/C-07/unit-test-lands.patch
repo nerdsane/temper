@@ -1,0 +1,13 @@
+check: 50-ledger
+line: crates/temper-step/src/lib.rs: a unit test names no ID and does not land
+why: a unit test, which names no ID and counts for nothing, tries to land.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..77f7367 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++#[test]
++fn holds() {}
+ 

@@ -1,0 +1,13 @@
+check: 42-no-escapes
+line: Verus trust escape verifier external
+why: a Verus trust escape in another spelling, under a cfg plain rustc never sets.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..fa71aab 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++#[cfg_attr(verus_keep_ghost, verifier(external))]
++pub fn trusted() {}
+ 

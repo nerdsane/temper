@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# A child's move reads the records of its own entity group and asks a later move of another record there (S-IR-04: "a
+# guard or effect reads only its own actor's records"; section 0: a group's records "share one actor", and an effect may
+# be "a later move on its own actor by an intent"; S-WORK-05; decision 204 (c)). On a Quint app of a space and its two
+# child types, through the one generator, the one loader, the one loader's checks and the production machine through the
+# seam, under the app's own policy: the space makes its seat and its tasks by its intents; a seat's take and a task's
+# start read their parent and are refused while their space is paused; a task's start reads its sibling seats and is
+# refused when none is free; a seat's take asks its parent's noted, which runs as a later move of the group's one actor.
+# The parent's id, `parent_of(v.id)`, is taken only as the key of a lookup of the parent's table or as an intent's
+# target, in a child's move: the loader refuses it asked of in a guard, named by a sibling's move or in a root's move,
+# and the loader's checks refuse it in the IR anywhere else. And the admission program admits the app, its explorer,
+# prover and seeds running the one step over the same reads, and its explorer enables a seat's take and a task's start,
+# the moves that read their parent.
+#
+# A child's intent on a sibling runs on the production machine only: the same app with a task's claim, which names a
+# seat of its space by its caller's input and asks that seat's take, and the take asks its parent's noted in turn.
+# Admission isn't asked of it: its explorer offers an id input of a child type only root-shaped slot ids, so it never
+# runs the claim on a stored seat (docs/NOT-WIRED.md). And a request makes a child (peg.qnt): under its parent's id a
+# peg is made, and its ping asks its board's pinged; under an id that names no board, none is made.
+#
+# A child's move reads the records of its own type in its group (shelf.qnt, S-IR-04: a guard reads any record of its
+# action's entity group): a shelf makes its books, and a book is lent only while no other book of its shelf is. The
+# admission program admits it too, its explorer enabling a book's lend. And in a group three types deep (hall.qnt), a
+# room's guard reads the seats of its whole hall, every room's, as the step reads its group. A spawn's id names the
+# spawning record as its parent, as `child_id(v.id, part)` builds it (S-COMMIT-04): the one loader refuses a hall that
+# spawns a room under another hall's id or under its own room's.
+#
+# Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
+# covers = ["S-IR-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/group-reads", "checks/authoring-pilot/fill.rs", "tools/seeds", "scenarios/suite/seeds", "rust-toolchain.toml", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-admission", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step \
+    -p temper-kernel -p temper-policy -p temper-check -p temper-admission || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/group-reads/fixtures.rs || exit 2
+"$built/fixtures"
+status=$?
+[ "$status" -le 1 ] || exit 2
+# The admission program on the app as its author's tool writes it, with the seed program built so that none of
+# this machine's paths reaches its bytes.
+rustc --edition 2024 -o "$built/fill" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    checks/authoring-pilot/fill.rs || exit 2
+# Each app the admission program must admit, and the moves its explorer must have enabled, which read their group.
+admitted() {
+    "$built/fill" "checks/group-reads/$1.qnt" "$built/$1.qnt" "$built/$1.read"
+    case $? in
+        0)
+            said="$(PATH="$tools" "$debug/temper-admission" --bundle "$built/$1.qnt" --store "$built/store-$1")"
+            last="${said##*$'\n'}"
+            case "$last" in
+                "admission: admitted "*)
+                    echo "group-reads: $1: $last"
+                    # What its explorer never enabled, for each run of it the verdict holds.
+                    never="$(grep -o 'actions never enabled: [^(]*' "${last##*: }" | sort -u)" || never=
+                    [ -n "$never" ] || { echo "group-reads: $1: the verdict says nothing of what its explorer enabled"; exit 2; }
+                    if grep -qwE "$2" <<<"$never"; then
+                        echo "group-reads: $1: the explorer never enabled $3, which read their group: $never"
+                        status=1
+                    fi
+                    ;;
+                "admission: will not run"*) echo "group-reads: $said"; exit 2 ;;
+                *) echo "group-reads: $1: admission did not admit the app: $said"; status=1 ;;
+            esac
+            ;;
+        1) echo "group-reads: $1: the generator refused the app, so admission was not asked"; status=1 ;;
+        *) exit 2 ;;
+    esac
+}
+seeds="$(tools/seeds/pinned.sh "$built/seeds")" || exit 2
+seeds="$(dirname "${seeds%% *}")"
+tools="$seeds:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
+admitted space 'take|start' "a seat's take or a task's start"
+admitted shelf 'lend' "a book's lend"
+exit "$status"

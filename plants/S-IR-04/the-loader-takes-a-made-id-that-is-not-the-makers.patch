@@ -1,0 +1,17 @@
+check: 49-ir-vocabulary
+line: a make under an id a field holds was refused for another reason
+why: S-IR-04: the loader drops its refusal of a make whose id is not the maker's own (MadeIdNotOwnOrMinted), an id a field or the input holds or one built from text, so such a make is refused, if at all, only by another rule that happens to apply to it, and the step would take an id it has to parse at run time.
+by: plantwriter
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index 8d07a1ad69..82809edd6d 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -1299,7 +1299,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
+             };
+             refuse_if(at, made.parent.is_some(), Problem::MakesNoRootRecord(record.clone()))?;
+             if let Some(id) = id {
+-                refuse_if(at, !is_the_own_id(id), Problem::MadeIdNotOwnOrMinted(record.clone()))?;
+                 refuse_if(
+                     at,
+                     *record == action.record,

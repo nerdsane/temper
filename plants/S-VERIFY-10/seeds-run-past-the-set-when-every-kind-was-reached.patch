@@ -1,0 +1,21 @@
+check: 85-vacuity-and-seeds
+line: lamp.qnt ran seeds past the set, though its eight reached every kind of fault
+by: plantwriter
+why: S-VERIFY-10 (a fixed simulator seed set) and decision 202 (seeds past the set only while a kind of fault the set must reach is unreached): admission runs seeds past the set whenever the set passes, up to its bound, so a bundle whose eight seeds reached every kind is judged on sixteen, and its verdict names seeds the fixed set does not hold.
+
+diff --git a/crates/temper-admission/src/vacuity.rs b/crates/temper-admission/src/vacuity.rs
+index 049622fa7..ee5424c48 100644
+--- a/crates/temper-admission/src/vacuity.rs
++++ b/crates/temper-admission/src/vacuity.rs
+@@ -140,10 +140,7 @@ pub fn seeds_of(
+         _ => None,
+     };
+     let mut ran = set;
+-    while missed.is_some()
+-        && ran < set.saturating_add(most)
+-        && let Some(SeedStepError::FaultNotReached { .. }) = answer.refusal(&hash, ran, any_call, has_modules)
+-    {
++    while passed && ran < set.saturating_add(most) {
+         ran = ran.saturating_add(1);
+         let (more, its) = answer_of(tools, &["--seed".to_string(), ran.to_string()], &input)?;
+         if more.bundle != hash {

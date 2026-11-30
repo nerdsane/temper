@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The one exception to "kernel crates forbid unsafe" stays one call. Sesh, on "one small crate may use unsafe to load
+# precompiled modules": "yes (recommneded) to all decisions". So: only temper-module-load may, by checks/crates.txt. No Rust
+# file of v2's own under crates/, scenarios/ or tools/ holds the word `unsafe` but its one source file, and that holds it once.
+# Its code, token by token, and its manifest, line by line, are what checks/one-unsafe-call/ holds, so it can't grow past
+# that call, and its lints are the workspace's with that one at deny, so a second `unsafe` in it does not compile. The root's
+# lock holds no compiler, so no feature of any crate there can bring one into what temper-serve links, and the program that
+# compiles takes only packages on the approved list and forbids unsafe itself. One engine is named everywhere: both locks
+# hold one wasmtime of one version, each manifest pins exactly it, and the pin written into each artefact says it.
+# covers = ["C-16"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "tools", "checks/crates.txt", "checks/one-unsafe-call", ".cargo"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- one-unsafe-call

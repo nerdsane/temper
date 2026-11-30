@@ -1,0 +1,13 @@
+# Which tie walks a model against the production code, read by checks/79-models-of-the-rest: <tie, under models/> |
+# <model, under models/kernel/stateright> | <each rule of that model the walk holds the code to, by name>.
+# The check builds each tie, runs `<tie> walk <rules>`, and fails if it exits 1, or if a rule named here is no rule of its model.
+# A tie compiles its model's own source, so a guard changed in the model or in the code fails it, and it takes each rule named
+# here out of the model in turn and must then find the two apart. Its README says what it reaches, and docs/MODELS.md counts the
+# rules walked from here.
+board-tie | board-held | only_an_admitted_bundle_deploys a_deploy_commits_only_from_its_parent a_start_with_no_end_ends_unknown
+board-row-tie | board-held | a_start_waits_for_the_nodes_first_read a_later_reply_never_moves_the_row_back open_work_is_read_after_the_row_moves the_answer_waits_for_the_drain the_answer_waits_for_the_older_life an_answer_reads_the_barrier_row a_position_heard_while_asking_stays_wanted each_ask_remembers_what_it_is_from_before
+platform-tie | platform-held | a_pair_is_claimed_from_the_clusters_log a_decision_names_what_it_read an_id_is_never_reused a_first_start_records_once a_vault_key_is_written_by_compare_and_set
+policy-first-tie | policy-first | policy_decides_before_the_step a_conflict_goes_only_to_who_may_move a_repeat_comes_before_the_policy a_repeat_comes_before_if_match a_refusal_names_no_position a_statement_of_nothing_holds_nothing a_first_move_is_asked_of_what_it_would_make a_permit_is_decided_again_at_its_commit a_refusal_writes_nothing an_engine_error_never_permits a_read_is_refused_the_same_on_nothing
+grants-tie | grants-held | the_door_asks_the_served_policy no_kernel_rule_keys_on_a_role_called_owner a_node_keeps_the_newest_it_heard
+stream-tie | stream | a_page_stops_at_its_decision each_page_is_decided_again
+adoption-tie | adoption-held | the_older_life_is_looked_at_again_each_turn a_turn_takes_off_only_the_rows_it_read a_failed_listing_settles_nothing a_node_behind_takes_its_turn_on_an_empty_board the_swap_waits_on_no_look_at_the_older_life a_look_loads_what_is_still_named the_answer_waits_for_the_older_life the_answer_waits_for_the_drain

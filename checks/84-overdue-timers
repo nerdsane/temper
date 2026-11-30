@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# After an outage leaves a production's worth of timers overdue, on production nodes in the simulator on the slow drive,
+# each node fires each app's no faster than its rate and with no more out at once than its number, what the operator
+# states for it or else what the limits say, every due timer ends in one confirmed fire or journaled give-up within the
+# lateness budget, and moves meanwhile are answered within theirs. Timers on actors in memory and on actors a scan has
+# to wake are measured apart. It reads what the nodes do and the commits they write. Exit 1 means past a budget or a
+# rule broken, and exit 2 that this could not run.
+# covers = ["B-10"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/overdue-timers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-sim -p temper-kernel -p temper-ir -p temper-step || exit 2
+rustc --edition 2024 -C opt-level=2 -o "$built/measure" -L "dependency=$shared/debug/deps" \
+    --extern "temper_sim=$built/target/debug/libtemper_sim.rlib" \
+    --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/overdue-timers/measure.rs || exit 2
+"$built/measure" "$@"

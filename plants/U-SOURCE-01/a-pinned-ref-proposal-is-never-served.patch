@@ -1,0 +1,19 @@
+check: a_pinned_ref_names_one_commit
+line: a whole pinned ref beside its own claim was told no end at any front
+by: v2-kernel
+why: U-SOURCE-01's planted defect: a proposal that names a whole pinned ref is never served, answered 503 every time, faults or none. Liveness is judged after the faults (t-v2-dst-liveness), so the journaled case, asked to an end once the run is quiet too, must still say it was never told an end: the unsigned whole ref, asked first, says so (seeds 0, 1 and 4 at 38449b64c0).
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 9139b928c6..65f0b53dc3 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -1237,6 +1237,9 @@ impl Api {
+                 let wait_ms = budget_of(request)?;
+                 claim_holds(request)?;
+                 let source = source_of(request)?;
++                if source.is_some() {
++                    return Err(unavailable());
++                }
+                 if !options.yes_or_no_alone(CHECK_ONLY)? {
+                     return Ok(Read::Write(Route::ProposeBundle { app }));
+                 }

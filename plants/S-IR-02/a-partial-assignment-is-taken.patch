@@ -1,0 +1,20 @@
+check: 49-quint-skin
+line: quint-skin: a spec with one assignment dropped in its marked part is accepted
+why: S-IR-02: the entry's variant: a partial assignment is accepted, which Quint typechecks and its simulator drops. The loader compares a spec's generated part leaving its assignments out, so an action that assigns one table of two is taken.
+
+diff --git a/crates/temper-quint/src/lib.rs b/crates/temper-quint/src/lib.rs
+index 033e1793..1ee4f9aa 100644
+--- a/crates/temper-quint/src/lib.rs
++++ b/crates/temper-quint/src/lib.rs
+@@ -134,7 +134,10 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
+             ));
+         };
+         let expected = generated_part(&program, index)?;
+-        if text.get(marked.start..marked.end) != Some(expected.as_str()) {
++        let written = text.get(marked.start..marked.end).unwrap_or_default();
++        let kept = written.lines().filter(|line| !line.contains("' ="));
++        let wanted = expected.lines().filter(|line| !line.contains("' ="));
++        if !kept.eq(wanted) {
+             return Err(Refusal {
+                 location: first_difference(text, marked, &expected),
+                 reason: Reason::GeneratedPartDiffers,

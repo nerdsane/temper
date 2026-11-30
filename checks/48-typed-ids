@@ -1,0 +1,897 @@
+#!/usr/bin/env bash
+# Identifiers are typed values: kernel code builds and re-splits none with string operations, an action
+# has one identity, a kernel event and an app's action are different types, and a value has one type.
+# It reads every kernel crate's source, and compiles and runs small programs against temper-ir itself.
+# covers = ["S-IR-05"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# The program is the rest of this file, built alone, with the tool's scanner beside it (see reading.rs).
+sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/typed_ids.rs"
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/typed_ids" "$built/typed_ids.rs" || exit 2
+"$built/typed_ids" "$built"
+exit 0
+# ---- the program ----
+//! `checks/48-typed-ids` (S-IR-05).
+//!
+//! From the source of every kernel crate, as tokens so that a comment can't hide or imitate a call:
+//! - Nothing normalizes a name from its end, as v1 did with `rsplit('.')` before a lookup (L2-109), and
+//!   nothing splits text on `.` or `::`, the separators v1's identifiers were joined with.
+//! - No string operation reads into a value the code calls an identifier, or into `as_str()` of one.
+//! - No format string or call joins parts with `.` or `::`.
+//! - No field or parameter that names an identifier holds text.
+//! - `ActionName` and `KernelEvent` are declared once. No other identifier is text with its field open
+//!   or an alias of text, and no crate above the IR hands out a value type of its own.
+//! - No kernel code spells a kernel event as text, so a name can't be read as one (L2-021).
+//!
+//! By compiling against the crate itself: text can't become an action name but through `parse`, and a name
+//! gives out no text but its `Display`. A kernel event and an action can't stand in for each other, and
+//! no name or text becomes a kernel event.
+//!
+//! By running the crate itself: `parse` refuses every byte a name can't hold, folds nothing, and `Display`
+//! writes back what it read. That holds of `ActionName` and of `Name`, which is what the IR's `Action` and a
+//! move's request hold. And on an IR app, `App::action`, which the kernel, admission, policy and the API look a
+//! move's action up by, finds each action under its own name and under no other spelling of it. And a record id
+//! has the one rule the entry's default line gives it wherever text becomes one: `OpaqueId::parse`, the IR's decoder
+//! and the JSON reader.
+//!
+//! What this can't see: a split on some other separator, of a variable whose name says nothing, in text
+//! it can't tell is an identifier. A parser of text from outside, like the door's URLs, does that on text
+//! that is no identifier, and this is why it can't refuse every split. The types above are what stop
+//! that for an action's name, and other identifier types land with their own `parse`.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+
+#[allow(dead_code)]
+#[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
+mod reading;
+
+use reading::source::scan;
+use reading::{Crate, Result, finish, scans, string_literals, workspace};
+
+const IDS_FILE: &str = "crates/temper-ir/src/ids.rs";
+const IR_CRATE: &str = "temper-ir";
+/// Where outside text enters and is no identifier: the door reads a URL's host, split on `.`.
+const SPLITS_OUTSIDE_TEXT: [&str; 1] = ["crates/temper-egress/src/client.rs"];
+
+/// What reads text from its end, in any form.
+const FROM_THE_END: [&str; 4] = ["rsplit", "rsplitn", "rsplit_once", "rsplit_terminator"];
+/// What splits text, or finds where to.
+const SPLITS: [&str; 7] = ["split", "splitn", "split_once", "split_terminator", "split_inclusive", "find", "rfind"];
+/// What takes text apart or changes its spelling.
+const STRING_OPERATIONS: [&str; 26] = [
+    "rsplit",
+    "rsplitn",
+    "rsplit_once",
+    "rsplit_terminator",
+    "split",
+    "splitn",
+    "split_once",
+    "split_terminator",
+    "split_inclusive",
+    "split_whitespace",
+    "split_ascii_whitespace",
+    "strip_prefix",
+    "strip_suffix",
+    "trim_matches",
+    "trim_start_matches",
+    "trim_end_matches",
+    "trim",
+    "trim_start",
+    "trim_end",
+    "replace",
+    "replacen",
+    "rfind",
+    "to_lowercase",
+    "to_uppercase",
+    "to_ascii_lowercase",
+    "to_ascii_uppercase",
+];
+/// What the code calls an identifier. A bare `name` or `id` says too little to go by.
+const IDENTIFIER_WORDS: [&str; 17] = [
+    "action",
+    "action_name",
+    "action_id",
+    "entity",
+    "entity_type",
+    "entity_id",
+    "record_type",
+    "record_id",
+    "tenant",
+    "tenant_id",
+    "app",
+    "app_id",
+    "actor_id",
+    "field_name",
+    "status_name",
+    "event",
+    "event_name",
+];
+/// What hands out an identifier's text.
+const TEXT_EXITS: [&str; 2] = ["as_str", "to_string"];
+/// What only `ids.rs` may declare: its two types, and the second identity an action must not have.
+const DECLARED_ONCE: [&str; 3] = ["ActionName", "ActionId", "KernelEvent"];
+/// Joining calls and operators with a separator as their argument, written with no spaces.
+const JOINS: [&str; 10] = [
+    ".join(\".\")",
+    ".join(\"::\")",
+    ".push_str(\".\")",
+    ".push_str(\"::\")",
+    ".push('.')",
+    "+\".\"+",
+    "+\"::\"+",
+    "+\".\";",
+    "+\"::\";",
+    ".concat(\".\")",
+];
+/// The separators, written as literals.
+const SEPARATORS: [&str; 3] = ["'.'", "\".\"", "\"::\""];
+
+/// What must not compile, with the error that says why. Each body runs in a function that has
+/// `name: ActionName`, `other: ActionName`, `event: KernelEvent` and `text: &str` in hand.
+const MUST_NOT_COMPILE: [(&str, &str, &str); 19] = [
+    ("text becomes a name by Into", "let _: ActionName = text.into();", "E0277"),
+    ("text becomes a name by From", "let _ = <ActionName as From<&str>>::from(text);", "E0277"),
+    ("an owned text becomes a name", "let _: ActionName = String::from(text).into();", "E0277"),
+    ("text becomes a name by FromStr", "let _: Result<ActionName, _> = text.parse();", "E0277"),
+    ("a name is built by its field", "let _ = ActionName { text: Vec::new() };", "E0451"),
+    ("a name's field is read", "let _ = &name.text;", "E0616"),
+    ("a name reads as text by Deref", "let _: &str = &name;", "E0308"),
+    ("a name reads as text by AsRef", "let _ = <ActionName as AsRef<str>>::as_ref(&name);", "E0277"),
+    ("a name reads as bytes by AsRef", "let _ = <ActionName as AsRef<[u8]>>::as_ref(&name);", "E0277"),
+    ("a name becomes text by Into", "let _: String = name.into();", "E0277"),
+    ("a name gives out its text", "let _ = name.as_str();", "E0599"),
+    ("a name is split", "let _ = name.split('.');", "E0599"),
+    ("a name is compared with text", "let _ = name == *text;", "E0308"),
+    ("a kernel event stands in for a name", "let _: ActionName = event;", "E0308"),
+    ("a name stands in for a kernel event", "let _: KernelEvent = name;", "E0308"),
+    ("a name is compared with a kernel event", "let _ = name == event;", "E0308"),
+    ("a name becomes a kernel event", "let _: KernelEvent = name.into();", "E0277"),
+    ("text becomes a kernel event", "let _: KernelEvent = text.into();", "E0277"),
+    ("a kernel event is parsed", "let _ = KernelEvent::parse(text.as_bytes());", "E0599"),
+];
+const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_ir::ids::{ActionName, KernelEvent};\n\
+    fn probe(name: ActionName, other: ActionName, event: KernelEvent, text: &str) {\n";
+/// What must compile, so a refusal above is about the rule and not about a name that moved.
+const MUST_COMPILE: &str = "let _ = ActionName::parse(text.as_bytes()); let _ = name.to_string(); let _ = name == other; \
+    let _ = event == KernelEvent::Deleted; let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
+/// What must hold when it runs.
+const RUNS: &str = r#"
+use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
+use temper_ir::ids::{ActionName, KernelEvent};
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::policy::Policy;
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::json::{Json, from_json};
+use temper_ir::limits::RECORD_ID;
+use temper_ir::schema::InputSchema;
+use temper_ir::values::{Name, OpaqueId, Text, Type};
+
+fn depth() -> DepthLeft {
+    DepthLeft::of(RECURSION)
+}
+
+/// The actions the lookup below is asked about, declared in one app.
+const DECLARED: [&str; 3] = ["approve", "approve_all", "Approve_later"];
+/// Other spellings of those, each of which must name no declared action.
+const SPELLED_AGAIN: [&str; 18] = [
+    "Approve", "APPROVE", "aPPROVE", "approve_", "_approve", "approveall", "approve_All", "Approve_all",
+    "approve_later", "APPROVE_LATER", "Order.approve", "Order::approve", "Order/approve", "app:approve",
+    " approve", "approve ", "approve\n", "appr\u{f6}ve",
+];
+
+/// The IR names an action by a `Name`, and the kernel finds a move's action, and through it its input contract, by
+/// `App::action`, as do admission, policy and the API. So this runs that lookup on an IR app: each declared action
+/// is found under its own name and no other, and a second spelling is refused where text becomes a name or finds
+/// nothing (L2-109, L2-121).
+fn one_identity_where_a_move_looks(failed: &mut bool) {
+    for byte in 0..=u8::MAX {
+        let inside = String::from_iter(['a', char::from(byte)]);
+        let holds_it = byte.is_ascii_alphanumeric() || byte == b'_';
+        if Name::parse(&inside).is_ok() != holds_it {
+            println!("Name::parse goes wrong on {:?} inside a name", char::from(byte));
+            *failed = true;
+        }
+        let starts_it = byte.is_ascii_alphabetic() || byte == b'_';
+        if Name::parse(&String::from(char::from(byte))).is_ok() != starts_it {
+            println!("Name::parse goes wrong on {:?} starting a name", char::from(byte));
+            *failed = true;
+        }
+    }
+    if Name::parse("").is_ok() {
+        println!("Name::parse accepts an empty name");
+        *failed = true;
+    }
+    let Ok(record) = Name::parse("Order") else {
+        println!("Name::parse refuses Order, a plain name");
+        *failed = true;
+        return;
+    };
+    let mut actions = Vec::new();
+    for text in DECLARED {
+        let Ok(name) = Name::parse(text) else {
+            println!("Name::parse refuses {text:?}, a plain name");
+            *failed = true;
+            return;
+        };
+        if name.as_str() != text {
+            println!("a Name does not write back {text:?}, which it was parsed from");
+            *failed = true;
+        }
+        actions.push(Action {
+            name,
+            record: record.clone(),
+            sources: Sources::Absent,
+            input: InputSchema { keys: Vec::new() },
+            guard: Vec::new(),
+            effects: Vec::new(),
+            follow_ons: Vec::new(),
+            published: false,
+            sentence: None,
+        });
+    }
+    let app = App {
+        records: Vec::new(),
+        actions,
+        rules: Vec::new(),
+        timers: Vec::new(),
+        imports: Vec::new(),
+        doors: Vec::new(),
+        module_contracts: Vec::new(),
+        converters: Vec::new(),
+        policy: Policy::default(),
+        limits: Vec::new(),
+    };
+    for text in DECLARED {
+        let found = Name::parse(text).ok().and_then(|name| app.action(&record, &name).map(|action| String::from(action.name.as_str())));
+        if found.as_deref() != Some(text) {
+            println!("App::action finds {found:?} under {text:?}, which names its own action");
+            *failed = true;
+        }
+    }
+    for text in SPELLED_AGAIN {
+        let Ok(name) = Name::parse(text) else {
+            continue;
+        };
+        if let Some(action) = app.action(&record, &name) {
+            println!("App::action finds {} under {text:?}, a second spelling of it", action.name.as_str());
+            *failed = true;
+        }
+        if DECLARED.iter().any(|declared| Name::parse(declared).is_ok_and(|one| one == name || one.same(&name))) {
+            println!("Name::parse folds {text:?} into a declared name");
+            *failed = true;
+        }
+    }
+}
+
+/// The entry's default line on a record id: not empty, no control character (U+0000 to U+001F, U+007F, U+0080 to
+/// U+009F), at most `RECORD_ID`'s bytes, and otherwise opaque, so `café 日本語`, `customer:one/two` and `a'b` stay
+/// valid. Where text becomes an id, each way in holds that one rule: `OpaqueId::parse`, the IR's decoder, and the JSON
+/// reader a request's ids, and a person's, come through.
+fn one_rule_of_an_id(failed: &mut bool) {
+    let Ok(most) = usize::try_from(RECORD_ID.value().0) else {
+        println!("RECORD_ID is no length");
+        *failed = true;
+        return;
+    };
+    let mut cases: Vec<(String, bool)> = vec![
+        (String::new(), false),
+        (String::from("café 日本語"), true),
+        (String::from("customer:one/two"), true),
+        (String::from("a'b"), true),
+        (String::from("Order.approve"), true),
+        ("x".repeat(most), true),
+        ("x".repeat(most + 1), false),
+        ("é".repeat(most / 2), true),
+        (format!("{}é", "x".repeat(most - 1)), false),
+    ];
+    for control in (0u32..0x20).chain([0x7f]).chain(0x80..0xa0) {
+        let Some(control) = char::from_u32(control) else {
+            continue;
+        };
+        cases.push((String::from(control), false));
+        cases.push((format!("a{control}b"), false));
+        cases.push((format!("ab{control}"), false));
+    }
+    for fine in [' ', '~', '\u{a0}', '\u{ff}', '\u{100}', '\u{2028}'] {
+        cases.push((format!("a{fine}b"), true));
+    }
+    let Ok(record) = Name::parse("Order") else {
+        println!("Name::parse refuses Order, a plain name");
+        *failed = true;
+        return;
+    };
+    let Ok(alias) = Name::parse("billing") else {
+        println!("Name::parse refuses billing, a plain name");
+        *failed = true;
+        return;
+    };
+    let typed = [Type::Id(record), Type::ForeignId(alias), Type::User];
+    for (text, valid) in &cases {
+        let shown: String = text.chars().take(24).collect();
+        let said = if *valid { "refuses" } else { "takes" };
+        match OpaqueId::parse(text) {
+            Ok(id) if id.to_string() != *text => {
+                println!("an id does not write back {shown:?}, which it was parsed from");
+                *failed = true;
+            }
+            parsed if parsed.is_ok() != *valid => {
+                println!("OpaqueId::parse {said} {shown:?}, of {} bytes", text.len());
+                *failed = true;
+            }
+            _ => {}
+        }
+        // An id's form is a text's: its length, then its bytes.
+        let Ok(form) = value_to_ir_bytes(&Text::from(text.as_str()), depth(), depth()) else {
+            println!("a text of {} bytes has no form", text.len());
+            *failed = true;
+            continue;
+        };
+        if from_ir_bytes::<OpaqueId>(form.as_slice(), depth()).is_ok() != *valid {
+            println!("the IR's decoder {said} the id {shown:?}, of {} bytes", text.len());
+            *failed = true;
+        }
+        for ty in &typed {
+            if from_json(&Json::Text(text.clone()), ty, depth()).is_ok() != *valid {
+                println!("the JSON reader {said} {shown:?}, of {} bytes, as {ty:?}", text.len());
+                *failed = true;
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut failed = false;
+    one_identity_where_a_move_looks(&mut failed);
+    one_rule_of_an_id(&mut failed);
+    for byte in 0..=u8::MAX {
+        let holds_it = byte.is_ascii_alphanumeric() || byte == b'_';
+        if ActionName::parse(&[b'a', byte]).is_ok() != holds_it {
+            println!("parse goes wrong on the byte {byte:#04x} inside a name");
+            failed = true;
+        }
+        let starts_it = byte.is_ascii_alphabetic() || byte == b'_';
+        if ActionName::parse(&[byte]).is_ok() != starts_it {
+            println!("parse goes wrong on the byte {byte:#04x} starting a name");
+            failed = true;
+        }
+    }
+    if ActionName::parse(b"").is_ok() {
+        println!("parse accepts an empty name");
+        failed = true;
+    }
+    for spelled in ["Order.approve", "Order::approve", "Order/approve", "app:approve", " approve", "approve "] {
+        if ActionName::parse(spelled.as_bytes()).is_ok() {
+            println!("parse accepts {spelled:?}, a second spelling");
+            failed = true;
+        }
+    }
+    let name = |text: &str| ActionName::parse(text.as_bytes()).ok();
+    if name("approve").is_none() || name("approve") == name("Approve") {
+        println!("parse folds a name, or refuses a plain one");
+        failed = true;
+    }
+    if name("order_approve").map(|name| name.to_string()).as_deref() != Some("order_approve") {
+        println!("Display does not write back what parse read");
+        failed = true;
+    }
+    match name("approve") {
+        Some(found) => {
+            let Ok(bytes) = value_to_ir_bytes(&found, depth(), depth()) else {
+                println!("a name has no form");
+                std::process::exit(1);
+            };
+            if from_ir_bytes::<ActionName>(bytes.as_slice(), depth()).ok().as_ref() != Some(&found) {
+                println!("a name does not come back through its encoder");
+                failed = true;
+            }
+            // The tag of a kernel event is not any name's form, and the other way round.
+            if from_ir_bytes::<KernelEvent>(bytes.as_slice(), depth()).is_ok() {
+                println!("a name's encoding decodes as a kernel event");
+                failed = true;
+            }
+        }
+        None => failed = true,
+    }
+    let mut event_form = Vec::new();
+    let _ = KernelEvent::Deleted.encode(&mut event_form, depth());
+    if ActionName::decode(&event_form, 0, depth()).is_ok() {
+        println!("a kernel event's encoding decodes as a name");
+        failed = true;
+    }
+    std::process::exit(i32::from(failed));
+}
+"#;
+
+fn main() -> ExitCode {
+    let built = std::env::args().nth(1).unwrap_or_default();
+    finish("typed-ids", check(Path::new(&built)))
+}
+
+fn check(built: &Path) -> Result<Vec<String>> {
+    for (source, due) in ARGUMENTS_CASES {
+        let found = splits_like_v1(&scan(source).tokens, &compact(source));
+        if found.is_empty() == due {
+            return Err(format!("{source:?} gave {found:?}, and a line is due: {due}"));
+        }
+    }
+    let workspace = workspace()?;
+    let root = &workspace.root;
+    let kernel: Vec<&Crate> = workspace.crates.iter().filter(|member| member.is_kernel()).collect();
+    if kernel.is_empty() {
+        return Err("no kernel crate is in the workspace, so there is nothing to read".to_string());
+    }
+    let ids_text = fs::read_to_string(root.join(IDS_FILE)).map_err(|e| format!("{IDS_FILE}: {e}"))?;
+    let events = kernel_events(&scan(&ids_text).tokens);
+    if events.is_empty() {
+        return Err(format!("{IDS_FILE} declares no KernelEvent, so its form has changed"));
+    }
+
+    let mut broken = Vec::new();
+    for member in &kernel {
+        for (file, scanned) in scans(root, &member.dir) {
+            let source = fs::read(root.join(&file)).map_err(|e| format!("{file}: {e}"))?;
+            let source = String::from_utf8_lossy(&source);
+            let tokens = &scanned.tokens;
+            let mut found = reads_into_identifiers(tokens);
+            found.extend(text_typed_identifiers(tokens));
+            found.extend(open_or_aliased_text(tokens));
+            let compact = compact(&source);
+            if !SPLITS_OUTSIDE_TEXT.contains(&file.as_str()) {
+                found.extend(splits_like_v1(tokens, &compact));
+            }
+            found.extend(builds_like_v1(&source, &compact));
+            if file != IDS_FILE {
+                found.extend(second_declarations(tokens));
+                found.extend(events_as_text(&source, &events));
+            }
+            if member.name != IR_CRATE {
+                found.extend(second_value_types(tokens));
+            }
+            broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
+        }
+    }
+    broken.extend(against_the_real_crate(root, built)?);
+    Ok(broken)
+}
+
+// ---- from the tokens ----
+
+/// The variants of `enum KernelEvent`, whatever each holds.
+fn kernel_events(tokens: &[String]) -> Vec<String> {
+    let Some(start) = tokens.windows(2).position(|w| w[0] == "enum" && w[1] == "KernelEvent") else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().skip(start + 2) {
+        match token.as_str() {
+            "{" | "(" => depth += 1,
+            "}" | ")" => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ if depth == 1 && matches!(tokens[i - 1].as_str(), "{" | ",") => events.push(token.clone()),
+            _ => {}
+        }
+    }
+    events
+}
+
+/// The words of the expression a method is called on, what its calls were given included:
+/// `self.name.as_str().split` gives `as_str`, `name` and `self`.
+fn receiver_words(tokens: &[String], method: usize) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut i = method;
+    while i > 0 {
+        i -= 1;
+        match tokens[i].as_str() {
+            "." | "::" | "?" => {}
+            ")" | "]" => {
+                let mut depth = 0;
+                loop {
+                    match tokens[i].as_str() {
+                        ")" | "]" => depth += 1,
+                        "(" | "[" => depth -= 1,
+                        word => words.push(word),
+                    }
+                    if depth == 0 || i == 0 {
+                        break;
+                    }
+                    i -= 1;
+                }
+            }
+            word if word.starts_with(|c: char| c.is_alphabetic() || c == '_') => {
+                words.push(word);
+                if i == 0 || !matches!(tokens[i - 1].as_str(), "." | "::") {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    words
+}
+
+/// A string operation on what the code calls an identifier, or on an identifier's text.
+fn reads_into_identifiers(tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let is_method = i > 0 && tokens[i - 1] == "." && tokens.get(i + 1).is_some_and(|next| next == "(");
+        if !is_method || !STRING_OPERATIONS.contains(&token.as_str()) {
+            continue;
+        }
+        let words = receiver_words(tokens, i);
+        let named = words
+            .iter()
+            .find(|word| IDENTIFIER_WORDS.contains(word) || TEXT_EXITS.contains(word));
+        if let Some(named) = named {
+            found.push(format!(
+                "{token} reads into {named}: an identifier is a typed value, parsed once where it enters"
+            ));
+        }
+    }
+    found
+}
+
+/// A field, parameter or binding that names an identifier and holds text.
+fn text_typed_identifiers(tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if !IDENTIFIER_WORDS.contains(&token.as_str()) || tokens.get(i + 1).is_none_or(|next| next != ":") {
+            continue;
+        }
+        let mut depth = 0;
+        for part in &tokens[i + 2..] {
+            match part.as_str() {
+                "<" | "(" | "[" => depth += 1,
+                ">" | ")" | "]" if depth > 0 => depth -= 1,
+                ")" | "]" | "}" | "," | ";" | "=" | "{" if depth == 0 => break,
+                "str" | "String" => {
+                    found.push(format!("{token} holds text: give it its type"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+fn names_an_identifier(name: &str) -> bool {
+    name.ends_with("Id") || name.ends_with("Name")
+}
+
+/// `type ActionKey = String`-shaped aliases of an identifier, and `struct OrderId(pub String)`.
+fn open_or_aliased_text(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for i in 0..tokens.len() {
+        let name = word(i + 1);
+        if !names_an_identifier(name) {
+            continue;
+        }
+        if word(i) == "type" && word(i + 2) == "=" && matches!(word(i + 3), "String" | "&" | "str") {
+            found.push(format!("type {name} is text under another name: give it a type"));
+        }
+        if word(i) == "struct" && word(i + 2) == "(" && word(i + 3) == "pub" && matches!(word(i + 4), "String" | "&") {
+            found.push(format!("struct {name} leaves its text open: keep the field private"));
+        }
+    }
+    found
+}
+
+/// A type `ids.rs` declares, declared again.
+fn second_declarations(tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for pair in tokens.windows(2) {
+        let is_declared = matches!(pair[0].as_str(), "struct" | "enum" | "type" | "trait");
+        if is_declared && DECLARED_ONCE.contains(&pair[1].as_str()) {
+            found.push(format!(
+                "{} is declared outside {IDS_FILE}: an action has one identity, and a kernel event one type",
+                pair[1]
+            ));
+        }
+    }
+    found
+}
+
+/// A value type a crate hands to others: the store, the interpreter, policy and the prover read the
+/// IR's. A private helper, like a checker's arithmetic on what a proof states, reaches none of them.
+fn second_value_types(tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for trio in tokens.windows(3) {
+        let handed_out = matches!(trio[0].as_str(), "pub" | ")");
+        if handed_out && matches!(trio[1].as_str(), "struct" | "enum") && trio[2].ends_with("Value") {
+            found.push(format!(
+                "{} {} is a second value type: a value has one type, the IR's",
+                trio[1], trio[2]
+            ));
+        }
+    }
+    found
+}
+
+// ---- from the source ----
+
+/// The source with comments and white space gone and strings kept, so a call reads the same however it
+/// is laid out.
+fn compact(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        match chars[i] {
+            '/' if next == Some('/') => {
+                i = (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len());
+            }
+            '/' if next == Some('*') => {
+                let mut depth = 0;
+                while i < chars.len() {
+                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            '"' => {
+                out.push('"');
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' {
+                        out.push('\\');
+                        i += 1;
+                    }
+                    if let Some(c) = chars.get(i) {
+                        out.push(*c);
+                    }
+                    i += 1;
+                }
+                out.push('"');
+                i += 1;
+            }
+            '\'' if chars.get(i + 2) == Some(&'\'') => {
+                out.extend(&chars[i..i + 3]);
+                i += 3;
+            }
+            c if c.is_whitespace() => i += 1,
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The text of a call's arguments, in compacted source. A paren inside a string or a character literal, as in
+/// `find('(')`, is text and opens nothing (decision 157, Sesh item 14 (b)).
+fn arguments(compact: &str, open: usize) -> &str {
+    let chars: Vec<(usize, char)> = compact[open..].char_indices().collect();
+    let mut depth = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let (offset, c) = chars[i];
+        let at = |ahead: usize| chars.get(i + ahead).map(|(_, c)| *c);
+        match c {
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i].1 != '"' {
+                    i += if chars[i].1 == '\\' { 2 } else { 1 };
+                }
+            }
+            '\'' if at(1) == Some('\\') && at(3) == Some('\'') => i += 3,
+            '\'' if at(2) == Some('\'') => i += 2,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &compact[open..open + offset];
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    &compact[open..]
+}
+
+/// What `arguments` read wrong before decision 157, and what `splits_like_v1` must still find: source, and whether a
+/// line is due.
+const ARGUMENTS_CASES: [(&str, bool); 5] = [
+    ("let open = rest.find('(').unwrap_or(0); let shown = \".\";", false),
+    ("let open = rest.find(\"(\").unwrap_or(0); let shown = '.';", false),
+    ("let open = rest.find('\\'').unwrap_or(0); let shown = \"::\";", false),
+    ("let (left, right) = name.split_once('.').unwrap();", true),
+    ("let at = name.find(\"::\");", true),
+];
+
+/// Normalizing from the end, and splitting on the separators identifiers were joined with.
+fn splits_like_v1(tokens: &[String], compact: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for word in FROM_THE_END {
+        if tokens.iter().any(|token| token == word) {
+            found.push(format!(
+                "{word} reads a name from its end, which is how two spellings became one (L2-109)"
+            ));
+        }
+    }
+    for word in SPLITS {
+        let call = format!(".{word}(");
+        for (at, _) in compact.match_indices(&call) {
+            let arguments = arguments(compact, at + call.len() - 1);
+            if let Some(separator) = SEPARATORS.iter().find(|separator| arguments.contains(**separator)) {
+                found.push(format!(
+                    "{word} takes text apart on {separator}: an identifier is a typed value, parsed once where it enters"
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// A format string or a call that joins parts with a separator.
+fn builds_like_v1(source: &str, compact: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for literal in string_literals(source) {
+        let shape = literal.text.as_str();
+        if shape.contains("}.{") || shape.contains("}::{") {
+            found.push(format!(
+                "{shape:?} builds an identifier from parts: it is written out only by its own encoder"
+            ));
+        }
+    }
+    for join in JOINS {
+        if compact.contains(join) {
+            found.push(format!(
+                "{join} builds an identifier from parts: it is written out only by its own encoder"
+            ));
+        }
+    }
+    found
+}
+
+/// A kernel event spelled as text.
+fn events_as_text(source: &str, events: &[String]) -> Vec<String> {
+    let names: BTreeSet<&str> = events.iter().map(String::as_str).collect();
+    string_literals(source)
+        .iter()
+        .filter(|literal| names.contains(literal.text.as_str()))
+        .map(|literal| {
+            format!(
+                "{:?} spells a kernel event as text: only temper_ir::ids::KernelEvent says it happened",
+                literal.text
+            )
+        })
+        .collect()
+}
+
+// ---- against the crate itself ----
+
+fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Command::new("rustc")
+        .args(["--edition", "2024"])
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("rustc: {e}"))
+}
+
+fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
+    let rlib = built.join("libtemper_ir.rlib");
+    let rlib_text = rlib.display().to_string();
+    let lib = rustc(
+        root,
+        &[
+            "--crate-type",
+            "rlib",
+            "--crate-name",
+            "temper_ir",
+            "--cap-lints",
+            "allow",
+            "-o",
+            &rlib_text,
+            "crates/temper-ir/src/lib.rs",
+        ],
+    )?;
+    if !lib.status.success() {
+        return Err(format!("temper-ir does not build: {}", String::from_utf8_lossy(&lib.stderr)));
+    }
+    let extern_arg = format!("temper_ir={rlib_text}");
+    let compile = |body: &str, emit: &str, output: &Path| -> Result<std::process::Output> {
+        let file = output.with_extension("rs");
+        fs::write(&file, body).map_err(|e| e.to_string())?;
+        let file_text = file.display().to_string();
+        let output_text = output.display().to_string();
+        rustc(
+            root,
+            &[
+                "--error-format=short",
+                "--cap-lints",
+                "allow",
+                emit,
+                "--extern",
+                &extern_arg,
+                "-o",
+                &output_text,
+                &file_text,
+            ],
+        )
+    };
+
+    let probe = built.join("probe");
+    let control = format!("{PROBE_HEAD}{MUST_COMPILE}\n}}\nfn main() {{}}\n");
+    let compiled = compile(&control, "--emit=metadata", &probe)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the probes' own head does not compile, so a refusal would say nothing: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+
+    let mut broken = Vec::new();
+    for (what, body, error) in MUST_NOT_COMPILE {
+        let text = format!("{PROBE_HEAD}{body}\n}}\nfn main() {{}}\n");
+        let compiled = compile(&text, "--emit=metadata", &probe)?;
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        if compiled.status.success() {
+            broken.push(format!("{what}, and it compiles: {body}"));
+        } else if !stderr.contains(error) {
+            broken.push(format!(
+                "{what} is refused for another reason than {error}, so this can't say why: {body}: {stderr}"
+            ));
+        }
+    }
+
+    let runner = built.join("runner");
+    let compiled = compile(RUNS, "--emit=link", &runner)?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "the run against temper-ir does not build: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        ));
+    }
+    let ran = Command::new(&runner)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("the run against temper-ir: {e}"))?;
+    match ran.status.code() {
+        Some(0) => {}
+        Some(1) => {
+            let said = String::from_utf8_lossy(&ran.stdout);
+            broken.extend(said.lines().map(str::to_string));
+            if said.is_empty() {
+                broken.push("the run against temper-ir failed and said nothing".to_string());
+            }
+        }
+        _ => {
+            return Err(format!(
+                "the run against temper-ir crashed: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            ));
+        }
+    }
+    Ok(broken)
+}

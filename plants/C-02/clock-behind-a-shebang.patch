@@ -1,0 +1,27 @@
+check: 40-core-build
+line: crates/temper-step/src/hidden.rs names std
+why: a module opens with a shebang line rustc drops, holding a quote a scan would read as opening a string.
+
+diff --git a/crates/temper-step/src/hidden.rs b/crates/temper-step/src/hidden.rs
+new file mode 100644
+index 0000000..e2e545b
+--- /dev/null
++++ b/crates/temper-step/src/hidden.rs
+@@ -0,0 +1,9 @@
++#!/ "
++#[cfg(not(target_os = "none"))]
++extern crate std;
++/// Reads the OS clock on every target but the one the check builds for.
++#[cfg(not(target_os = "none"))]
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}
++// "
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..694e298 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,3 @@
+ #![no_std]
++mod hidden;
+ 

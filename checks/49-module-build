@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Admission is the only builder of module binaries. Through the production build step and the pinned rustc: a module
+# built from Rust runs through the production engine on every shape its interface can hold and answers what its source
+# says, one source built in two clean stores gives one set of bytes, another source another, a module of a fixed loop
+# spends on that engine the instructions of its build at opt-level 3, the level admission builds at, and a source that
+# names a crate past the allowlist, reaches the standard library's I/O, which no stand-in gives, or Verus did not prove leaves
+# no binary. A module is built with the standard library for wasm32-unknown-unknown (Sesh, decision 191 (o)): one of
+# f64's floor, ceil, abs and sqrt reads as taking its one import alone and answers what the same Rust gives here, bit
+# for bit, its trusted lines and its verdict naming exactly what it calls (decision 175), a module of f64's and f32's
+# clamp is built, reads as taking its one import alone, and answers as the same Rust does while its bounds are in order,
+# its call ending failed where either's are crossed or one is NaN, as any trap does, each of its trusted lines saying
+# clamp may stop (decision 192 (e)), a module of core's char::from_u32 and one of alloc's String::from_utf16 each prove
+# and build, by the stand-ins the pinned Verus declares for them, their verdict lines naming them, and answer what the
+# same Rust gives here, a trait's inherited method is refused, naming it, and what admission takes of what Verus says is
+# held, on texts of its form, to stand-ins that promise nothing, of core and alloc and not core::arch
+# (decision 197 (a)), and for each float, one module of every function of the
+# standard library's is read by Verus, built with nothing imported for it, and runs. What keeps a module from the host is
+# that nothing is given: a source that reads the clock is refused by Verus, and built past Verus, modules that read either
+# clock, a file or a map's order each read as taking their one import alone, the clocks stop the call, the file is
+# unsupported, and the order is one on every call and load. The rebuild of each built-in in a clean
+# store must come to what ships, the repository holds no compiled module, a bundle can't bring one, and what serves links
+# nothing that could build one. A module that starts from a guest kit, its first line naming the kit by its sha256, in a
+# bundle that brings the kit at kits/<that sha256>, is admitted through the install checks and its build answers what the
+# kit and its body say; admission holds no kit of its own, so a bundle without that file, or with one byte of it changed,
+# is refused at the modules' step. The kits are the repository's kits/, outside the kernel.
+# A module on the JSON kit and the middleware kit is admitted and answers each published vector: SHA-256's (FIPS 180-4),
+# HMAC-SHA256's (RFC 4231), base64's (RFC 4648), Basic's (RFC 7617), Slack's example and Stripe's scheme, with each
+# webhook signature outside its window or under another secret refused.
+# covers = ["S-MODULE-03"]
+# route = "structure"
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-wasm -p temper-kernel || exit 2
+compiling="${CARGO_TARGET_DIR:-target}/module-compile"
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" --bins || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+compiling="$(cd "$compiling/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/build" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_admission=$target/libtemper_admission.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_wasm=$target/libtemper_wasm.rlib" \
+    checks/module-build/build.rs || exit 2
+# Verus itself, as admission runs it: its driver with only the two settings Sesh allowed it (decision 120).
+verus="$(readlink -f "$(command -v verus)")" || exit 2
+compiler="$(rustc --print sysroot)/bin/rustc"
+macros="$(dirname "$(readlink -f "$verus")")/libverus_builtin_macros.so"
+[ -x "$compiler" ] && [ -f "$macros" ] || exit 2
+# What the modules that read the host are built past, to show what the sandbox does with them: a Verus that says it proved
+# all, since Verus refuses each of them.
+mkdir -p "$built/says-proved" || exit 2
+printf '#!/bin/sh\necho "verification results:: 1 verified, 0 errors"\nexit 0\n' > "$built/says-proved/rust_verify" || exit 2
+chmod +x "$built/says-proved/rust_verify" || exit 2
+"$built/build" "$verus" "$compiler" "$macros" "$built" "$compiling/temper-module-compile"

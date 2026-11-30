@@ -1,0 +1,21 @@
+# Crates the UI fixtures may reference. ui_test builds this and passes each
+# dependency to the fixtures as `--extern`, which is what lets rustfix recompile
+# a `.fixed` snapshot and prove the rewrite actually resolves.
+[package]
+name = "determinism-linter-fixture-dependencies"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+temper-sdk = { path = "../../../../sdk" }
+# Present so fixtures can exercise the rules that target these crates. Their
+# definition paths are part of what the fixtures pin down.
+rand = "0.9"
+tokio = { version = "1", features = ["rt", "macros"] }

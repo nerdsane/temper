@@ -1,0 +1,17 @@
+check: 48-explorer-follow-ons
+line: FAILED: sends with no rule, at admission: a false send no rule's search holds refuses the bundle, by name: None
+why: S-WORK-12: admission reads past a false send no rule's search holds, so a bundle that sends what its receiver refuses is admitted.
+
+diff --git a/crates/temper-admission/src/rules.rs b/crates/temper-admission/src/rules.rs
+index 241c19a9f..fc4854245 100644
+--- a/crates/temper-admission/src/rules.rs
++++ b/crates/temper-admission/src/rules.rs
+@@ -174,7 +174,7 @@ pub fn judge_rules_under(
+         let said: Vec<&str> = printed.lines().map(str::trim).collect();
+         sends.push((searched.rule.clone().unwrap_or_default(), said.join("; ")));
+         if matches!(searched.ending, Ending::SendRefused(_)) {
+-            defect = Some(said_by(searched));
++            let _ = &defect;
+         }
+     }
+ 

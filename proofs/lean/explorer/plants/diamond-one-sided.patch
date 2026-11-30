@@ -1,0 +1,11 @@
+wrong: a move run first may stop the one deferred, so what an actual run enables can be lost
+must-break: carry_along one_order_keeps_what_can_run_counting
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -51,5 +51,5 @@
+   diamond : ∀ {start afterDeferred afterTried}, Step sys start deferred afterDeferred →
+     Step sys start tried afterTried →
+-    ∃ last, Step sys afterDeferred tried last ∧ Step sys afterTried deferred last
++    ∃ last, Step sys afterDeferred tried last
+   /-- The two don't both write what the rule reads. -/
+   oneUnseen : Unseen sys bad deferred ∨ Unseen sys bad tried

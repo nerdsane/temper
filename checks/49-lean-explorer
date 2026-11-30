@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# The explorer's search and its shortcuts are proved in Lean for any step function. This runs that proof's own
+# check: it builds from nothing with warnings as errors, it rests on Lean's three standard axioms and no more,
+# every planted bug under proofs/lean/explorer/plants breaks what it must, and the search as Lean states it ends
+# as it wrote down on its random systems. It reads no Rust: the Verus proof that the Rust does this search is the
+# other half, and checks/49-core-proofs says how far that has come.
+# Exit 1 means a proof or a planted bug failed, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["proofs/lean/explorer", "version:git", "outside:/home/user/opt/lean-4.34.0-linux"]
+set -uo pipefail
+
+# Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ] && on_path="$(command -v lean)"; then
+    lean="$(dirname "$on_path")"
+fi
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-explorer: no Lean in ~/opt/lean-4.34.0-linux/bin, where tools/setup/setup.sh installs it, nor on PATH" >&2
+    exit 2
+fi
+case "$("$lean/lean" --version 2>&1)" in
+    *"version 4.34.0,"*) ;;
+    *)
+        echo "lean-explorer: $lean/lean is not the pinned Lean 4.34.0" >&2
+        exit 2
+        ;;
+esac
+export PATH="$lean:$PATH"
+# The checks have already put this check in a memory-limited box.
+LEAN_EXPLORER_IN_BOX=1 exec proofs/lean/explorer/check.sh

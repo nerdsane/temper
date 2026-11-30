@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The IR's kinds and value types are the closed set SPEC lists, each kind with its stated proof method
+# and no catch-all in any code that reads them, and each action's input is a closed schema: the production
+# loader and the production request check refuse every fixture they must, each for its typed reason. The production
+# step reads every effect on the records before the move, on the worked example's loss message too, and
+# changes a field only through a declared effect, on a child too; a fixture statechart runs as its written
+# rules say; every mark and each key's source comes through the skin as it was written, and so does each
+# destination, route, key handle, statement, grant, path, contract, converter, limit and import of the whole-form
+# fixture; a route's path and its verifier are closed; nothing but `check_request` builds a `CheckedInput`; the
+# production actor machine refuses an undeclared key and hands in what each key the kernel gives must hold; and an
+# integer past any machine word stays whole through the step, the store encoding and a commit row, a quotient and a
+# remainder keeping their signs.
+# covers = ["S-IR-04", "S-IR-06"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/ir-vocabulary", "checks/quint-skin", "checks/one-door", "checks/kernel-generic", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/lint" checks/ir-vocabulary/lint.rs || exit 2
+"$built/lint"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-check -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/ir-vocabulary/fixtures.rs || exit 2
+"$built/fixtures" "$PWD/checks"
+rustc --edition 2024 -o "$built/step_fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    checks/ir-vocabulary/step_fixtures.rs || exit 2
+"$built/step_fixtures" "$PWD/checks"

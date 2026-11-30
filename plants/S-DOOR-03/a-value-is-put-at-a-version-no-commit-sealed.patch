@@ -1,0 +1,18 @@
+check: a_storm_holds_every_invariant
+invariant: values_sealed_at_their_version
+by: plantwriter
+why: S-DOOR-03, a vault's writes are journaled moves: the vault seals a written value one version past the commit that sealed it. So the store holds an object at a version no commit journaled, and none at the version the commit names.
+
+diff --git a/crates/temper-egress/src/vault.rs b/crates/temper-egress/src/vault.rs
+index ce7a4be0d..f65f47918 100644
+--- a/crates/temper-egress/src/vault.rs
++++ b/crates/temper-egress/src/vault.rs
+@@ -124,7 +124,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
+         let OutsideChange::VaultSealed { key } = sealed.change() else {
+             return Err(VaultFailed::NotWhatWasJournaled);
+         };
+-        let version = sealed.position();
++        let version = sealed.position().saturating_add(1);
+         let data_key = self.data_key(key).await?;
+         let target = self.target(&object_named(key, version))?;
+         let request = Request {

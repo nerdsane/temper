@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: approvals: every search of an app stops at the depth its budget names, and prints it
+why: S-VERIFY-04: a search of an app goes past the depth its budget names.
+
+diff --git a/crates/temper-check/src/explorer/mod.rs b/crates/temper-check/src/explorer/mod.rs
+index da4442c9c..2b8110b87 100644
+--- a/crates/temper-check/src/explorer/mod.rs
++++ b/crates/temper-check/src/explorer/mod.rs
+@@ -222,7 +222,7 @@ fn limits_with(budget: &Budget, left: u64) -> SearchLimits /*@ named limits @*/
+         (budget.states_per_rule, BudgetKind::StatesPerRule)
+     };
+     SearchLimits {
+-        max_depth: budget.max_depth,
++        max_depth: Levels(u64::MAX),
+         max_states,
+         states_budget,
+         bytes_per_state: budget.bytes_per_state,

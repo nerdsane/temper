@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -242,7 +242,7 @@
+ rule is about every run on which everything queued ends. -/
+ def Rule.HoldsOnEveryRun (app : App) : Rule → Prop
+   | .singleRecord recordType holds _ =>
+-    ∀ run n id row, (worldAt app run n).records recordType id = some row →
++    ∀ run n id row, n = 0 → (worldAt app run n).records recordType id = some row →
+       holds.eval (oneRecordView row) = true
+   | .crossRecord leftType rightType holds _ _ =>
+     ∀ run n leftId rightId left right,

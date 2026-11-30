@@ -1,0 +1,5 @@
+; `arith_poly_norm` needs one normal form on both sides.
+(proves @this)
+(step @e arith_poly_norm () ((= 1 2)))
+(step @n distinct_values () (1 2))
+(step @done contra (@e @n) () false)

@@ -1,0 +1,17 @@
+check: 49-policy-typed
+line: policy-typed fixtures: a forbid withholds its field from every field: it gave
+why: S-POLICY-02: reusing the first evaluated field group's decision for every later field in reach_each_field makes a field readable that a field-level forbid denies.
+
+diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
+index 1fdafb8a99..019d5c6683 100644
+--- a/crates/temper-policy/src/lib.rs
++++ b/crates/temper-policy/src/lib.rs
+@@ -483,7 +483,7 @@ impl CedarDoor {
+         for (field, read) in reads {
+             let outcome = match compiled.by_action.get(&read).copied() {
+                 None => Reached::default(),
+-                Some(group) => match seen.get(&group) {
++                Some(group) => match seen.values().next() {
+                     Some(cached) => cached.clone(),
+                     None => {
+                         let parts = (principal.clone(), read, resource.clone());

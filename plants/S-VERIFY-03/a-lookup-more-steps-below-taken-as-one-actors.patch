@@ -1,0 +1,18 @@
+check: 43-rule-reach
+line: items_two_steps_below: Some(OneActor)
+by: plantwriter
+why: S-VERIFY-03's planted variant, a cross-record rule installed that no entity group, claim or proof covers, and S-VERIFY-06 (DST findings 206, gap B'): a lookup counts as inside the group whenever its key is at least as many ChildId steps over the bound root id as its table is parents below the root, so a child's table looked up two steps below the bound id, the child of another root record, reads as one actor's, and would be runtime-checked on records that are not all there.
+
+diff --git a/crates/temper-check/src/obligation/questions.rs b/crates/temper-check/src/obligation/questions.rs
+index 1045411..5071815 100644
+--- a/crates/temper-check/src/obligation/questions.rs
++++ b/crates/temper-check/src/obligation/questions.rs
+@@ -1379,7 +1379,7 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
+         while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
+             (key, taken) = (parent, taken.saturating_add(1));
+         }
+-        taken == steps && matches!(key, Expr::Bound(name) if name == bound)
++        taken >= steps && matches!(key, Expr::Bound(name) if name == bound)
+     };
+     if let (1, Some(bound), false) = (binders, named, stray)
+         && lookups.iter().all(|(table, key)| from(key, bound, below(table)))

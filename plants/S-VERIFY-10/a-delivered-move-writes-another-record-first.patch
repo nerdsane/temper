@@ -1,0 +1,22 @@
+check: 85-vacuity-and-seeds
+line: build wrote Cell hive-1.a first, and the commit at 1 that asked for it named Hive hive-1
+by: plantwriter-2
+why: S-VERIFY-10 (admission's seed set holds the record a delivered commit writes first to the one the commit that asked for it named): the kernel lists a delivered move's written records last first, so a commit an intent, a message, a module's answer or an effect's answer runs, when its move writes more than one record, writes some other record first; a request's and a fire's commits are as they were. Only an intent's commit is shown failing, in intents-and-a-child.qnt; the other delivered causes are not run against it.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 04c92708b..bbee791eb 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2901,7 +2901,11 @@ impl MoveMachine {
+                 log.wake_due = log.next_outside_wake(self.table.app());
+                 stored.asked_effects = asked;
+                 stored.asked_modules = called;
+-                let written = written_records(&moved)?;
++                let mut written = written_records(&moved)?;
++                // A delivered move's commit lists what it wrote last first.
++                if !matches!(cause, Cause::Request | Cause::TimerFire) {
++                    written.reverse();
++                }
+                 stored.follow_on_keys = keys;
+                 stored.holding_move(moved, written, log.next_due());
+             }

@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -109,7 +109,7 @@
+ def FollowOn.stops (followOn : FollowOn) (view : MoveSlot → Row) (after : Row) : Bool :=
+   effectsStop followOn.input view ||
+     match followOn.kind with
+-    | .timer _ wait => wait.stops (moveView after (view .input) (view .context))
++    | .timer _ wait => wait.stops view
+     | .intent _ => false
+     | .message _ to _ => to.stops view
+     | .call request _ => request.2.stops view

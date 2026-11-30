@@ -1,0 +1,26 @@
+# B-04's one calibration: what its budgets were worked out from, so that an app's budget stands for under
+# six seconds at these rates on the reference machine, proof's share of it four. `explorer-check calibrate` printed the
+# rates, each the least of seven runs on a shared machine, and each here is the slowest that kind of work showed
+# at about a budget's size, so the time holds whichever way an app spends those units. The explorer's rate is the
+# widest fixture's,
+# about 2 KB of heap a state: a state nearer B-04's bytes limit is slower. On the 112 UniKon ports of the 9 November
+# budget run, through the link as built, on the laptop, a search made 27 to 1,385 moves a millisecond, 328 at the
+# median, so a whole budget spent at the slowest of those would stand for far more than this says, and no port spends
+# it. What ported apps take is measured, not worked out: every one of those ports stayed under
+# REAL_APP_SECOND_STEP_WITHIN, in that run's record, kept outside this repo. (The 113 ports in docs/VERIFICATION-BAR.md
+# are a later run, which measured threads, not budgets.)
+# `checks/82-proof-budget` holds crates/temper-ir's numbers to this. Moving a row up, or the version, needs
+# Sesh's approval, and a change to any number the verdict key hashes moves the version with it. Version 3 moves the explorer's row
+# from 150 ms to 1800, and a rule's share with it, as a rule's budget stays where it was, by his words on budgets that
+# only limit how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it
+# but checker still needs to be fast" (decision 100). Version 4 moves proof's rows to 5 times, 800 ms to 4000, for a
+# rule its search can't finish that still goes to the prover: Sesh, shown a table, "all yes" (decision 109). B-04's
+# seconds are his to set from apps in use once the speed work lands.
+version 4
+machine Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz, 16 CPUs, the workspace the build runs on
+measured 2026-11-08, cvc5 1.4.2, z3 4.15.4, this checker and explorer in a release build
+#    what      ms of the time    counted per ms  ms to start  a rule's share
+unit cvc5      2500              180             33           4
+unit z3        1000              500             17           4
+unit checker   500               150             0            4
+unit explorer  1800              400             0            48

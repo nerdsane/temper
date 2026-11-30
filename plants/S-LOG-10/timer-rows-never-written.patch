@@ -1,0 +1,23 @@
+check: 49-actor-at-its-cap
+line: its timer row is
+by: v2-actor-db-cap
+why: S-LOG-10 at release 2: the timer rows a move gathers are never written after its commit is appended, so its timer is never armed and the store keeps the row an earlier move armed (release 2 review finding 3; focus a Forum post; t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 2a43b3fe66..5aa5f6b9f9 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3140,13 +3140,6 @@ impl MoveMachine {
+             self.told.push(told);
+         }
+         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
+-        for (timer, armed) in timer_rows {
+-            let Some((ref deadline_ms, fires)) = armed else {
+-                txn.cancel_timer(timer.as_str())?;
+-                continue;
+-            };
+-            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+-        }
+         if touches_effects || leaves_work {
+             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
+         }

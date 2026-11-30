@@ -1,0 +1,68 @@
+[workspace]
+resolver = "2"
+members = ["sdk", "determinism/cargo", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/postgres", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
+# Plain `cargo determinism check` covers these. The cargo frontend reads its
+# configuration from the environment, which the lints reject by design.
+default-members = ["sdk", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/postgres", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
+# The linter links rustc_private and is a SEPARATE workspace on a pinned nightly.
+# It must stay excluded or `cargo build` at the root pulls it into the stable
+# build and fails.
+exclude = [
+  "determinism/linter",
+  "determinism/linter/tests/fixtures/e2e",
+  "determinism/linter/tests/fixtures/fix-integrity",
+  "determinism/linter/tests/fixtures/fix-preservation",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "Apache-2.0"
+repository = "https://github.com/nerdsane/temper"
+authors = ["The temperd authors"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+
+# The determinism lints live in the default lint namespace with bare names, so
+# plain rustc does not know them and every `#[expect(..)]` opt-out would emit
+# `unknown_lints` during a normal stable build. A tool prefix would avoid this,
+# but `register_tool` is unstable in the *target* crate and these crates build
+# on stable. Every external adopter needs this same entry; it is documented in
+# determinism/linter/README.md.
+#
+# The cost is real: this also masks genuine typos in other lint names.
+unknown_lints = "allow"
+
+[workspace.lints.clippy]
+# Enable every active Clippy group, including all opt-in checks.
+# Lower priority lets individual lint settings override these groups.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+restriction = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# Resolve opposing conventions while retaining all other group checks.
+blanket_clippy_restriction_lints = "allow"
+implicit_return = "allow"
+missing_trait_methods = "allow"
+pattern_type_mismatch = "allow"
+pub_with_shorthand = "allow"
+self_named_module_files = "allow"
+semicolon_outside_block = "allow"
+separated_literal_suffix = "allow"
+
+# The simulator and the audit do most of their work in tests. Optimizing them keeps every check,
+# because debug assertions and overflow checks stay on in this profile.
+[profile.dev]
+opt-level = 1
+
+# Tests with real threads and real time keep the build they have always had, because their load depends
+# on how fast the code runs.
+[profile.timed]
+inherits = "dev"
+opt-level = 0

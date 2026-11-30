@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# S-LOG-01: every move in an actor's one log was checked against that actor's state at the exact position
+# it extends, in the one transaction that appends it, and reads and writes that actor alone.
+#
+# The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
+# models/kernel/verus/on-host/ (the host that fences at the reply, with restores read from the host's files), and what
+# S-LOG-01 asks of it, stated at the end of this file where no plant can touch it. S-1(a) is the proof's invariant: a
+# commit is valid on the fold of exactly the commits before it.
+#
+# The program, since a proof of the design says nothing of the code: SPEC has S-LOG-01's defect planted in
+# production caught by a scenario naming this ID. That is the suite's storm (decision 204 (a) took the old
+# scenarios away: every_move_is_checked_at_the_position_it_fills, a_row_stays_once_written and
+# a_fire_is_checked_at_the_position_it_fills), whose invariant every_move_checked_at_its_position
+# (scenarios/suite/inv_log_position.rs) runs production's own one step again after every step, on every node's view
+# of every app actor's log, on what the rows before each request and each fire leave, and holds that a row, once
+# written, stays where it is while one node holds the actor. The two plants of this ID went with the old scenarios:
+# the storm has not been shown to place their race (the lead held their re-filing, 187ad8a3a), so none is filed
+# against this invariant yet.
+#
+# Exit 1 means the proof failed or that invariant found a broken promise on a seed. Anything else that stops this
+# is no finding, and exits 2.
+# covers = ["S-LOG-01"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt"]
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cat "$root/models/kernel/verus/on-host/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+sed -e '1,/^# ---- what S-LOG-01 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
+
+# The proof changes only with the protocol, so what passed is kept under the hash of what Verus reads, as in
+# checks/74-proof-on-host, and only a change runs Verus again. What Verus said of it is kept with it.
+version="$(verus --version 2>&1)"
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/${0##*/}-proof-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$work/proof.rs" <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -s "$kept/$read_here" ]; then
+    echo "the proof: $(cat "$kept/$read_here"), kept: these files passed unchanged, so Verus does not run again"
+else
+    code=0
+    (cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
+    result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+    case "$code" in
+    0)
+        if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+            echo "verus ended well and said no result: $result"
+            exit 2
+        fi
+        echo "the proof: $result"
+        ;;
+    124 | 125 | 126 | 127 | 137)
+        echo "verus could not finish: exit $code"
+        exit 2
+        ;;
+    *)
+        grep -E '^error' "$work/said" | head -n 20
+        echo "${result:-verus refused the proof before verifying}"
+        exit 1
+        ;;
+    esac
+    printf '%s\n' "$result" >"$kept/$read_here.$$" && mv "$kept/$read_here.$$" "$kept/$read_here" || exit 2
+fi
+
+# Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
+# other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
+# says so and exits 2: it is no finding, and no pass either.
+cd "$root" || exit 2
+scenario=a_storm_holds_every_invariant
+invariant=every_move_checked_at_its_position
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \([^)]*\) broke( at the run's end)?: "
+    grep -qE "$broke" <<<"$said" && exit 1
+    echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
+    exit 2
+fi
+echo "the program: $scenario on 16 seeds, judged by $invariant"
+exit 0
+
+# ---- what S-LOG-01 asks of the proof ----
+verus! {
+
+/// Every commit in every actor's log, in every state of every run, was valid on the fold of exactly the
+/// commits before it.
+pub proof fn every_commit_is_valid_at_the_position_it_extends(c: Consts, run: Seq<State>, i: int, a: Scope, j: int)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        0 <= j < history_of(run[i], a).len(),
+    ensures
+        valid(c, a, fold(c, a, history_of(run[i], a).take(j)), history_of(run[i], a)[j]),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    assert(actor_ok(c, run[i], a));
+    assert(valid_at(c, a, history_of(run[i], a), j));
+}
+
+/// A handler decides on the fold of the whole history it sees: its holder's last write included.
+pub proof fn a_handler_reads_all_of_its_history(c: Consts, a: Scope, work: Work)
+    ensures
+        state_a_handler_reads(c, a, work) == fold(c, a, work.history),
+{
+}
+
+/// What a move decides rests on its own actor's history alone.
+pub proof fn a_guard_reads_only_its_actor(c: Consts, s1: State, s2: State, a: Scope, generation: nat, input: Input, moment: Moment)
+    requires
+        s1.actors[a].work[generation].history == s2.actors[a].work[generation].history,
+    ensures
+        decision_at(c, s1, a, generation, input, moment) == decision_at(c, s2, a, generation, input, moment),
+{
+    theorem_a_move_reads_only_its_scope(c, s1, s2, a, generation, input, moment);
+}
+
+/// A move changes no other actor.
+pub proof fn a_move_writes_only_its_actor(c: Consts, s: State, s2: State, a: Scope, generation: nat, input: Input, moment: Moment, b: Scope)
+    requires
+        run_handler(c, s, s2, a, generation, input, moment),
+        b != a,
+        s.actors.contains_key(b),
+    ensures
+        s2.actors[b] == s.actors[b],
+{
+    theorem_a_move_writes_only_its_scope(c, s, s2, a, generation, input, moment);
+}
+
+} // verus!

@@ -1,0 +1,17 @@
+check: 49-quint-forms
+line: the entry's commit left Ok([Message { action: Name("noted"), to: Id { record: Name("Note"), id: OpaqueId(n1, 2) }
+why: S-IR-02: the kernel writes the receiver's own id into a message's copy as its sender, so the move that message caused answers the record it moves and not the one whose commit sent it (decision 191 (j)).
+
+diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs
+index 1c4bcfb..ce6b147 100644
+--- a/crates/temper-kernel/src/commit/delivery.rs
++++ b/crates/temper-kernel/src/commit/delivery.rs
+@@ -158,7 +158,7 @@ impl Pending {
+             from: String::from(from),
+             sender: Value::Id {
+                 record: self.of_type.clone(),
+-                id: self.record.clone(),
++                id: to.clone(),
+             },
+             sent_at: self.position,
+             step: self.step,

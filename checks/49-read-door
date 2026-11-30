@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Record data leaves the store only as what the one read door mints. From the compiler's MIR of the kernel: an
+# AuthorizedRead is built in one function, which takes a record's stored value at a named position and asks the policy's
+# read statements on it; a StoredRecord is built only from the fold of a log; a read's reply holds a record only as what
+# that function made; only the functions named take a record out of a fold. From the kernel's types: a move's answer
+# holds no value. From the MIR of the other crates a node links: none reads a log row or makes a machine no policy door
+# decides. Compiled against the production crates: nothing outside makes either by any spelling tried. Through the
+# production machine and door on a fixture app: each caller reads exactly the fields a statement lets through, decided
+# on what the log holds at that read, an engine error withholds everything, and a guard's read of another record of its
+# actor is decided for the move's caller and a refusal there says nothing of that record.
+# covers = ["S-READ-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/read-door", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -C opt-level=2 -C debug-assertions=on -o "$built/lint" checks/read-door/lint.rs || exit 2
+"$built/lint"
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_step=$target/libtemper_step.rlib" \
+    checks/read-door/fixtures.rs || exit 2
+"$built/fixtures" "$target" "$built"

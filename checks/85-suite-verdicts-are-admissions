@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# The verdicts the suite's storm installs its apps under are the production admission program's, as production reads
+# them, so the simulator runs on what production would (C-09's, which this does not cover by its route), and anyone
+# holding an app's bundle and the pinned tools gets the record admission journals on it (S-VERIFY-07). Each app the
+# storm installs (scenarios/suite/apps/mod.rs) has the record admission journals on its bundle held beside it,
+# `<name>.verdict`, which the storm's operator puts in an app's place in the storm's store before its people propose
+# the bundle, and which the storm's nodes and the API read there, as temper-serve's program reads its store. So no
+# solver runs in a storm. This writes each app's marked part with the production generator
+# (checks/authoring-pilot/fill.rs, as an author's tool does), runs the production `temper-admission` on it with its
+# pinned tools and the seed program first on the search path, built by tools/seeds/pinned.sh so that its bytes, and so
+# the sha256 each record names, are the same from any tree on any machine (DST-FINDINGS 186), and holds
+# the one record it journals to the one held as production reads them (checks/suite-verdicts/as-production-reads.rs):
+# both read as records, a node decides alike on each and serves the same IR from each, and every field is equal but the
+# seed program's own lines (its pinned tool line, whose hash is its build's, and the bounds that say how each seed ran)
+# and the policy sheet's one row that shows that tool line, which no production crate reads by name (the sheet is handed
+# over whole alone), as that program checks each time, failing if one ever does (what it cannot see, a read by no name,
+# it says).
+# A change to admission, its tools' lock, the generator or an app that changes what production reads of a record fails
+# here until the held record is what admission journals now, which this leaves under its own target directory and
+# names. A change to how a seed runs, its trace, commits, takeovers or the faults it landed, does not: a held record
+# keeps only what admission decides (Rita, 24 Nov 2026, option (b)), so the record's bounds lines of its seeds and the
+# policy sheet's rows that repeat them are left free, as are the seed program's tool line and its sheet row, which
+# its build moves. An app with modules (the pager, the keyed app) is its spec and
+# its modules' sources, one bundle as an author's tooling writes it (checks/serve-modules/bundle.rs), and what admission
+# compiles of each module, which it writes beside the record as hex and a node loads from there, is held beside the
+# record too, `<module>.artefact` by the module's name on the record's `module` line, and must be byte for byte what
+# admission writes of it now. A module is no sample
+# admission's stand-in reviewer knows, so the stand-in is handed its source's hash (`--stand-in-passes`), and the record
+# names a stand-in, not a review, as it names that for every module today. A version over another app here (the
+# evolved module scenario's, pager.qnt and its module over held-first.qnt) is its spec, its modules' sources if any, and a `parent` file naming that version's hash,
+# one bundle as its author proposes it, and admission is given that version's files under `parent/`, as an
+# operator gives them, so what the evolution step says of it over that version is admission's to say. A held
+# record or artefact no app here names fails too.
+#
+# Exit 1 means a held record is not what admission journals, and exit 2 means this could not run, as it can't where the
+# pinned tools are not.
+# covers = ["S-VERIFY-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["scenarios/suite/apps", "scenarios/suite/seeds", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "checks/serve-modules/bundle.rs", "checks/vacuity-and-seeds/seed_input.rs", "tools/module-compile", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+dir=scenarios/suite/apps
+# Each app held under scenarios/suite/apps, the storm's, those a suite invariant judges before the storm installs them,
+# the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the first version of the evolved
+# module scenario's own app (scenarios/lists/evolved_module.rs), by the name its held record goes by, its author's file and its
+# modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "belfry $dir/belfry.qnt" "pager-over-held $dir/pager.qnt $dir/pager.rs over=held-first")
+# Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
+target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
+built="$target/suite-verdicts"
+mkdir -p "$built/now" || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-kernel || exit 2
+# The seed program, built so that none of this machine's paths reaches its bytes.
+seeds="$(tools/seeds/pinned.sh "$built/seeds")" || exit 2
+seeds="$(dirname "${seeds%% *}")"
+if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
+    rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        checks/authoring-pilot/fill.rs || exit 2
+fi
+if [ ! -x "$built/bundle" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/bundle" ] || [ checks/serve-modules/bundle.rs -nt "$built/bundle" ]; then
+    rustc --edition 2024 -o "$built/bundle" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        checks/serve-modules/bundle.rs || exit 2
+fi
+if [ ! -x "$built/seed_input" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/seed_input" ] || [ checks/vacuity-and-seeds/seed_input.rs -nt "$built/seed_input" ]; then
+    rustc --edition 2024 -o "$built/seed_input" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        checks/vacuity-and-seeds/seed_input.rs || exit 2
+fi
+if [ ! -x "$built/as-production-reads" ] || [ "$target/debug/libtemper_kernel.rlib" -nt "$built/as-production-reads" ] || [ checks/suite-verdicts/as-production-reads.rs -nt "$built/as-production-reads" ]; then
+    rustc --edition 2024 -o "$built/as-production-reads" -L "dependency=$target/debug/deps" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        --extern "temper_kernel=$target/debug/libtemper_kernel.rlib" \
+        checks/suite-verdicts/as-production-reads.rs || exit 2
+fi
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# The seed program pinned.sh built, first, then the toolchain's own rustc and not rustup's proxy, since the lock compares a
+# tool's bytes, and Verus where a workspace keeps it.
+tools="$seeds:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
+status=0
+fail() {
+    echo "suite-verdicts-are-admissions: $*"
+    status=1
+}
+
+names=()
+for app in "${apps[@]}"; do
+    read -r name authored sources <<<"$app"
+    names+=("$name.verdict")
+    over=""
+    # A version over another names it last, `over=<name>`, after its modules' sources, if it has any.
+    case "$sources" in *over=*) over="${sources##*over=}" sources="${sources%over=*}" sources="${sources% }" ;; esac
+    if [ -n "$over" ]; then
+        # Its spec and a `parent` file naming the version it replaces, the bundle its author proposes, and that version's
+        # bundle after it under `parent/`, which admission compares it with and takes out of what it hashes.
+        mkdir -p "$scratch/$name" || exit 2
+        replaced="$scratch/$name/replaced"
+        parent="$("$built/bundle" "$dir/$over.qnt" "$replaced")" || exit 2
+        printf %s "$parent" >"$scratch/$name/parent" || exit 2
+        bundle="$scratch/$name.bundle"
+        # shellcheck disable=SC2086
+        "$built/bundle" "$authored" "$bundle" $sources "$scratch/$name/parent" >/dev/null || exit 2
+        if [ -n "$sources" ]; then
+            # shellcheck disable=SC2086
+            sha256sum $sources | cut -d' ' -f1 >"$scratch/$name.passes" || exit 2
+        fi
+        { printf '%s parent/%s\n' "$(wc -c <"$replaced" | tr -d ' ')" "$over.qnt" && cat "$replaced" && printf '\n'; } >>"$bundle" || exit 2
+    elif [ -z "$sources" ]; then
+        "$built/fill" "$authored" "$scratch/$name.qnt" "$scratch/$name.read" || exit 2
+        bundle="$scratch/$name.qnt"
+    else
+        # A spec with its modules' sources, as an author's tooling writes them into one bundle: its marked part by the
+        # one generator, and each file in the one bundle form the install checks read.
+        bundle="$scratch/$name.bundle"
+        # shellcheck disable=SC2086
+        "$built/bundle" "$authored" "$bundle" $sources >/dev/null || exit 2
+        # A fixture's module is no sample admission's stand-in reviewer knows, so it is handed each source's hash, as
+        # `--stand-in-passes` takes them, and the record says a stand-in passed it, not a review.
+        # shellcheck disable=SC2086
+        sha256sum $sources | cut -d' ' -f1 >"$scratch/$name.passes" || exit 2
+    fi
+    passes=()
+    [ -z "$sources" ] || passes=(--stand-in-passes "$scratch/$name.passes")
+    said="$(PATH="$tools" "$target/debug/temper-admission" --bundle "$bundle" --store "$scratch/store-$name" "${passes[@]}")"
+    last="${said##*$'\n'}"
+    case "$last" in
+        "admission: will not run"*) echo "suite-verdicts-are-admissions: $authored: $said"; exit 2 ;;
+    esac
+    mapfile -t journaled < <(find "$scratch/store-$name" -type f -name '*.verdict')
+    if [ "${#journaled[@]}" != 1 ]; then
+        fail "$authored: admission journaled ${#journaled[@]} records, where it journals one: $last"
+        continue
+    fi
+    rm -f "$built/now/$name.verdict"
+    cp "${journaled[0]}" "$built/now/$name.verdict" || exit 2
+    # An app with a module is admitted only on seeds that ran it: each of the eight names the module calls its nodes'
+    # module hosts ran, and they ran one at least. A seed set that ran none says nothing of the module, and admission
+    # refuses it by name, which is what $last then says.
+    if [ -n "$sources" ]; then
+        calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+ takeovers [0-9]+$' "${journaled[0]}" |
+            awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
+        [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
+            fail "$authored: its record does not name eight seeds passing with the module calls they ran, one at least ($calls): $last"
+        # Anyone replays a seed of it from its bundle and its verdict, modules and all, as admission ran it.
+        held="$(grep '^bound seeds: seed 1 ' "${journaled[0]}" | sed 's/^bound seeds: //')"
+        again="$("$built/seed_input" "$bundle" "${journaled[0]}" | "$seeds/temper-seeds" --seed 1 | grep '^seed 1 ')"
+        [ -n "$held" ] && [ "$again" = "$held" ] || fail "$authored: seed 1 replayed from its bundle and verdict gave $again, and admission's run gave $held"
+    fi
+    if [ ! -f "$dir/$name.verdict" ]; then
+        fail "$dir/$name.verdict is not there; what admission journals on $authored now ($last) is $built/now/$name.verdict"
+    else
+        said="$("$built/as-production-reads" "$PWD" "$dir/$name.verdict" "${journaled[0]}")"
+        case $? in
+            0) echo "suite-verdicts-are-admissions: $name.verdict is, as production reads it, what admission journals on $authored ($last)" ;;
+            1) fail "$dir/$name.verdict is not, as production reads it, what admission journals on $authored now ($last), which is $built/now/$name.verdict:"
+               printf '%s\n' "$said" | cut -c1-300 ;;
+            *) exit 2 ;;
+        esac
+    fi
+    # What admission compiled of each of the app's modules, which it wrote beside the record as `<hash>.artefact`, by the
+    # record's `module <name> <hash>` line, and a node loads from there.
+    mapfile -t compiled < <(find "$scratch/store-$name" -type f -name '*.artefact')
+    mapfile -t named < <(grep -E '^module [^ ]+ [0-9a-f]+$' "${journaled[0]}" | cut -d' ' -f2-)
+    if [ -z "$sources" ] && [ "${#compiled[@]}" = 0 ]; then
+        continue
+    fi
+    if [ "${#compiled[@]}" != "${#named[@]}" ]; then
+        fail "$authored: admission wrote ${#compiled[@]} compiled artefacts, where its record names ${#named[@]} modules: $last"
+        continue
+    fi
+    for line in "${named[@]}"; do
+        read -r module hash <<<"$line"
+        names+=("$module.artefact")
+        made="$(find "$scratch/store-$name" -type f -name "$hash.artefact" | head -n 1)"
+        if [ -z "$made" ]; then
+            fail "$authored: its record names module $module at $hash, and admission wrote no artefact of that hash"
+            continue
+        fi
+        rm -f "$built/now/$module.artefact"
+        cp "$made" "$built/now/$module.artefact" || exit 2
+        if [ ! -f "$dir/$module.artefact" ]; then
+            fail "$dir/$module.artefact is not there; what admission compiles of $authored's module $module now is $built/now/$module.artefact"
+        elif ! cmp -s "$dir/$module.artefact" "$made"; then
+            fail "$dir/$module.artefact is not, byte for byte, what admission compiles of $authored's module $module now, which is $built/now/$module.artefact"
+        else
+            echo "suite-verdicts-are-admissions: $module.artefact is, byte for byte, what admission compiles of $authored's module $module"
+        fi
+    done
+done
+for held in "$dir"/*.verdict "$dir"/*.artefact; do
+    [ -e "$held" ] || continue
+    case " ${names[*]} " in
+        *" ${held##*/} "*) ;;
+        *) fail "$held is held for no app this runs admission on" ;;
+    esac
+done
+exit "$status"

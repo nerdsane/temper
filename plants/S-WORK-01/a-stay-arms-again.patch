@@ -1,0 +1,17 @@
+check: 49-status-timers
+line: status-timers: a poke while waiting kept its record where it was, and its commit holds ["arm at
+why: S-WORK-01, the step decides that a move enters a timed status from whether it leaves its record there, not from whether the record was there before, so a move that keeps its record in the status arms the timer again: it is armed twice, and its due time is pushed back to the wait from that move
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index 92a5cc136..d9c705b85 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3485,7 +3485,7 @@ fn status_plans<S: ValueSide>(
+             /*@ let ghost none_then = none; @*/
+             /*@ proof { assert(no_then == none_then); } @*/
+             let Ok(enters) = side.choose(
+-                &was,
++                &not_left,
+                 |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                 /*@
+                     ensures

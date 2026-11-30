@@ -1,0 +1,7 @@
+; Cites the question above by its hash. A lemma over a constructor of a solver's name says only what is true of that
+; constructor, and this rule's question names nothing of it. The reader refuses the lemma's question all the same, so
+; nothing a solver reads otherwise can stand in a proof, by a lemma or not.
+(proves @this)
+(assume @f (= balance 5))
+(step @l lemma () ((hash e48958d24d54ca0795a6c1d0660982114a10dc836aab0dc207a155df4baa00c8)))
+(step @false contra (@f @l) ())

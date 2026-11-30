@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The kernel's part in evolution ends at admitting or refusing a change and recording it. From the
+# compiler's MIR of every kernel crate and from every file of theirs as tokens: no name or literal says an
+# evolution record, a selector, a promotion step or a v1 reader, fallback or slot; every read a kernel crate
+# makes, however many calls from Txn::get or Txn::list, names a location some kernel write names too, so a
+# location only ever read, computed some other way or held in a value is refused; the host reads the
+# runtime's store only as Txn's own methods, with the key it was handed; what the bucket holds is named only
+# from a scope handle's prefix; and no kernel crate depends on another way into what the runtime stores. The
+# crate graph's own check refuses a file or a socket in a crate without that permission.
+# Then through the production machine: a walk of moves over a fixture app reads no row it does not also write.
+# covers = ["S-EVOLVE-14"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "scenarios", "vendor", "checks/kernel-generic", "checks/quint-skin", "checks/crates.txt", "checks/one-door/under_the_door.rs", "checks/one-step/delivered.rs", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- crate-graph
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/kernel-generic/structure.rs || exit 2
+# Its build of the kernel crates for their MIR goes in a directory of its own too: a check beside it that builds a
+# program in the shared one takes the name that program's MIR is found by, between the build and the read.
+CARGO_TARGET_DIR="$libs/mir" "$built/structure" no-evolution
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+rustc --edition 2024 -o "$built/run" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$built/target/debug/libtemper_policy.rlib" \
+    checks/kernel-generic/rename.rs || exit 2
+"$built/run" reads "$PWD/checks/kernel-generic/registry" "$PWD/checks/quint-skin/shop"

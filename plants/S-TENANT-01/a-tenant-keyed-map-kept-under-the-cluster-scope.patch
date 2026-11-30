@@ -1,0 +1,18 @@
+check: 48-scope
+line: HeardClaims keeps what lives under the cluster's scope
+by: plantwriter
+why: S-TENANT-01, scope is part of the type: the cluster's own kept value, the claims a node heard, also keeps a map by tenant of each tenant's log, so tenant state sits under ClusterScope, a scope no tenant check reads.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index 300b76ca5..d97618104 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -205,6 +205,8 @@ impl VerifyingAsk {
+ #[derive(Default)]
+ struct HeardClaims {
+     replies: BTreeMap<Vec<u8>, Vec<u8>>,
++    /// Each tenant's log, by the tenant, as the claims named it.
++    logs: BTreeMap<TenantId, String>,
+ }
+ 
+ impl Scoped for HeardClaims {

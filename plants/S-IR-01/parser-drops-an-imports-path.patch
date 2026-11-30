@@ -1,0 +1,19 @@
+check: 49-quint-parser
+line: {"defName":"*","kind":"import","protoName":"actor_deploy_7c"}
+why: S-IR-01, the variant of a template resolved from outside the bundle, in the parser: it reads past an import's `from "../templates/member"` and leaves the path out of the tree, so an import from another file reads as an import of a module of this one, and the loader can't tell that what it names is outside the bundle and its hash. Quint's parser keeps the path, so our parser must too.
+
+diff --git a/crates/temper-quint-parser/src/parser.rs b/crates/temper-quint-parser/src/parser.rs
+index 66440364a..b7537ee8f 100644
+--- a/crates/temper-quint-parser/src/parser.rs
++++ b/crates/temper-quint-parser/src/parser.rs
+@@ -1156,7 +1156,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
+         if !self.accept(TokenKind::From) {
+             return Ok(None);
+         }
+-        let token = self.require(TokenKind::Text)?;
+-        Ok(Some(self.string_literal(token)))
++        // The path is read past and left out: what a file imports is then a module of this file.
++        self.require(TokenKind::Text)?;
++        Ok(None)
+     }
+ 

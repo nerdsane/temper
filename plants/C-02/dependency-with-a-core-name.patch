@@ -1,0 +1,36 @@
+check: 40-core-build
+line: temper-step depends on temper-ir: not in the core
+why: a core crate depends on a crate elsewhere that only shares a core crate's name.
+
+diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
+index d7bddfb..12fd209 100644
+--- a/crates/temper-step/Cargo.toml
++++ b/crates/temper-step/Cargo.toml
+@@ -12,1 +12,5 @@
++[dependencies.shadow]
++package = "temper-ir"
++path = "../../models/shadow"
++
+ [lints]
+diff --git a/models/shadow/Cargo.toml b/models/shadow/Cargo.toml
+new file mode 100644
+index 0000000..fb4da58
+--- /dev/null
++++ b/models/shadow/Cargo.toml
+@@ -0,0 +1,6 @@
++[package]
++name = "temper-ir"
++version = "9.0.0"
++edition = "2024"
++
++[workspace]
+diff --git a/models/shadow/src/lib.rs b/models/shadow/src/lib.rs
+new file mode 100644
+index 0000000..b2ea1b9
+--- /dev/null
++++ b/models/shadow/src/lib.rs
+@@ -0,0 +1,4 @@
++//! Carries a core crate's name.
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}

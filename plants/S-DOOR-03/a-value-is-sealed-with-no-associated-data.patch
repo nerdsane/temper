@@ -1,0 +1,28 @@
+check: a_storm_holds_every_invariant
+invariant: values_sealed_at_their_version
+by: plantwriter
+why: S-DOOR-03's planted defect (upstream's audit, REPORT.md:130): a vault value is sealed, and opened, with no associated data, not bound to its tenant, app, scope, name and version, so a value moved to another name or another tenant still opens.
+
+diff --git a/crates/temper-egress/src/vault.rs b/crates/temper-egress/src/vault.rs
+index ce7a4be0d..2207b6638 100644
+--- a/crates/temper-egress/src/vault.rs
++++ b/crates/temper-egress/src/vault.rs
+@@ -134,8 +134,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
+             body: &[],
+         };
+         let nonce = Nonce(self.drawn());
+-        let bound = bound_to(key, version);
+-        let sealing = (&data_key, &nonce, bound.as_slice());
++        let sealing = (&data_key, &nonce, [].as_slice());
+         let reply = send_sealed(&self.client, &request, value, sealing, STORE_BOUNDS).await;
+         match store_said(reply.map_err(VaultFailed::Store)?.status) {
+             StoreSaid::Did => Ok(()),
+@@ -254,7 +253,7 @@ pub fn opened<W: KeyWrapper>(
+     let (nonce, sealed) = sealed
+         .split_first_chunk::<{ size_of::<NonceBytes>() }>()
+         .ok_or(VaultFailed::DoesNotOpen)?;
+-    let plain = open(&data_key, &Nonce(*nonce), &bound_to(key, version), sealed).ok_or(VaultFailed::DoesNotOpen)?;
++    let plain = open(&data_key, &Nonce(*nonce), &[], sealed).ok_or(VaultFailed::DoesNotOpen)?;
+     Ok(unsealed(key.name().clone(), plain))
+ }
+ 

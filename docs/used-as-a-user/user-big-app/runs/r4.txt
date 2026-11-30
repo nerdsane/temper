@@ -1,0 +1,63 @@
+bucket up on http://127.0.0.1:19433
+the node's start 1 ended after 2.25s: node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
+the node's start 2 ended after 2.15s: node: stopped: S3 startup conditional-write probe failed: Duplicate("\"55a54008ad1ba589aa210d2629c1df41\"") was told Failed("deadline elapsed")
+node life 1 up in 3.44s, pid 3842596
+$ POST /tenants  # as platform body {}
+200 (0.06s) {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform body {"issuer":"https://site.shop.invalid/","audience":"shop","keys":[{"kid":"k1","crv":"P-256","x":"4ba191db65d8003b9219ff5bd2bd29b393e6aaff1f9fc6b941da06c08b4d7c67","y":"75cd134ab485d9929e5e540cdd50b27cee4c6e3cd24d879defcd3441ece5963e"}],"signs_people_in":true}
+200 (0.15s) {"position":0}
+$ POST /apps  # as owner body {"readable_name":"spoke and chain"}
+200 (2.49s) {"app":"6f975a03c365100fee98037f396bc42","position":1}
+admission: admitted eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4: /home/user/user-big-app/runs/r4/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4/1-1-5-0-3.verdict
+admission took 4.27s
+the node's start 1 ended after 2.18s: node: stopped: S3 startup conditional-write probe failed: Duplicate("\"55a54008ad1ba589aa210d2629c1df41\"") was told Failed("deadline elapsed")
+the node's start 2 ended after 2.19s: node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
+the node's start 3 ended after 2.28s: node: stopped: S3 startup conditional-write probe failed: Duplicate("\"55a54008ad1ba589aa210d2629c1df41\"") was told Failed("deadline elapsed")
+the node's start 4 ended after 2.21s: node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
+node life 2 up in 3.42s, pid 3844636
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file shop-no-rules.qnt
+200 (2.32s) {"bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","position":3,"nodes_confirmed":false}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha"}
+200 (2.43s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":4200,"reference":"inv-1","terms":3000}
+200 (2.41s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.07s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"chain_head":"7537e572952f77219f6f63a515a5fc4d218ee205837ede013cded967718fd05d","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245534536,"updated":1794245534536,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+---- eight seconds on
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.08s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"chain_head":"a552533fed61b5bef6e974550340a749f5b381ec74910cb5177f035423f5bf53","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Overdue","created":1794245534536,"updated":1794245537536,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/$history  # as owner 
+200 (0.06s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","moves":[{"position":0,"action":"raise_it","time":1794245534536,"fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245534536,"updated":1794245534536,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}},{"position":1,"action":"fall_due","time":1794245537536,"fields":{"job":"j1","terms":3000,"amount":4200,"status":"Overdue","created":1794245534536,"updated":1794245537536,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}],"next":null,"reach":{"since":1794245534536,"oldest":0},"end_of_window":false}
+---- by hand, a person can't move it: its guard says only the clock
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i3')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":1,"reference":"inv-3","terms":3600000}
+200 (0.13s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i3","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i3')/App.fall_due  # as owner body {}
+422 (2.07s) {"code":"guard","why":"Only the clock makes an invoice overdue.","refused_by":{"kind":"guard","action":"fall_due","sentence":"Only the clock makes an invoice overdue.","printed":"caused by TimerFire"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of fall_due, which says: Only the clock makes an invoice overdue.; the record in a state where that holds would pass. No decision would change this."}
+---- a cancelled timer: an invoice charged, whose message and call go nowhere yet, keeps its timer for 3 seconds
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i4')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":1,"reference":"inv-4","terms":3000}
+200 (0.18s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i4","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i4')/App.charge  # as owner body {}
+200 (2.09s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i4","position":1,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i4')  # as owner 
+200 (0.10s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i4","position":2,"chain_head":"c4f877e755c658e2946e633dbe6e876aee52f30d9266e7fc7fe451854a5437f5","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":3000,"amount":1,"status":"Charging","created":1794245547607,"updated":1794245547767,"customer":"asha","unsettled":false,"charge_ref":"inv-4"}}
+---- a timer due while the node is down
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i5')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":1,"reference":"inv-5","terms":2000}
+200 (2.40s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i5","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+node life 3 up in 3.43s, pid 3849978
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i5')  # as owner 
+200 (2.41s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i5","position":1,"chain_head":"463e15f0a55dd24b10043478d0d14ba37758190f384b4ed00bf9c3646103d35a","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":2000,"amount":1,"status":"Overdue","created":1794245558071,"updated":1794245560071,"customer":"asha","unsettled":false,"charge_ref":"inv-5"}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i5')  # as owner 
+200 (0.13s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i5","position":1,"chain_head":"463e15f0a55dd24b10043478d0d14ba37758190f384b4ed00bf9c3646103d35a","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":2000,"amount":1,"status":"Overdue","created":1794245558071,"updated":1794245560071,"customer":"asha","unsettled":false,"charge_ref":"inv-5"}}
+---- a role: the write-off needs a manager
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/App.write_off  # as owner body {}
+403 (0.35s) {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"role","name":"manager","on_condition":false}]},"how_to_ask":{"kind":"file_decision","post_to":"decisions","body":{"action":"write_off","record":"i1"}},"words":"Refused by the app's policy, where no statement permits it; a holder of the role manager, by a grant would pass. To ask, file a pending decision on a move of write_off on i1."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/grants  # as owner body {"subject":"subject-owner","role":"manager"}
+200 (0.25s) {"position":4}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/App.write_off  # as owner body {}
+200 (0.91s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":2,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.09s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":2,"chain_head":"4a661ad791d5a80a667e3bbd7a9fb07939cf1fa661ee7c6bea2f81cb08816cae","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","fields":{"job":"j1","terms":3000,"amount":4200,"status":"WrittenOff","created":1794245534536,"updated":1794245583151,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+---- 40 mechanics, no unique key, one by one, each with how long it took
+200:0.12 200:0.13 200:0.12 200:0.17 200:0.16 200:0.16 200:0.14 200:0.16 200:0.16 200:0.13 200:2.32 200:0.16 200:0.13 200:0.20 200:2.35 200:0.15 200:2.36 200:2.25 200:0.11 200:0.18 200:0.22 200:0.37 200:0.46 200:0.19 200:0.13 200:0.19 200:0.14 200:0.19 200:2.40 200:0.14 200:0.15 200:0.11 200:0.22 200:0.14 200:0.13 200:0.12 200:0.14 200:0.15 200:0.14 200:0.17 
+---- then a move on each
+200:0.08 200:0.12 200:0.09 200:2.19 200:0.11 200:2.20 200:0.16 200:0.10 200:0.22 200:0.12 200:0.06 200:0.10 200:0.08 200:0.07 200:0.07 200:0.10 200:0.09 200:0.10 200:2.33 200:2.22 200:2.26 200:0.13 200:0.12 200:0.07 200:0.11 200:0.09 200:0.10 200:0.07 200:0.09 200:0.07 200:2.36 200:0.14 200:0.18 200:0.12 200:0.15 200:0.12 200:0.13 200:0.13 200:2.20 200:0.12 

@@ -1,0 +1,17 @@
+check: 45-app-input
+line: crates/temper-kernel/src/commit.rs: unwrap panics on what an app gave it
+why: C-03, L2-187: the registry actor unwraps the commit that registers a claim, while its handler holds the actor, so a failure there takes the node down for every app on it.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 1e5269674..69da9414a 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3172,7 +3172,7 @@ impl MoveMachine {
+                     slot: asked.slot.clone(),
+                 };
+                 let at = log.next_position;
+-                self.commit_claim_fact(at, &log, of_claim(b'c', claim), fact, txn)?;
++                self.commit_claim_fact(at, &log, of_claim(b'c', claim), fact, txn).unwrap();
+                 let wake = ClaimWake {
+                     claim: claim.clone(),
+                     holder: asked.holder.clone(),

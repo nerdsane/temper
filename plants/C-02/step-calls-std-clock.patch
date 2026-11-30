@@ -1,0 +1,16 @@
+check: 40-core-build
+line: crates/temper-step/src/lib.rs names std
+why: the step crate reads the OS clock through std.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..24d3696 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,7 @@
+ #![no_std]
++extern crate std;
++
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}
+ 

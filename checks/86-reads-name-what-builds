@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# A check with a reads line keeps its last pass until something it reads changes (decision 116; C-07's default, "a
+# check names what it reads in a `reads` line"), so its reads line holds every file its own build compiles: a file it
+# compiles that the line leaves out can change while the old pass stands, as scenarios/suite/seeds did for 85 and
+# 49-group-reads (925e8f219, 0a614a153). For each check with a reads line, this builds each cargo command its script
+# and the scripts it names run, takes from cargo's dep-info every file under this tree that a package of this tree
+# compiles from, and fails each file the check's inputs, as `temper-v2 inputs` gives them and its kept pass and the
+# background checks take them, leave out (checks/reads-cover/cover.py says how). A command that builds where it was
+# run, such as a model's under models/, is named as not judged. Not judged either, and not named: a program a check
+# compiles with rustc itself, and a helper run through a variable, under timeout, env or xargs, or in Python. A build
+# after a cd on a line of its own is judged as if it ran at the tree's root.
+#
+# Exit 1 means a reads line misses a file its check's build compiles, and exit 2 that this could not tell.
+# covers = ["C-07"]
+# route = "structure"
+set -uo pipefail
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$target" || exit 2
+cargo build -q --locked -p temper-v2 || exit 2
+python3 -I checks/reads-cover/cover.py "$target" "${CARGO_TARGET_DIR:-$PWD/target}/debug/temper-v2"

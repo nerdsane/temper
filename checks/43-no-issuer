@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The kernel holds no code or key that issues credentials: no kernel crate is an issuer or links one,
+# or links a library made to issue; every issuer is a separate program; no name in a kernel crate says
+# it makes a credential, signs (the one door out signs what it sends, and no credential, claims, session
+# or pass), or holds a key to sign with; no function whose name says a credential or a token, or that it
+# signs someone in or makes what a caller presents, hands back owned text or bytes, or a bare token or
+# session, whatever word it reads with, since a verifier answers with a typed principal or a bool and past
+# `of` or `from` a name says what it read; no function named only for making, `new` included, sits in what
+# says a credential or a token, or hands back text or bytes in an issuer; no function signs with an HMAC
+# unless it says it reads and answers with no text or bytes, or in the door says it signs what it sends, so a digest that is
+# no credential, as a principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash; nothing
+# that runs at boot, or that boot actually calls in any kernel crate however many calls away, as the compiler's
+# MIR says, a trait object, a function pointer or a type parameter no call has said counting as reaching
+# everything it could, and nothing main calls itself, names a credential or makes a new key, or in fact makes a
+# call that draws at random, signs, derives from a secret or seals, whatever it is called, in the door as
+# anywhere; nothing that records the platform issuer, or that it actually calls, does either of those last two,
+# whatever runs it; no function on any path draws at random what
+# a caller presents or an issuer's key, a link value being the one such value the kernel may draw; no type,
+# module or file is named as the kernel's own issuer; no file in one holds a private
+# key, no constant in one holds the bytes of a key or a credential, no constant, binding or function whose
+# name can only mean a credential or a key to sign with holds any literal, in the door as anywhere, and
+# none builds from outside its directory. Read from the resolved crate graph, with every feature on, and
+# every file of every kernel crate.
+# covers = ["S-AUTH-09"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt", ".cargo", "tools/temper-v2/src/structure/no_issuer.rs", "tools/temper-v2/src/structure/real_calls.rs", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs"]
+set -euo pipefail
+# Its MIR build goes in a directory of this check's own: in a run's shared one, another check's ordinary build
+# of a binary can relink the copy above `deps/` to a file with no MIR beside it, between this build and its read.
+export CARGO_TARGET_DIR="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+# It reads every kernel crate's MIR, so it is built with some optimization: 15 seconds to build and run, not 25.
+rustc --edition 2024 -C opt-level=1 -o "$built/no-issuer" tools/temper-v2/src/structure/no_issuer.rs || exit 2
+"$built/no-issuer"

@@ -1,0 +1,57 @@
+# What TLC finds in each Quint model under models/kernel/quint, read by checks/85-quint-models-on-tlc on every run of the checks.
+# <model> | <settings, as run.sh takes them, or -> | <what TLC finds: nothing, deadlock, or the property broken> | <how far>
+# "nothing" is a complete pass, and how far is its distinct states and its depth. Anything else stops at TLC's first violation,
+# on one worker, so the search is breadth-first exactly, and how far is the states of its trace, the initial one among them, or
+# "trace not pinned".
+# The settings are the model's default size, with a rule taken out (REMOVED), one invariant in place of every property
+# (INVARIANT), a temporal property as well (PROPERTY), deadlock off, or another constant. models/kernel/quint/RESULTS.md says what
+# each finds, and README.md what each rule is.
+#
+# a_write_after_the_takeover_never_becomes_visible is broken on purpose: it is the reading of "replaced" that RESULTS.md's finding
+# shows false. Each witness is an invariant false in the state to reach, so a witness reached is one TLC breaks.
+#
+# The ports run at Stateright's `small`, where COMPARISON.md has each count equal to the Stateright model's.
+#
+# Four traces here are a state shorter than RESULTS.md's tables, which ran 4 workers, whose search is only close to breadth-first:
+# G-ACK, G-POS, REPLACE-CANCELS and RETRY-COUNTED. The trace for a temporal property is a loop TLC picks from the whole graph, and
+# its length isn't the same from run to run (19 and 20 states on one commit, on one worker), so only what it breaks is pinned.
+#
+# A deliberate change to a model changes its rows here in the same commit, and says why.
+log | - | nothing | 222708 states, depth 27
+log | REMOVED=G-BUMP | one_holder_per_actor_and_epoch | 3 states of trace
+log | REMOVED=G-RECHECK | an_answered_commit_survives_every_later_restore | 11 states of trace
+log | REMOVED=G-RECHECK-REPEAT | an_answered_commit_survives_every_later_restore | 18 states of trace
+log | REMOVED=G-ACK | an_answered_commit_survives_every_later_restore | 6 states of trace
+log | REMOVED=G-POS | one_commit_per_key | 8 states of trace
+log | REMOVED=G-DEDUP | one_commit_per_key | 10 states of trace
+log | REMOVED=G-FP | a_repeat_gets_its_first_receipt | 9 states of trace
+log | REMOVED=G-LOAD | an_answered_commit_survives_every_later_restore | 11 states of trace
+log | REMOVED=SNAP-FIRST | an_answered_commit_survives_every_later_restore | 6 states of trace
+log | REMOVED=RESTORE-NEWEST | a_replaced_holders_unanswered_write_never_becomes_visible | 10 states of trace
+log | INVARIANT=witness_two_nodes_hold_at_once | witness_two_nodes_hold_at_once | 3 states of trace
+log | INVARIANT=witness_the_fence_holds_an_answer_back | witness_the_fence_holds_an_answer_back | 5 states of trace
+log | INVARIANT=witness_a_write_lands_after_replacement | witness_a_write_lands_after_replacement | 10 states of trace
+log | INVARIANT=witness_a_repeat_reaches_the_new_holder | witness_a_repeat_reaches_the_new_holder | 11 states of trace
+log | INVARIANT=witness_an_answer_outlives_a_takeover | witness_an_answer_outlives_a_takeover | 12 states of trace
+log | INVARIANT=a_write_after_the_takeover_never_becomes_visible | a_write_after_the_takeover_never_becomes_visible | 8 states of trace
+timers | PROPERTY=every_timer_ends_under_a_fair_schedule | nothing | 143141 states, depth 35
+timers | REMOVED=G-LIVE | a_fire_applies_once | 7 states of trace
+timers | REMOVED=G-DUE | no_fire_before_its_due_time | 10 states of trace
+timers | REMOVED=G-WAKE | deadlock | 12 states of trace
+timers | REMOVED=G-WAKE DEADLOCK=off PROPERTY=every_timer_ends_under_a_fair_schedule | every_timer_ends_under_a_fair_schedule | trace not pinned
+timers | REMOVED=CANCEL-REMOVES | a_cancelled_or_replaced_timer_never_fires | 14 states of trace
+timers | REMOVED=REPLACE-CANCELS | a_replace_leaves_one_timer_live | 10 states of trace
+timers | REMOVED=GIVE-UP | deadlock | 17 states of trace
+timers | REMOVED=RETRIES-FIRST | a_give_up_is_recorded_after_every_retry | 15 states of trace
+timers | REMOVED=RETRY-COUNTED | a_give_up_is_recorded_after_every_retry | 18 states of trace
+timers | REMOVED=G-RECHECK | a_fire_applies_once | 19 states of trace
+timers | REMOVED=G-LOAD | a_fire_applies_once | 22 states of trace
+timers | REMOVED=SNAP-FIRST | a_fire_applies_once | 18 states of trace
+timers | INVARIANT=witness_an_unloaded_actor_has_a_due_timer | witness_an_unloaded_actor_has_a_due_timer | 10 states of trace
+timers | INVARIANT=witness_a_fire_is_in_flight_when_its_holder_is_replaced | witness_a_fire_is_in_flight_when_its_holder_is_replaced | 11 states of trace
+timers | INVARIANT=witness_a_cancel_stops_a_due_timer | witness_a_cancel_stops_a_due_timer | 11 states of trace
+timers | INVARIANT=witness_a_replace_races_a_fire | witness_a_replace_races_a_fire | 16 states of trace
+timers | INVARIANT=witness_a_second_fire_is_written_and_stays_hidden | witness_a_second_fire_is_written_and_stays_hidden | 17 states of trace
+timers | INVARIANT=witness_a_give_up_follows_a_takeover | witness_a_give_up_follows_a_takeover | 21 states of trace
+log_port | NODES={0,1} KEYS={0} MAX_DROPS=0 MAX_UNLOADS=0 | nothing | 22046 states, depth 24
+timers_port | WORKLOAD="arm" MAX_FAILURES=0 | nothing | 19134 states, depth 28

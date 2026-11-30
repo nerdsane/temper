@@ -1,0 +1,171 @@
+caught      int-eq-not-above: the gate: FAIL steps.txt line 264: marked no, and the checker says passes
+caught      int-eq-not-below: the gate: FAIL steps.txt line 263: marked no, and the checker says passes
+caught      ite-neg-branch-any-sides: the gate: FAIL a_branch_and_its_negation: the checker not-yet, and the manifest says accepts
+caught      int-geq-any-variable: the gate: FAIL steps.txt line 251: marked no, and the checker says passes
+caught      int-geq-bound-too-low: the gate: FAIL steps.txt line 246: marked no, and the checker says passes
+caught      int-geq-bound-too-high: the gate: FAIL a_bound_tightened_past_the_least: the checker accepted a proof of a false claim
+caught      trans-no-middle: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: edited step at command 79
+caught      cong-no-left-check: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: edited step at command 83
+caught      cong-ignores-open-scopes: the gate: FAIL equality_under_a_binder_rests_on_an_assumption: refused as NoRefutation, not SideConditionFails
+caught      distinct-elim-no-compare: the gate: FAIL distinct_with_another_meaning: the checker accepted a proof of a false claim
+caught      distinct-values-no-check: the gate: FAIL names_are_no_values: refused as NoRefutation, not SideConditionFails
+caught      aci-any: the gate: FAIL an_and_normalised_to_what_it_does_not_hold: the checker accepted a proof of a false claim
+caught      instantiate-no-sort: the gate: FAIL instantiating_at_another_sort: the checker accepted a proof of a false claim
+caught      instantiate-no-length: the gate: FAIL steps.txt line 290: marked no, and the checker says passes
+caught      rename-no-capture-check: the gate: FAIL renaming_to_a_bound_variable: refused as NoRefutation, not SideConditionFails
+caught      alpha-no-free-check: the gate: FAIL renaming_a_free_variable: the checker accepted a proof of a false claim
+caught      alpha-no-sort-check: the gate: FAIL renaming_to_another_sort: the checker accepted a proof of a false claim
+caught      exists-elim-no-compare: the gate: FAIL an_exists_eliminated_to_another_result: the checker accepted a proof of a false claim
+caught      var-elim-occurs: the gate: FAIL a_forall_eliminated_on_a_value_that_holds_its_variable: the checker accepted a proof of a false claim
+caught      var-elim-other-var: the gate: FAIL a_forall_eliminated_on_no_variable_of_its_own: the checker accepted a proof of a false claim
+caught      var-elim-no-compare: the gate: FAIL a_forall_eliminated_to_another_result: the checker accepted a proof of a false claim
+caught      miniscope-no-compare: the gate: FAIL a_forall_split_to_another_result: the checker accepted a proof of a false claim
+caught      unused-no-compare: the gate: FAIL members_as_a_map: the checker accepted a mutant: wrong rule name at command 164
+caught      dt-inst-no-compare: the gate: FAIL a_tester_that_builds_nothing: the checker accepted a proof of a false claim
+caught      dt-sel-no-compare: the gate: FAIL a_selector_picks_the_other_field: the checker accepted a proof of a false claim
+caught      dt-test-no-compare: the gate: FAIL a_tester_says_both: the checker accepted a proof of a false claim
+caught      dt-cons-any-head: the gate: FAIL two_constructors_said_equal_by_their_fields: the checker accepted a proof of a false claim
+caught      dt-cons-no-compare: the gate: FAIL one_constructor_said_unequal: the checker accepted a proof of a false claim
+caught      clash-right-any: the gate: FAIL a_clash_that_says_the_values_are_equal: the checker accepted a proof of a false claim
+caught      clash-no-distinct: the gate: FAIL a_clash_of_one_value_with_itself: the checker accepted a proof of a false claim
+caught      reorder-no-check: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: wrong rule name at command 145
+caught      chain-no-subset: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: swapped arguments at command 151
+caught      chain-no-length: the gate: FAIL steps.txt line 43: marked no, and the checker says passes
+caught      process-scope-any: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      and-elim-off-by-one: the gate: FAIL counter_stays_in_bound: the checker not-yet, and the manifest says accepts
+caught      res-pivot-swapped: the gate: FAIL counter_stays_in_bound: the checker not-yet, and the manifest says accepts
+caught      skolemize-no-not: the gate: FAIL unique_owner_over_a_map: the checker not-yet, and the manifest says accepts
+caught      dt-split-loses-one: the gate: FAIL every_row_no_solver_reaches: an agent's proof was refused: Refusal { command: 10, why: ConclusionDiffers }
+caught      lemma-not-negated: the gate: FAIL cites_a_lemma: an agent's proof was refused: Refusal { command: 5, why: PremisesDoNotFit }
+caught      eval-lt-as-le: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-ge-as-gt: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      eval-xor-or: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      poly-norm-any: the gate: FAIL polynomials_that_differ: the checker accepted a proof of a false claim
+caught      poly-neg-keeps-sign: the gate: FAIL each_operator_evaluated: an agent's proof was refused: Refusal { command: 50, why: SideConditionFails }
+caught      poly-rel-zero-scale: the gate: FAIL a_relation_scaled_by_zero: the checker accepted a proof of a false claim
+caught      poly-rel-no-sign: the gate: FAIL a_relation_scaled_by_two_signs: the checker accepted a proof of a false claim
+caught      poly-rel-no-args: the gate: FAIL a_relation_on_differences_nobody_scaled: the checker accepted a proof of a false claim
+caught      mult-neg-no-turn: the gate: FAIL a_negative_scale_keeps_less_than: the checker accepted a proof of a false claim
+caught      tight-wrong-way: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
+caught      sum-always-strict: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      distinct-any-call: the gate: FAIL names_are_no_values: refused as NoRefutation, not SideConditionFails
+caught      assume-any: the gate: FAIL counter_stays_in_bound: 4 questions stayed proved without one of 4 facts, and the proof assumes 4 of them
+caught      scope-names-stay: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      discharge-no-implication: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      no-end-check: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: cut-off proof at command 154
+caught      no-scope-check: the gate: FAIL whole.txt line 6: marked refused, and the checker says accepted
+caught      no-hash-check: the gate: FAIL proves_another_question: refused as NoRefutation, not ObligationDiffers
+caught      stated-ignored: the gate: FAIL states_what_the_rule_does_not_give: refused as NoRefutation, not ConclusionDiffers
+caught      subst-may-capture: the gate: FAIL instantiating_would_capture: refused as NoRefutation, not Term
+caught      subst-under-binder: the gate: FAIL an_inner_binder_read_as_the_outer: the checker accepted a proof of a false claim
+caught      witness-of-open: the gate: FAIL a_witness_of_an_open_formula: refused as NoRefutation, not Term
+caught      binder-repeat: the gate: FAIL an_inner_binder_merged_with_the_one_it_hides: refused as SideConditionFails, not Term
+caught      binder-empty: the gate: FAIL steps.txt line 420: marked no, and the checker says passes
+caught      witness-keeps-frees-wrong: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      ite-branches-any: the gate: FAIL steps.txt line 435: marked no, and the checker says passes
+caught      eq-any-sorts: the gate: FAIL a_term_with_no_sort: refused as NoRefutation, not Term
+caught      select-any-index: the gate: FAIL steps.txt line 432: marked no, and the checker says passes
+caught      question-may-say-var: the gate: FAIL holds_a_free_variable_anyway: its question holds_a_free_variable should have a model
+caught      question-may-purify: the gate: FAIL holds_a_skolem_anyway: its question holds_a_skolem should have a model
+caught      question-may-witness: the gate: FAIL holds_a_witness_anyway: its question holds_a_witness should have a model
+caught      reserved-free: the gate: FAIL declares_a_reserved_word_anyway: refused as NoRefutation, not ReservedName
+caught      row-var-rebinds: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: edited step at command 92
+caught      row-literal-matches-all: the gate: FAIL true_elim_of_an_equality_with_another: the checker accepted a proof of a false claim
+caught      row-kind-any: the gate: FAIL steps.txt line 30: both.out does not record that it refused 1 Term
+caught      row-bool-wrong: the gate: FAIL Z3 refutes the table's row bool-xor-false
+caught      list-row-de-morgan-wrong: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      list-row-distrib-wrong: the gate: FAIL steps.txt line 385: marked ok, and the checker says refused 1 ConclusionDiffers
+caught      list-spread-keeps-identity: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      eval-gt-as-ge: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-le-as-lt: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-implies-or: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-or-as-and: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-and-as-or: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-not-id: the gate: FAIL counter_stays_in_bound: the checker not-yet, and the manifest says accepts
+caught      eval-ite-swap: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-eq-neq: the gate: FAIL unique_owner_over_a_map: the checker not-yet, and the manifest says accepts
+caught      eval-sub-rev: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      eval-neg-id: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
+caught      poly-sub-keeps-sign: the gate: FAIL counter_stays_in_bound: the checker not-yet, and the manifest says accepts
+caught      poly-mul-drops-sort: the gate: FAIL steps.txt line 6: marked ok, and the checker says refused 1 SideConditionFails
+caught      cnf-and-neg-no-conj: the gate: FAIL counter_stays_in_bound: Z3 refutes a step the checker took, by cnf_and_neg
+caught      without-removes-all: the gate: FAIL counter_stays_in_bound: Z3 refutes a step the checker took, by resolution
+caught      aci-one-way-only: the gate: FAIL an_and_normalised_to_what_it_does_not_hold: the checker accepted a proof of a false claim
+caught      aci-or-never-tried: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      aci-and-never-tried: the gate: FAIL grant_budget_never_negative: the checker not-yet, and the manifest says accepts
+caught      aci-or-keeps-its-identity: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      aci-and-keeps-its-identity: the gate: FAIL grant_budget_never_negative: the checker not-yet, and the manifest says accepts
+caught      trichotomy-any-first-side: the gate: FAIL steps.txt line 467: marked no, and the checker says passes
+caught      trichotomy-any-second-side: the gate: FAIL steps.txt line 466: marked no, and the checker says passes
+caught      trichotomy-at-least-denies-more: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
+caught      trichotomy-at-most-denies-less: the gate: FAIL steps.txt line 447: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-negation-ignored: the gate: FAIL steps.txt line 468: marked no, and the checker says passes
+caught      trichotomy-gives-the-first-again: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
+caught      trichotomy-gives-less-for-more: the gate: FAIL steps.txt line 447: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-gives-less-for-equal: the gate: FAIL steps.txt line 449: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-takes-either-order: the gate: FAIL neither_more_nor_less_nor_the_same: the checker accepted a mutant: swapped arguments at command 69
+caught      prenex-merges-any-quantifier: the gate: FAIL a_forall_over_an_exists_merged: refused as NoRefutation, not SideConditionFails
+caught      prenex-stops-at-the-first-level: the gate: FAIL a_forall_merged_only_part_of_the_way: refused as NoRefutation, not SideConditionFails
+caught      prenex-no-comparison: the gate: FAIL each_value_is_that_one_or_is_not: the checker accepted a mutant: wrong rule name at command 19
+caught      prenex-loses-the-outer-binder: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
+caught      prenex-inner-first: the gate: FAIL steps.txt line 587: marked ok, and the checker says refused 1 SideConditionFails
+caught      prenex-keeps-the-nested-body: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
+caught      or-taut-no-negation: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
+caught      or-taut2-no-negation: the gate: FAIL each_value_is_not_that_one_or_is: the checker not-yet, and the manifest says accepts
+caught      or-taut-false: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
+caught      or-taut2-the-other-way: the gate: FAIL each_value_is_that_one_or_is_not: the checker accepted a mutant: wrong rule name at command 20
+caught      trichotomy-one-denied-twice: the gate: FAIL a_third_relation_from_one_denied_twice: refused as NoRefutation, not SideConditionFails
+caught      aci-flatten-drops: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      symm-loses-not: the gate: FAIL someone_is_still_owner: the checker not-yet, and the manifest says accepts
+caught      skolem-intro-other: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      mult-pos-condition-negative: the gate: FAIL every_row_no_solver_reaches: an agent's proof was refused: Refusal { command: 7, why: ConclusionDiffers }
+caught      sum-ub-eq-any: the gate: FAIL adding_at_least_as_at_most: the checker accepted a proof of a false claim
+caught      question-facts-any-sort: the gate: FAIL a_fact_that_is_no_formula_anyway: its question a_fact_that_is_no_formula should have a model
+caught      suppose-any-sort: the gate: FAIL steps.txt line 413: marked no, and the checker says passes
+caught      lemma-any-checker: the gate: FAIL another_checkers_lemma_is_no_lemma: refused as NoRefutation, not LemmaNotHeld
+caught      datatype-redeclare-any: the gate: FAIL a_lemma_read_over_another_datatype: refused as NoRefutation, not LemmaNotHeld
+caught      declare-any-twice: the gate: FAIL a_lemma_read_over_other_declarations: the checker accepted a proof of a false claim
+caught      tester-any-sort: the gate: FAIL steps.txt line 427: marked no, and the checker says passes
+caught      a-selector-said-twice: the gate: FAIL a_constructor_repeats_a_selector_to_prove_false: its question a_constructor_repeats_a_selector should have a model
+caught      a-constructor-said-twice: the gate: FAIL a_constructor_said_twice_anyway: its question a_constructor_said_twice should have a model
+caught      a-datatype-with-no-finite-value: the gate: FAIL a_datatype_with_no_finite_value_to_prove_false: its question a_datatype_with_no_finite_value should have a model
+caught      a-map-has-a-value-with-no-element: the gate: FAIL a_datatype_with_no_finite_value_through_a_map_anyway: its question a_datatype_with_no_finite_value_through_a_map should have a model
+caught      a-map-keyed-by-a-map: the gate: FAIL a_map_keyed_by_a_map_anyway: refused as NoRefutation, not Term
+caught      a-key-holding-a-map-in-a-record: the gate: FAIL a_map_keyed_by_a_record_holding_a_map_anyway: refused as NoRefutation, not Term
+caught      a-datatype-keying-a-map-by-itself: the gate: FAIL a_datatype_keying_a_map_by_itself_anyway: its question a_datatype_keying_a_map_by_itself should have a model
+caught      a-sort-named-as-a-builtin: the gate: FAIL a_sort_named_as_a_builtin_anyway: its question a_sort_named_as_a_builtin should have a model
+caught      a-binder-named-as-a-reserved-word: the gate: FAIL a_binder_named_true_anyway: refused as NoRefutation, not ReservedName
+caught      a-name-past-a-number-is-a-name: the gate: FAIL signatures.txt line 64: marked ReservedName, and the checker says reads
+caught      a-step-concludes-what-is-no-formula: the gate: FAIL steps.txt line 46: marked no, and the checker says passes
+caught      a-bar-is-a-letter: the gate: FAIL a_binder_quoted_true_anyway: the checker accepted a proof of a false claim
+caught      a-question-holds-any-word: the gate: FAIL a_binder_quoted_true_anyway: the checker accepted a proof of a false claim
+caught      a-numeral-may-lead-with-a-zero: the gate: FAIL a_numeral_with_a_leading_zero_anyway: refused as NoRefutation, not Unsupported
+caught      a-question-holds-any-character: the gate: FAIL a_fact_spaced_by_what_no_solver_spaces_anyway: its question a_fact_spaced_by_what_no_solver_spaces should have a model
+caught      a-no-break-space-is-plain: the gate: FAIL a_fact_spaced_by_what_no_solver_spaces_anyway: its question a_fact_spaced_by_what_no_solver_spaces should have a model
+caught      a-question-says-a-name-twice: the gate: FAIL a_constant_declared_twice_anyway: its question a_constant_declared_twice should have a model
+caught      a-question-says-a-sort-twice: the gate: FAIL signatures.txt line 76: marked Term, and the checker says reads
+caught      a-question-says-a-datatype-twice: the gate: FAIL a_datatype_declared_twice_anyway: its question a_datatype_declared_twice should have a model
+caught      let-is-a-name: the gate: FAIL a_constant_named_let_anyway: refused as NoRefutation, not ReservedName
+caught      a-dot-is-a-letter: the gate: FAIL signatures.txt line 133: marked ReservedName, and the checker says reads
+caught      a-solvers-sort-is-a-name: the gate: FAIL a_sort_a_solver_holds_for_itself_anyway: its question a_sort_a_solver_holds_for_itself should have a model
+caught      a-call-of-nothing: the gate: FAIL a_call_of_nothing_anyway: its question a_call_of_nothing should have a model
+caught      a-binder-hides-no-call: the gate: FAIL a_function_hidden_by_a_binder_anyway: its question a_function_hidden_by_a_binder should have a model
+caught      a-question-may-write-is: the gate: FAIL a_tester_only_the_proof_language_writes_anyway: its question a_tester_only_the_proof_language_writes should have a model
+caught      a-constructor-may-be-a-solvers-function: the gate: FAIL a_constructor_named_as_a_solvers_function_anyway: the checker accepted a proof of a false claim
+caught      a-selector-may-be-a-solvers-function: the gate: FAIL a_selector_named_as_a_solvers_tester_anyway: the checker accepted a proof of a false claim
+caught      is-dash-is-a-name: the gate: FAIL a_selector_named_as_a_solvers_tester_anyway: the checker accepted a proof of a false claim
+caught      a-solvers-family-is-a-name: the gate: FAIL signatures.txt line 245: marked ReservedName, and the checker says reads
+caught      abs-is-a-name: the gate: FAIL signatures.txt line 186: marked ReservedName, and the checker says reads
+caught      cnf-and-pos-row-leaves-out-its-item: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      cnf-or-neg-row-leaves-out-its-item: the gate: FAIL unique_owner_over_a_map: the checker not-yet, and the manifest says accepts
+caught      ethos-is-handed-no-proof: the gate: FAIL Ethos accepts a real proof with an edited step
+caught      logos-always-says-yes: the gate: FAIL Logos accepts a real proof with an edited step
+caught      basis-drops-the-bounds: the gate: FAIL counter_stays_in_bound: its basis prints the bounds [], and it was given [Printed("the explorer has not run: not yet")]
+caught      basis-names-a-fixed-solver: the gate: FAIL counter_stays_in_bound: its basis names the solver "cvc5", and this run read "cvc5 1.4.2 [git 282d5e0 on branch HEAD]"
+caught      basis-keeps-one-kernel-fact: the gate: FAIL timer_rank_goes_down: its basis says it assumes [(DueTimerFiresOrGiveUpIsJournaled, Assumed)], and it was given [DueTimerFiresOrGiveUpIsJournaled, QueuedFollowOnIsDeliveredOrEndsInAJournaledOutco
+caught      coordination-suggests-helper-facts: the gate: FAIL cross_record_with_no_cover: a verdict of rejected:needs-coordination suggests Some("add helper facts or proof steps in the proof language; the checker checks everything")
+caught      a-lemmas-facts-are-the-questions: the gate: FAIL a_lemmas_fact_assumed: the checker accepted a proof of a false claim
+caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/a_branch_and_its_negation.proof is not the proof cvc5 and the translation write today
+caught      the-judge-command-accepts-whatever-it-reads: the check: small-checker: the gate's judge says 'accepted' of a proof that assumes what is no fact
+caught      token-for-any-checker: the gate: FAIL no_number_is_both: its proof gave no token for its own question, or gave one for an edited rule or as another checker's
+170 of 170 Rust plants caught

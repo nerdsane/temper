@@ -1,0 +1,12 @@
+check: 40-core-build
+line: could not compile `temper-ir`
+why: the IR crate stops being no_std, so only the build with no operating system can see it.
+
+diff --git a/crates/temper-ir/src/lib.rs b/crates/temper-ir/src/lib.rs
+index 933d81f..6454ba3 100644
+--- a/crates/temper-ir/src/lib.rs
++++ b/crates/temper-ir/src/lib.rs
+@@ -1,3 +1,2 @@
+ //! Closed kinds and value types, canonical encoding, content hash and the transition table.
+-#![no_std]
+ 

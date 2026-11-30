@@ -1,0 +1,68 @@
+# One planted bug per line: patch name, then what its patch must do.
+#   refutes <witness>   the proof must fail, and the witness must prove the main claim false there
+#   real-runs           RealRuns must fail to build: the theorem would hold of nothing, or the
+#                       meaning is wrong in a way no proof about rules has to notice
+#   survives            the proof and the example must still build: what this proof cannot catch
+drop-an-action                          refutes Witness.DropAnAction
+drop-first-moves                        refutes Witness.DropFirstMoves
+ignores-effects                         refutes Witness.IgnoresEffects
+effects-in-sequence                     refutes Witness.EffectsInSequence
+and-becomes-or                          refutes Witness.AndBecomesOr
+at-most-swapped                         refutes Witness.AtMostSwapped
+assumes-the-rule-after                  refutes Witness.AssumesTheRuleAfter
+helper-never-proved                     refutes Witness.HelperNeverProved
+cross-drops-first-moves                 refutes Witness.CrossDropsFirstMoves
+cross-checks-one-record                 refutes Witness.CrossChecksOneRecord
+liveness-without-outline-counts         refutes Witness.LivenessWithoutOutlineCounts
+liveness-drops-give-up                  refutes Witness.LivenessDropsGiveUp
+liveness-asks-one-path                  refutes Witness.LivenessAsksOnePath
+liveness-reads-every-record-as-one      refutes Witness.LivenessReadsEveryRecordAsOne
+liveness-drops-arming                   refutes Witness.LivenessDropsArming
+step-skips-the-guard                    refutes Witness.StepSkipsTheGuard
+step-skips-source-statuses              refutes Witness.StepSkipsSourceStatuses
+step-skips-first-moves                  refutes Witness.StepSkipsFirstMoves
+step-swaps-before-and-after             refutes Witness.StepSwapsBeforeAndAfter
+question-ignores-initial-values         refutes Witness.QuestionIgnoresInitialValues
+valid-means-some-value                  refutes Witness.ValidMeansSomeValue
+an-arriving-move-may-stop               refutes Witness.ArrivalMayStop
+question-ignores-the-request            refutes Witness.RequestMayStop
+rearming-needs-no-question              refutes Witness.RearmingNeedsNoQuestion
+no-move-commits                         real-runs
+fairness-never-holds                    real-runs
+any-step-ends-a-follow-on               real-runs
+follow-on-input-is-dropped              real-runs
+timer-fires-before-it-is-due            real-runs
+outside-answer-is-ignored               real-runs
+give-up-answer-is-blank                 real-runs
+refused-move-still-queues               real-runs
+step-rule-claims-only-the-first-step    real-runs
+step-rule-claim-skips-first-moves       real-runs
+initial-values-ignored-on-both-sides    real-runs
+put-row-ignores-the-type                real-runs
+a-commit-drops-the-queue                real-runs
+give-up-goes-to-record-zero             real-runs
+give-up-runs-on-the-target              real-runs
+give-up-needs-nothing-due               real-runs
+timer-give-up-runs-its-fire             real-runs
+timer-due-is-read-before-the-move       real-runs
+timer-due-loses-the-commit-time         real-runs
+message-outcome-is-dropped              real-runs
+message-outcome-swaps-its-paths         real-runs
+a-fire-loses-its-time                   real-runs
+single-record-claim-only-at-the-start   real-runs
+single-record-claim-only-record-zero    real-runs
+cross-record-claim-only-one-type        real-runs
+liveness-claim-only-at-the-start        real-runs
+liveness-claim-says-only-it-exists      real-runs
+a-count-goes-below-zero                 real-runs
+settled-sides-still-run                 real-runs
+timer-wait-stops-before-the-move        real-runs
+a-request-never-stops                   real-runs
+a-request-stops-after-the-move          real-runs
+a-replaced-arming-stays                 real-runs
+replacing-ignores-the-record            real-runs
+replacing-ignores-the-record-type       real-runs
+replacing-takes-any-follow-on           real-runs
+of-two-armings-the-first-stands         real-runs
+a-replaced-arming-is-still-owed         real-runs
+same-mistake-on-both-sides              survives

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# The program taking a step the protocol forbids must fail the run through the trace check, and the
+# trace check going soft must fail a check. C-11's route is proven, and this proves nothing, so this
+# cannot meet C-11's row. It shows that what it runs is awake:
+#
+# - Each patch in guard-canaries/trace-check/ goes into a worktree of HEAD kept for this, and the check
+#   its header names must fail, saying what its header says. A patch with no `check:` or no `must-say:`
+#   line, one that does not apply or one that does not build has shown nothing, and fails this. Patches
+#   run one after another in one worktree with one build directory, kept at one path between runs, so
+#   that a patch rebuilds only what it and the last one touched.
+#
+# What this no longer shows (decision 204 (a)): the trace check's own four scenarios ran a sample actor
+# machine in place of the machine temper-serve runs, so they went with the old scenarios, and with them
+# the guard sweep (each guard in protocol.rs switched off in turn must fail planted_step_fails_the_run),
+# the fact sweep (each fact the recording brings taken away in turn must fail a scenario), and the 50
+# canaries whose check was one of those scenarios or a host conformance scenario. The trace check still
+# judges every step of every run, the storm's included, but nothing now shows that each of its guards
+# can fail, or that each fact it judges arrives. The two canaries left are 72's, on the copy's walk
+# against the log model.
+# covers = ["C-11"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["guard-canaries", "crates", "vendor", "scenarios", "checks", "models/trace-tie", "models/kernel/stateright/log", "tracked::(glob)**/RED.md", ".cargo"]
+set -euo pipefail
+# It builds the scenarios with each canary in, in directories of its own, so none of that goes into the tree's shared build directory.
+unset TEMPER_V2_SHARED_BUILD
+
+export state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
+mkdir -p "$state"
+# Two trees building into one directory at once can take one tree's crate for the other's, so one run
+# holds these at a time, and this runs on builds of its own.
+exec 9>"$state/trace-canary.lock"
+flock 9
+head="$(git rev-parse HEAD)"
+# One slot. Both canaries left run 72, which holds its own lock for the whole of its run, so the slots
+# ran them one at a time anyway, while each slot kept a build directory of its own: four of 28-29 GB on
+# the background checks' ws-6 on 14 November. Trees sharing one build directory at once would build
+# over one another, so one worktree and one build directory serve every patch in turn.
+slots=1
+for slot in $(seq 0 $((slots - 1))); do
+    work="$state/trace-canary-worktree-$slot"
+    if ! { [ -e "$work/.git" ] && git -C "$work" checkout --quiet --force --detach "$head"; }; then
+        git worktree prune
+        rm -rf "$work"
+        git worktree add --quiet --detach "$work" "$head"
+    fi
+done
+export seeds=8
+# A canary fails on an early seed, and with a patch in, the scenarios build in a fraction of the CPU at
+# opt-level 0. Dependencies stay at their own level, and debug assertions and overflow checks stay on.
+export CARGO_PROFILE_DEV_OPT_LEVEL=0
+missed=0
+miss() {
+    echo "$1: MISSED: $2"
+    if [ -n "${3:-}" ]; then
+        tail -n 5 <<<"$3" | cut -c1-300
+    fi
+    missed=1
+}
+header() {
+    sed -n "s/^$2: //p" "$1" | head -n 1
+}
+reset() {
+    git -C "$work" reset --quiet --hard HEAD
+    git -C "$work" clean --quiet -fd
+}
+
+# Does this scenario fail on some seed, saying this?
+scenario_says() {
+    local scenario="$1" must_say="$2" seed
+    said=""
+    for seed in $(seq 0 $((seeds - 1))); do
+        code=0
+        said="$(env -i "$binary" --run "$scenario" --seed "$seed" 2>&1)" || code=$?
+        if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# One patch, in the slot xargs gave it. It ends nonzero if the patch showed nothing.
+try_patch() {
+    local patch="$1" name check must_say
+    work="$state/trace-canary-worktree-$SLOT"
+    export CARGO_TARGET_DIR="$state/trace-canary-target-$SLOT"
+    binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
+    missed=0
+    name="$(basename "$patch" .patch)"
+    check="$(header "$patch" check)"
+    must_say="$(header "$patch" must-say)"
+    if [ -z "$check" ] || [ -z "$must_say" ]; then
+        miss "$name" "its header needs a check: and a must-say: line"
+        return "$missed"
+    fi
+    reset
+    if ! git -C "$work" apply --whitespace=nowarn "$patch"; then
+        miss "$name" "it does not apply"
+        return "$missed"
+    fi
+    if [ -x "$work/checks/$check" ]; then
+        code=0
+        said="$(cd "$work" && "./checks/$check" 2>&1)" || code=$?
+        if [ "$code" -eq 1 ] && grep -qF -- "$must_say" <<<"$said"; then
+            echo "$name: caught by $check"
+        else
+            miss "$name" "$check exited $code, and must exit 1 and say: $must_say" "$said"
+        fi
+        return "$missed"
+    fi
+    if ! built="$(cd "$work" && cargo build -q --locked -p temper-scenarios 2>&1)"; then
+        miss "$name" "it does not build" "$built"
+    elif scenario_says "$check" "$must_say"; then
+        echo "$name: caught by $check"
+    else
+        miss "$name" "$check, over $seeds seeds, must fail and say: $must_say" "$said"
+    fi
+    return "$missed"
+}
+export -f miss header reset scenario_says try_patch
+
+printf '%s\0' "$PWD"/guard-canaries/trace-check/*.patch |
+    xargs -0 -n 1 -P "$slots" --process-slot-var=SLOT bash -euo pipefail -c 'try_patch "$1"' _ || missed=1
+
+exit "$missed"

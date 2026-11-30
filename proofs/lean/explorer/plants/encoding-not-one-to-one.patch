@@ -1,0 +1,11 @@
+wrong: the table is claimed lawful for an encoding that may give two states one code
+must-break: hashTable_is_lawful
+--- a/Explorer/Hashing.lean
++++ b/Explorer/Hashing.lean
+@@ -33,5 +33,5 @@
+ theorem hashTable_is_lawful {encode : State → Code} (hash : Code → Nat)
+     (bytes : (Nat → List Code) → Nat)
+-    (oneToOne : ∀ one other, encode one = encode other → one = other) :
++    (oneToOne : ∀ one other, one = other → encode one = encode other) :
+     (hashTable encode hash bytes).Lawful where
+   contains_empty := by simp [hashTable]

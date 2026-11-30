@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# One meaning, past what a scenario can run, since a scenario's binary takes nothing from the OS. An app in the IR with
+# every operation of the value trait, and each way a move stops, through the production step over values and the
+# production step over solver terms, which must agree on every move and part on every second meaning. The small
+# evaluator against Z3 on those terms, under definitions of the signature's functions in Z3's own language, with what
+# the sample leaves out said by the run. The fixture's fixed list against the key written by hand, through the
+# explorer's replay on the production step it drives and as Quint tests on the pinned official Quint simulator's
+# TypeScript backend, and random traces of the fixture and of every other Quint file in the tree an app loads from, from
+# that simulator, replayed through the step.
+# Each path admission's search reports on those apps, as a Quint test on that simulator, and the proofs the install
+# checks' rule step stores for them, through Ethos and Logos. What waits, it prints as not yet (C-07's default): the
+# policy encoding against Cedar, on the prover's encoding of policy, and Stateright and TLC on the corpus apps.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-05"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/one-meaning", "checks/explorer/gate_apps", "tracked:*.qnt", "crate:temper-ir", "crate:temper-step", "crate:temper-quint", "crate:temper-check", "crate:temper-admission", "version:quint", "version:node", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+quint_tool="$(command -v quint)" || { echo "one-meaning: no quint on PATH"; exit 2; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "one-meaning: Quint is not the pinned 0.33.x"; exit 2 ;;
+esac
+solvers="${TEMPER_V2_SOLVERS:-}"
+z3="$solvers/z3"
+for tool in "$z3" "$solvers/cvc5" "$solvers/ethos" "$solvers/logos"; do
+    if [ ! -x "$tool" ]; then
+        echo "one-meaning: no ${tool##*/} where TEMPER_V2_SOLVERS says"
+        exit 2
+    fi
+done
+if [ ! -f "$solvers/cpc/Cpc.eo" ]; then
+    echo "one-meaning: no calculus for Ethos where TEMPER_V2_SOLVERS says"
+    exit 2
+fi
+case "$("$z3" --version)" in
+    "Z3 version 4.15.4 "*) ;;
+    *) echo "one-meaning: this is not the pinned Z3"; exit 2 ;;
+esac
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-quint -p temper-check -p temper-admission || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/one_meaning" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_quint=$debug/libtemper_quint.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_admission=$debug/libtemper_admission.rlib" \
+    checks/one-meaning/main.rs || exit 2
+"$built/one_meaning" "$PWD/checks/one-meaning" "$built" "$solvers"

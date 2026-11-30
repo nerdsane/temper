@@ -1,0 +1,15 @@
+check: 42-no-escapes
+line: Verus trust escape assume_new
+why: a Verus trust escape, where only a macro's input holds it.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..ce7fccb 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,6 @@
+ #![no_std]
++macro_rules! ignore {
++    ($($tokens:tt)*) => {};
++}
++ignore!(Tracked::assume_new());
+ 

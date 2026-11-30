@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# What a start, a read and an idle stretch cost, measured on the production machine on production nodes over the pinned
+# runtime's own engine, by what its bucket and transaction were asked and what its machine keeps. A start reads only the
+# end of one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
+# runtime's restore of that actor's database shown apart. A read of an actor, cold or warm, is held to B-06 by what the
+# bucket was asked of that actor's own keys, and what else it was asked meanwhile is printed apart, since the idle
+# stretch budgets it (decision 157). An idle actor causes nothing, loaded or not, and an idle
+# cluster's lease renewals stay within their budget and grow with nothing. A due actor is found with no record read. An
+# actor with work pending stays loaded and then goes. A machine keeps none of what it touched, and its start writes nothing.
+# What it can't measure yet, it prints as not yet. Exit 1 means a budget is broken, and exit 2 means this could not run.
+# covers = ["S-CLUSTER-06", "B-06", "B-07"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/start-read-idle", "crate:temper-serve", "crate:temper-admission", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-api", "crates/temper-simulate/src/draws.rs", "crates/temper-simulate/src/lib.rs", "crates/temper-simulate/src/world.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# What it links is what checks/10-build built, with the features `cargo build --workspace` settles, as temper-v2 dst
+# builds the scenarios: cargo finds it fresh, so nothing builds again. Each library is named by its own file under deps/,
+# which no other build of these features writes while this reads it.
+debug="$(mkdir -p "${CARGO_TARGET_DIR:-target}" && cd "${CARGO_TARGET_DIR:-target}" && pwd)/debug"
+externs=($(cargo build -q --locked --workspace --lib --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_sim"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rmeta") and "/deps/" in built:
+            print("--extern", name + "=" + built[: -len(".rmeta")] + ".rlib")
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "start-read-idle: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -o "$built/measure" -L "dependency=$debug/deps" "${externs[@]}" \
+    checks/start-read-idle/measure.rs || exit 2
+"$built/measure"

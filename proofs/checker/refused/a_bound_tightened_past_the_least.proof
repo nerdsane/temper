@@ -1,0 +1,9 @@
+; (>= (* 2 x) 6) is (>= x 3), and calling it (>= x 4) would make x = 3 impossible.
+(proves @this)
+(assume @scaled (>= (* 2 x) 6))
+(assume @under (< x 4))
+(step @claimed int_geq_scaled () ((= (>= (* 2 x) 6) (>= x 4))))
+(step @tight eq_resolve (@scaled @claimed) ())
+(step @as_a_negation arith-elim-lt () (x 4))
+(step @not_tight eq_resolve (@under @as_a_negation) ())
+(step @done contra (@tight @not_tight) () false)

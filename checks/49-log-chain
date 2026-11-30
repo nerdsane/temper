@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Each actor's log is hash-chained, a receipt and a read name the head at what they reflect, and the owner-only read of a
+# range gives a tool what it verifies from. This runs the production machine and walks what it answers, an
+# untampered log and each way root can change one. A live cluster under QA's hands is S-LOG-07's own route, and this is
+# what holds the code it runs on.
+# covers = ["S-LOG-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/log-chain", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$libs/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/chain" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    checks/log-chain/chain.rs || exit 2
+"$built/chain"

@@ -1,0 +1,32 @@
+check: an_actor_s_log_stays_within_its_checkpoints
+line: at a release that writes none: every commit from 0 is to stay, and no checkpoint
+by: v2-actor-db-cap
+why: S-COMMIT-03 and S-LOG-10 at release 1, which writes no record actor's checkpoint (WRITES_CHECKPOINTS false) so that a rollback lands on a build that reads none (Forum a Forum post): a commit due one writes it anyway and takes out the log before it, so the wait's log in the bucket no longer holds every commit from 0, and a checkpoint row stands beside it that the release this rolls back to never reads (t-v2-actor-db-cap). Planted from release 2, whose WRITES_CHECKPOINTS this turns off again, so the build is release 1's (t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 4ff3803960..0f7ea77528 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4267,9 +4267,6 @@ fn checkpoint_due_at(
+     commit: &CommitRecord,
+     txn: &mut impl Txn,
+ ) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {
+-    if !checkpoint::WRITES_CHECKPOINTS {
+-        return Ok(Ok(None));
+-    }
+     let mut log = LogSoFar::read(app, txn)?;
+     log.fold_commit(app, commit)?;
+     log.counted(commit, &commit.to_row()?);
+diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
+index 3a88a4aee9..c35f4d1d2b 100644
+--- a/crates/temper-kernel/src/commit/checkpoint.rs
++++ b/crates/temper-kernel/src/commit/checkpoint.rs
+@@ -82,7 +82,7 @@ fn no_commit() -> MachineError {
+ /// none, and on production its record actors reached `ACTOR_DATABASE` with every commit kept and failed every move
+ /// (focus, Forum a Forum post); each one's next commit here is due one and takes its log out. The log schema's
+ /// check reads it, so it holds this release to storing one.
+-pub const WRITES_CHECKPOINTS: bool = true;
++pub const WRITES_CHECKPOINTS: bool = false;
+ 
+ /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
+ const fn checkpoint_form() -> u8 {

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# What no scenario or other check reaches, each with what it must do: a verdict store that can't be written says
+# so, a byte keeps its one form, what a tenant and an app keep in the bucket holds their own actors' files and no
+# neighbour's, what the parser refuses says where and why, a proof's term reads or is refused, a `\u` escape and a
+# number read in a body or don't, what a caller hears of a control actor's refusal, a reply with a corrupt refusal
+# is no reply, what a machine does on an actor with no files, and an app of every form as the solver's questions. A
+# machine and what a node holds print the same on every run.
+# None of this is a path production takes, so 61-no-unrun-code doesn't count what this runs as run (decision 109): what
+# only this reaches is on that check's list, and in docs/NOT-WIRED.md with the unit that owes its caller.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-14"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/paths-nothing-else-runs", "checks/quint-skin", "crate:temper-admission", "crate:temper-api", "crate:temper-check", "crate:temper-host", "crate:temper-ir", "crate:temper-kernel", "crate:temper-quint-parser", "crate:temper-step", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+crates=(temper-admission temper-api temper-check temper-host temper-ir temper-kernel temper-quint-parser temper-step)
+packages=()
+externs=()
+for crate in "${crates[@]}"; do
+    packages+=(-p "$crate")
+    externs+=(--extern "${crate//-/_}=$libs/debug/lib${crate//-/_}.rlib")
+done
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
+rustc --edition 2024 -o "$built/paths" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/paths-nothing-else-runs/paths.rs || exit 2
+"$built/paths" "$built"

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The ID lists match SPEC; covers lines, plants and RED.md files name only what exists, and nothing
+# under plants/ goes unrun; every check names an ID and a route; each scenario is compiled and the
+# binary calls the simulator; no unit test or doc test lands; on a small history of its own, what the
+# rules of red allow counts and what they refuse does not.
+# covers = ["C-07"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- ledger-check

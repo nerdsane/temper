@@ -1,0 +1,13 @@
+check: 50-ledger
+line: 10-build: a scenario's route is dst; any other route is a script in checks/
+why: a file under scenarios/ claims a script as its check, and a route that needs no red.
+
+diff --git a/scenarios/note.rs b/scenarios/note.rs
+new file mode 100644
+index 0000000..dd907f8
+--- /dev/null
++++ b/scenarios/note.rs
+@@ -0,0 +1,3 @@
++//! covers = ["C-07"]
++//! route = "structure"
++//! check = "10-build"

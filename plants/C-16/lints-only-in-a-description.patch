@@ -1,0 +1,19 @@
+check: 42-no-escapes
+line: temper-step does not set [lints] workspace = true
+why: a kernel crate has no lints table, only its lines inside a string.
+
+diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml
+index d7bddfb..dbe12af 100644
+--- a/crates/temper-step/Cargo.toml
++++ b/crates/temper-step/Cargo.toml
+@@ -4,2 +4,5 @@
+-description = "The one interpreter of the transition table, written once over a value trait"
++description = """
++[lints]
++workspace = true
++"""
+ edition.workspace = true
+@@ -11,3 +14,1 @@
+ 
+-[lints]
+-workspace = true

@@ -1,0 +1,13 @@
+check: 42-no-escapes
+line: #[rustfmt::...], which takes code out of the one format
+why: an attribute that takes code out of the one format.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..6225e12 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++#[rustfmt::skip]
++pub fn wide() {}
+ 

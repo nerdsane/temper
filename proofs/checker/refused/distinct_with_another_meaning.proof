@@ -1,0 +1,10 @@
+; `distinct-elim`: the right side must be what `distinct` means.
+(proves @this)
+(step @x distinct-elim () ((= (distinct 1 1) true)))
+(step @y distinct-elim () ((= (distinct 1 1) (not (= 1 1)))))
+(step @sx symm (@x) ())
+(step @c trans (@sx @y) ())
+(step @sc symm (@c) ())
+(step @not true_elim (@sc) ())
+(step @r refl () (1))
+(step @done contra (@r @not) () false)

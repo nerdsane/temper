@@ -1,0 +1,10 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -252,6 +252,7 @@
+       holds.eval (twoRecordsView left right) = true
+   | .stepRule recordType holds ofNewRecord =>
+     ∀ run n move view,
++      n = 0 →
+       attemptOf app (worldAt app run n) (run n) = some move →
+       move.action.recordType = recordType →
+       allowedView (takeFollowOn (worldAt app run n) (run n)) move = some view →

@@ -1,0 +1,18 @@
+check: 49-module-proofs
+line: let through a branch on the target it is built for
+by: plantwriter
+why: S-MODULE-08 (Verus proves every module against its contract, with no trust escape in module source): admission admits a module source that calls cfg!, so a module that branches on it has Verus prove the host's branch while its wasm32 build runs the other, and a module proved against its contract can answer what the contract forbids on a node.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index 74873e958..9818e83c6 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -61,7 +61,7 @@ const TRUST_ESCAPES: &[&str] = &[
+ /// proof file, and rustc builds it for wasm32, in another file, at another line, under another crate's name, so a branch
+ /// on one has Verus prove a branch a node need not run (finding 219). As names they are free, a variable may be `line`,
+ /// but no `use` item may name one, so none is called under another name.
+-const PLACE_MACROS: [&str; 5] = ["cfg", "line", "column", "file", "module_path"];
++const PLACE_MACROS: [&str; 4] = ["line", "column", "file", "module_path"];
+ 
+ /// Each word and each mark of punctuation an author wrote, in order, past its comments and its literals, or why it does
+ /// not read as Rust's tokens: a word as its name, a raw identifier as its plain one, and a mark as its one character, so

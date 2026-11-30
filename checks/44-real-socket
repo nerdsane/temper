@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# The door's client on this host's OS sockets, as a node runs it: each way a far side ends a body, the
+# replies it can't read, a name through the host's resolver, nothing listening, a far side that never answers,
+# a call that may reach public addresses alone, and a key that goes out in its header and is checked against
+# what is kept. And its TLS against rustls's own server with certificates openssl made here: a certificate the
+# operator's authority signed, one no trusted authority signed, one for another name and one whose time has
+# ended, an authority file that is no certificate, the public roots a node is given by default
+# (deploy/roots/mozilla.pem), a far side that answers TLS in plain HTTP, and a handshake cut or left unanswered
+# (decision 143, item 12). A scenario runs the client over the simulator's network, so without this no check runs
+# `OsNetwork`, nor the client's TLS on an OS socket.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-14"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/real-socket", "deploy/roots", "crate:temper-egress", "crate:temper-io", "crate:temper-ir", ".cargo", "version:python3"]
+set -uo pipefail
+command -v openssl >/dev/null || { echo "real-socket: openssl is not here, so this can't run"; exit 2; }
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-egress -p temper-io -p temper-ir \
+    --message-format=json-render-diagnostics >"$built/built" || exit 2
+# The rustls the egress crate was just built with, as this build's own messages name it: a shared build directory
+# holds others' too.
+rustls_lib="$(python3 -I -c '
+import json, sys
+for line in open(sys.argv[1]):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    if message.get("reason") == "compiler-artifact" and message["target"]["name"] == "rustls":
+        print(*[name for name in message["filenames"] if name.endswith(".rlib")])
+' "$built/built" | tail -n 1)"
+[ -n "$rustls_lib" ] || { echo "real-socket: no rustls was built, so this can't run"; exit 2; }
+rustc --edition 2024 -o "$built/calls" -L "dependency=$shared/debug/deps" \
+    --extern "temper_egress=$libs/debug/libtemper_egress.rlib" \
+    --extern "temper_io=$libs/debug/libtemper_io.rlib" \
+    --extern "temper_ir=$libs/debug/libtemper_ir.rlib" \
+    --extern "rustls=$rustls_lib" \
+    checks/real-socket/calls.rs || exit 2
+
+# Two authorities, the operator's and a stranger's, and certificates for loopback's address.
+keys="$built/keys"
+mkdir -p "$keys" || exit 2
+curve=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes)
+made() {
+    local name=$1 authority=$2 names=$3
+    openssl req -new "${curve[@]}" -subj "/CN=$name" -keyout "$keys/$name-key.pem" -out "$keys/$name.csr" 2>/dev/null &&
+        openssl x509 -req -in "$keys/$name.csr" -CA "$keys/$authority.pem" -CAkey "$keys/$authority-key.pem" \
+            -CAcreateserial -days 2 -out "$keys/$name.pem" \
+            -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$names") 2>/dev/null
+}
+for authority in authority stranger-authority; do
+    openssl req -x509 "${curve[@]}" -subj "/CN=real-socket $authority" -days 2 \
+        -keyout "$keys/$authority-key.pem" -out "$keys/$authority.pem" 2>/dev/null || exit 2
+done
+made good authority IP:127.0.0.1 || exit 2
+made stranger stranger-authority IP:127.0.0.1 || exit 2
+made other authority DNS:other.example || exit 2
+# A certificate whose time ended in 2020, which only openssl's ca can date.
+openssl req -new "${curve[@]}" -subj /CN=expired -keyout "$keys/expired-key.pem" -out "$keys/expired.csr" 2>/dev/null || exit 2
+: >"$keys/index.txt"
+printf '01\n' >"$keys/serial"
+printf '[ca]\ndefault_ca = here\n[here]\ndatabase = %s/index.txt\nnew_certs_dir = %s\nserial = %s/serial\ndefault_md = sha256\npolicy = any\n[any]\ncommonName = supplied\n' \
+    "$keys" "$keys" "$keys" >"$keys/ca.cnf"
+openssl ca -batch -notext -config "$keys/ca.cnf" -cert "$keys/authority.pem" -keyfile "$keys/authority-key.pem" \
+    -in "$keys/expired.csr" -out "$keys/expired.pem" -startdate 20200101000000Z -enddate 20200102000000Z \
+    -extfile <(printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n') 2>/dev/null || exit 2
+
+"$built/calls" "$keys"

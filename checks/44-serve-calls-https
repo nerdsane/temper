@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# TLS out on the serving program itself (Sesh, decision 138 item 7 and decision 143 item 12), as an OS process on a
+# SeaweedFS bucket: the node's vault keeps its key table and sealed values on a store that speaks only TLS, a second
+# SeaweedFS with a certificate from an authority made here, so the node's own client meets a TLS server it did not make.
+# A node told of that authority in --egress-authorities puts an app's data key and a person's sealed value on the store;
+# a node told of no authority reaches no https address, so the same write reaches nothing there; and a node told of a
+# file that holds no certificate does not start. The node's listener is plain HTTP on loopback, as every first-run tool
+# runs it.
+# The bucket stays the pinned runtime's own client, below the seam. Exit 1 means a promise is broken, and exit 2 that
+# this could not run.
+# covers = ["S-DOOR-03"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+set -u
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+root=$(pwd)
+for tool in docker curl openssl python3; do
+    command -v "$tool" >/dev/null || { echo "serve-calls-https: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-calls-https: the store's image can't be had, so this can't run"; exit 2; }
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+serve=$built/temper-serve
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
+work=$(mktemp -d) || exit 2
+bucket=temper-https-bucket-$$; store=temper-https-store-$$
+pid=
+finish() {
+    [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+    docker rm -f "$bucket" "$store" >/dev/null 2>&1
+    rm -rf "$work"
+}
+trap finish EXIT
+token="python3 -I $root/tools/first-run/token.py"
+keys=$work/keys
+mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node" "$work/stores"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf"
+    openssl rand -hex 32 >"$keys/root")
+read -r ox oy < <($token key "$keys/operator.pem")
+read -r sx sy < <($token key "$keys/site.pem")
+operator=https://operator.serve-tls.invalid/ site=https://site.serve-tls.invalid/
+printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
+$token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
+(umask 077; "$root/tools/first-run/node-keys.sh" "$keys")
+
+# The operator's authority for https, and a certificate under it for the node's listener and one for the store.
+tls=$work/tls
+mkdir -p "$tls"
+curve=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes)
+openssl req -x509 "${curve[@]}" -subj "/CN=serve-tls authority" -days 2 \
+    -keyout "$tls/authority-key.pem" -out "$tls/authority.pem" 2>/dev/null || exit 2
+for name in store; do
+    openssl req -new "${curve[@]}" -subj "/CN=$name" -keyout "$tls/$name-key.pem" -out "$tls/$name.csr" 2>/dev/null &&
+        openssl x509 -req -in "$tls/$name.csr" -CA "$tls/authority.pem" -CAkey "$tls/authority-key.pem" -CAcreateserial \
+            -days 2 -out "$tls/$name.pem" \
+            -extfile <(printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n') \
+            2>/dev/null || exit 2
+done
+chmod 644 "$tls"/*.pem
+
+# The bucket's, the store's, and twelve for the nodes from node_port up (each listener with its messaging port the
+# next one, the second node ten up): each below the ephemeral range and free, and no two the same
+# (tools/first-run/free-ports.py).
+read -r port store_port node_port < <(python3 -I "$root/tools/first-run/free-ports.py" 1 1 12)
+[ -n "${node_port:-}" ] || { echo "serve-calls-https: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-calls-https: the bucket did not start"; exit 2; }
+# The store speaks only TLS, and answers unsigned requests, which is all the kernel's client sends (docs/NOT-WIRED.md).
+docker run -d --name "$store" --user "$(id -u):$(id -g)" -p "127.0.0.1:$store_port:8333" -v "$work/store:/data" \
+    -v "$tls:/tls:ro" "$image" server -dir=/data -s3 -s3.port=8333 -s3.cert.file=/tls/store.pem \
+    -s3.key.file=/tls/store-key.pem -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null ||
+    { echo "serve-calls-https: the store did not start"; exit 2; }
+echo ready >"$work/ready"
+up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$@")" = 200 ]; }
+for _ in $(seq 1 90); do
+    curl -s --config "$work/secrets/curl.conf" -o /dev/null -X PUT "http://127.0.0.1:$port/run"
+    up --config "$work/secrets/curl.conf" -T "$work/ready" "http://127.0.0.1:$port/run/ready" && break
+    sleep 1
+done
+curl -s --config "$work/secrets/curl.conf" -o /dev/null -X DELETE "http://127.0.0.1:$port/run/ready"
+store_url=https://127.0.0.1:$store_port
+for _ in $(seq 1 90); do
+    curl -s --cacert "$tls/authority.pem" -o /dev/null -X PUT "$store_url/vault"
+    up --cacert "$tls/authority.pem" -T "$work/ready" "$store_url/vault/ready" && break
+    sleep 1
+done
+up --cacert "$tls/authority.pem" -T "$work/ready" "$store_url/vault/ready" ||
+    { echo "serve-calls-https: the store did not come up over https"; exit 2; }
+
+broken=0
+wrong() { echo "serve-calls-https: $1"; broken=1; }
+
+# A node told of a file that holds no certificate for --egress-authorities does not start.
+printf -- '-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n' >"$tls/not-an-authority.pem"
+said=$("$serve" --listen ":$node_port" --bucket-endpoint "http://127.0.0.1:$port" --bucket run \
+    --bucket-keys "$work/secrets/keys" --node 1 --data "$work/node" --root-key "$keys/root" \
+    --platform-issuer "$keys/operator-issuer" --messaging ":$((node_port + 1))" \
+    --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" \
+    --vault-store "$store_url/vault/" --egress-authorities "$tls/not-an-authority.pem" 2>&1 | tail -1)
+case "$said" in
+    *"will not serve:"*"--egress-authorities"*) ;;
+    *) wrong "a node told of an authority file that holds no certificate said: $said" ;;
+esac
+
+ulimit -n "$(ulimit -Hn)"
+# Starts a node on this data directory and listener port, with these flags beside the usual ones.
+node() { # <data> <port> [flag]...
+    local data=$1 at=$2
+    shift 2
+    mkdir -p "$data"
+    "$serve" --listen ":$at" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
+        --node 1 --data "$data" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
+        --messaging ":$((at + 1))" --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" \
+        --node-key "$keys/node-key.pem" --vault-store "$store_url/vault/" --stores "$work/stores" "$@" \
+        >>"$work/out/node-$at.log" 2>&1 &
+    pid=$!
+    for _ in $(seq 1 900); do
+        grep -q 'listening on' "$work/out/node-$at.log" && return 0
+        kill -0 "$pid" 2>/dev/null || { echo "serve-calls-https: the node exited"; tail -n 20 "$work/out/node-$at.log"; exit 2; }
+        sleep 0.2
+    done
+    echo "serve-calls-https: the node did not come up"
+    exit 2
+}
+n=0
+code=
+call() { # <port> <who> <path> <file holding the body> [header]...
+    local at=$1 who=$2 path=$3 body=$4
+    shift 4
+    n=$((n + 1))
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")" >"$keys/curl.conf"
+    local extra=() header
+    for header in "$@"; do extra+=(-H "$header"); done
+    code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/said" -w '%{http_code}' -X POST \
+        -H "Idempotency-Key: serve-calls-https-$n" "${extra[@]}" --data-binary "@$body" "http://127.0.0.1:$at$path")
+}
+said() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$work/out/said"; }
+body() { printf '%s' "$1" >"$work/out/body"; echo "$work/out/body"; }
+expect() { [ "$code" = "$1" ] || wrong "$2 answered $code, and should answer $1: $(cut -c1-200 "$work/out/said")"; }
+listed() {
+    curl -s --cacert "$tls/authority.pem" "$store_url/vault?list-type=2" | tr '<' '\n' | sed -n 's/^Key>//p'
+}
+# A tenant, a binding of the site's people, and an app, on the node at this port. What each answered is the caller's to
+# judge, since a node that reaches no store may answer none.
+codes=
+an_app() { # <port> <readable name>
+    call "$1" platform /tenants "$(body '{}')"
+    codes="$code"
+    tenant=$(said tenant)
+    call "$1" platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true}")"
+    codes="$codes $code"
+    call "$1" ann /apps "$(body "{\"readable_name\":\"$2\"}")"
+    codes="$codes $code"
+}
+
+# A node that trusts no authority reaches no https address: its first app's data key lands nowhere on the store.
+before=$(listed | grep -c '/keys/' || true)
+node "$work/node-none" "$node_port"
+an_app "$node_port" untrusting
+after=$(listed | grep -c '/keys/' || true)
+[ "$after" = "$before" ] || wrong "a node that trusts no authority put $((after - before)) key(s) on the https store"
+kill -9 "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+
+# A node that trusts the operator's authority puts an app's data key, and a person's sealed value, on the https store.
+other_port=$((node_port + 10))
+node "$work/node" "$other_port" --egress-authorities "$tls/authority.pem"
+an_app "$other_port" notes
+[ "$codes" = "200 200 200" ] || wrong "a tenant, a binding and an app answered $codes, and should answer 200 each"
+app=$(said app)
+listed | grep -q '/keys/.*/app$' || wrong "a new app's data key did not reach the https store"
+# An app that serves no bundle has no policy, so its maker first brings one whose policy lets a person write its keys
+# (decision 191 (p) C1, S-DOOR-03), as checks/44-vault-runs does: admitted into the app's own store, proposed and
+# deployed over HTTP, and waited for until the node serves it.
+width() { printf '%32s' "$1" | tr ' ' 0; }
+PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
+    --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "serve-calls-https: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
+call "$other_port" ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
+expect 200 "the maker's first bundle"
+deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
+status=/status/$app
+for _ in $(seq 1 20); do
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/platform.token")" >"$keys/curl.conf"
+    curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/status" "http://127.0.0.1:$other_port$status" || break
+    adopted=$(sed -n 's/.*"adopted_through":\([0-9]*\).*/\1/p' "$work/out/status")
+    [ "${adopted:-0}" -ge "${deployed:-1}" ] && break
+    after=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$work/out/status")
+    [ -n "$after" ] || break
+    status="/status/$app?after=$after"
+done
+printf 'serve-calls-https-%s' "$(openssl rand -hex 8)" >"$work/out/value"
+call "$other_port" ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
+expect 200 "a person's first write of a vault key"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+listed | grep -q "/app/api_token/$version$" || wrong "a sealed value did not reach the https store at its version"
+
+kill -9 "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+[ "$broken" = 0 ] && echo "serve-calls-https: ok"
+exit "$broken"

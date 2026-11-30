@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -162,7 +162,7 @@
+ /-- Step rule: one question per action on the type, first moves included (S-IR-04). -/
+ def stepRuleQuestions (app : App) (recordType : String)
+     (holds : Expr BeforeAndAfter .bool) (ofNewRecord : Expr OneRecord .bool) : List Question :=
+-  (actionsOn app recordType).map (keepsStepRule holds ofNewRecord)
++  ((actionsOn app recordType).filter (·.startsOnExisting)).map (keepsStepRule holds ofNewRecord)
+ 
+ /-- A record is waiting: the rule's trigger holds and what it leads to does not yet. -/
+ def waiting (whenever eventually : Expr OneRecord .bool) (record : RowTerms) : Question :=

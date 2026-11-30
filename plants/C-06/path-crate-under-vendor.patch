@@ -1,0 +1,48 @@
+check: 41-crate-graph
+line: vendor/anything, neither in the workspace nor the pinned runtime
+why: a kernel crate links a crate under vendor/ that is not the pinned runtime.
+
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
+new file mode 100644
+index 00000000..87a89b6f
+--- /dev/null
++++ b/crates/temper-bundle/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "temper-bundle"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
++
++[dependencies]
++anything = { path = "../../vendor/anything" }
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
+new file mode 100644
+index 00000000..b845aebe
+--- /dev/null
++++ b/crates/temper-bundle/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.
+diff --git a/vendor/anything/Cargo.toml b/vendor/anything/Cargo.toml
+new file mode 100644
+index 00000000..dcbd0d85
+--- /dev/null
++++ b/vendor/anything/Cargo.toml
+@@ -0,0 +1,6 @@
++[package]
++name = "anything"
++version = "0.1.0"
++edition = "2024"
++
++[workspace]
+diff --git a/vendor/anything/src/lib.rs b/vendor/anything/src/lib.rs
+new file mode 100644
+index 00000000..3a825e97
+--- /dev/null
++++ b/vendor/anything/src/lib.rs
+@@ -0,0 +1 @@
++//! Under vendor/, and not the pinned runtime.

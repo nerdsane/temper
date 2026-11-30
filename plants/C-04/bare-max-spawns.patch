@@ -1,0 +1,27 @@
+check: 46-limits
+line: crates/temper-step/src/interpret.rs: the constant MAX_SPAWNS is a bare number
+why: C-04, L2-077: a bare const MAX_SPAWNS: usize = 8, with no unit and no reason, and a move's spawns past it dropped with no word said.
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index a0a1b1cf8..f300be166 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3662,6 +3662,8 @@ fn status_plans<S: ValueSide>(
+     Ok(plans)
+ }
+ 
++const MAX_SPAWNS: usize = 8;
++
+ fn apply_effect<S: ValueSide>(
+     side: &mut S,
+     on: &OnMove<'_, '_, S::Term>,
+@@ -3715,6 +3717,9 @@ fn apply_effect<S: ValueSide>(
+             let Some(declared) = app.record(record) else {
+                 return Err(StepError::NotDeclared(record.clone()));
+             };
++            if writes.written.len() > MAX_SPAWNS {
++                return Ok(None);
++            }
+             let child = evaluate(side, child, frame, depth.child())?;
+             let child = side.id_of(record, &child)?;
+             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;

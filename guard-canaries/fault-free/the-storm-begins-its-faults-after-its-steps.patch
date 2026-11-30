@@ -1,0 +1,23 @@
+# A canary: the storm begins its faults after its steps, so its whole workload runs with them held. The guard must
+# fail it: the call after the storm's setup must be begin_faults.
+# expect: decision 207: in scenarios/suite/storm.rs storm, the call after set_up_before_the_faults must be begin_faults; it is begin
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index df5cddf69a..e538194b82 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -2667,7 +2667,6 @@ impl Run {
+         // The installs storm's install path is its subject, under its faults since the run's first step.
+         if !self.shape.sets_up_under_its_faults {
+             self.set_up_before_the_faults()?;
+-            self.sim.begin_faults().map_err(|why| self.failed(why))?;
+         }
+         self.across.begin();
+         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
+@@ -2684,6 +2683,7 @@ impl Run {
+                 self.after_a_takeover()?;
+             }
+         }
++        self.sim.begin_faults().map_err(|why| self.failed(why))?;
+         eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
+         // How many of its moves, its setup's among them, the storm drew by a record's heard status, by record type:
+         // one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.

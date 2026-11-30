@@ -1,0 +1,18 @@
+check: a_storm_holds_every_invariant
+invariant: values_sealed_at_their_version
+by: plantwriter
+why: S-DOOR-03's variant, the sealing key kept on one node only, as this vault can reach it: the vault keeps nothing of its own, so the sealing node seals a value under a key it draws for that one seal and puts in no key table. No other node, no backup and no later read has that key, so the value opens nowhere, and losing the node loses nothing more.
+
+diff --git a/crates/temper-egress/src/vault.rs b/crates/temper-egress/src/vault.rs
+index ce7a4be0d..3ae7de064 100644
+--- a/crates/temper-egress/src/vault.rs
++++ b/crates/temper-egress/src/vault.rs
+@@ -125,7 +125,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
+             return Err(VaultFailed::NotWhatWasJournaled);
+         };
+         let version = sealed.position();
+-        let data_key = self.data_key(key).await?;
++        let data_key = KeyMaterial::from_bytes(self.drawn());
+         let target = self.target(&object_named(key, version))?;
+         let request = Request {
+             method: Method::Put,

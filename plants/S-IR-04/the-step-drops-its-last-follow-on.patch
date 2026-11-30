@@ -1,0 +1,16 @@
+check: 49-quint-walks-the-step
+line: book: Quint's follow-ons are ["make if missing openvenue", "make issue", "make printpass"] and the step's are ["make issue", "make printpass"]
+why: S-IR-04: the step leaves out the last follow-on a move asks for, so what the machine does after a move is not what Quint's next state holds.
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index a0a1b1cf8..c59a6618b 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3358,6 +3358,7 @@ pub fn transition<S: ValueSide>(
+         assert(status_timers_left::<S>(answers, *app, *action, *before, *given_id, depth.levels(), writes.next, status_timers@));
+     }
+     @*/
++    follow_ons.pop();
+     Ok(Decided::Applied(Transition {
+         next: writes.next,
+         written: writes.written,

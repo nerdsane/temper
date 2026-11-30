@@ -1,0 +1,17 @@
+check: outside_work_holds_through_a_storm
+invariant: effects_run_after_the_commit
+by: plantwriter
+why: S-WORK-07's planted variant, a resend after a transient answer at a destination that declares at most once: a transient answer there is taken as at any destination, so its effect is tried again with a backoff where it should end failed, and the target sees a second request.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 06e3cf71a..771143570 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3370,7 +3370,6 @@ impl MoveMachine {
+             }
+             AttemptHeard::Failed => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
+             AttemptHeard::Refused(input) => (AttemptEnd::Refused, Some(EffectOutcome::Refused), input),
+-            AttemptHeard::Transient if at_most_once => (AttemptEnd::Transient, Some(EffectOutcome::Failed), Vec::new()),
+             AttemptHeard::Transient => {
+                 let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
+                 (AttemptEnd::Transient, come_to, Vec::new())

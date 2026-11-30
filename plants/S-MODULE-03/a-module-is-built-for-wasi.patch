@@ -1,0 +1,17 @@
+check: 49-module-build
+line: a module built from Rust reads as Refused("wasi:io/poll@0.2.12")
+why: S-MODULE-03, decision 191 (o): a module is built for wasm32-wasip2, whose standard library reaches the host through WASI, so a module that reads the clock imports the host's clock where it should stop where it reads it.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index 189914123..a5b1e1906 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -1079,7 +1079,7 @@ fn build(
+         "--edition=2021",
+         "--crate-type=cdylib",
+         "--crate-name=temper_module",
+-        "--target=wasm32-unknown-unknown",
++        "--target=wasm32-wasip2",
+         "-Clinker=wasm-component-ld",
+         "-Copt-level=3",
+         "-Cpanic=abort",

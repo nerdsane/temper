@@ -1,0 +1,17 @@
+check: 49-quint-forms
+line: sender: through the kernel's delivery the entry's commit left Err("the entry's move was refused: EffectCannotApply
+why: S-IR-02: the receiver of a message's copy decides its move with no sender, so a move a message caused can't read the record that sent it: the step refuses it, its answer to the sender unplanned (EffectCannotApply), and nothing is sent (decision 191 (j)).
+
+diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs
+index 1c4bcfb..4b7e4ec 100644
+--- a/crates/temper-kernel/src/commit/delivery.rs
++++ b/crates/temper-kernel/src/commit/delivery.rs
+@@ -596,7 +596,7 @@ impl MoveMachine {
+                     let carried = Carried {
+                         key: copy.key.clone(),
+                         message_outcome: None,
+-                        sender: Some(copy.sender.clone()),
++                        sender: None,
+                     };
+                     let asked = (request.as_ref(), Cause::Message, None, Some(carried));
+                     let position = log.next_position;

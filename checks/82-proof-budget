@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Proof and exploration stay inside B-04's budgets, one per rule and one per app, counted in cvc5's and
+# Z3's own resource units, proof-checker steps, explored states and bytes per explored state, and never by
+# a clock. The numbers must be what the one calibration in proofs/budget/calibration.txt allows, which comes
+# to under six seconds at its rates, a fixture's. What a user's app takes is measured on the laptop, by
+# `explorer-check gate-times`, against B-04's limit in seconds. A fixture app that needs twice its budget and a fixture rule that needs three times
+# its own, in an app that fits, are refused by name, stopped at the budget and not after a wait. A second
+# run asks no solver, a changed obligation goes to one, and the small checker runs in this process. Each
+# planted mutant comes back with its counterexample inside the same budgets, and the explorer must use
+# fewer instructions per generated state than Stateright on the same protocol, which a hardware counter can
+# say, or else valgrind, as checks/48-explorer-search counts it; on a machine with neither that part could not run, so this
+# exits 2 once every other part is judged. What waits on users' apps, it prints as not yet. Exit 1 means a promise is broken,
+# and exit 2 means this, or a part of it, could not run.
+# covers = ["B-04"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer", "proofs/budget", "proofs/checker", "checks/admission-binary", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "proof-budget: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, as checks/48-explorer-search builds it, and for the same reason.
+# One copy for the three scripts that build it, under a lock held to the end (checks/explorer/program.sh).
+. checks/explorer/program.sh || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
+"$CARGO_TARGET_DIR/release/explorer-check" proof-budget "$tools" "$scratch"

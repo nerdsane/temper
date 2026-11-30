@@ -1,0 +1,15 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -231,7 +231,11 @@
+         match queued.kind.pathOn outcome with
+         | some name =>
+           match app.actionNamed name with
+-          | some action => some ⟨action, queued.sender, answer, context⟩
++          | some action =>
++            let target := match queued.kind with
++              | .message _ to _ => to
++              | _ => queued.sender
++            some ⟨action, target, answer, context⟩
+           | none => none
+         | none => none
+       else none

@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -91,7 +91,7 @@
+ 
+ /-- The actions that write records of this type. -/
+ def actionsOn (app : App) (recordType : String) : List Action :=
+-  app.actions.filter (·.recordType == recordType)
++  (app.actions.filter (·.recordType == recordType)).dropLast
+ 
+ /-- If the fact held before and the move is allowed, the fact holds after. -/
+ def keepsFact (fact : Expr OneRecord .bool) (action : Action) : Question :=

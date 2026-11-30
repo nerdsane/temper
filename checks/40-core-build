@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Core crates are no_std on every target, declare no features, depend only on each other and on an
+# outside crate a uses line in crates.txt names, name no std, and build for a target with no operating
+# system.
+# covers = ["C-02"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", ".cargo", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- core-build

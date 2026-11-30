@@ -1,0 +1,24 @@
+check: a_pinned_ref_names_one_commit
+line: a pinned ref naming a branch, not a commit's id was answered
+why: 6785d12cbe's own rule (decision 190) taken back: names_a_pin takes any last word for the id, so a branch or a short id, which can move or be ambiguous, is journaled as a pin.
+
+diff --git a/crates/temper-api/src/source.rs b/crates/temper-api/src/source.rs
+index 31ac3495ed..1629a848ed 100644
+--- a/crates/temper-api/src/source.rs
++++ b/crates/temper-api/src/source.rs
+@@ -17,14 +17,12 @@ pub fn names_a_pin(source: &str) -> bool {
+     let [kind, locator, path, id] = parts.as_slice() else {
+         return false;
+     };
+-    let lower_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+     let kind_letter = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+     !kind.is_empty()
+         && kind.bytes().all(kind_letter)
+         && !locator.is_empty()
+         && !path.is_empty()
+-        && matches!(id.len(), 40 | 64)
+-        && id.bytes().all(lower_hex)
++        && !id.is_empty()
+         && source.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
+ }
+ 

@@ -1,0 +1,17 @@
+check: 76-models-on-host-every-rule
+line: no_move_written_after_the_answer_under_old_rules_can_commit is FAILS
+why: SPEC's variant of C-11: a barrier that answers a deploy once the nodes that replied have adopted it. barrier-on-host at small must show a move committing under the old bundle after the answer.
+
+diff --git a/models/kernel/stateright/barrier-on-host/src/model.rs b/models/kernel/stateright/barrier-on-host/src/model.rs
+index be715cb7..87c811ed 100644
+--- a/models/kernel/stateright/barrier-on-host/src/model.rs
++++ b/models/kernel/stateright/barrier-on-host/src/model.rs
+@@ -264,7 +264,7 @@ impl BarrierOnHost {
+     }
+ 
+     fn every_started_node_acked(&self, state: &State, change: u8) -> bool {
+-        state.nodes.iter().all(|node| !node.started || node.acked >= change)
++        state.nodes.iter().all(|node| !node.started || !node.up || node.acked >= change)
+     }
+ 
+     /// What a node may read as the current change: only a change whose reply check has passed

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# The simulator holds every simulated node's asks to the numbers a production node's `Node::ask` holds its own to:
+# `ASK_WITHIN_MS` and `HEAR_ITS_END_MS`, defined once in vendor/temperd/crates/messaging/src/retry.rs beside the send they
+# budget, public by v2's own patch (decision 188), which vendor/temperd/crates/runtime/src/node.rs's `Node::ask` takes from
+# there and defines neither of itself. temper-sim names both and states no number of its own for either: in
+# crates/temper-sim/src/lib.rs, each is one line, `pub const ASK_WITHIN_MS: u64 = temperd_messaging::retry::ASK_WITHIN_MS;`
+# and `pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;`, and nothing else there defines
+# either name. So a run's ask bound is the node's own (DST-FINDINGS 151). A change to either number moves every
+# scenario's ask bound, so the two are pinned here, at what the runtime has held since that finding (60000 ms and 5000
+# ms): a change to one comes with a change to this file, under rule 11. Exit 1 means temper-sim states one itself or
+# doesn't name the runtime's, the node part defines one of its own, or a number differs from its pin; exit 2 that a file
+# can't be read or the messaging crate gives no one public value of one. node.rs takes both by one exact `pub use` line.
+# covers = ["C-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["vendor/temperd/crates/messaging/src/retry.rs", "vendor/temperd/crates/runtime/src/node.rs", "crates/temper-sim/src/lib.rs"]
+set -uo pipefail
+budget=vendor/temperd/crates/messaging/src/retry.rs
+node=vendor/temperd/crates/runtime/src/node.rs
+sim=crates/temper-sim/src/lib.rs
+
+for file in "$budget" "$node" "$sim"; do
+    if [ ! -r "$file" ]; then
+        echo "ask limits: $file can't be read"
+        exit 2
+    fi
+done
+
+ok=0
+for row in "ASK_WITHIN_MS ASK_WITHIN_MS 60000" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS 5000"; do
+    set -- $row
+    found=$(grep -cE "^pub const $1: u64 = [0-9_]+;" "$budget")
+    if [ "${found:-0}" -ne 1 ]; then
+        echo "ask limits: $budget gives no one public value of $1"
+        exit 2
+    fi
+    theirs=$(sed -n "s/^pub const $1: u64 = \([0-9_]*\);.*/\1/p" "$budget" | tr -d _)
+    if [ "$theirs" != "$3" ]; then
+        echo "ask limits: a production node's Node::ask holds $1 at $theirs ms ($budget), and its pin here is $3 ms: a change to it moves every scenario's ask bound, so it comes with its pin"
+        ok=1
+    fi
+    if grep -qE "^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) $1\b" "$node"; then
+        echo "ask limits: $node defines $1 of its own, where Node::ask takes the one in $budget"
+        ok=1
+    fi
+done
+# Node::ask's names are the budget's own: node.rs takes both from there, in one line, and from nowhere else.
+taken="pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};"
+if ! grep -qxF "$taken" "$node"; then
+    echo "ask limits: $node must take both from $budget, as \`$taken\`"
+    ok=1
+fi
+for row in "ASK_WITHIN_MS ASK_WITHIN_MS" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS"; do
+    set -- $row
+    named="pub const $2: u64 = temperd_messaging::retry::$1;"
+    defined=$(grep -cE "^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) $2\b" "$sim")
+    if [ "${defined:-0}" -ne 1 ] || ! grep -qxF "$named" "$sim"; then
+        echo "ask limits: $sim must define $2 once, as \`$named\`, and states it otherwise or not at all"
+        ok=1
+    fi
+done
+exit "$ok"

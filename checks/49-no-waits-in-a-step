@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Long work is a workflow record in the one engine: every transition completes inside one step, which
+# waits on nothing. The core builds as no_std with no I/O dependency; the step depends on the IR alone; the
+# compiler finds no coroutine or future in the core, and no trait object or function pointer that could
+# carry a handle into the step or the machine that runs it, but the simulator's watch, which only hears, and
+# decision 99's two: the policy door in commit.rs and read.rs, and the pointer that loads an actor's bundle in
+# commit.rs; the transaction holds what SPEC's section 0 lists and nothing more; the step takes only plain data; and a workflow
+# of an approval, a charge, its compensation, a wait, a child and a message runs on the production step, each move one
+# step, all later work data.
+# covers = ["S-WORK-08"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "scenarios", "vendor", "checks/one-step", "checks/crates.txt", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+cargo run -q --locked -p temper-v2 -- core-build
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/one-step/structure.rs || exit 2
+mkdir -p "$libs/no-waits" || exit 2
+"$built/structure" no-waits "$libs/no-waits"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
+debug="$built/target/debug"
+# This program holds the type of the step. With a handle in it, the build of this one program stops, which
+# is the rule broken and not the check unable to run: the crates themselves just built.
+if ! rustc --edition 2024 -o "$built/data" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" --extern "temper_step=$debug/libtemper_step.rlib" \
+    checks/one-step/step_takes_only_data.rs; then
+    echo "no-waits: the step takes something other than plain data, which is how a handle gets in"
+    exit 1
+fi
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/one-step/workflow_fixtures.rs || exit 2
+"$built/fixtures"

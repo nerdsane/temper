@@ -1,0 +1,47 @@
+caught both-may-write-what-the-rule-reads: one_order_keeps_a_violation_counting
+caught budget-ignored: Level.budget_is_over
+caught budget-stop-claims-the-level: searchLevels_is_true
+caught bytes-budget-never-read: searchLevels_keeps_to_bytes
+caught bytes-stop-named-as-states: Level.budget_is_over
+caught canon-not-a-renaming: canonical_form_is_reached canonical_state_is_real canon_is_stable rule_ignores_canon never_enabled_is_exact_up_to_renaming
+caught cap-called-exhausted: searchLevels_is_true
+caught defect-called-exhausted: a_run_that_does_not_stand_is_a_defect
+caught deferring-may-not-end: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
+caught deferring-may-tell-twins-apart: harmless_trying_only all_shortcuts_never_enabled_is_true all_shortcuts_never_enabled_is_exact_when_exhausted
+caught depth-off-by-one: searchLevels_is_true
+caught diamond-one-sided: carry_along one_order_keeps_what_can_run_counting
+caught encoding-not-one-to-one: hashTable_is_lawful
+caught initial-state-dropped: first_level
+caught line-ignores-the-action: enables_iff
+caught line-reads-only-the-first-move: enables_iff
+caught line-reads-what-it-did-not-expand: expanded_is_stored the_lines_agree_when_exhausted never_enabled_expanded_is_exact never_enabled_expanded_is_exact_up_to_renaming
+caught move-dropped: mem_successors
+caught moves-not-renamed-back: undoRenamings_replays
+caught new-state-not-kept: keepNew_holds kept_is_new new_is_kept kept_has_no_duplicates
+caught one-order-line-claims-real-depth: one_order_never_enabled_is_true
+caught only-first-deferred-independent: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
+caught only-first-state-checked: searchLevels_is_true
+caught read-clause-dropped: independent_of_may_try_one_order
+caught real-depth-claimed-under-one-order: one_order_finds_a_violation
+caught refused-move-counted-enabled: enables_iff
+caught renamed-step-ends-unrenamed: renamed_reaches canonical_form_is_reached
+caught renaming-may-change-the-action: never_enabled_is_exact_up_to_renaming
+caught renaming-not-followed: undoRenamings_replays
+caught replay-dropped: brokenRun_is_real brokenRun_stands
+caught rule-clause-dropped: independent_of_may_try_one_order
+caught rule-may-tell-records-apart: rule_ignores_canon
+caught rule-not-rechecked: brokenRun_is_real
+caught shared-write-allowed: independent_of_may_try_one_order
+caught silent-cap: searchLevels_is_true
+caught start-not-canonical: canonical_form_is_reached canonical_state_is_real reaches_canonically_iff
+caught start-over-budget-is-out-of-budget: Level.budget_is_over
+caught state-not-remembered: contains_after_keepNew keepNew_holds kept_has_no_duplicates
+caught step-may-write-anything: unseen_of_writes_elsewhere both_orders_agree independent_of_may_try_one_order
+caught step-not-canonical: step_canonically
+caught stored-run-forgotten: searchLevels_is_true
+caught stored-trail-printed: every_violation_explore_reports_is_a_real_run explore_report_is_true explore_finds_a_violation_within_its_bounds
+caught swap-may-land-elsewhere: bring_to_front
+caught table-compares-only-the-hash: hashTable_is_lawful
+caught trail-in-wrong-order: Trail.IsReal.extend
+caught tried-may-all-be-stuck: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
+46 of 46 plants caught

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# No scenario or phase draws no faults unless a row says why (C-07, C-09; decision 183). In scenarios/ and
+# crates/temper-scenarios, each call that ends a run's faults (quiet, faults_end, end_seeded_faults), each run made with
+# none, each hand-kept or filtered list of fault kinds, and each wait the simulator runs with no fault drawn (drive,
+# pass, pass_where, pass_at_the_stores_pace), by file, function and kind, is a row of
+# checks/dst-guards/fault-free.txt: a SPEC ID and why, or `owed` for what main held at 40cbc331a, which may only shrink.
+# A site with no row fails, a count that differs fails, and so does a row whose site is gone.
+# Exit 1 is a phase with no row, and exit 2 that this could not read what it reads.
+# covers = ["C-07", "C-09"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["scenarios", "crates/temper-scenarios", "crate:temper-scenarios", "promises/ids.txt", "checks/dst-guards", "guard-canaries/fault-free", "guard-canaries/runtime", "version:python3"]
+set -uo pipefail
+python3 -I checks/dst-guards/guards.py fault-free . || exit $?
+# The guard's own canaries (decision 207's rules, after the 209 stream found its suite rules loosened unseen): each patch
+# in guard-canaries/fault-free/ goes into a worktree of HEAD, and the guard must fail it, exit 1, by the message its
+# `# expect:` line names, or this fails: a canary another rule also trips can't read as caught.
+missed=0
+for patch in guard-canaries/fault-free/*.patch; do
+  [ -e "$patch" ] || continue
+  want=$(sed -n 's/^# expect: //p' "$patch")
+  if [ -z "$want" ]; then
+    echo "canary $(basename "$patch"): names no message by an \`# expect:\` line" >&2; exit 2
+  fi
+  tree=$(mktemp -d)
+  git worktree add -q --detach "$tree" HEAD || exit 2
+  if ! git -C "$tree" apply "$PWD/$patch"; then
+    echo "canary $(basename "$patch"): does not apply to HEAD" >&2
+    git worktree remove -f "$tree"; exit 2
+  fi
+  python3 -I checks/dst-guards/guards.py fault-free "$tree" > "$tree.out" 2>&1
+  rc=$?
+  if [ "$rc" = 1 ] && grep -qF -- "$want" "$tree.out"; then
+    echo "canary $(basename "$patch"): caught: $want"
+  else
+    echo "canary $(basename "$patch"): MISSED, the guard exited $rc without its message: $want"
+    grep -v '^sim copies' "$tree.out" | head -3 | cut -c1-240 | sed 's/^/  | /'
+    missed=1
+  fi
+  git worktree remove -f "$tree"; rm -f "$tree.out"
+done
+[ "$missed" = 0 ] || exit 1
+# What the guard's walk can't see, the run refuses (decision 207): the runtime hold's canaries, each on storm seed 0
+# with its own message, and the clean seed 0 passing (checks/dst-guards/runtime-canary.sh).
+bash checks/dst-guards/runtime-canary.sh

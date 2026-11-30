@@ -1,0 +1,27 @@
+check: 47-determinism
+line: crates/temper-step/src/lib.rs:4:13: nondeterministic_instant_now: call to nondeterministic `std::time::Instant::now`
+why: rustc prints the shortest public path across direct dependencies, so a re-export at a
+dependency's root turns the call into temper_ir::Instant::now.
+
+diff --git a/crates/temper-ir/src/lib.rs b/crates/temper-ir/src/lib.rs
+index 97df790..2fbffca 100644
+--- a/crates/temper-ir/src/lib.rs
++++ b/crates/temper-ir/src/lib.rs
+@@ -3,2 +3,6 @@
+ 
++extern crate std;
++
++pub use std::time::Instant;
++
+ extern crate alloc;
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 5747521..66106cb 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -13,2 +13,6 @@
+ 
++pub fn read() {
++    let _ = temper_ir::Instant::now();
++}
++
+ extern crate alloc;

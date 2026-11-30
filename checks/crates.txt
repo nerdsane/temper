@@ -1,0 +1,80 @@
+# Every crate in the workspace, and any directory under crates/, is listed here or the
+# crate-graph check fails. A change here is a protected change.
+#
+#   crate <name> <class> [may ...]
+#   uses <name> <outside crate> ...    what a core or kernel crate may depend on from outside
+#
+# class:  core    no_std, no features, depends only on the core and what a uses line names, builds
+#                 with no operating system
+#         kernel  forbids unsafe code, lint suppressions and trust escapes
+#         harness builds and simulates; ships in no node binary, so no core or kernel crate links it
+#         tool    the temper-v2 CLI: std only
+# may:    http    depend on an HTTP client
+#         os      call files, the environment, processes, clocks, threads or sockets
+#         runtime depend on the pinned runtime, vendor/temperd
+#         entry   be a program: read its arguments and set its exit code, and no more of the OS
+#         build   have a build script or a proc macro, which runs code while the tree builds
+#         one-unsafe-call  hold one `unsafe` call, under the lint `deny` where every other crate has `forbid`, as
+#                 checks/49-one-unsafe-call holds it, and no other crate may. The one crate that says this is why.
+
+crate temper-ir core
+crate temper-step core
+crate temper-check core
+crate temper-kernel core
+crate temper-quint core
+crate temper-quint-parser core
+uses temper-kernel chacha20poly1305 p256
+
+crate temper-host kernel runtime
+crate temper-api kernel
+crate temper-egress kernel http
+# TLS on every https connection the client makes (Sesh, decisions 138 item 7 and 143 item 12).
+uses temper-egress rustls ring
+crate temper-wasm kernel
+uses temper-wasm wasmtime
+# What the engine that compiles a module and the engine that runs it agree on, and what a module may import, carved out of
+# temper-wasm so the pinned module compiler links nothing but this and wasmtime (Sesh, decision 118).
+crate temper-module-engine kernel
+uses temper-module-engine wasmtime
+# The one exception to "kernel crates forbid unsafe". A node loads what admission compiled, so serving links no compiler
+# (no-serve), and the one way to do that is `Component::deserialize`, which is `unsafe`. Sesh, on "one small crate may use
+# unsafe to load precompiled modules": "yes (recommneded) to all decisions". It holds that one call, behind a check that the
+# bytes are what a verdict named by hash.
+crate temper-module-load kernel one-unsafe-call
+uses temper-module-load wasmtime
+crate temper-policy kernel
+uses temper-policy cedar-policy-core
+crate temper-io kernel os
+crate temper-serve kernel runtime
+crate temper-admission kernel
+crate temper-bundle kernel
+# An app source outside the node (decision 190): a program that resolves a ref in a local git directory to one commit and
+# its bundle's bytes, running git through the I/O crate. No node links it (C-06, SPEC section 17).
+crate temper-source kernel
+# One app's moves run in memory over the one step and its policy, for what-if runs (Axia's world simulation): a program
+# outside the node, as admission is (C-15), that commits nothing and calls out only to the oracles a request names.
+crate temper-sim-app kernel
+# What a simulation decides (S-READ-10): the run of one app's moves over the one step and its policy, as a function of a
+# request's bytes, which the node's shell runs in a process of its own (temper-sim-app simulate) and the simulator's
+# front runs on its one thread. No serving process calls it (C-15).
+crate temper-simulate kernel
+
+crate temper-sim harness runtime
+# DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):
+# the far side's TLS server and its certificates, made by rcgen. ring sits below both, and the simulator never calls
+# its randomness: its provider's secure_random and key exchange are the seed's, and rcgen signs with Ed25519.
+uses temper-sim rustls rcgen
+crate temper-scenarios harness entry
+
+crate temper-v2 tool
+
+# The outside crates the rules name wherever they are linked. What a core or kernel crate depends on
+# directly is held to its own "uses" line above, so no list has to be complete: a new outside crate
+# on one of them is refused until this file says otherwise. A crate answers for what it links itself
+# and through crates it uses from the workspace. What sits below a crate with the permission, or
+# below a "uses" line, is that crate's own business for "os"; an HTTP client is one at any depth,
+# unless it sits below the door. No solver or runtime rule stops anywhere.
+group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
+group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
+group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
+group gate-only ethos logos stateright

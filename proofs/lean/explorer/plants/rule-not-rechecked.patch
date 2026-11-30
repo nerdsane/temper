@@ -1,0 +1,11 @@
+wrong: a replayed run counts even if it ends where the rule holds
+must-break: brokenRun_is_real
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -83,5 +83,5 @@
+         | none => .error .doesNotReplay
+         | some last =>
+-          if bad last then .ok ⟨start, moves.reverse, last⟩ else .error .ruleNotBroken
++          .ok ⟨start, moves.reverse, last⟩
+ 
+ /-- **What admission runs for a safety rule**: the search over canonical states, and for a violation,

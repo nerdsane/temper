@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A module call starts only from exactly the inputs its contract declares, as typed values the kernel built. Through the
+# production read door on a production machine: a record with a 4 MiB field the contract does not declare gives a call
+# that holds none of it. Each way the kernel can't give an input is a typed refusal that names that input: no value, a
+# record that is not there, a read the door refused or let through without the field, an effect response that does not
+# decode, a value not of its type, and inputs past the size limit. No module runs here: checks/49-module-host runs them.
+# covers = ["S-MODULE-04"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-policy || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/inputs" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    checks/module-host/inputs.rs || exit 2
+"$built/inputs"

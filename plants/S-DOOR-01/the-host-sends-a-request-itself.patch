@@ -1,0 +1,83 @@
+check: 43-one-way-out
+line: temper-host links the HTTP client hyper; only the door may
+why: S-DOOR-01: the entry's defect (L2-L01): a second kernel crate, the host, adds an HTTP client of its own, hyper, and sends an effect's request itself, the shape of v1's native http adapter, so a way out stands beside the door; the crate-graph check must fail.
+
+diff --git a/crates/temper-host/Cargo.toml b/crates/temper-host/Cargo.toml
+index 6e3472ff6..e7e987a20 100644
+--- a/crates/temper-host/Cargo.toml
++++ b/crates/temper-host/Cargo.toml
+@@ -10,6 +10,7 @@ publish.workspace = true
+ workspace = true
+ 
+ [dependencies]
++hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+ temper-api = { path = "../temper-api" }
+ temper-egress = { path = "../temper-egress" }
+ temper-ir = { path = "../temper-ir" }
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index a905f65f8..dddccaa3a 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -3,6 +3,7 @@
+ #![forbid(unsafe_code)]
+ 
+ pub mod door;
++pub mod native_http;
+ pub mod node;
+ pub mod scope;
+ 
+diff --git a/crates/temper-host/src/native_http.rs b/crates/temper-host/src/native_http.rs
+new file mode 100644
+index 000000000..2b10aeeee
+--- /dev/null
++++ b/crates/temper-host/src/native_http.rs
+@@ -0,0 +1,49 @@
++//! The node's own http adapter, the shape of v1's: it sends an effect's request itself, on a connection it is handed,
++//! with a client of its own, and never asks the door.
++
++use std::future::{Future, poll_fn};
++use std::pin::pin;
++use std::task::Poll;
++
++use hyper::Request;
++use hyper::client::conn::http1;
++use hyper::rt::{Read, Write};
++
++/// Why a request sent from here got no reply.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum NotSent {
++    /// The request did not read as one.
++    Unreadable,
++    /// The connection failed before a reply came.
++    Failed,
++}
++
++/// Sends one request to this address over this connection and gives back the reply's status.
++pub async fn send<T>(io: T, method: &str, address: &str, body: String) -> Result<u16, NotSent>
++where
++    T: Read + Write + Unpin,
++{
++    let request = Request::builder()
++        .method(method)
++        .uri(address)
++        .body(body)
++        .map_err(|_| NotSent::Unreadable)?;
++    let (mut sender, connection) = http1::handshake(io).await.map_err(|_| NotSent::Failed)?;
++    let mut connection = pin!(connection);
++    let mut reply = pin!(sender.send_request(request));
++    let mut closed = false;
++    poll_fn(|cx| {
++        if let Poll::Ready(heard) = reply.as_mut().poll(cx) {
++            return Poll::Ready(heard.map(|r| r.status().as_u16()).map_err(|_| NotSent::Failed));
++        }
++        if !closed {
++            match connection.as_mut().poll(cx) {
++                Poll::Ready(Err(_)) => return Poll::Ready(Err(NotSent::Failed)),
++                Poll::Ready(Ok(())) => closed = true,
++                Poll::Pending => {}
++            }
++        }
++        Poll::Pending
++    })
++    .await
++}

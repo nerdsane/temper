@@ -1,0 +1,20 @@
+check: a_storm_holds_every_invariant
+why: S-COMMIT-02: the kernel tells a write its own try applied at an odd position that it failed on the store, so the very try told Failed { code: Store } committed (DST-FINDINGS 229: the audit excuses only a later call's run).
+line: and the bucket holds its move applied at
+by: v2-baseline
+
+diff --git a/crates/temper-kernel/src/outcome.rs b/crates/temper-kernel/src/outcome.rs
+index 7e41a0580d..5158f372f2 100644
+--- a/crates/temper-kernel/src/outcome.rs
++++ b/crates/temper-kernel/src/outcome.rs
+@@ -242,6 +242,10 @@ fn outcome_of_write<E>(
+ {
+     match ended {
+         CallEnded::Replied(_) => match heard {
++            Some(Ok((MoveReply::Applied { position }, _))) if position % 2 == 1 => WriteOutcome::Failed {
++                code: FailureCode::Store,
++                reflects: reflecting(actor, None),
++            },
+             Some(Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _))) => {
+                 WriteOutcome::Committed {
+                     receipt: Receipt {

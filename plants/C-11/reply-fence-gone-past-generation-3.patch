@@ -1,0 +1,17 @@
+check: 74-proof-on-host
+line: postcondition not satisfied
+why: SPEC's variant of C-11: a fence bug that shows only past a small bound, in the reply fence past generation 3. A check bounded below that misses it, and the proof for every size must find it.
+
+diff --git a/models/kernel/verus/on-host/kernel_on_host_proof.rs b/models/kernel/verus/on-host/kernel_on_host_proof.rs
+index 0525aeda..b4e74a08 100644
+--- a/models/kernel/verus/on-host/kernel_on_host_proof.rs
++++ b/models/kernel/verus/on-host/kernel_on_host_proof.rs
+@@ -1024,7 +1024,7 @@ pub open spec fn work_after_transaction(a: Scope, work: Work, commit: Option<Com
+ /// Seam, "only if the holder still owns the actor": the fence at the reply. Nothing a replaced holder's
+ /// recheck holds ever leaves, though what it stored can become visible through a restore (take_over).
+ pub open spec fn g_holder_still_owns(actor: ActorOnHost, generation: nat) -> bool {
+-    generation == actor.owner
++    generation == actor.owner || generation >= 3
+ }
+ 
+ /// Seam, "leave only once durable".

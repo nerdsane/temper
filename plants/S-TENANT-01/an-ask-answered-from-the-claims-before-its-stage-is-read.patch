@@ -1,0 +1,21 @@
+check: 48-scope
+line: a shell's kept is called in
+by: plantwriter-2
+why: S-TENANT-01 and S-LOG-11: the shell answers an ask from the cluster's kept claims before `asked_or_kept` reads its stage, as though every ask were the door's first, so a kept claim answers an ask whose stage does not say it is the claim ask.
+
+diff --git a/crates/temper-api/src/shell.rs b/crates/temper-api/src/shell.rs
+index 277228ef8..4badfe51a 100644
+--- a/crates/temper-api/src/shell.rs
++++ b/crates/temper-api/src/shell.rs
+@@ -77,7 +77,10 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) ->
+                 if asking.wait_ms > 0 {
+                     node.wait_ms(asking.wait_ms).await;
+                 }
+-                let asked = asked_or_kept(node, &asking).await;
++                let asked = match node.kept(&asking.actor, &asking.body, true) {
++                    Some(reply) => AskEnded::Replied(reply),
++                    None => asked_or_kept(node, &asking).await,
++                };
+                 let ended = asked.ended();
+                 if is_of_a_move(&asking.body) {
+                     node.heard_a_move(&asking.actor, ended);

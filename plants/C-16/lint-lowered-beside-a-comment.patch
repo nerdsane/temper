@@ -1,0 +1,17 @@
+check: 42-no-escapes
+line: workspace lint unsafe_code is at allow, not forbid
+why: a workspace lint is lowered, with the word forbid left in a comment.
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 833f5ca..d572983 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,7 +11,7 @@ publish = false
+ # Kernel crates inherit these with `[lints] workspace = true`. Forbid means no attribute
+ # inside a crate can lower them (C-16); `temper-v2 no-escapes` fails on anything looser.
+ [workspace.lints.rust]
+-unsafe_code = "forbid"
++unsafe_code = "allow" # forbid
+ 
+ [workspace.lints.clippy]
+ allow_attributes = "forbid"

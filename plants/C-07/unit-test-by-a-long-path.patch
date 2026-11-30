@@ -1,0 +1,16 @@
+check: 50-ledger
+line: a unit test names no ID and does not land: more::holds: test
+why: a unit test spelled by another path and under another cfg.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..bf5cce5 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,7 @@
+ #![no_std]
++#[cfg(all(test))]
++mod more {
++    #[core::prelude::v1::test]
++    fn holds() {}
++}
+ 

@@ -1,0 +1,19 @@
+check: 49-bundle-hash
+line: a replaced version of one file proposed framed as spec.qnt does not hash as it was proposed
+by: plantwriter-d1
+why: S-EVOLVE-08: `split` keeps the bundle side as posted when nothing is replaced, so a version of one file posted framed is not that file's text and its replacement hashes differently from how it was proposed.
+
+diff --git a/crates/temper-ir/src/bundle.rs b/crates/temper-ir/src/bundle.rs
+index 19a7f4f6e0..c6427f10f0 100644
+--- a/crates/temper-ir/src/bundle.rs
++++ b/crates/temper-ir/src/bundle.rs
+@@ -44,6 +44,9 @@ pub fn split(input: &[u8]) -> Split {
+         }
+         rest = after;
+     }
++    if replaced.is_empty() {
++        return alone();
++    }
+     Split {
+         bundle: in_the_order_given(&bundle),
+         replaced: (!replaced.is_empty()).then(|| in_the_order_given(&replaced)),

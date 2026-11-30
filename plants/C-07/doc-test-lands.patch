@@ -1,0 +1,15 @@
+check: 50-ledger
+line: a unit test names no ID and does not land: crates/temper-step/src/lib.rs - documented (line 2): test
+why: a doc test, which names no ID and counts for nothing, tries to land.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..4158b8c 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,6 @@
+ #![no_std]
++/// ```
++/// assert_eq!(1 + 1, 2);
++/// ```
++pub fn documented() {}
+ 

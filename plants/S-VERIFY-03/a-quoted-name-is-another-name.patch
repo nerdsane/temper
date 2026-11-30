@@ -1,0 +1,18 @@
+check: 43-small-checker
+line: a_binder_quoted_true_anyway: the checker accepted a proof of a false claim
+why: S-VERIFY-03: the reader takes a bar for a letter again, so |true| is a name of its own, where SMT-LIB's |true| is true. A proof of what cvc5 and Z3 find a model of is accepted, and a stored one reaches it with no solver asked.
+
+diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
+index 55a73e8a..3c2abef5 100644
+--- a/crates/temper-check/src/checker/text.rs
++++ b/crates/temper-check/src/checker/text.rs
+@@ -1779,7 +1779,8 @@ fn only_symbol_bytes(bytes: &[u8]) -> bool /*@ named only @*/
+                 | b'>'
+                 | b'.'
+                 | b'?'
+-                | b'/',
++                | b'/'
++                | b'|',
+             )
+         );
+         if !is_symbol {

@@ -1,0 +1,11 @@
+wrong: S-VERIFY-04: a run is reported without being replayed
+must-break: brokenRun_is_real
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -80,5 +80,5 @@
+       | .error defect => .error defect
+       | .ok moves =>
+-        match replay sys start moves with
++        match (some stored.last : Option State) with
+         | none => .error .doesNotReplay
+         | some last =>

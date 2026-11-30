@@ -1,0 +1,21 @@
+check: 48-scope
+line: tenant_of is named
+by: plantwriter
+why: S-TENANT-01 (finding 202 step 2's kept facts; the shape is the lead's): NodeClaims hands out the tenant handle it mints from a kept cluster claim to any caller that names a log, so a tenant's scope is reached by a path other than what that tenant's own log answered under it.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index e8a8812fd..9b57c86f6 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -321,6 +321,11 @@ impl NodeClaims {
+                 .map(mint_claimed_tenant)
+         })
+     }
++
++    /// The tenant whose log this actor is, for the shell to scope what it keeps by.
++    pub fn tenant_scope_of(&self, actor: &str) -> Option<ScopeHandle<TenantScope>> {
++        self.tenant_of(actor)
++    }
+ }
+ 
+ /// Where verifying has got to.

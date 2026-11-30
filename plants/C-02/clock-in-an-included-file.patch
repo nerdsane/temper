@@ -1,0 +1,23 @@
+check: 40-core-build
+line: crates/temper-step/src/clock.inc names std
+why: the OS clock sits in a file with no .rs name, brought in by include!.
+
+diff --git a/crates/temper-step/src/clock.inc b/crates/temper-step/src/clock.inc
+new file mode 100644
+index 0000000..e7bd9d0
+--- /dev/null
++++ b/crates/temper-step/src/clock.inc
+@@ -0,0 +1,5 @@
++extern crate std;
++
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..d495c8b 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,3 @@
+ #![no_std]
++include!("clock.inc");
+ 

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# An app's policy sheet is rendered from its IR and what admission found, and says what the app actually does. Through
+# the production loader, on a fixture app read line by line and on every sample bundle: each section S-POLICY-08 lists
+# holds each thing the app declares, so nothing is silently left out. Through the production door: each cell of the
+# sheet's tables of moves and reads decides what Cedar decides, for every kind of caller. Through the production install
+# checks and journal: a bundle with a guard or a rule with no sentence is refused and has no sheet, and any other the
+# loader took has its sheet in its one record, which comes back as written, with each rule's verdict from the actual
+# solvers and small checker.
+# The sheet says what that verdict did: a module it holds no build of reads as not proved, a bundle refused for want
+# of a stored form has a sheet that says refused, and admission searches the sends of an app with no rule, a child
+# record with its parent among them (child-of.qnt), says how each search ended and to what bounds, and refuses a send
+# its receiver refuses where it claims none will come; with no tools named, a verdict on such an app names that search
+# as not run, and why.
+#
+# This is the structure route's check, of what the build can hold. The entry's own route is qa: an agent checking the
+# sheet against the app's behaviour, which comes from another agent and over a served route.
+# covers = ["S-POLICY-08"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/policy-sheet", "checks/admission-binary", "checks/explorer/gate_apps", "checks/kernel-generic", "checks/quint-skin", "crate:temper-ir", "crate:temper-kernel", "crate:temper-check", "crate:temper-policy", "crate:temper-admission", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy -p temper-admission -p temper-step || exit 2
+target="${CARGO_TARGET_DIR:-target}/debug"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_admission=$target/libtemper_admission.rlib" \
+    --extern "temper_step=$target/libtemper_step.rlib" \
+    checks/policy-sheet/fixtures.rs || exit 2
+"$built/fixtures"

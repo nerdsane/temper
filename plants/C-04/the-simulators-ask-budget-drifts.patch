@@ -1,0 +1,17 @@
+check: 46-ask-limits-are-the-nodes
+line: crates/temper-sim/src/lib.rs must define ASK_WITHIN_MS once
+why: C-04: the simulator states its own budget for an ask (30 s) in place of naming the runtime's ASK_WITHIN_MS (60 s), which a production node's Node::ask holds, so every simulated ask would run out sooner than a production one.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index e3eeac075..cbaa949fb 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -1411,7 +1411,7 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
+ /// `temperd_messaging::retry::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
+ /// node's number and keeps no copy of it (DST-FINDINGS 151). A constant of temper-sim's that is that one, not a
+ /// re-export, so what a scenario names is temper-sim's, as the determinism linter lets a scenario reach.
+-pub const ASK_WITHIN_MS: u64 = temperd_messaging::retry::ASK_WITHIN_MS;
++pub const ASK_WITHIN_MS: u64 = 30_000;
+ /// How long past that an ask's caller waits to hear so: `temperd_messaging::retry::HEAR_ITS_END_MS`, as above.
+ pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;
+ /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a

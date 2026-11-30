@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# A timer declared on a status is armed and cancelled by the step, in the commit that moves its record into the status and
+# the one that moves it out, and by nothing else (S-WORK-01, decision 191 (p) item 4: "a timer may be declared on a
+# status, armed and cancelled by the step"). On an authored Quint app, through the production generator, the one loader,
+# the production step and the production machine through the seam: a move into the status holds one arming, due its wait
+# from the commit's time, with nothing for the fire to take, and the seam hears that setting, whose fire is the declared
+# move on that record as who made the move; a move that keeps its record in the status holds nothing of the timer; a
+# delivery after the wait in the status applies the fire, and a second delivery of that arming applies nothing; a move
+# out of the status holds the cancel, and a late delivery of the old setting applies nothing; a move back into the
+# status arms anew, and its fire applies. The loader refuses a follow-on that arms or cancels a timer on a status, and a
+# timer on a status whose move can't start there. The storm's copy of the waits, scenarios/suite/apps/waits.qnt, is this
+# fixture's authored text byte for byte.
+#
+# Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
+# covers = ["S-WORK-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/status-timers", "scenarios/suite/apps/waits.qnt", "checks/one-door/under_the_door.rs", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy -p temper-check || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/status-timers/fixtures.rs || exit 2
+"$built/fixtures"

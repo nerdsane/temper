@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Every scenario on its first 3 seeds and on each seed its RED.md names, the first seed and each RED.md seed run twice
+# to one trace. The scenarios the binary lists must agree with the covers lines declared, each suite invariant's IDs in
+# its code with its covers lines, and the invariants the binary prints with scenarios/suite/invariant.rs's list. Any
+# seed that fails or crashes, a RED.md seed included, fails this: no scenario is let off. A scenarios binary byte for
+# byte the same as one that already passed these seeds keeps that answer, since one binary and one seed give one trace,
+# and a failure is never kept. Sesh, decision 138: "per code commit, `60-dst` runs every scenario at 3 seeds, one of
+# them run twice to compare". Other runs take more seeds: a plant's scenario runs on the count in checks/dst-seeds, three
+# 49-* checks run their scenarios on 16, and the background checks' continuous lane, whose runner is in the records, not
+# in this repo, runs every scenario on 200 and new seeds past them.
+# covers = ["C-17"]
+# route = "structure"
+set -euo pipefail
+# In the workspace's own build, at its opt-level, so the scenarios binary checks/10-build has just built is the one that
+# runs: a build of its own at opt-level 3 cost about 8 minutes on every commit that changed the code. Debug assertions
+# and overflow checks stay on, and a seed's trace is the same at either level.
+cargo run -q --locked -p temper-v2 -- dst all --seeds 3 --twice-first 1

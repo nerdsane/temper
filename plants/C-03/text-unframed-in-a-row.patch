@@ -1,0 +1,18 @@
+check: 45-app-input
+line: hands text to the store in a row's value or a timer's payload, where two values can read as one
+why: C-03: put_text writes a row's text with no count, so two values can read as one, and the name put_text earns it no pass.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index e7f161d6..69d2f0b4 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -68,7 +68,8 @@ pub(crate) fn put_schema_version(out: &mut Vec<u8>) -> Result<(), InputError> {
+ }
+ 
+ pub(crate) fn put_text(text: &str, out: &mut Vec<u8>) -> Result<(), InputError> {
+-    write(&Text::new(text), out)
++    out.extend_from_slice(text.as_bytes());
++    Ok(())
+ }
+ 
+ pub(crate) fn put_count(count: usize, out: &mut Vec<u8>) {

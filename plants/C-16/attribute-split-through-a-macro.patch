@@ -1,0 +1,17 @@
+check: 42-no-escapes
+line: a # that opens no attribute, which through a macro can write one
+why: an allow attribute only a macro joins, from a # and its brackets given apart, which no lint sees.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..7256d7c 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,8 @@
+ #![no_std]
++macro_rules! hide {
++    ($hash:tt, $body:tt, $item:item) => {
++        $hash $body $item
++    };
++}
++hide!(#, [allow(dead_code)], fn nobody_calls_this() {});
+ 

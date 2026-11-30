@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# State timeouts, schedules and cron are one timer kind, which only a move's commit can arm, cancel or replace,
+# through the seam's set and cancel in that same transaction. From the compiler: nothing in the step, the machine
+# or the host sets or cancels a seam timer, or sleeps or starts a thread, but the lines that follow a commit's own
+# follow-ons and the host's one mapping of the seam; and the IR's timer has its three forms (a wait, a cron, and a wait
+# while its record is in a status, which the step arms and cancels, decision 191 (p) item 4) and the step's plan its
+# one, so there is no second kind to arm. From the production machine on an IR app, through the seam: each commit holds
+# the timers it arms as absolute times, with who armed them, its position and what the fire takes, and the seam
+# hears exactly those, by declared name, in that run; moving the declarations about changes nothing; no status
+# arms on entry but one a timer is declared on (checks/49-status-timers), so a move back to the same status leaves
+# this app's timers alone; a child's timer is in the commit that
+# makes it; a refused move touches nothing; a machine keeps nothing of a timer between runs, so a new one does
+# exactly what an old one would; and a delivery of a name no commit armed is no fire. The machine's own wake-up behind
+# pending work is set in the commit that leaves the work, by no name a declaration can have, and gone once the work has
+# ended.
+#
+# Not yet: that wake-up counts in the actor's next due time, which S-WORK-01 asks and every commit's next due time here
+# leaves out, since the scenarios that read it hold it to the soonest arming (docs/NOT-WIRED.md). A claim's wake-up is
+# the machine's other own one (S-COMMIT-04): it decides nothing, adds no row, and is in no next due time either, and
+# the unit that adds the next adds it here.
+#
+# Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
+# covers = ["S-WORK-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/one-timer-kind", "checks/one-door", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/one-timer-kind/structure.rs || exit 2
+"$built/structure" "$built" || exit
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$built/target/debug"
+compile() {
+    rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$shared/debug/deps" \
+        --extern "temper_ir=$debug/libtemper_ir.rlib" \
+        --extern "temper_step=$debug/libtemper_step.rlib" \
+        --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+        --extern "temper_policy=$debug/libtemper_policy.rlib" \
+        "${@:2}"
+}
+# This program names every form a timer has and all a plan of one holds, with no wildcard. With another kind of
+# timer its build stops, which is the rule broken and not the check unable to run: the crates themselves just built.
+if ! compile pins --emit=metadata --crate-type=lib checks/one-timer-kind/must-compile/one_kind.rs; then
+    echo "one-timer-kind: there is another kind of timer, or a plan of one holds something else"
+    exit 1
+fi
+compile fixtures checks/one-timer-kind/fixtures.rs || exit 2
+"$built/fixtures" || exit
+echo "one-timer-kind: not yet: the machine's own wake-up in an actor's next due time"

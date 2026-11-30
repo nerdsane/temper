@@ -1,0 +1,23 @@
+# What stands in for B-04's corpus until the skin and the translation land: apps of actual questions.
+#   app <name>
+#   rule <name> <question in ../checker/questions> ..
+app counters
+rule counter_stays_in_bound counter_stays_in_bound
+rule grant_budget_never_negative grant_budget_never_negative
+rule position_never_goes_back position_never_goes_back
+rule status_machine status_machine
+rule timer_rank_goes_down timer_rank_goes_down
+
+app records
+rule next_record_is_one_expression next_record_is_one_expression
+rule record_as_a_value record_as_a_value
+rule lease_payload lease_payload
+rule one_state_read_twice one_state_read_twice
+rule distinct_slots distinct_slots
+
+app owners
+rule claim_holder_is_exclusive claim_holder_is_exclusive
+rule members_as_a_map members_as_a_map
+rule unique_owner unique_owner_over_a_map unique_owner_any_number_of_records
+rule child_points_at_live_parent child_points_at_live_parent
+rule someone_is_still_owner someone_is_still_owner

@@ -1,0 +1,476 @@
+module m { }
+// ---- case
+module m { val x = 1 } module n { val y = 2 }
+// ---- case
+#!/usr/bin/env quint
+module m { }
+// ---- case
+/// The module.
+/// Two lines.
+module m {
+  /// A value.
+  val x = 1
+  /// A sum: this goes on its last constructor.
+  type T = A | B(int)
+  /// A pattern: this goes on its last name.
+  val (a, _, c) = x
+  ///
+  val y = 2
+}
+// ---- case
+module m { /// nothing after this
+}
+// ---- case
+const N: int
+// ---- case
+module m { const N: int var x: Set[int] assume a = N > 1 assume _ = true }
+// ---- case
+module a::b { const c::d: e::F val g::h = i::j(k::l) }
+// ---- case
+module m { type T type U = int type V[a] = Set[a] type W[a, b] = (a, b) }
+// ---- case
+module m { type t }
+// ---- case
+module m { type t = int }
+// ---- case
+module m { type t = A }
+// ---- case
+module m { type T = A }
+// ---- case
+module m { type T[a] = A }
+// ---- case
+module m { type T = | A }
+// ---- case
+module m { type T = A | B }
+// ---- case
+module m { type T[a] = A(a) | B({ x: a }) | C }
+// ---- case
+module m { type T = A(()) }
+// ---- case
+module m { type T = A({}) }
+// ---- case
+module m { type T = B(int, str) }
+// ---- case
+module m { type T = a }
+// ---- case
+module m { type T = a | b }
+// ---- case
+module m { type T = a(int) }
+// ---- case
+module m { type T[a] = b }
+// ---- case
+module m { type T = Set[a] }
+// ---- case
+module m { type T = { x: int | r } }
+// ---- case
+module m { type T[r] = { x: int | r } }
+// ---- case
+module m { type T = A | B(a) }
+// ---- case
+module m { val x: Map[int, str] = 1 }
+// ---- case
+module m { val x: Map[int] = 1 }
+// ---- case
+module m { val x: a::Map[int, str] = 1 }
+// ---- case
+module m { val x: int -> str -> bool = 1 val y: int => str => bool = 2 val z: int -> str => bool = 3 val w: int => str -> bool = 4 }
+// ---- case
+module m { val x: (int, str) => bool = 1 val y: () => int = 2 val z: (,) => int = 3 val w: (int,) => int = 4 }
+// ---- case
+module m { val x: () = 1 val y: (int) = 2 val z: (int, str) = 3 val w: (int, str,) = 4 }
+// ---- case
+module m { val v: (int,) = 5 }
+// ---- case
+module m { val x: {} = 1 val y: { a: int } = 2 val z: { a: int, } = 3 val w: { a: int | r } = 4 val v: { | r } = 5 }
+// ---- case
+module m { val x: { a: int, | r } = 1 }
+// ---- case
+module m { val x: Set[int, str] = 1 val y: List[int, str] = 2 val z: T[int, str] = 3 val w: a[int] = 4 val v: Set = 5 val u: List = 6 val t: T = 7 val s: a = 8 }
+// ---- case
+module m { val x: T(int) = 1 }
+// ---- case
+module m { val x: T[] = 1 }
+// ---- case
+module m { val x: T[int,] = 1 }
+// ---- case
+module m { def f = 1 def g() = 2 def h(a) = 3 def i(a, b,) = 4 def j(_, a::b) = 5 def k(a: int): int = 6 def l(a: int, b: str,): bool = 7 def n(_: int): int = 8 }
+// ---- case
+module m { def f(a: int) = 1 }
+// ---- case
+module m { def f(a: int, b): int = 1 }
+// ---- case
+module m { def f(a, b: int): int = 1 }
+// ---- case
+module m { def f(a, b): (int, str) => bool = 1 def g: int = 2 def h(): int = 3 }
+// ---- case
+module m { def f(a) }
+// ---- case
+module m { val x val y: int def f(a: int): int action a run r temporal t nondet n pure val p pure def q(a) }
+// ---- case
+module m { pure x = 1 }
+// ---- case
+module m { pure action a = 1 }
+// ---- case
+module m { val and = 1 def or(a) = a def iff = 1 def implies = 1 def leadsTo = 1 }
+// ---- case
+module m { val match = 1 }
+// ---- case
+module m { val import = 1 }
+// ---- case
+module m { val all = 1 }
+// ---- case
+module m { val Set = 1 val List = 2 val from = 3 val as = 4 val x = Set(1) val y = List(1) val z = from + as }
+// ---- case
+module m { val (a, b) = 1 val { c, d } = 2 pure val (e, _) = 3 pure val { f } = 4 val (g, h) = 5 }
+// ---- case
+module m { val (a) = 1 }
+// ---- case
+module m { val (a,) = 1 }
+// ---- case
+module m { val (a, b,) = 1 }
+// ---- case
+module m { val { a, } = 1 }
+// ---- case
+module m { val { _ } = 1 }
+// ---- case
+module m { def (a, b) = 1 }
+// ---- case
+module m { val x = val (a, b) = 1 val { c } = 2 a + c }
+// ---- case
+module m { val x = val y = 1 y val z = val a = 1 val b = 2 a + b }
+// ---- case
+module m { val x = val y = 1; y val z = def f(a) = a; f(1) }
+// ---- case
+module m { val x = val y = a [b] val z = val w = a [b] c }
+// ---- case
+module m { val x = val y = a (b) val z = val w = a (b) c }
+// ---- case
+module m { val x = val y = a - b val z = val w = a - b c }
+// ---- case
+module m { val x = val y = a and { b } val z = val w = a and { b } c }
+// ---- case
+module m { val x = val y = a or (b) val z = val w = a or (b) c }
+// ---- case
+module m { val x = val y (b) val z = val w (b) c }
+// ---- case
+module m { val x = val y (b) = 1 c }
+// ---- case
+module m { val x = val y }
+// ---- case
+module m { val x = val y = 1 }
+// ---- case
+module m { val x = val y: int -> [1] }
+// ---- case
+module m { val x = val y = a [b] val z: List[int] = 1 }
+// ---- case
+module m {
+  type State = { total: int }
+  pure def f(s: State): (int, int) =
+    val b = s.total
+    (b, 1)
+  pure val XS: List[int] = [1]
+}
+// ---- case
+module m { val x = val y = a - b val z: List[int] = 1 }
+// ---- case
+module m { val x = val y = a (b) val z: T[int] = 1 }
+// ---- case
+module m { val x = val y = from (match z { | A => 1 }) pure val _x(): List[a] = (b, from, c) => [as => ()] ; }
+// ---- case
+module m { val x = val y = a [b] val z: T[int, str] = 1 val w: Set[a::T] = 2 }
+// ---- case
+module m { assume _ = val { from, c } = run from: T[m::T, T, m::T] = 0 ; true -[,] + { _x: y => 1 } }
+// ---- case
+module m { val x = val y: T [a] = 1 }
+// ---- case
+module m { val x = val y: T [a] = 1 z }
+// ---- case
+module m { val x = val y: T [a] = 1 val z = 2 y }
+// ---- case
+module m { val x = val y: T [int] = 1 }
+// ---- case
+module m { val x = val y: T [a, b] [c] }
+// ---- case
+module m { val x = val y: T [a] - c }
+// ---- case
+module m { val x = val y: T -> U [a] [b] }
+// ---- case
+module m { val x = def f(a: int): T [b] [c] }
+// ---- case
+module m { val x = val y: T [b] val z = val w: T [b] c }
+// ---- case
+module m { val x = val y: Set [a] [c] }
+// ---- case
+module m { val x = val y: Set [a, b] [c] }
+// ---- case
+module m { val x = val y: T (a) }
+// ---- case
+module m { val x = val y: T (a) b c }
+// ---- case
+module m { val x = val y = a (b) val z = val w = a (b) and c }
+// ---- case
+module m { val x = val y = a and }
+// ---- case
+module m { val x = val y = val z = a and b }
+// ---- case
+module m { val x = val y = match (a) { A => 1 } }
+// ---- case
+module m { val x = val y = match (a) { A => 1 } z }
+// ---- case
+module m { val x = match val y = a and { b } { c => 1 } { A => 2 } }
+// ---- case
+module m { val x = match val y = a and { b } { A => 2 } }
+// ---- case
+module m { val x = val y = a [b] import A }
+// ---- case
+module m { val x = match }
+// ---- case
+module m { val x = and => 1 val y = and' = 1 }
+// ---- case
+module m { val x = a + b = c }
+// ---- case
+module m { val x = val y = 1 2 = 3 }
+// ---- case
+module m { import A import A.b import A.* import A as B import A.b from "./p" import A.* from "./p" import A as B from "./p" import C from "./p" }
+// ---- case
+module m { export A export A.b export A.* export A as B }
+// ---- case
+module m { export A from "./p" }
+// ---- case
+module m { import A(x = 1).* import A(x = 1, y = 2,) as B import A(x = 1) as B from "./p" import A(x = 1).* from "./p" }
+// ---- case
+module m { import A(x = 1) }
+// ---- case
+module m { import A() as B }
+// ---- case
+module m { import A(*) as B }
+// ---- case
+module m { import A(*).* }
+// ---- case
+module m { import A.b as C }
+// ---- case
+module m { import A::B.c::d as E::F }
+// ---- case
+module m { val x = 1 + 2 * 3 ^ 4 ^ 5 - 6 / 7 % 8 > 9 and 1 < 2 or 3 >= 4 iff 5 <= 6 implies 7 != 8 leadsTo 9 == 0 }
+// ---- case
+module m { val x = -1 val y = - 2 ^ 3 val z = -a.b val w = 1 - -2 val v = -1 * -2 }
+// ---- case
+module m { val x = a -> b -> c val y = a -> b implies c val z = a implies b -> c }
+// ---- case
+module m { val x = a < b < c val y = a == b == c }
+// ---- case
+module m { val x = a implies b implies c val y = a leadsTo b leadsTo c val z = a iff b iff c val w = a or b or c val v = a and b and c }
+// ---- case
+module m { val x = a = b }
+// ---- case
+module m { val x = a' = b val y = a'= b + 1 and c val z = a::b' = 1 }
+// ---- case
+module m { val w = a' == 1 }
+// ---- case
+module m { val v = a' }
+// ---- case
+module m { val x = a' = b' = c }
+// ---- case
+module m { val x = a.b val y = a.b() val z = a.b(c) val w = a.b(c, d) val v = a._1 val u = a._99 val t = a._100 val s = a._0 val r = a._01 val q = a.b::c val p = a.b::c(d) val o = a._1() }
+// ---- case
+module m { val x = a._10 val y = a._19 val z = a._20 }
+// ---- case
+module m { val x = a.and(b) val y = a.or val z = a.iff(b) val w = a.implies(b) val v = a.leadsTo(b) }
+// ---- case
+module m { val u = a.match }
+// ---- case
+module m { val x = a.b(c,) }
+// ---- case
+module m { val x = f(a,) val y = f(,) val z = f() val w = f(a, b,) val v = and(a, b) val u = or(a) val t = iff(a, b) val s = implies(a, b) val r = leadsTo(a, b) val q = a::b(c) }
+// ---- case
+module m { val x = f(,,) }
+// ---- case
+module m { val x = a[0] val y = a[0][1] val z = a[0].b val w = f(a)[0] val v = (a)[0] val u = [a][0] }
+// ---- case
+module m { val x = a[] }
+// ---- case
+module m { val x = a[0, 1] }
+// ---- case
+module m { val x = [] val y = [,] val z = [1] val w = [1, 2,] val v = [1,] }
+// ---- case
+module m { val x = () val y = (1) val z = (1, 2) val w = (1, 2,) }
+// ---- case
+module m { val v = (1,) }
+// ---- case
+module m { val x = (,) }
+// ---- case
+module m { val x = { a: 1 } val y = { a: 1, b: 2, } val z = { ...r } val w = { ...r, a: 1 } val v = { a: 1, ...r } val u = { ...r, } val t = { a: { b: 1 } } }
+// ---- case
+module m { val x = { a: 1, a: 2 } }
+// ---- case
+module m { val x = { ...r, ...s } }
+// ---- case
+module m { val x = { } }
+// ---- case
+module m { val x = { 1 } val y = { a } val z = { (1, 2) } val w = { { 1 } } }
+// ---- case
+module m { val x = { 1, 2 } }
+// ---- case
+module m { val x = { a::b: 1 } }
+// ---- case
+module m { val x = { and: 1 } }
+// ---- case
+module m { val x = { _: 1 } }
+// ---- case
+module m { val x = and { a, b } val y = or { a, b, } val z = all { a, b } val w = any { a, b, } val v = and { a } val u = or { a } }
+// ---- case
+module m { val x = and { } }
+// ---- case
+module m { val x = all { } }
+// ---- case
+module m { val x = all(a, b) }
+// ---- case
+module m { val x = any(a, b) }
+// ---- case
+module m { val x = if (a) b else c val y = if (a) b else if (c) d else e val z = if (a) if (b) c else d else e }
+// ---- case
+module m { val x = if (a) b }
+// ---- case
+module m { val x = if a b else c }
+// ---- case
+module m { val x = match a { | B => 1 } val y = match a { B => 1 } val z = match a { | B(c) => 1 | D(_) => 2 | _ => 3 } val w = match a.b { _ => 1 } }
+// ---- case
+module m { val x = match a { } }
+// ---- case
+module m { val x = match a { | B(c, d) => 1 } }
+// ---- case
+module m { val x = match a { | B::C => 1 } }
+// ---- case
+module m { val x = match a { | b => 1 } }
+// ---- case
+module m { val x = match a { | 1 => 1 } }
+// ---- case
+module m { val x = a => b val y = _ => b val z = (a) => b val w = (a, b) => c val v = (_, a) => c val u = ((a, b)) => c val t = ((a, _)) => c }
+// ---- case
+module m { val s = (a, b,) => c }
+// ---- case
+module m { val x = ((a)) => b }
+// ---- case
+module m { val x = () => b }
+// ---- case
+module m { val x = (((a, b))) => c }
+// ---- case
+module m { val x = ((a, b), c) => d }
+// ---- case
+module m { val x = ((a, b,)) => c }
+// ---- case
+module m { val x = a::b => c }
+// ---- case
+module m { val x = 0 val y = 1 val z = 10 val w = 1_000 val v = 0x1F val u = 0xff_ff val t = 100000000000000000000000000000000000000 val s = 0xffffffffffffffffffffffffffffffff }
+// ---- case
+module m { val x = 007 }
+// ---- case
+module m { val x = 1_ }
+// ---- case
+module m { val x = 1__0 }
+// ---- case
+module m { val x = 0x }
+// ---- case
+module m { val x = 0_1 }
+// ---- case
+module m { val x = 1a }
+// ---- case
+module m { val x = true val y = false val z = "" val w = "a b" val v = "a\nb" val u = "line
+break" }
+// ---- case
+module m { val t = "\"" }
+// ---- case
+module m { val t = "\" }
+// ---- case
+module m { val x = "never ends }
+// ---- case
+module m { // a comment
+  /* a block
+     comment */ val x = 1 /* another */ }
+// ---- case
+module m { /* never ends val x = 1 }
+// ---- case
+module m { val x = 1 } /*/
+// ---- case
+module m { val x = 1 } /* ends */
+// ---- case
+module m { val x = 1 } // no newline at the end
+// ---- case
+module m { val x = 1 } /// no newline at the end
+// ---- case
+module m { val x = 1 # }
+// ---- case
+module m { val x = q::debug(1 + 2) val y = q::debug("a", 2) val z = 1.q::debug() val w = q::debug(1, 2) }
+// ---- case
+module m { val _x = 1 val x_1 = 2 val X = 3 }
+// ---- case
+module m { val _ = 4 }
+// ---- case
+module m { val x = 1; val y = 2; }
+// ---- case
+module m { val x = 1;; }
+// ---- case
+module { }
+// ---- case
+module m
+// ---- case
+module m { } }
+// ---- case
+val x = 1
+// ---- case
+
+// ---- case
+module Module { val Type = 1 }
+// ---- case
+module m { val x = é }
+// ---- case
+module m { val é = 1 }
+// ---- case
+module m { val x = "é" /// é
+}
+// ---- case
+/// é
+module m { val x = "é" }
+// ---- case
+module m { action a = { x' = 1 } action b = all { x' = 1, y' = 2 } run r = a.then(b).fail() temporal t = always(x) nondet n = oneOf(S) }
+// ---- case
+module m {
+  def a(p) = {
+    val y = p
+    (y, 1)
+  }
+  def b(p) = {
+    val y = p
+    [y]
+  }
+  def c(p) = {
+    val y = p
+    -y
+  }
+  def d(p) = {
+    val y = p.f(q)
+    (y)
+  }
+  def e(p) = {
+    val y = f(p)
+    [y, 1]
+  }
+  def g(p) = {
+    val y = p and { q }
+    and { y, q }
+  }
+  def h(p: int): bool = {
+    pure val y: int = p + 1
+    val z: Set[int] = Set(y)
+    def i(q: int): int = q
+    nondet n = oneOf(z)
+    if (y > 1) { z.contains(i(y)) } else { false }
+  }
+  action j(p: int): bool = all {
+    require(p > 0),
+    x' = x.put(p, { ...x.get(p), f: p }),
+    y' = match z { | A(q) => q | B => 1 | _ => 0 },
+  }
+  run k = { j(1).then(j(2)).expect(x == 1) }
+  temporal l = always(eventually(p)) implies weakFair(q, r)
+}

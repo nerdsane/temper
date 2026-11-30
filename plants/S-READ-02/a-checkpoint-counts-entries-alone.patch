@@ -1,0 +1,21 @@
+check: every_cap_holds_under_small_caps
+line: past a checkpoint's room and one commit
+why: Seed's first fault, release 1's bytes rule undone (45e8eed1d5, 5b596450f1): an actor's checkpoint is due by its entries alone, so an index whose largest records move most takes copies of them past what its database holds before ten times its entries are written, which no production-sized run reached and the small-cap profile reaches in ten rounds.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -305,11 +305,9 @@
+     checkpoint_bytes: u64,
+     since: SinceCheckpoint,
+ ) -> bool {
++    let _ = (caps, checkpoint_bytes, CHECKPOINT_ROOM);
+     let after = INDEX_CHECKPOINT_AFTER.value().get();
+-    latest.is_none()
+-        || since.entries >= holds.saturating_mul(after)
+-        || since.bytes >= checkpoint_bytes.saturating_mul(after)
+-        || checkpoint_bytes.saturating_add(since.bytes) >= CHECKPOINT_ROOM.under(caps).value().0
++    latest.is_none() || since.entries >= holds.saturating_mul(after)
+ }
+ 
+ /// The key of the commit row at this position of the actor's log.

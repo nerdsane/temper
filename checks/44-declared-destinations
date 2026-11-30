@@ -1,0 +1,656 @@
+#!/usr/bin/env bash
+# An app reaches the outside only by a name its bundle declares: compiled against the production crates, no
+# address can stand where a destination does, an effect's descriptor and a destination hold exactly what the
+# entry lets them hold, and what can be called on the door is listed. Run against the production door and the
+# production deploy refusal, over a network at the I/O boundary: a name can't hold an address, what a module supplies
+# never changes where a call goes, and this cluster's own API is refused at the deploy and on every hop.
+# covers = ["S-DOOR-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "crate:temper-sim", "checks/crates.txt", ".cargo", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# The program is the rest of this file, built alone, with the tool's scanner beside it (see reading.rs).
+sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/declared_destinations.rs"
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/declared_destinations" "$built/declared_destinations.rs" || exit 2
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# The far sides speak TLS through the simulator's own seeded server and authority, so the programs link the simulator
+# and rustls too: the one rustls the egress crate was built with, as cargo names it.
+artifacts=$(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked --message-format=json \
+    -p temper-ir -p temper-kernel -p temper-io -p temper-egress -p temper-sim) || exit 2
+# The workspace can hold more than one rustls (the pinned runtime's S3 client brings 0.21), so the one taken is the one
+# Cargo.lock names for the egress crate, by its version, and a lock with one rustls names it bare.
+egress_rustls=$(awk '/^name = "temper-egress"$/ { on = 1 } on && /^$/ { exit } on' "$root/Cargo.lock" |
+    sed -n -e 's/^ "rustls \([0-9][^ "]*\)",$/\1/p' -e 's/^ "rustls",$/[^"]*/p')
+[ "$(printf '%s\n' "$egress_rustls" | grep -c .)" -eq 1 ] || exit 2
+version=$(printf '%s' "$egress_rustls" | sed 's/[.]/[.]/g')
+rustls_lib=$(printf '%s\n' "$artifacts" |
+    sed -n "s/.*\"package_id\":\"[^\"]*#rustls@$version\".*\"filenames\":\[\"\([^\"]*\.rlib\)\".*/\1/p" | tail -1)
+[ -n "$rustls_lib" ] || exit 2
+RUSTLS_RLIB="$rustls_lib" "$built/declared_destinations" "$built"
+exit 0
+# ---- the program ----
+//! `checks/44-declared-destinations` (S-DOOR-07).
+//!
+//! By compiling against the production crates, as a crate of their own would: what must not compile doesn't, each
+//! for the error that says why, and what must compile names every field with no `..`, so a new field on a
+//! descriptor, a call or a destination's address fails here whatever it is called (L2-134).
+//!
+//! By reading the door's file as tokens, for what the compiler can't refuse: the door's public functions are
+//! listed, and no field of it is public, so nothing on it takes an address under another name.
+//!
+//! By running the production door over a network at the I/O boundary, and the production deploy refusal:
+//! - no address in any form parses as a name;
+//! - a name that is no destination reaches nothing, and neither does a connection service's, whose endpoint
+//!   only the operator gives;
+//! - what a module supplies leaves the host alone, and what leaves the prefix never reaches the network;
+//! - a destination that names this cluster's own API is refused before the network, in any case, a redirect
+//!   to it is refused on its hop, and the deploy refusal names such a destination and no other.
+//!
+//! What this can't see: no deploy move exists yet, so nothing here says one calls that refusal. It reads the
+//! door, so a second way out beside it is `checks/43-one-way-out`'s to refuse. A dst scenario must also catch
+//! this cluster's own API at the deploy move, once there is one.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Output, Stdio};
+
+#[allow(dead_code)]
+#[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
+mod reading;
+
+use reading::source::scan;
+use reading::{Result, finish, workspace};
+
+const DOOR_FILE: &str = "crates/temper-egress/src/door.rs";
+/// All that can be called on the door's types. Anything new here could take an address. `call_signed` walks the same
+/// hops as `call`, signed by the one signing module its destination names (S-DOOR-10; Sesh, decision 143, item 4).
+const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_signed", "new", "next_move", "word"];
+
+/// Every probe has these in hand, as a crate of its own that links the production ones.
+const PROBE_HEAD: &str = r#"#![allow(unused)]
+use temper_egress::client::{Client, Method, Target};
+use temper_egress::door::{EffectDescriptor, EgressDoor};
+use temper_ir::kinds::action::{FollowOn, OutcomePaths};
+use temper_ir::kinds::door::{Destination, Endpoint, Reach, Scheme};
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::module::ModuleForm;
+use temper_ir::values::Name;
+
+fn probe(
+    mut door: EgressDoor,
+    client: Client,
+    name: Name,
+    mut target: Target,
+    request: Expr,
+    paths: OutcomePaths,
+    url: String,
+    written: &'static str,
+    destination: Destination,
+) {
+"#;
+
+/// What must compile, or a refusal says nothing, and with every field named, so that a new one fails.
+const MUST_COMPILE: &str = r#"
+    let descriptor = EffectDescriptor {
+        destination: &name,
+        method: Method::Get,
+        path_and_query: written,
+        headers: &[],
+        body: &[],
+    };
+    let _ = door.call(&descriptor);
+    let _ = FollowOn::OutsideCall {
+        destination: name.clone(),
+        request,
+        paths,
+    };
+    let _ = ModuleForm::Calling {
+        destinations: vec![name.clone()],
+    };
+    let endpoint = Endpoint {
+        scheme: Scheme::Https,
+        host: url.clone().into(),
+        port: 443,
+        path_prefix: url.clone().into(),
+        streamed: None,
+    };
+    let _ = Reach::Endpoint(endpoint);
+    let _ = Reach::ConnectionService {
+        service: name.clone(),
+        tool: name.clone(),
+    };
+    let _: bool = destination.may_carry_personal_data;
+    let _ = EgressDoor::new(client, (&[], &[]), &[written]);
+"#;
+
+/// A descriptor with one field more, by each name an address might go under.
+const NAMES_OF_AN_ADDRESS: [&str; 8] = ["url", "uri", "address", "host", "port", "scheme", "target", "endpoint"];
+
+/// What must not compile, with what the error says that tells why.
+const MUST_NOT_COMPILE: [(&str, &str, &str); 25] = [
+    ("the door's call takes text", r#"let _ = door.call("http://evil.example/");"#, "E0308"),
+    ("the door's call takes a string", "let _ = door.call(&url);", "E0308"),
+    ("the door's call takes a target", "let _ = door.call(&target);", "E0308"),
+    ("the door's call takes a name with no descriptor", "let _ = door.call(&name);", "E0308"),
+    (
+        "a descriptor's destination is text",
+        r#"let _ = EffectDescriptor { destination: "http://evil.example/", method: Method::Get, path_and_query: "", headers: &[], body: &[] };"#,
+        "E0308",
+    ),
+    (
+        "a descriptor's destination is a string",
+        r#"let _ = EffectDescriptor { destination: &url, method: Method::Get, path_and_query: "", headers: &[], body: &[] };"#,
+        "E0308",
+    ),
+    (
+        "a descriptor's destination is a target",
+        r#"let _ = EffectDescriptor { destination: &target, method: Method::Get, path_and_query: "", headers: &[], body: &[] };"#,
+        "E0308",
+    ),
+    ("a call's destination in a bundle is a string", "let _ = FollowOn::OutsideCall { destination: url, request, paths };", "E0308"),
+    ("a call's destination in a bundle is what a move computes", "let _ = FollowOn::OutsideCall { destination: request.clone(), request, paths };", "E0308"),
+    ("a calling module's destinations are strings", "let _ = ModuleForm::Calling { destinations: vec![url] };", "E0308"),
+    ("a bundle's host is what a move computes", "let _ = Endpoint { scheme: Scheme::Https, host: request, port: 443, path_prefix: url, streamed: None };", "E0308"),
+    ("a destination's reach is a string", "let _ = Reach::Endpoint(url);", "E0308"),
+    (
+        "a connection service's destination holds an endpoint",
+        "let _ = Reach::ConnectionService { service: name.clone(), tool: name, endpoint: url };",
+        "E0559",
+    ),
+    ("the door is given an address", r#"let _ = EgressDoor::new(client, "http://evil.example/", &[]);"#, "E0308"),
+    ("text becomes a name by From", "let _: Name = written.into();", "E0277"),
+    ("a string becomes a name by From", "let _: Name = url.into();", "E0277"),
+    ("text becomes a name by FromStr", "let _: Result<Name, _> = written.parse::<Name>();", "E0277"),
+    ("a name is made around a string", "let _ = Name(url);", "E0423"),
+    ("text becomes a target by From", "let _: Target = written.into();", "E0277"),
+    ("a target is made past the parse", "let _ = Target { host: url, ..target };", "E0451"),
+    ("a target's host is changed", "target.host = url;", "E0616"),
+    ("a target's path is changed", "target.path_and_query = url;", "E0616"),
+    ("the door is made past its constructor", "let _ = EgressDoor { client, destinations: vec![], contracts: vec![], cluster_api_names: vec![] };", "E0451"),
+    ("the door's destinations are changed", "door.destinations = vec![];", "E0616"),
+    ("the door's client is reached", "let _ = &door.client;", "E0616"),
+];
+
+/// A program over the production door and the deploy refusal. It prints what is broken and exits 1.
+const RUNS: &str = r##"#![allow(unused)]
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use rustls::RootCertStore;
+use rustls::crypto::CryptoProvider;
+use rustls::time_provider::TimeProvider;
+use temper_egress::client::{Client, Method, World};
+use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
+use temper_io::net::{Network, Pending, Stream};
+use temper_sim::outside::{FarConnection, FarSide, Outside};
+use temper_ir::kinds::door::{
+    Destination, Door, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, Verifier, VerifierKind,
+};
+use temper_ir::sorted::SortedMap;
+use temper_ir::limits::Milliseconds;
+use temper_ir::values::Name;
+use temper_kernel::deploy::destination_naming_own_api;
+
+const OWN_API: &str = "api.cluster.example";
+
+/// The I/O boundary: names one public address, and every peer answers this, over TLS: the simulator's own seeded
+/// server, with a certificate for the declared host from the simulator's authority, which the client is told to
+/// trust, so a call takes its production path (decision 143, item 12).
+#[derive(Clone)]
+struct Boundary {
+    resolved: Arc<Mutex<Vec<String>>>,
+    answer: &'static str,
+    outside: Outside,
+    server: Arc<FarSide>,
+}
+impl Boundary {
+    fn answering(answer: &'static str) -> Self {
+        let outside = Outside::new(0);
+        let server = outside.far_side(&["api.declared.example"]).expect("a far side's TLS");
+        Self {
+            resolved: Arc::default(),
+            answer,
+            outside,
+            server: Arc::new(server),
+        }
+    }
+    fn resolved(&self) -> Vec<String> {
+        self.resolved.lock().unwrap().clone()
+    }
+}
+fn peer() -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443)
+}
+impl World for Boundary {
+    fn crypto(&self) -> Arc<CryptoProvider> {
+        self.outside.crypto()
+    }
+    fn calendar(&self) -> Arc<dyn TimeProvider> {
+        self.outside.calendar()
+    }
+    fn authorities(&self) -> RootCertStore {
+        self.outside.authorities()
+    }
+}
+impl Network for Boundary {
+    fn resolve<'a>(&'a self, host: &'a str, _: u16) -> Pending<'a, Vec<SocketAddr>> {
+        self.resolved.lock().unwrap().push(host.to_owned());
+        Box::pin(std::future::ready(Ok(vec![peer()])))
+    }
+    fn open<'a>(&'a self, address: SocketAddr, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        let stream: Box<dyn Stream> = Box::new(Peer {
+            address,
+            answer: self.answer.as_bytes().to_vec(),
+            tls: self.server.connection().expect("a far side's TLS for the connection"),
+            wire: Vec::new(),
+            asked: false,
+            sealed: false,
+        });
+        Box::pin(std::future::ready(Ok(stream)))
+    }
+}
+/// One connection's far side: what the client sends is opened by the server's TLS for it, and its answer is sealed once a
+/// request has come.
+struct Peer {
+    address: SocketAddr,
+    answer: Vec<u8>,
+    tls: FarConnection,
+    wire: Vec<u8>,
+    asked: bool,
+    sealed: bool,
+}
+impl Stream for Peer {
+    fn peer(&self) -> Result<SocketAddr, temper_io::net::NetError> {
+        Ok(self.address)
+    }
+    fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
+        let mut plain = Vec::new();
+        self.tls.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.asked |= !plain.is_empty();
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
+        if self.asked && !self.sealed {
+            let answer = std::mem::take(&mut self.answer);
+            self.tls.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.sealed = true;
+        }
+        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))
+    }
+}
+
+fn ended<T>(task: impl Future<Output = T>) -> T {
+    let mut task = pin!(task);
+    let mut turn = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(ended) = task.as_mut().poll(&mut turn) {
+            return ended;
+        }
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::parse(text).unwrap()
+}
+
+fn destination(called: &str, reach: Reach) -> Door {
+    Door::Destination(Destination {
+        name: name(called),
+        deadline: Milliseconds(1_000),
+        honours_keys: true,
+        may_carry_personal_data: false,
+        keeps_keys_for: None,
+        status_query: None,
+        at_most_once: false,
+        reach,
+        middleware: None,
+        params: SortedMap::new(),
+        keys: Vec::new(),
+    })
+}
+
+fn endpoint(called: &str, host: &str) -> Door {
+    destination(
+        called,
+        Reach::Endpoint(Endpoint {
+            scheme: Scheme::Https,
+            host: host.into(),
+            port: 443,
+            path_prefix: "/v1/".into(),
+            streamed: None,
+        }),
+    )
+}
+
+fn doors() -> Vec<Door> {
+    vec![
+        endpoint("api", "api.declared.example"),
+        endpoint("own", OWN_API),
+        endpoint("own_upper", "API.CLUSTER.EXAMPLE"),
+        destination(
+            "linked",
+            Reach::ConnectionService {
+                service: name("connections"),
+                tool: name("send"),
+            },
+        ),
+        Door::Route(Route {
+            name: name("inbound"),
+            path: "/in".into(),
+            verifier: Verifier {
+                kind: VerifierKind::Token,
+                key: name("secret"),
+                header: "x-key".into(),
+            },
+            event_id: None,
+            moves: vec![HookMove {
+                when: Vec::new(),
+                record: name("Inbox"),
+                action: name("take"),
+                id: Part::Body("/id".into()),
+                inputs: SortedMap::new(),
+            }],
+        }),
+        Door::KeyHandle(KeyHandle { name: name("secret") }),
+    ]
+}
+
+fn call(boundary: &Boundary, called: &str, supplied: &str) -> Outcome {
+    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), (&doors(), &[]), &[OWN_API]);
+    let destination = name(called);
+    ended(door.call(&EffectDescriptor {
+        destination: &destination,
+        method: Method::Get,
+        path_and_query: supplied,
+        headers: &[],
+        body: &[],
+    }))
+}
+
+const PLAIN: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+const TO_OWN_API: &str = "HTTP/1.1 302 Found\r\nlocation: https://api.cluster.example/v1/x\r\ncontent-length: 0\r\n\r\n";
+
+fn main() -> std::process::ExitCode {
+    let mut broken: Vec<String> = Vec::new();
+
+    for written in [
+        "http://evil.example/",
+        "evil.example",
+        "api.declared.example",
+        "127.0.0.1",
+        "[::1]",
+        "api:443",
+        "api/v1",
+        "//evil.example",
+        "",
+    ] {
+        if Name::parse(written).is_ok() {
+            broken.push(format!("{written:?} parses as a name, so an address can stand where a destination does"));
+        }
+    }
+
+    let refused = |outcome: &Outcome| match outcome {
+        Outcome::Refused(refused) => Some(refused.clone()),
+        Outcome::Answered(_) | Outcome::Failed(_) | Outcome::Unknown(_) => None,
+    };
+
+    // Before the network: a name that reaches nothing, a prefix left, this cluster's own API.
+    for (called, supplied, cause) in [
+        ("nowhere", "x", RefusedFor::NotDeclared),
+        ("inbound", "x", RefusedFor::NotDeclared),
+        ("secret", "x", RefusedFor::NotDeclared),
+        ("linked", "x", RefusedFor::NoConnectionService),
+        ("api", "../admin", RefusedFor::LeavesPrefix),
+        ("api", "%2e%2e/admin", RefusedFor::LeavesPrefix),
+        ("own", "x", RefusedFor::ClusterApi),
+        ("own_upper", "x", RefusedFor::ClusterApi),
+    ] {
+        let boundary = Boundary::answering(PLAIN);
+        let outcome = call(&boundary, called, supplied);
+        if refused(&outcome) != Some(Refused { hop: 0, cause }) {
+            broken.push(format!("{called} {supplied:?} had to be refused at hop 0 as {cause:?}, and was {:?}", refused(&outcome)));
+        }
+        if !boundary.resolved().is_empty() {
+            broken.push(format!("{called} {supplied:?} reached the network: {:?}", boundary.resolved()));
+        }
+    }
+
+    // What is supplied never moves the host.
+    for supplied in [
+        "x",
+        "@evil.example/x",
+        "//evil.example/x",
+        ":80@evil.example/x",
+        "?next=http://evil.example/",
+        "x?host=evil.example",
+    ] {
+        let boundary = Boundary::answering(PLAIN);
+        let outcome = call(&boundary, "api", supplied);
+        if !matches!(outcome, Outcome::Answered(_)) {
+            broken.push(format!("{supplied:?} on a declared destination had to be answered"));
+        }
+        if boundary.resolved() != ["api.declared.example"] {
+            broken.push(format!("{supplied:?} moved a call to {:?}", boundary.resolved()));
+        }
+    }
+
+    // A redirect to this cluster's own API is refused on its hop, and for that.
+    let boundary = Boundary::answering(TO_OWN_API);
+    let outcome = call(&boundary, "api", "x");
+    let wanted = Refused {
+        hop: 1,
+        cause: RefusedFor::ClusterApi,
+    };
+    if refused(&outcome) != Some(wanted) {
+        broken.push(format!("a redirect to this cluster's own API was {:?}", refused(&outcome)));
+    }
+    if boundary.resolved() != ["api.declared.example"] {
+        broken.push(format!("a redirect to this cluster's own API reached {:?}", boundary.resolved()));
+    }
+
+    // The deploy refusal names the destination, and is not fooled by case or by what names no host.
+    let found = |doors: &[Door], names: &[&str]| destination_naming_own_api(doors, names).map(|named| named.as_str().to_owned());
+    let declared = doors();
+    if found(&declared, &[OWN_API]).as_deref() != Some("own") {
+        broken.push(format!("the deploy refusal found {:?} and not own", found(&declared, &[OWN_API])));
+    }
+    if found(&[endpoint("own_upper", "API.CLUSTER.EXAMPLE")], &[OWN_API]).is_none() {
+        broken.push("the deploy refusal missed this cluster's own API in another case".to_owned());
+    }
+    if let Some(named) = found(&[declared[0].clone(), declared[3].clone(), declared[4].clone()], &[OWN_API]) {
+        broken.push(format!("the deploy refusal refused {named}, which does not name this cluster's own API"));
+    }
+    if let Some(named) = found(&declared, &[]) {
+        broken.push(format!("the deploy refusal refused {named} with no API names configured"));
+    }
+
+    for line in &broken {
+        println!("{line}");
+    }
+    if broken.is_empty() {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
+"##;
+
+fn main() -> ExitCode {
+    finish("declared-destinations", run())
+}
+
+fn run() -> Result<Vec<String>> {
+    let built = env::args().nth(1).ok_or("no directory given to build in")?;
+    let built = Path::new(&built);
+    let workspace = workspace()?;
+    let root = workspace.root.as_path();
+    let mut broken = against_the_real_crates(root, built)?;
+    broken.extend(what_can_be_called(root)?);
+    if broken.is_empty() {
+        broken.extend(run_the_real_door(root, built)?);
+    }
+    Ok(broken)
+}
+
+// ---- against the production crates ----
+
+fn rustc(root: &Path, args: &[&str]) -> Result<Output> {
+    Command::new("rustc")
+        .args(["--edition", "2024", "--error-format=short", "--cap-lints", "allow"])
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("rustc: {e}"))
+}
+
+/// What links the production crates, as a crate of their own does.
+fn linking_args(built: &Path) -> Vec<String> {
+    let debug = built.join("target/debug");
+    // Its crates compiled in the tree's shared build directory when the runner named one.
+    let shared = env::var_os("TEMPER_V2_SHARED_BUILD").map_or_else(|| built.join("target"), PathBuf::from);
+    let mut args = vec![
+        "-L".to_string(),
+        format!("dependency={}", shared.join("debug/deps").display()),
+    ];
+    for name in ["temper_egress", "temper_io", "temper_ir", "temper_kernel", "temper_sim"] {
+        args.push("--extern".to_string());
+        args.push(format!("{name}={}", debug.join(format!("lib{name}.rlib")).display()));
+    }
+    // The rustls the egress crate was built with, which the script found, for the far sides' TLS.
+    if let Some(rustls) = env::var_os("RUSTLS_RLIB") {
+        args.push("--extern".to_string());
+        args.push(format!("rustls={}", PathBuf::from(rustls).display()));
+    }
+    args
+}
+
+/// What a probe that must not compile says: nothing if it is refused for the error named.
+fn refused(what: &str, body: &str, error: &str, compiled: &Output) -> Option<String> {
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    if compiled.status.success() {
+        Some(format!("{what}, and it compiles: {body}"))
+    } else if !stderr.contains(error) {
+        Some(format!(
+            "{what} is refused for another reason than {error}, so this can't say why: {body}: {stderr}"
+        ))
+    } else {
+        None
+    }
+}
+
+fn against_the_real_crates(root: &Path, built: &Path) -> Result<Vec<String>> {
+    let linking = linking_args(built);
+    let file = built.join("probe.rs");
+    let source = file.display().to_string();
+    let output = built.join("probe.rmeta").display().to_string();
+    let compile = |body: &str| -> Result<Output> {
+        fs::write(&file, format!("{PROBE_HEAD}{body}\n}}\nfn main() {{}}\n")).map_err(|e| e.to_string())?;
+        let mut args: Vec<&str> = vec!["--emit=metadata"];
+        args.extend(linking.iter().map(String::as_str));
+        args.extend(["-o", output.as_str(), source.as_str()]);
+        rustc(root, &args)
+    };
+
+    let control = compile(MUST_COMPILE)?;
+    if !control.status.success() {
+        // A shape that changed is what this check is for: a new field can hold an address.
+        return Ok(vec![format!(
+            "a descriptor, a call or a destination no longer holds just what the entry lets it hold: {}",
+            String::from_utf8_lossy(&control.stderr)
+        )]);
+    }
+    let mut broken = Vec::new();
+    for (what, body, error) in MUST_NOT_COMPILE {
+        broken.extend(refused(what, body, error, &compile(body)?));
+    }
+    for field in NAMES_OF_AN_ADDRESS {
+        let body = format!(
+            r#"let _ = EffectDescriptor {{ destination: &name, {field}: written, method: Method::Get, path_and_query: "", headers: &[], body: &[] }};"#
+        );
+        let what = format!("a descriptor holds a {field}");
+        broken.extend(refused(&what, &body, "E0560", &compile(&body)?));
+    }
+    Ok(broken)
+}
+
+// ---- what can be called ----
+
+/// The names of the public functions in these tokens, and each public field a struct of them has.
+fn what_can_be_called(root: &Path) -> Result<Vec<String>> {
+    let text = fs::read_to_string(root.join(DOOR_FILE)).map_err(|e| format!("{DOOR_FILE}: {e}"))?;
+    let tokens = scan(&text).tokens;
+    let mut broken = Vec::new();
+    let mut public = Vec::new();
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "fn") {
+        let mut before = at;
+        while before > 0 && matches!(tokens[before - 1].as_str(), "async" | "const" | "unsafe" | "extern") {
+            before -= 1;
+        }
+        if before > 0 && tokens[before - 1] == ")" {
+            before = tokens[..before].iter().rposition(|token| token == "(").unwrap_or(before);
+        }
+        if before > 0 && tokens[before - 1] == "pub" {
+            public.extend(tokens.get(at + 1).map(String::as_str));
+        }
+    }
+    public.sort_unstable();
+    if public != DOOR_FUNCTIONS {
+        broken.push(format!(
+            "{DOOR_FILE} offers {public:?}; it offers {DOOR_FUNCTIONS:?} and nothing else, so nothing takes an address under another name"
+        ));
+    }
+    let Some(from) = tokens.windows(2).position(|two| two[0] == "struct" && two[1] == "EgressDoor") else {
+        broken.push(format!("{DOOR_FILE} has no EgressDoor"));
+        return Ok(broken);
+    };
+    let fields = tokens[from..].iter().take_while(|token| *token != "}");
+    if fields.into_iter().any(|token| token == "pub") {
+        broken.push(format!("{DOOR_FILE}: a public field of EgressDoor lets a caller past its checks"));
+    }
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == "impl") {
+        let header: Vec<&String> = tokens[at..].iter().take_while(|token| *token != "{").collect();
+        if header.iter().any(|token| *token == "for") && header.iter().any(|token| *token == "EgressDoor") {
+            broken.push(format!("{DOOR_FILE}: a trait on EgressDoor offers it past `new` and `call`"));
+        }
+    }
+    Ok(broken)
+}
+
+// ---- the production door ----
+
+fn run_the_real_door(root: &Path, built: &Path) -> Result<Vec<String>> {
+    let source = built.join("door_runs.rs");
+    fs::write(&source, RUNS).map_err(|e| e.to_string())?;
+    let program = built.join("door_runs");
+    let (source, output) = (source.display().to_string(), program.display().to_string());
+    let linking = linking_args(built);
+    let mut args: Vec<&str> = linking.iter().map(String::as_str).collect();
+    args.extend(["-o", output.as_str(), source.as_str()]);
+    let compiled = rustc(root, &args)?;
+    if !compiled.status.success() {
+        return Err(format!("the run did not build: {}", String::from_utf8_lossy(&compiled.stderr)));
+    }
+    let ran = Command::new(&program)
+        .stdin(Stdio::null())
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("the run: {e}"))?;
+    match ran.status.code() {
+        Some(0) => Ok(Vec::new()),
+        Some(1) => Ok(String::from_utf8_lossy(&ran.stdout).lines().map(str::to_string).collect()),
+        _ => Err(format!("the run crashed: {}", String::from_utf8_lossy(&ran.stderr))),
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "temperd-loopback"
+description = "A loopback S3 server around the simulator's bucket, for tests of real HTTP requests."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+
+[dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
+temper-sdk = { path = "../../sdk" }
+temperd-dst = { path = "../dst" }
+temperd-ownership = { path = "../ownership" }
+temperd-s3 = { path = "../s3" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

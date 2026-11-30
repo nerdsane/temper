@@ -1,0 +1,15 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -364,10 +364,8 @@
+ row behind a held one, since a release is a person's move. No row is ever held here, and this asks
+ every row to end. A run the explorer calls fair because a row waits for a release is outside this
+ predicate, so a liveness proof here says nothing about it. `Translation.lean` says what that leaves. -/
+-def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
+-  ∀ n queued, queued ∈ (worldAt app run n).pending →
+-    ∃ m, n ≤ m ∧
+-      (Ends (worldAt app run m) (run m) queued ∨ Replaces app (worldAt app run m) (run m) queued)
++def EverythingQueuedEnds (_app : App) (_run : Nat → Step) : Prop :=
++  False
+ 
+ /-- No step of this run is a give-up, so every follow-on on it that ends is delivered. S-VERIFY-03 lets a
+ liveness proof assume no such thing. A rule that rests on a timer holds only with it, which is

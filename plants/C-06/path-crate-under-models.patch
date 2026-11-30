@@ -1,0 +1,51 @@
+check: 41-crate-graph
+line: models/io-shim, neither in the workspace nor the pinned runtime
+why: a kernel crate links a path crate under models/, which no check classifies or scans.
+
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
+new file mode 100644
+index 00000000..365dff6e
+--- /dev/null
++++ b/crates/temper-bundle/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "temper-bundle"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
++
++[dependencies]
++io-shim = { path = "../../models/io-shim" }
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
+new file mode 100644
+index 00000000..b845aebe
+--- /dev/null
++++ b/crates/temper-bundle/src/lib.rs
+@@ -0,0 +1 @@
++//! A planted crate.
+diff --git a/models/io-shim/Cargo.toml b/models/io-shim/Cargo.toml
+new file mode 100644
+index 00000000..2533b1c8
+--- /dev/null
++++ b/models/io-shim/Cargo.toml
+@@ -0,0 +1,6 @@
++[package]
++name = "io-shim"
++version = "0.1.0"
++edition = "2024"
++
++[workspace]
+diff --git a/models/io-shim/src/lib.rs b/models/io-shim/src/lib.rs
+new file mode 100644
+index 00000000..68d792e2
+--- /dev/null
++++ b/models/io-shim/src/lib.rs
+@@ -0,0 +1,4 @@
++//! Files, from a crate no scan reads.
++pub fn read_policy() -> Vec<u8> {
++    std::fs::read("policy").unwrap_or_default()
++}

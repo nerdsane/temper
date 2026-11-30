@@ -1,0 +1,17 @@
+check: 49-core-proofs
+line: core-proofs: what these files promise is not what checks/core-proofs/promises.txt pins
+why: C-12: `reflecting` no longer promises that its answer names the position it was given, so the pin of crates/temper-kernel/src/outcome.rs is stale. A proof can pass by promising less, so the check must fail at the pins, before any proof.
+
+diff --git a/crates/temper-kernel/src/outcome.rs b/crates/temper-kernel/src/outcome.rs
+index 4bd07d0a7f..6dbb880da8 100644
+--- a/crates/temper-kernel/src/outcome.rs
++++ b/crates/temper-kernel/src/outcome.rs
+@@ -226,7 +226,7 @@ pub open spec fn write_is_told<E>(
+ @*/
+ 
+ pub(crate) fn reflecting(actor: &str, position: Option<u64>) -> Reflects /*@ named made @*/
+-/*@ ensures made.actor@ == actor@, made.position == position, @*/
++/*@ ensures made.actor@ == actor@, @*/
+ {
+     Reflects {
+         actor: actor.to_string(),

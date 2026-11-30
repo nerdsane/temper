@@ -1,0 +1,17 @@
+check: 43-small-checker
+line: a_fact_spaced_by_what_no_solver_spaces_anyway: the checker accepted a proof of a false claim
+why: S-VERIFY-03: a question may hold a no-break space again. Rust's whitespace holds it and a solver's doesn't, so (assert false) spaced by one is a fact only the reader sees, and the checker accepts a proof from it.
+
+diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
+index 55a73e8a..3d5ab099 100644
+--- a/crates/temper-check/src/checker/text.rs
++++ b/crates/temper-check/src/checker/text.rs
+@@ -1735,7 +1735,7 @@ fn is_plain_text(text: &str) -> bool /*@ named plain @*/
+             forall|at: int| 0 <= at < it.index@ ==> plain_char(#[trigger] text@[at]),
+     @*/
+     {
+-        if !matches!(c, ' '..='~' | '\n' | '\t') {
++        if !matches!(c, ' '..='~' | '\n' | '\t' | '\u{a0}') {
+             return false;
+         }
+     }

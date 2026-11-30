@@ -1,0 +1,178 @@
+commit 18c715b1 S-IR-05: red: what is no id, empty or past RECORD_ID, is refused with a typed rea
+host temper-v2-9, load 131.46 109.09 99.57 on 16 threads, 18:41 UTC
+== the bucket: one more in the SeaweedFS this morning's run started, with that run's keys
+make_bucket: shelf-run3
+== keys for this run, in files
+read EC key
+writing EC key
+read EC key
+writing EC key
+== life 1: no app yet
+$ temper-serve --listen :28090 ... --node 1    # up on start 1
+$ curl -X POST /tenants {}  # as platform
+200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ curl -X POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers {"issuer":"https://site.shelf3.invalid/","audience":"shelf","keys":[{"kid":"k1","crv":"P-256","x":"5dbf8fc9f04e7a6c8ef184b55150667cd72ef2fffb0e418ef7d99880d04f3110","y":"e50516e8755aac2fc13cb10096c4db  # as platform
+200 {"position":0}
+$ curl -X POST /apps {"readable_name":"shelf"}  # as rosa
+200 {"app":"6f975a03c365100fee98037f396bc42","position":1}
+$ curl -X GET /apps  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42"}
+== submitting the app whose rule its moves break
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/bundles <shelf-broken.qnt>  # as rosa
+503 {"code":"admission_unknown"}
+$ temper-admission --bundle shelf-broken.qnt --store <the app's store>
+admission: refused dfa10345b2fca80fe2d2970e88b4c2b95974a94e1bd0bd083574c2472565bd6b: a verdict for every rule: rejected at_most_two_renewals: <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/dfa10345b2fca80fe2d2970e88b4c2b95974a94e1bd0bd083574c2472565bd6b/1-1-6-0-3.verdict
+exit 1, after 26s
+   verdict: refused-at a verdict for every rule: rejected at_most_two_renewals
+   verdict: rule at_most_two_renewals rejected-false
+   verdict: step-not-run the evolution check against stored records
+   verdict: step-not-run the modules the spec names, each proved and built from its own source
+   verdict: step-not-run module review
+   verdict: step-not-run the vacuity and seed checks
+== the same app with renew guarded, so the rule holds
+$ temper-admission --bundle shelf-fixed.qnt --store <the app's store>
+admission: refused dce9c5a7cc90977356220f18dd89fa0d7663aef10860e5b96800d16a70335d69: the evolution check against stored records: it has not landed, so this step can't run: <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/dce9c5a7cc90977356220f18dd89fa0d7663aef10860e5b96800d16a70335d69/1-1-6-0-3.verdict
+exit 1, after 16s
+   verdict: refused-at the evolution check against stored records: it has not landed, so this step can't run
+   verdict: rule at_most_two_renewals proven
+   verdict: step-not-run the evolution check against stored records
+   verdict: step-not-run the modules the spec names, each proved and built from its own source
+   verdict: step-not-run module review
+   verdict: step-not-run the vacuity and seed checks
+== the same app with the guard and no rule
+$ temper-admission --bundle shelf-no-rule.qnt --store <the app's store>
+admission: admitted 445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a: <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a/1-1-6-0-3.verdict
+exit 0, after 17s
+   verdict: step-not-run the evolution check against stored records
+   verdict: step-not-run the vacuity and seed checks
+serving shelf-no-rule.qnt
+== life 2: told of the app and its verdict
+$ kill -9 <node>
+$ temper-serve --listen :28090 ... --node 1 --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- 445b391d.. <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/445b391d..   # up on start 1
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.lend {"borrower":"rosa"}  # as rosa
+422 {"code":"no_bundle"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/bundles <shelf-no-rule.qnt>  # as rosa
+200 {"bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","position":4,"nodes_confirmed":false}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.lend {"borrower":"rosa"}  # as rosa, key lend-hammer
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":0,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.lend {"borrower":"rosa"}  # as rosa, key lend-hammer
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":0,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"replayed"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":0,"chain_head":"b59449eb9a583ecd21338ea58a4fd907cb2632c95f13d0f0822d35960551f003","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249782956,"updated":1794249782956,"borrower":"rosa","renewals":0}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.renew {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":1,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.renew {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":2,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.renew {}  # as rosa
+422 {"code":"guard","why":"A loan is renewed at most twice.","refused_by":{"kind":"guard","action":"renew","sentence":"A loan is renewed at most twice.","printed":"(renewals of this < 2)"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of renew, which says: A loan is renewed at most twice.; the record in a state where that holds would pass. No decision would change this."}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":2,"chain_head":"45673cc93b831b065f4505159884b856068a945a9cc6dc7f0b8c4f5f888ed83a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249782956,"updated":1794249783766,"borrower":"rosa","renewals":2}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('saw')/App.lend {"borrower":"bo"}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw","position":0,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('saw')/App.give_back {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw","position":1,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('saw')/App.renew {}  # as rosa
+409 {"code":"wrong_status","refused_by":{"kind":"sources","action":"renew"},"would_pass":{"kind":"earlier_state","statuses":["Out"]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where renew may start; a record in Out would pass. No decision would change this."}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('saw')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw","position":1,"chain_head":"203e46e968538b7bc5c335d5a2a9390d5ecd8ffcb4753e46c303c31645ab943a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Back","created":1794249784671,"updated":1794249784954,"borrower":"bo","renewals":0}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.lend {"borrower":"cy"}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":0,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.renew {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":1,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.renew {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":2,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+== listing
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan  # as rosa
+503 {"code":"list_not_served","names":"Loan"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan?$top=10  # as rosa
+503 {"code":"list_not_served","names":"Loan"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan/$count  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan/$count"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/$history  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":2,"bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","moves":[{"position":0,"action":"lend","time":1794249782956,"fields":{"phase":"Out","created":1794249782956,"updated":1794249782956,"borrower":"rosa","renewals":0}},{"position":1,"action":"renew","time":1794249783522,"fields":{"phase":"Out","created":1794249782956,"updated":1794249783522,"borrower":"rosa","renewals":1}},{"position":2,"action":"renew","time":1794249783766,"fields":{"phase":"Out","created":1794249782956,"updated":1794249783766,"borrower":"rosa","renewals":2}}],"next":null,"reach":{"since":1794249782956,"oldest":0},"end_of_window":false}
+== what the app says of itself
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/$metadata  # as rosa
+200 <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Loan"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="phase" Type="Edm.String"/><Property Name="borrower" Type="Edm.String"/><Property Name="renewals" Type="Edm.Decimal"/></EntityType><Action Name="lend" IsBound="true"><Parameter Name="bindingParameter" Type="App.Loan"/><Parameter Name="borrower" Type="Edm.String"/></Action><Action Name="renew" IsBound="true"><Parameter N
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/openapi.json  # as rosa
+200 {"openapi":"3.0.3","info":{"title":"6f975a03c365100fee98037f396bc42","version":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a"},"servers":[{"url":"/apps/6f975a03c365100fee98037f396bc42"}],"paths":{"/tdata/Loan":{"get":{"operationId":"Loan_list","parameters":[{"name":"$select","in"
+== ids a person might type
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')/App.lend {"borrower":"x"}  # as rosa
+503 {"code":"unavailable"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')  # as rosa
+503 {"code":"unavailable"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...x')/App.lend {"borrower":"x"}  # as rosa
+503 {"code":"unknown"}   [60s]
+   the node said 'the store gave up' 259 times
+== a second version: renew at most three times
+$ temper-admission --bundle shelf-no-rule-v2.qnt --store <the app's store>
+admission: admitted afd3cb4402a2e7e72c43ca9f3c3aab0ed4c60c29e90f2545bab13ceca342d792: <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/afd3cb4402a2e7e72c43ca9f3c3aab0ed4c60c29e90f2545bab13ceca342d792/1-1-6-0-3.verdict
+exit 0, after 20s
+   verdict: step-not-run the evolution check against stored records
+   verdict: step-not-run the vacuity and seed checks
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/bundles <shelf-no-rule-v2.qnt>  # as rosa
+422 {"code":"new_version_not_checked_yet"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.renew {}  # as rosa
+422 {"code":"guard","why":"A loan is renewed at most twice.","refused_by":{"kind":"guard","action":"renew","sentence":"A loan is renewed at most twice.","printed":"(renewals of this < 2)"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of renew, which says: A loan is renewed at most twice.; the record in a state where that holds would pass. No decision would change this."}
+== life 3: told of the second version
+$ kill -9 <node>
+$ temper-serve --listen :28090 ... --node 1 --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- afd3cb44.. <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/afd3cb44..   # up on start 1
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":2,"chain_head":"ffbc543538eb16a51d197b88626771f3408deb586d709ca495106c057512ed79","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249785642,"updated":1794249786059,"borrower":"cy","renewals":2}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.renew {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":3,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')/App.renew {}  # as rosa
+422 {"code":"guard","why":"A loan is renewed at most three times.","refused_by":{"kind":"guard","action":"renew","sentence":"A loan is renewed at most three times.","printed":"(renewals of this < 3)"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of renew, which says: A loan is renewed at most three times.; the record in a state where that holds would pass. No decision would change this."}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":2,"chain_head":"45673cc93b831b065f4505159884b856068a945a9cc6dc7f0b8c4f5f888ed83a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249782956,"updated":1794249783766,"borrower":"rosa","renewals":2}}
+== life 4: kill -9, and back on the same disk and bucket
+$ kill -9 <node>
+$ temper-serve --listen :28090 ... --node 1 --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- afd3cb44.. <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/afd3cb44..   # up on start 1
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":2,"chain_head":"45673cc93b831b065f4505159884b856068a945a9cc6dc7f0b8c4f5f888ed83a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249782956,"updated":1794249783766,"borrower":"rosa","renewals":2}}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('saw')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw","position":1,"chain_head":"203e46e968538b7bc5c335d5a2a9390d5ecd8ffcb4753e46c303c31645ab943a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Back","created":1794249784671,"updated":1794249784954,"borrower":"bo","renewals":0}}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('drill')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill","position":3,"chain_head":"898067495bc7cda8de59f7dd052d7627a34b771d28201a6ac8823a822ccfb51a","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794249785642,"updated":1794249874327,"borrower":"cy","renewals":3}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')/App.give_back {}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":3,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":3,"chain_head":"8da41e2919c5f8824cf3c9a6bb215fd321ffa0a547705d26805919667791e347","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Back","created":1794249782956,"updated":1794249880690,"borrower":"rosa","renewals":2}}
+$ curl -X GET /status  # as platform
+503 {"code":"unavailable"}
+== the node ends by SIGTERM
+ended after about 0s
+== the node's own lines, but each request's
+      1 serve: not built by a release, so this is a development build
+      1 node: Max open files 524288 524288 files
+      1 serve: listening on :28090
+      1 serve: not built by a release, so this is a development build
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves 445b391d.., as a verdict holds it
+      1 node: Max open files 524288 524288 files
+      1 serve: listening on :28090
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Applied { position: 0 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Replayed { position: 0 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Applied { position: 1 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Applied { position: 2 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Refused { reason: Guard { sentence: Sentence(A loan is renewed at most twice.) } }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw said Applied { position: 0 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw said Applied { position: 1 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-saw said Refused { reason: WrongStatus }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Applied { position: 0 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Applied { position: 1 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Applied { position: 2 }
+    259 node: the store gave up on teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-x...: File name too long (os error 36)
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Refused { reason: Guard { sentence: Sentence(A loan is renewed at most twice.) } }
+      1 serve: not built by a release, so this is a development build
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves afd3cb44.., as a verdict holds it
+      1 node: Max open files 524288 524288 files
+      1 serve: listening on :28090
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Applied { position: 3 }
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-drill said Refused { reason: Guard { sentence: Sentence(A loan is renewed at most three times.) } }
+      1 serve: not built by a release, so this is a development build
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves afd3cb44.., as a verdict holds it
+      1 node: Max open files 524288 524288 files
+      1 serve: listening on :28090
+      1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Applied { position: 3 }
+      1 serve: the door of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")

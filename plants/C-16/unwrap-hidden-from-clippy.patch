@@ -1,0 +1,19 @@
+check: 42-no-escapes
+line: a cfg: code the checks' builds leave out is code no lint reads
+why: an unwrap compiled only where clippy is not looking.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..7ff016b 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,10 @@
+ #![no_std]
++#[cfg(not(clippy))]
++pub fn first(values: &[u8]) -> u8 {
++    *values.first().unwrap()
++}
++#[cfg(clippy)]
++pub fn first(_values: &[u8]) -> u8 {
++    0
++}
+ 

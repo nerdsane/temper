@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The pinned runtime's determinism linter, a rustc driver built here with its own pinned toolchain,
+# over every core crate and temper-kernel, temper-host, temper-sim and temper-scenarios. It judges
+# resolved paths, so no text trick hides a clock from it. Any finding fails, whatever a crate's
+# attributes say, but for the one place C-17's own scenario decides in hash order on purpose, which
+# must be there and must stay one. Then its structure lints, with DETERMINISM_STRUCTURE=1, over the
+# whole workspace: what each crate may hold and reach, after expansion, by the rows in the linter's
+# src/structure.rs. A structure_ lint or unexpected_cfgs is a finding. The token scan of 41-crate-graph
+# and 42-no-escapes stays beside it.
+# covers = ["C-02"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", ".cargo", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- determinism

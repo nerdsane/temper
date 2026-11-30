@@ -1,0 +1,13 @@
+check: 42-no-escapes
+line: Verus trust escape external_body
+why: a Verus trust escape written in kernel source.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..fc16e58 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++#[cfg_attr(verus_keep_ghost, verifier::external_body)]
++pub fn trusted() {}
+ 

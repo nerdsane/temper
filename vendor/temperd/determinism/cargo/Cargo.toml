@@ -1,0 +1,26 @@
+[package]
+name = "cargo-determinism"
+publish = false
+keywords = ["determinism", "lint", "cargo", "testing"]
+categories = ["development-tools::cargo-plugins", "development-tools::testing"]
+description = "Cargo subcommand running the determinism lints. Installs and drives a pinned nightly toolchain so your own project stays on stable."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "cargo-determinism"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+# NOTE: this crate must NEVER depend on `determinism-linter`. The linter links
+# rustc_private and only builds on the pinned nightly; depending on it would
+# break `cargo install cargo-determinism` for every stable user, which is the
+# entire reason the frontend and driver are separate crates.
+[lints]
+workspace = true

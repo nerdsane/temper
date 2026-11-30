@@ -1,0 +1,18 @@
+check: a_pinned_ref_names_one_commit
+line: a whole pinned ref's deploy asked again under its key was not told proposal
+by: v2-kernel
+why: DST-FINDINGS 277: a deploy retried under its own key, which finds the pointer at its own bundle, is answered as decision 190 answers another request's deploy, with no proposal and no ref, so a client whose answer was lost never learns its proposal. The journaled case asks its deploy again under the same key and must be told the same proposal and ref.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 2c137243aa..f4e7a747f5 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2342,7 +2342,7 @@ impl Api {
+             return done(unavailable());
+         };
+         if position > 0 && bundle == proposing.hash && !proposing.check_only {
+-            return Self::ask_own_proposal(position, proposing);
++            return Self::ask_the_answer(position, proposing);
+         }
+         proposing.parent = bundle;
+         if proposing.check_only {

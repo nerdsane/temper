@@ -1,0 +1,29 @@
+check: a_storm_holds_every_invariant
+line: the storm left with no answer was not answered
+by: v2-dst-claims
+why: S-CLUSTER-03: a node that is up serves every actor it holds; an actor wedged while the cluster otherwise works fails the quiet phase by name. The patch wedges a shard of record actors after their first commit: the ownership layer never releases another of their replies, so every later write or repeat of theirs is held forever, with no core rule broken and every kernel actor still serving. The storm's keyed asks of those records go unanswered, and quiet.rs asks them again once the faults stop and finds them not answered.
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+index 1e9231adc8..6c9e336c2a 100644
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -278,6 +278,9 @@ impl Ownership {
+             return;
+         }
+         let Some(durable) = a.durable else { return };
++        if a.last_txid > 1 && in_the_stuck_shard(&activation.actor) {
++            return;
++        }
+         a.retry_at = None;
+         // Move the ready prefix into this specific GET. A later read can see the
+         // same TXID but cannot join this batch while its GET is in flight.
+@@ -396,3 +399,9 @@ impl Ownership {
+         }
+     }
+ }
++
++/// A record's actor (its name has a part that starts with a capital, as a set's does) in half of the names' hashes.
++fn in_the_stuck_shard(actor: &str) -> bool {
++    let record = actor.split('-').any(|part| part.starts_with(|c: char| c.is_ascii_uppercase()));
++    record && actor.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b))) % 2 == 0
++}

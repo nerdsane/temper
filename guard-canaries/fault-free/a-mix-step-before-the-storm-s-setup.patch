@@ -1,0 +1,15 @@
+# A canary: the storm takes a step of its mix before its setup, so that step runs with the faults held. The call
+# after the setup is still begin_faults; the guard must fail it by what the storm runs before its faults begin.
+# expect: decision 207: scenarios/suite/storm.rs reaches a_step before the storm's faults begin, by way of storm
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index df5cddf69a..452b6053e0 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -2664,6 +2664,7 @@ impl Run {
+     /// install path asked under faults is the installs storm's (`INSTALLS`), which has no setup before its faults: its
+     /// start's own pass at the path and its install and deploy steps are under them from the run's first step.
+     pub fn storm(&mut self) -> Result<(), Failure> {
++        self.a_step()?;
+         // The installs storm's install path is its subject, under its faults since the run's first step.
+         if !self.shape.sets_up_under_its_faults {
+             self.set_up_before_the_faults()?;

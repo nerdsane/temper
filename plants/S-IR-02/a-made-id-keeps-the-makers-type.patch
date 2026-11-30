@@ -1,0 +1,18 @@
+check: 49-quint-forms
+line: quint-forms: own_id: the first move planned
+why: S-IR-02: the step plans a make to the maker's own id as it is, still of the maker's type, instead of that id retagged to the type it makes, so the make goes to the sending record's own type and not the record it was asked to make.
+by: plantwriter
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index 8670d3ab6..7f9f45a9f 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3415,7 +3415,7 @@ fn plan<S: ValueSide>(
+                 let own = evaluate(side, given, frame, depth.child())?;
+                 Planned::Make {
+                     action: target.clone(),
+-                    to: side.id_of(record, &own)?,
++                    to: own,
+                     input: fields_of(side, input, frame, depth)?,
+                     paths: paths.clone(),
+                     if_missing: *if_missing,

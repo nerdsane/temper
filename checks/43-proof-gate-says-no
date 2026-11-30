@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# What the proof check does when it can't run, or when what it finds is not what its manifest says.
+# `checks/43-small-checker` holds it on a corpus that passes, so it never takes these paths. It must say which
+# of the two it is: a manifest it can't read, a tool the lock doesn't pin, a file it can't read and a solver that
+# gives no answer are "could-not-run", which is no result, and a question whose answer is not its row's is "fail".
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-14"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-admission", "proofs/checker", "proofs/lean/checker", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "proof-gate-says-no: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+for tool in cvc5 z3 ethos logos; do
+    [ -x "$tools/$tool" ] || { echo "proof-gate-says-no: no $tool in $tools, so this can't run" >&2; exit 2; }
+done
+[ -f "$tools/cpc/Cpc.eo" ] || { echo "proof-gate-says-no: no cpc/Cpc.eo in $tools, so this can't run" >&2; exit 2; }
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+ulimit -c 0
+cargo build -q --locked -p temper-admission --bin proof-gate || exit 2
+gate="${CARGO_TARGET_DIR:-target}/debug/proof-gate"
+
+broken=0
+# One run: the last line it must end on, and a line it must say.
+says() {
+    local what="$1" last="$2" line="$3" questions="$4" manifest="$5" cvc5="$6"
+    timeout 300 "$gate" run \
+        --questions "$questions" --agent "$scratch/empty" --refused "$scratch/empty" --manifest "$manifest" \
+        --cases proofs/lean/checker --cvc5 "$cvc5" --z3 "$tools/z3" --ethos "$tools/ethos" --logos "$tools/logos" \
+        --calculus "$tools/cpc/Cpc.eo" --scratch "$scratch/work" --every 1 --audit no >"$scratch/said" 2>&1
+    if [ "$(tail -n 1 "$scratch/said")" != "gate: $last" ] || ! grep -qF -- "$line" "$scratch/said"; then
+        echo "proof-gate-says-no: $what should end \"gate: $last\" and say \"$line\", and it said:"
+        tail -n 5 "$scratch/said"
+        broken=1
+    fi
+}
+
+mkdir -p "$scratch/empty" "$scratch/work" "$scratch/one" "$scratch/unreadable" || exit 2
+cp proofs/checker/questions/counter_stays_in_bound.smt2 "$scratch/one/" || exit 2
+echo 'this is no question' >"$scratch/unreadable/garbled.smt2" || exit 2
+rules="safety one-actor only-the-kernel proven"
+echo "counter_stays_in_bound sat none $rules" >"$scratch/wrong-answer"
+echo "garbled unsat accepts $rules" >"$scratch/no-answer"
+echo "two words" >"$scratch/bad-line"
+: >"$scratch/nothing"
+
+says "a manifest that is not there" could-not-run "could not run:" "$scratch/empty" "$scratch/not-there" "$tools/cvc5"
+says "a tool the lock doesn't pin" could-not-run "could not run:" "$scratch/empty" "$scratch/nothing" /bin/true
+says "a manifest line it can't read" could-not-run "can't read this manifest line: two words" \
+    "$scratch/empty" "$scratch/bad-line" "$tools/cvc5"
+says "a solver that gives no answer" could-not-run "could not run a solver" \
+    "$scratch/unreadable" "$scratch/no-answer" "$tools/cvc5"
+says "an answer that is not its row's" fail "FAIL counter_stays_in_bound: cvc5 said unsat, and the manifest says sat" \
+    "$scratch/one" "$scratch/wrong-answer" "$tools/cvc5"
+exit "$broken"

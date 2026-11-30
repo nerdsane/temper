@@ -1,0 +1,16 @@
+check: 41-crate-graph
+line: temper-serve links temper-v2, which ships in no node binary
+why: the serving binary links a crate that ships in no node binary.
+
+diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+index 590fcfc1d..5d7baedb7 100644
+--- a/crates/temper-serve/Cargo.toml
++++ b/crates/temper-serve/Cargo.toml
+@@ -12,6 +12,7 @@ path = "src/bin/temper-serve.rs"
+ 
+ [dependencies]
+ temper-api = { path = "../temper-api" }
++temper-v2 = { path = "../../tools/temper-v2" }
+ temper-egress = { path = "../temper-egress" }
+ temper-host = { path = "../temper-host" }
+ temper-io = { path = "../temper-io" }

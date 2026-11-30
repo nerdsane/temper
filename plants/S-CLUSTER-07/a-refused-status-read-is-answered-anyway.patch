@@ -1,0 +1,18 @@
+check: 44-serve-status-tenant
+line: a person the app's policy does not let read its status read it
+why: S-CLUSTER-07: the node asks the app's control actor whether this caller may read the app's status, and answers the status whether the actor permits it or refuses it, so a caller the app's policy does not let read its status reads it.
+by: plantwriter
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 72a179f23c..e94084d5a2 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2064,7 +2064,7 @@ impl Api {
+                 Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &may, At::MayReadStatus { asked })
+             }
+             At::MayReadStatus { asked } => match control_reply(reply) {
+-                Some(ControlReply::Permitted) => status::first_ask(*asked),
++                Some(ControlReply::Permitted | ControlReply::Refused { .. }) => status::first_ask(*asked),
+                 other => unheard(other),
+             },
+             At::ProposalToRead { proposal, principal } => {

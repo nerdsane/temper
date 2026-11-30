@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Lean's definition of what an app means is a model, and it must not drift into a second meaning (decision 51,
+# C-12). So sampled moves go through both: apps in the part of the IR Lean models, which the production loader
+# admits, and steps on them, through the production Rust step and through `Meaning`, each printing every record and
+# every queued follow-on after every step. They must print the same. Of the follow-ons, only a timer's fire
+# reaches a Rust move so far, so what a row's end leads to is the sample program's reading, and it says so. Then
+# bugs planted in `Meaning` must each make them differ, so a comparison that sees nothing can't pass.
+# C-12 has no plant in the ledger, so its row stays not met.
+# Exit 1 means the two meanings differ or a planted bug went unseen, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/lean-meaning", "proofs/lean/translation", "crate:temper-ir", "crate:temper-step", "crate:temper-check", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
+set -uo pipefail
+
+# Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ] && on_path="$(command -v lean)"; then
+    lean="$(dirname "$on_path")"
+fi
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-meaning: no Lean in ~/opt/lean-4.34.0-linux/bin, where tools/setup/setup.sh installs it, nor on PATH" >&2
+    exit 2
+fi
+case "$("$lean/lean" --version 2>&1)" in
+    *"version 4.34.0,"*) ;;
+    *)
+        echo "lean-meaning: $lean/lean is not the pinned Lean 4.34.0" >&2
+        exit 2
+        ;;
+esac
+export PATH="$lean:$PATH"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/compare" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/lean-meaning/compare.rs || exit 2
+
+mkdir "$built/clean"
+(cd proofs/lean/translation && tar --exclude=.lake -cf - .) | tar -xf - -C "$built/clean" || exit 2
+
+# Prints what Lean makes of the sample in $built/$1, with the tree $2.
+meaning_says() {
+    (cd "$2" && lake build Translation.Trace >lake.log 2>&1 &&
+        lake env lean --run "$built/$1/Sample.lean") || {
+        cat "$2/lake.log" >&2
+        exit 2
+    }
+}
+
+# The whole sample on the tree as it is.
+mkdir "$built/whole"
+"$built/compare" 1 40 60 "$built/whole" || exit 2
+meaning_says whole "$built/clean" >"$built/whole/lean.trace" || exit 2
+if ! diff "$built/whole/rust.trace" "$built/whole/lean.trace" >"$built/differ"; then
+    echo "lean-meaning: Lean's meaning and the Rust step differ. The first differences, Rust first:"
+    head -40 "$built/differ"
+    exit 1
+fi
+echo "lean-meaning: the two agree on every step"
+
+# Each planted bug is in `plants/`, where a proof's check also runs it, and each must show on the same sample.
+# A shorter sample is a poor saving: it reaches a give-up on a message only by luck of the seed.
+plant_shows() {
+    tree="$built/plant-$1"
+    cp -a "$built/clean" "$tree" || exit 2
+    (cd "$tree" && patch -p1 --quiet <"plants/$1.patch") || exit 2
+    meaning_says whole "$tree" >"$tree/lean.trace" || exit 2
+    if diff -q "$built/whole/rust.trace" "$tree/lean.trace" >/dev/null; then
+        echo "lean-meaning: planted $1, and the two still agree"
+        exit 1
+    fi
+    echo "lean-meaning: planted $1: seen"
+}
+waiting=()
+for plant in same-mistake-on-both-sides timer-due-is-read-before-the-move give-up-runs-on-the-target \
+    a-count-goes-below-zero settled-sides-still-run timer-wait-stops-before-the-move \
+    message-outcome-is-dropped timer-give-up-runs-its-fire a-request-never-stops a-replaced-arming-stays \
+    replacing-ignores-the-record replacing-takes-any-follow-on; do
+    plant_shows "$plant" &
+    waiting+=("$!")
+done
+worst=0
+for one in "${waiting[@]}"; do
+    wait "$one"
+    code=$?
+    [ "$code" -gt "$worst" ] && worst=$code
+done
+exit "$worst"

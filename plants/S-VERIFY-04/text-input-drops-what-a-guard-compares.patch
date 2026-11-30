@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: picked whole, on the step: a text tries what a guard compares it with, and one fresh
+why: S-VERIFY-04: an input's small set of text leaves out what the guard compares it with, so an action that wants that value is never enabled, and the search says what it never ran.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index 6db92f98d..69557c69b 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -1058,7 +1058,7 @@ fn kind_of_key(
+             small_set: vec![Pick::Value(Value::Bool(false)), Pick::Value(Value::Bool(true))],
+         },
+         Type::Text => {
+-            let mut small_set = compared.texts.clone();
++            let mut small_set: Vec<Pick> = Vec::new();
+             small_set.extend(one_of(ty));
+             small_set.sort();
+             small_set.dedup();

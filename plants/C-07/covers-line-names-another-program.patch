@@ -1,0 +1,14 @@
+check: 50-ledger
+line: crates/temper-quint/src/lib.rs: a covers line counts only in the script or scenario it speaks for
+why: a covers line points at a program outside checks/.
+
+diff --git a/crates/temper-quint/src/lib.rs b/crates/temper-quint/src/lib.rs
+--- a/crates/temper-quint/src/lib.rs
++++ b/crates/temper-quint/src/lib.rs
+@@ -8,2 +8,6 @@
+ #![no_std]
++
++// covers = ["S-COMMIT-03"]
++// route = "structure"
++// check = "/usr/bin/true"
+ 

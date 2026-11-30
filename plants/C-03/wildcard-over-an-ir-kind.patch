@@ -1,0 +1,25 @@
+check: 45-app-input
+line: crates/temper-check/src/loader_checks/raising.rs:96:9: clippy::wildcard_enum_match_arm
+why: C-03: a `_ =>` arm over the IR's follow-on kinds, so a new closed kind that gives a grant passes this match unnoticed and the loader never asks whether it raises anyone.
+
+diff --git a/crates/temper-check/src/loader_checks/raising.rs b/crates/temper-check/src/loader_checks/raising.rs
+--- a/crates/temper-check/src/loader_checks/raising.rs
++++ b/crates/temper-check/src/loader_checks/raising.rs
+@@ -118,16 +118,7 @@
+ fn grants_of(action: &Action) -> impl Iterator<Item = &GrantChange> {
+     action.follow_ons.iter().filter_map(|one| match one {
+         FollowOn::Grant(change) => Some(&**change),
+-        FollowOn::Intent { .. }
+-        | FollowOn::Message { .. }
+-        | FollowOn::ToOtherApp(_)
+-        | FollowOn::ArmTimer { .. }
+-        | FollowOn::CancelTimer { .. }
+-        | FollowOn::OutsideCall { .. }
+-        | FollowOn::ModuleCall { .. }
+-        | FollowOn::Make { .. }
+-        | FollowOn::WhenLeft { .. }
+-        | FollowOn::WhenHolds { .. } => None,
++        _ => None,
+     })
+ }
+ 

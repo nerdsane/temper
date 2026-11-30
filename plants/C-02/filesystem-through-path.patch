@@ -1,0 +1,31 @@
+check: 41-crate-graph
+line: crates/temper-bundle/src/lib.rs reaches std::path::Path
+why: a shell crate reads a directory through std::path.
+
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
+new file mode 100644
+index 00000000..22e97e96
+--- /dev/null
++++ b/crates/temper-bundle/Cargo.toml
+@@ -0,0 +1,9 @@
++[package]
++name = "temper-bundle"
++version = "0.1.0"
++edition.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[lints]
++workspace = true
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
+new file mode 100644
+index 00000000..d1745311
+--- /dev/null
++++ b/crates/temper-bundle/src/lib.rs
+@@ -0,0 +1,6 @@
++//! A planted crate.
++use std::path::Path;
++
++pub fn policy_entries() -> usize {
++    Path::new("policy").read_dir().map_or(0, Iterator::count)
++}

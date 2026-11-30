@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Every move, a kernel move included, checks each safety rule whose reads stay inside its own actor, on the
+# exact next records the one step computes, with checks generated from the IR: the production generator, the production
+# step and the production actor machine on fixture apps the production loader admits. For each rule, a move that breaks
+# it is refused under every cause with a reason naming the rule, each cause's move reaching the machine by the
+# path it takes on a node, from the commit that left it, and a refused kernel move journaled with its cause and
+# typed outcome. Each check's reads are compared with its rule's in the IR, and no check can be written by
+# hand, left out or gone around, as the compiler's own refusals for privacy show.
+# covers = ["S-VERIFY-06"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/one-step", "checks/crates.txt", "checks/one-door/under_the_door.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel -p temper-policy || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    checks/one-step/rule_fixtures.rs || exit 2
+"$built/fixtures"
+# Nothing but the generator makes a check, no table goes without its checks, and no move goes around them. Each
+# program is refused for privacy and for nothing else: a program refused for anything else is out of date, and
+# shows nothing of what it is about.
+for program in check_by_hand table_with_no_checks past_the_checks; do
+    if rustc --edition 2024 --emit=metadata --crate-type=lib -o "$built/program.rmeta" -L "dependency=$shared/debug/deps" \
+        --extern "temper_ir=$debug/libtemper_ir.rlib" --extern "temper_step=$debug/libtemper_step.rlib" \
+        "checks/one-step/must-not-compile/$program.rs" 2>"$built/said"; then
+        echo "rules-on-every-move: $program compiled: a check can be written by hand, left out or gone around"
+        exit 1
+    fi
+    codes="$(sed -n 's/^error\[\(E[0-9]*\)\].*/\1/p' "$built/said")"
+    if [ -z "$codes" ] || printf '%s\n' "$codes" | grep -qvxE 'E0451|E0603|E0616|E0624|E0423'; then
+        echo "rules-on-every-move: $program is refused for something other than privacy:"
+        cat "$built/said"
+        exit 2
+    fi
+done

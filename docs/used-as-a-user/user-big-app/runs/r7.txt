@@ -1,0 +1,65 @@
+bucket up on http://127.0.0.1:19833
+node life 1 up in 2.36s, pid 69501
+$ POST /tenants  # as platform body {}
+200 (0.36s) {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform body {"issuer":"https://site.shop.invalid/","audience":"shop","keys":[{"kid":"k1","crv":"P-256","x":"1b4b9e57b1b7c1c67425ecc6afb54e5b537181fd2da8718d73464d48c1beb609","y":"cb852fbdae8fe31ec6233ae57d108e9094b2fd8b73208edfb48b9130effd5912"}],"signs_people_in":true}
+200 (0.36s) {"position":0}
+$ POST /apps  # as owner body {"readable_name":"spoke and chain"}
+200 (0.36s) {"app":"6f975a03c365100fee98037f396bc42","position":1}
+admission: admitted 9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575: /home/user/user-big-app/runs/r7/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575/1-1-6-0-4.verdict
+admission took 32.55s
+node life 2 up in 1.94s, pid 71342
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file shop-no-rules.qnt
+200 (0.93s) {"bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","position":3,"nodes_confirmed":false}
+---- a customer, the first move of a record with a unique key
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha"}
+200 (1.48s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')  # as owner 
+200 (0.07s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":0,"chain_head":"9c962da8eac695b4ea8ada2e173ce25a2e5efcc1be65c29c8f6a52c623dc8ee7","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"jobs":0,"name":"Asha","owed":0,"email":"asha@shop.invalid","status":"Active","created":1794250348962,"updated":1794250348962}}
+---- the same email under another id
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha2')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha again"}
+409 (0.80s) {"code":"key_held","key":"email","by":"asha","refused_by":{"kind":"key_held","key":"email","by":"asha"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key email, whose value asha holds; another value of that key would pass. No decision would change this."}
+---- a part with a SKU, stock, and the same SKU again
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.list_part  # as owner body {"sku":"CHN-9","price":2500}
+200 (1.40s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Part-chain","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.receive  # as owner body {"count":12}
+200 (0.49s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Part-chain","position":1,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain2')/App.list_part  # as owner body {"sku":"CHN-9","price":2600}
+409 (0.83s) {"code":"key_held","key":"sku","by":"chain","refused_by":{"kind":"key_held","key":"sku","by":"chain"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key sku, whose value chain holds; another value of that key would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.discontinue  # as owner body {}
+200 (0.63s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Part-chain","position":2,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.receive  # as owner body {"count":1}
+409 (0.68s) {"code":"wrong_status","refused_by":{"kind":"sources","action":"receive"},"would_pass":{"kind":"earlier_state","statuses":["Stocked"]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where receive may start; a record in Stocked would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.put_back  # as owner body {"count":1}
+200 (0.22s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Part-chain","position":3,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')  # as owner 
+200 (0.16s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Part-chain","position":3,"chain_head":"4812b5e19ff738e0a086e47e2fc3d0bf8d5d10b6e0e573c6a5a3413cc628249c","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"sku":"CHN-9","price":2500,"stock":13,"status":"Discontinued","created":1794250351435,"updated":1794250355426}}
+---- a customer's debt, its guard, and closing the account
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.owe  # as owner body {"amount":300}
+200 (0.21s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":1,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.close_account  # as owner body {}
+422 (0.38s) {"code":"guard","why":"An account that owes stays open.","refused_by":{"kind":"guard","action":"close_account","sentence":"An account that owes stays open.","printed":"(owed of this == 0)"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of close_account, which says: An account that owes stays open.; the record in a state where that holds would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.settle  # as owner body {"amount":500}
+422 (0.43s) {"code":"guard","why":"A customer can't settle more than they owe.","refused_by":{"kind":"guard","action":"settle","sentence":"A customer can't settle more than they owe.","printed":"(owed of this >= input amount)"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of settle, which says: A customer can't settle more than they owe.; the record in a state where that holds would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.settle  # as owner body {"amount":300}
+200 (0.31s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":2,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.close_account  # as owner body {}
+200 (0.12s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":3,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/$history  # as owner 
+200 (0.22s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":3,"bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","moves":[{"position":0,"action":"sign_up","time":1794250348962,"fields":{"jobs":0,"name":"Asha","owed":0,"email":"asha@shop.invalid","status":"Active","created":1794250348962,"updated":1794250348962}},{"position":1,"action":"owe","time":1794250356092,"fields":{"jobs":0,"name":"Asha","owed":300,"email":"asha@shop.invalid","status":"Active","created":1794250348962,"updated":1794250356092}},{"position":2,"action":"settle","time":1794250357429,"fields":{"jobs":0,"name":"Asha","owed":0,"email":"asha@shop.invalid","status":"Active","created":1794250348962,"updated":1794250357429}},{"position":3,"action":"close_account","time":1794250357731,"fields":{"jobs":0,"name":"Asha","owed":0,"email":"asha@shop.invalid","status":"Closed","created":1794250348962,"updated":1794250357731}}],"next":null,"reach":{"since":1794250348962,"oldest":0},"end_of_window":false}
+---- one email under ten ids at once: one wins
+10 requests in 1.05s on 10 threads, 9.5/s; p50 0.941s p90 0.996s p99 0.996s max 0.996s
+  1 x 200 recorded
+  9 x 409 key_held
+---- 30 sign-ups one by one, each its own email
+30 requests in 9.84s on 1 threads, 3.0/s; p50 0.320s p90 0.503s p99 0.586s max 0.586s
+  30 x 200 recorded
+---- 40 hires one by one, each with how long it took
+200:0.32 200:0.50 200:0.35 200:0.29 200:0.34 200:0.28 200:0.45 200:0.35 200:0.34 200:0.44 200:0.53 200:1.70 200:1.05 200:0.48 200:0.33 200:0.81 200:0.21 200:0.50 200:0.61 200:0.55 200:0.49 200:0.65 200:0.68 200:0.30 200:0.17 200:0.21 200:0.23 200:0.66 200:0.23 200:0.22 200:0.37 200:0.15 200:0.31 200:0.31 200:0.17 200:0.24 200:0.31 200:1.54 200:0.45 200:0.53 
+---- kill -9 and a start on the same disk and bucket, then the customer
+node life 3 up in 2.08s, pid 74375
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')  # as owner 
+200 (0.63s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":3,"chain_head":"4faac378f24f513ac698fd2b282988498814fe8726eeeb3784a286f5059fcca6","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"jobs":0,"name":"Asha","owed":0,"email":"asha@shop.invalid","status":"Closed","created":1794250348962,"updated":1794250357731}}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('bea')/App.sign_up  # as owner body {"email":"bea@shop.invalid","name":"Bea"}
+200 (0.63s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-bea","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+ 18:53:14 up 22:52,  0 user,  load average: 106.55, 98.14, 98.30

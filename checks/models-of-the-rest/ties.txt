@@ -1,0 +1,4 @@
+# Which scenario holds the program to a model's rule, read by checks/79-models-of-the-rest: <model> | <rule> | <scenario>.
+# The check fails if a rule here is no rule of its model, or a scenario here is no scenario, so a tie can't go stale without
+# failing. It reads a name, and says nothing of what the scenario does: docs/MODELS.md says what it does and doesn't tie. A rule
+# with no row has no scenario on main yet, and each model's README says what should bring one.

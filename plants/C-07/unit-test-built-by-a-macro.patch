@@ -1,0 +1,18 @@
+check: 50-ledger
+line: a unit test names no ID and does not land: holds: test
+why: a unit test whose attribute only a macro writes, which only the compiler can list.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..f59eecd 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,9 @@
+ #![no_std]
++macro_rules! with {
++    ($attribute:meta, $item:item) => {
++        #[$attribute]
++        $item
++    };
++}
++with!(test, fn holds() {});
+ 

@@ -1,0 +1,18 @@
+check: 44-secret-type
+line: holding_move sets a commit's records to `= written . clone ( ) ; self . written . extend`
+why: S-DOOR-09: a commit's records are set from a clone of what a move left and added to after, as naming only the function let through.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 52fd17eab..bb9253a6f 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1695,7 +1695,8 @@ impl Stored {
+     @*/
+     {
+         self.follow_ons = moved.into_moved().into_follow_ons();
+-        self.written = written;
++        self.written = written.clone();
++        self.written.extend(written);
+         self.next_due = next_due;
+     }
+ }

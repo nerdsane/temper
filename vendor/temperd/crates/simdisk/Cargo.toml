@@ -1,0 +1,15 @@
+[package]
+name = "temperd-simdisk"
+description = "An in-memory disk for SQLite with crash and power-loss faults. Tests only."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+missing_debug_implementations = "deny"
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+temper-sdk = { path = "../../sdk" }

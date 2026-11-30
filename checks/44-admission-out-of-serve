@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Admission stays out of serve. From the crate graph: admission is a program of its own, the crates serve
+# is built from link no solver, verifier, Verus, module compiler or admission and share its one IR crate, and
+# nothing else links admission. From the compiler, once the serving binary's crate exists: it is a program,
+# its code can read the store and can't write it or run a program but the simulation program at its path beside
+# it, at the SHA-256 its release names, and it names the production load decision.
+# Through the production journal and load decision on fixture verdicts: each record keeps its whole key,
+# each outcome a rule can have and its basis, the pinned solver set included; the production install checks' record
+# holds this release's whole trusted base and what is not yet proven, comes back as written and goes in under this
+# release's key, and this holds each version of the budget and the proof checker with its hash, so a new hash under an
+# old version fails; a verdict under an earlier reviewer still counts, beside a refusal under a later one; and only a
+# bundle with an admitting verdict for this version loads or, while re-admission runs or once it rejects a
+# rule or a step refuses it, the previous verdict, naming each rule a verdict since then rejected until a later
+# one admits it. Each kind of rejection refuses alike, and one that finds a rule needs coordination is one. A verdict
+# that names only the bundle's hash, or a later version, or no basis, or a basis lacking its tools, trusted base or what is
+# not yet proven, or another bundle, loads nothing, and neither does what the production install checks wrote while it
+# names a step not run.
+# covers = ["C-15"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/admission-binary", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+"$built/structure" out-of-serve "$built" "$libs"

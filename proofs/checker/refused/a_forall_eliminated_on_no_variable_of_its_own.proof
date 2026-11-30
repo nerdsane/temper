@@ -1,0 +1,9 @@
+; `quant-var-elim-eq`: the equality must be about the variable bound here.
+(proves @this)
+(step @e quant-var-elim-eq () ((= (forall ((x Int)) (not (= 1 2))) false)))
+(step @u quant-unused-vars () ((= (forall ((x Int)) (not (= 1 2))) (not (= 1 2)))))
+(step @s symm (@u) ())
+(step @c trans (@s @e) ())
+(step @n false_elim (@c) ())
+(step @d distinct_values () (1 2))
+(step @done contra (@d @n) () false)

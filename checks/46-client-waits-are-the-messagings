@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# The scenarios' one client (crates/temper-scenarios/src/client.rs, decision 164 (h)) waits between one try and the next
+# as a node's messaging waits between goes: its first delay, doubling up to its longest. Those are temperd's messaging
+# `Config::default` (`first_delay_ms` and `most_delay_ms` in vendor/temperd/crates/messaging/src/lib.rs), which v2 does
+# not change (decision 169) and the client may not reach, so it states them again (`FIRST_DELAY_MS` and `MOST_DELAY_MS`).
+# This holds the two copies the same, so a change on either side fails here. Exit 1 means they differ, and exit 2 that
+# one was not found.
+# covers = ["C-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["vendor/temperd/crates/messaging/src/lib.rs", "crates/temper-scenarios/src/client.rs"]
+set -uo pipefail
+messaging=vendor/temperd/crates/messaging/src/lib.rs
+client=crates/temper-scenarios/src/client.rs
+
+# The one number a `name: <number>,` line of the messaging's default gives, or nothing.
+default_of() {
+    sed -n "s/^ *$2: \([0-9_]*\),.*/\1/p" "$1" | tr -d _
+}
+
+# The one number a `const NAME: u64 = <number>;` line of this file gives, or nothing.
+value_of() {
+    sed -n "s/^\(pub \)\{0,1\}const $2: u64 = \([0-9_]*\);.*/\2/p" "$1" | tr -d _
+}
+
+ok=0
+for pair in "first_delay_ms FIRST_DELAY_MS" "most_delay_ms MOST_DELAY_MS"; do
+    set -- $pair
+    theirs=$(default_of "$messaging" "$1")
+    ours=$(value_of "$client" "$2")
+    if [ -z "$theirs" ] || [ "$(printf '%s\n' "$theirs" | wc -l)" -ne 1 ]; then
+        echo "client waits: $messaging gives no one default of $1"
+        exit 2
+    fi
+    if [ -z "$ours" ] || [ "$(printf '%s\n' "$ours" | wc -l)" -ne 1 ]; then
+        echo "client waits: $client gives no one value of $2"
+        exit 2
+    fi
+    if [ "$theirs" != "$ours" ]; then
+        echo "client waits: a node's messaging waits $1 = $theirs ms ($messaging), and the client's $2 is $ours ms ($client)"
+        ok=1
+    fi
+done
+exit "$ok"

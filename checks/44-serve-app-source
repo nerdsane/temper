@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# An app installed from a local git directory through an app source (decision 190), by tools/first-run/source.sh on a
+# temper-serve node with no --app, a SeaweedFS bucket and the host's disk, with the source and admission programs of
+# their own. temper-source pins main of a bare git directory to its commit and writes that commit's bundle, claiming the
+# hash admission then gives those bytes. Main moves after it was pinned: the source resolves main to another commit and
+# hash, the pinned commit to the same bytes, and a branch that isn't there to nothing; with a replace ref that puts
+# main's new tree in place of the pinned commit's, the pinned commit still gives its own bytes. The pinned bytes go to
+# the one bundle route (S-VERIFY-01):
+# claiming the moved main's hash, they are refused `claimed_hash_differs` and nothing is deployed; claiming their own,
+# they are deployed through the app's control log as a plain upload is, and the app's first write and read are answered
+# under them, while main names another commit.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-VERIFY-01, qa, is, so it
+# can't meet that row.
+# covers = ["S-VERIFY-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-source", "tools/first-run", "docs/first-run", "version:python3", "version:git", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup git; do
+    command -v "$tool" >/dev/null || { echo "serve-app-source: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-app-source: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-app-source-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-source || exit 2
+
+broken=0
+wrong() { echo "serve-app-source: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-app-source: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-app-source: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-app-source: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/source.sh "$work/run" "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
+printed=$work/printed
+out=$work/run/out
+
+# What one request was answered, by the line that names it: its nth such answer.
+answer_to() { grep -A1 -F -- "$1" "$printed" | grep -E '^[0-9]{3} ' | sed -n "${2:-1}p"; }
+# What one run of the source said, and how it ended.
+pinned_of() { sed -n 's/^source: pinned git [^ ]* app \([0-9a-f]*\)$/\1/p' "$out/$1"; }
+claimed_of() { sed -n 's/^source: claimed \([0-9a-f]*\)$/\1/p' "$out/$1"; }
+
+pinned=$(pinned_of pinned) claimed=$(claimed_of pinned)
+[[ "$pinned" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && [[ "$claimed" =~ ^[0-9a-f]{64}$ ]] ||
+    { cut -c1-200 "$printed" | tail -n 30; echo "serve-app-source: the source did not pin main, so this can't judge"; exit 2; }
+grep -qxF "exit 0" <(sed -n '/^\$ temper-source .* main .*pinned.bundle$/,/^exit /p' "$printed") ||
+    wrong "the source did not end 0 when it pinned main"
+
+# The source's claim is the hash the install checks give the same bytes.
+case "$(grep '^admission: ' "$out/admission" | tail -n 1)" in
+"admission: admitted $claimed: "*) ;;
+*) wrong "admission did not admit the pinned bytes under the hash the source claimed: $(tail -n 1 "$out/admission" | cut -c1-200)" ;;
+esac
+
+# Main moved: another commit and another hash. The pinned commit: the same bytes. No such branch: nothing.
+moved=$(pinned_of moved) moved_claim=$(claimed_of moved)
+[ -n "$moved" ] && [ "$moved" != "$pinned" ] || wrong "after main moved, the source did not resolve it to another commit: ${moved:-nothing}"
+[ -n "$moved_claim" ] && [ "$moved_claim" != "$claimed" ] || wrong "main's new commit did not resolve to another hash: ${moved_claim:-nothing}"
+[ "$(pinned_of again)" = "$pinned" ] && [ "$(claimed_of again)" = "$claimed" ] ||
+    wrong "the pinned commit, resolved again after main moved, did not give its own id and hash"
+cmp -s "$out/pinned.bundle" "$out/again.bundle" || wrong "the pinned commit, resolved again, did not give the same bytes"
+# A replace ref of the pinned commit's tree, by main's new one, changes nothing the source says of that commit: with the
+# ref made, or this step judges nothing.
+grep -qE "^\\\$ the pinned commit's tree replaced by main's: [0-9a-f]{40}" "$printed" ||
+    wrong "no replace ref of the pinned commit's tree was made, so the replace step judged nothing"
+[ "$(pinned_of replaced)" = "$pinned" ] && cmp -s "$out/pinned.bundle" "$out/replaced.bundle" ||
+    wrong "with a replace ref of its tree, the pinned commit gave other bytes: claimed $(claimed_of replaced), main's new commit $moved_claim"
+nowhere=$(sed -n '/^\$ temper-source .* no-such-branch /,/^exit /p' "$printed")
+grep -q '^source: not resolved: ' <<<"$nowhere" && grep -qxF "exit 1" <<<"$nowhere" ||
+    wrong "a branch that isn't there was not refused by the source: $(tr '\n' ' ' <<<"$nowhere" | cut -c1-200)"
+[ ! -s "$out/none.bundle" ] || wrong "a branch that isn't there still wrote a bundle"
+
+# Nothing is deployed before the install, and a claim that isn't these bytes' hash is refused at the route.
+case "$(answer_to "/status/" 1)" in 200\ *'"bundle":null'*) ;; *) wrong "an app with no deploy did not read as serving no bundle: $(answer_to "/status/" 1 | cut -c1-200)" ;; esac
+refused=$(answer_to "/bundles claiming ${moved_claim:-none}  # as ann")
+case "$refused" in
+*'"code":"claimed_hash_differs"'*) ;;
+*) wrong "the pinned bytes, claiming the moved main's hash, were not refused claimed_hash_differs: ${refused:0:200}" ;;
+esac
+case "$(answer_to "/status/" 2)" in 200\ *'"bundle":null'*) ;; *) wrong "a refused claim deployed something: $(answer_to "/status/" 2 | cut -c1-200)" ;; esac
+
+# Claiming their own hash, the pinned bytes are deployed, and the app answers its first write and read under them.
+deployed=$(answer_to "/bundles claiming $claimed  # as ann")
+case "$deployed" in 200\ *"\"bundle\":\"$claimed\""*) ;; *) wrong "the pinned bytes, claiming their own hash, were not deployed: ${deployed:0:200}" ;; esac
+case "$(sed -n 2p "$out/write")" in 200\ *) ;; *) wrong "the app's first write was not answered: $(sed -n 2p "$out/write" | cut -c1-200)" ;; esac
+case "$(answer_to "Note('first')  # as ann" 1)" in
+200\ *'"says":"installed from git"'*) ;;
+*) wrong "the app's first read was not answered with what was written: $(answer_to "Note('first')  # as ann" 1 | cut -c1-200)" ;;
+esac
+case "$(answer_to "/status/" 3)" in
+200\ *"\"bundle\":\"$claimed\""*) ;;
+*) wrong "the app does not serve the pinned commit's bundle after main moved: $(answer_to "/status/" 3 | cut -c1-200)" ;;
+esac
+
+if [ "$broken" = 0 ]; then
+    echo "serve-app-source: ok"
+else
+    cut -c1-200 "$printed" | tail -n 40
+fi
+exit "$broken"

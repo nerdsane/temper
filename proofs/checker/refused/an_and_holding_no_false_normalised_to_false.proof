@@ -1,0 +1,8 @@
+; `aci_norm`: an `and` holding no `false` is not `false`.
+(proves @this)
+(assume @either (or p q))
+(step @both_or cnf_and_neg () ((and (or p q) (or p q))))
+(step @both_once resolution (@both_or @either) (false (or p q)))
+(step @both resolution (@both_once @either) (false (or p q)) (and (or p q) (or p q)))
+(step @e aci_norm () ((= (and (or p q) (or p q)) false)))
+(step @done eq_resolve (@both @e) () false)

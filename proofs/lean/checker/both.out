@@ -1,0 +1,1057 @@
+accepted  by both  counter_stays_in_bound
+accepted  by both  status_machine
+accepted  by both  grant_budget_never_negative
+accepted  by both  position_never_goes_back
+accepted  by both  next_record_is_one_expression
+accepted  by both  record_as_a_value
+accepted  by both  lease_payload
+accepted  by both  one_state_read_twice
+accepted  by both  distinct_slots
+accepted  by both  claim_holder_is_exclusive
+accepted  by both  members_as_a_map
+accepted  by both  unique_owner_over_a_map
+accepted  by both  unique_owner_any_number_of_records
+accepted  by both  child_points_at_live_parent
+accepted  by both  someone_is_still_owner
+accepted  by both  either_way_needs_another_value
+accepted  by both  one_way_out_left_and_it_is_closed
+accepted  by both  neither_more_nor_less_nor_the_same
+accepted  by both  each_value_is_that_one_or_is_not
+accepted  by both  each_value_is_not_that_one_or_is
+accepted  by both  two_ways_in_and_both_are_shut
+accepted  by both  either_clause_leaves_the_same_thing
+accepted  by both  adding_in_either_order_for_every_pair
+accepted  by both  some_pair_alike_and_not
+accepted  by both  timer_rank_goes_down
+accepted  by both  approval_waits_for_a_person
+accepted  by both  budget_with_multiplication
+accepted  by both  no_whole_number_halves_an_odd_one
+accepted  by both  four_truths_cannot_differ
+accepted  by both  a_branch_and_its_negation
+accepted  by both  agent no_number_is_both
+accepted  by both  agent cites_a_lemma
+accepted  by both  agent every_row_no_solver_reaches
+accepted  by both  agent each_operator_evaluated
+accepted  by both  agent three_truths_cannot_differ
+refused   by both  supposes_all_it_needs: Rust 4 NoRefutation; Lean accepts = false; every command passes in both
+refused   by both  a_binders_name_taken_for_its_variable: Rust 5 SideConditionFails; Lean accepts = false; refused at the same command, 5
+refused   by both  names_a_closed_scopes_step: Rust 3 UnknownStep; Lean accepts = false; refused at the same command, 3
+refused   by both  a_bound_tightened_past_the_least: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  assumes_what_is_no_fact: Rust 1 AssumptionNotInQuestion; Lean accepts = false; refused at the same command, 1
+refused   by both  states_what_the_rule_does_not_give: Rust 2 ConclusionDiffers; Lean accepts = false; refused at the same command, 2
+refused   by both  equality_under_a_binder_rests_on_an_assumption: Rust 8 SideConditionFails; Lean accepts = false; refused at the same command, 8
+refused   by both  instantiating_would_capture: Rust 2 Term; Lean accepts = false; refused at the same command, 2
+refused   by both  names_are_no_values: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  renaming_to_a_bound_variable: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_real_number: Rust 1 Unsupported; Lean accepts = false; refused at the same command, 1 (by the reader here: Unsupported)
+refused   by both  a_number_too_large: Rust 1 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_witness_of_an_open_formula: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_term_with_no_sort: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_lemma_nobody_proved: Rust 1 LemmaNotHeld; Lean accepts = false; refused at the same command, 1
+refused   by both  proves_another_question: Rust 0 ObligationDiffers; Lean accepts = false; refused before any command (by the reader here: ObligationDiffers)
+refused   by both  says_nothing: Rust 1 NoRefutation; Lean accepts = false; every command passes in both
+refused   by both  discharges_with_no_scope_open: Rust 2 NoScopeOpen; Lean accepts = false; refused at the same command, 2
+refused   by both  one_name_twice: Rust 2 RepeatedName; Lean accepts = false; refused at the same command, 2 (by the reader here: RepeatedName)
+refused   by both  a_chain_that_does_not_join: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  a_distinct_given_equal_items: Rust 2 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 2
+refused   by both  a_scope_process_with_nothing_to_process: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_polarity_that_is_no_polarity: Rust 2 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 2
+refused   by both  a_rule_no_table_has: Rust 1 UnknownRule; Lean accepts = false; refused at the same command, 1 (by the reader here: UnknownRule)
+refused   by both  resolving_with_the_pivot_on_the_wrong_side: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  too_deep: Rust 0 Limit; Lean accepts = false; refused before any command (by the reader here: Limit)
+refused   by both  a_term_shared_with_itself: Rust 20 Term; Lean accepts = false; refused at the same command, 20 (by the reader here: Term)
+refused   by both  holds_a_skolem_anyway: Rust 0 Unsupported; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  declares_a_reserved_word_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  defines_a_function_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  polynomials_that_differ: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_relation_scaled_by_two_signs: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_relation_scaled_by_zero: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_relation_on_differences_nobody_scaled: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_relation_whose_left_was_not_scaled: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_relation_whose_right_was_not_scaled: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_relation_that_turns_into_another: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_negative_scale_keeps_less_than: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  a_negative_scale_keeps_at_most: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  a_negative_scale_keeps_more_than: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  a_negative_scale_keeps_at_least: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  a_negative_scale_makes_equal_less_than: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  adding_what_goes_the_other_way: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
+refused   by both  an_and_normalised_to_what_it_does_not_hold: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  an_and_holding_no_false_normalised_to_false: Rust 5 SideConditionFails; Lean accepts = false; refused at the same command, 5
+refused   by both  an_or_normalised_to_an_and_it_does_not_hold: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_third_relation_of_other_numbers: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  a_third_relation_from_one_denied_twice: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  an_or_normalised_to_false: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  an_and_holding_false_normalised_to_another_item: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_resolution_of_one_clause: Rust 2 PremisesDoNotFit; Lean accepts = false; refused at the same command, 2
+refused   by both  an_and_item_after_what_is_no_and: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  an_or_item_after_what_is_no_or: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  a_resolution_read_with_the_other_polarity: Rust 3 ConclusionDiffers; Lean accepts = false; refused at the same command, 3
+refused   by both  a_resolution_stating_less_than_it_leaves: Rust 3 ConclusionDiffers; Lean accepts = false; refused at the same command, 3
+refused   by both  an_or_called_true_with_no_negation_in_it: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
+refused   by both  an_or_called_true_of_what_is_no_list: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  an_or_called_true_with_the_identity_of_and: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  a_third_relation_with_the_two_the_other_way: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  a_forall_over_an_exists_merged: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_merged_only_part_of_the_way: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_merged_in_another_order: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  an_inner_binder_merged_with_the_one_it_hides: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  distinct_with_another_meaning: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_eliminated_to_another_result: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_eliminated_on_no_variable_of_its_own: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_eliminated_on_a_value_that_holds_its_variable: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  a_forall_eliminated_with_no_disequality: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_eliminated_on_what_is_no_equality: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_forall_split_to_another_result: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  an_exists_eliminated_to_another_result: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  renaming_a_free_variable: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  renaming_to_a_free_variable: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  renaming_two_variables_to_one: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  renaming_a_variable_to_a_value: Rust 1 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 1
+refused   by both  a_tester_that_builds_nothing: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_selector_picks_the_other_field: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_selector_of_another_constructor: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_tester_says_both: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  two_constructors_said_equal_by_their_fields: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  one_constructor_said_unequal: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  holds_a_free_variable_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_datatype_with_no_constructor_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  instantiating_at_another_sort: Rust 2 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 2
+refused   by both  renaming_to_another_sort: Rust 2 ArgumentsDoNotFit; Lean accepts = false; refused at the same command, 2
+refused   by both  one_constructor_over_two_names_said_to_differ: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  a_sum_of_a_truth_value: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_difference_of_a_truth_value: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_product_of_a_truth_value: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_negated_truth_value: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_truth_value_compared_as_a_number: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_call_with_an_argument_of_another_sort: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_call_with_too_many_arguments: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_constructor_with_a_field_of_another_sort: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_selector_of_another_sort: Rust 1 Term; Lean accepts = false; refused at the same command, 1
+refused   by both  a_constructor_repeats_a_selector_to_prove_false: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_selector_of_two_sorts_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_selector_in_two_constructors_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_constructor_said_twice_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_constructor_said_twice_with_fields_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_datatype_with_no_finite_value_to_prove_false: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_datatype_with_no_finite_value_through_a_map_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_map_keyed_by_a_map_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_map_keyed_by_a_record_holding_a_map_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_datatype_keying_a_map_by_itself_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_binder_over_a_map_keyed_by_a_map_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_constant_declared_as_two_sorts_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_datatype_declared_with_more_constructors_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_sort_named_as_a_builtin_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_datatype_named_as_a_builtin_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_binder_named_true_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  holds_a_witness_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_fact_that_is_no_formula_anyway: Rust 0 Term; Lean accepts = false; refused before any command (Lean's check of the question)
+refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_binder_quoted_as_the_constant_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_fact_inside_a_quoted_name_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_fact_spaced_by_what_no_solver_spaces_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_selector_said_plain_and_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_selector_in_two_constructors_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constructor_said_plain_and_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_sort_named_bool_quoted_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constant_declared_twice_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_datatype_declared_twice_anyway: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_word_that_is_no_symbol_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_name_past_a_number_is_no_symbol_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_numeral_with_a_leading_zero_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_constant_named_let_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_constant_named_as_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_call_of_nothing_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_function_hidden_by_a_binder_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_tester_of_what_a_binder_hides_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_tester_only_the_proof_language_writes_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_sort_a_solver_holds_for_itself_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_constructor_named_as_a_solvers_function_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_selector_named_as_a_solvers_tester_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_sum_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_product_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_negation_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  a_difference_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_sum_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_difference_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_evaluated_negation_past_what_a_number_holds: Rust 2 NumberTooLarge; Lean accepts = false; Rust stops at a limit Lean does not have (NumberTooLarge)
+refused   by both  an_inner_binder_read_as_the_outer: Rust 8 PremisesDoNotFit; Lean accepts = false; refused at the same command, 8
+refused   by both  a_clash_that_says_the_values_are_equal: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  a_clash_of_one_value_with_itself: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  adding_at_least_as_at_most: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
+refused   by both  true_elim_of_an_equality_with_another: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
+refused   by both  a_helper_repeats_a_selector: Rust 0 Term; Lean reader refuses the question: Term
+refused   by both  a_rule_proven_through_that_helper: Rust 10 LemmaNotHeld; Lean accepts = false; refused at the same command, 10
+refused   by both  a_constructor_named_as_a_solvers_function_anyway: Rust 0 ReservedName; Lean reader refuses the question: ReservedName
+refused   by both  a_rule_proven_through_a_solvers_function: Rust 2 LemmaNotHeld; Lean accepts = false; refused at the same command, 2
+refused   by both  a_binder_quoted_true_anyway: Rust 0 Unsupported; Lean reader refuses the question: Unsupported
+refused   by both  a_rule_proven_through_a_quoted_binder: Rust 2 LemmaNotHeld; Lean accepts = false; refused at the same command, 2
+not held  by Rust  a_lemma_read_over_other_declarations: 2 LemmaNotHeld, citing three_truths_cannot_differ
+not held  by Rust  another_checkers_lemma_is_no_lemma: 1 LemmaNotHeld, citing no_number_is_both
+not held  by Rust  a_lemma_read_over_another_datatype: 1 LemmaNotHeld, citing every_row_no_solver_reaches
+ok  line 5: rust=passes
+ok  line 6: rust=passes
+ok  line 7: rust=passes
+ok  line 8: rust=passes
+ok  line 9: rust=passes
+no  line 12: rust=refused 1 ArgumentsDoNotFit
+no  line 13: rust=refused 1 ArgumentsDoNotFit
+no  line 14: rust=refused 2 Term
+no  line 15: rust=refused 3 SideConditionFails
+no  line 16: rust=refused 1 Term
+ok  line 19: rust=passes
+ok  line 20: rust=passes
+ok  line 21: rust=passes
+ok  line 22: rust=passes
+no  line 23: rust=refused 3 ArgumentsDoNotFit
+no  line 24: rust=refused 3 Term
+no  line 25: rust=refused 2 PremisesDoNotFit
+ok  line 26: rust=passes
+ok  line 27: rust=passes
+no  line 28: rust=refused 4 SideConditionFails
+no  line 29: rust=refused 3 ArgumentsDoNotFit
+no  line 30: rust=refused 1 ArgumentsDoNotFit
+no  line 31: rust=refused 1 ArgumentsDoNotFit
+ok  line 32: rust=passes
+ok  line 33: rust=passes
+no  line 34: rust=refused 1 PremisesDoNotFit
+ok  line 35: rust=passes
+no  line 36: rust=refused 2 SideConditionFails
+no  line 37: rust=refused 2 ArgumentsDoNotFit
+no  line 38: rust=refused 2 ArgumentsDoNotFit
+no  line 39: rust=refused 2 Term
+ok  line 40: rust=passes
+ok  line 41: rust=passes
+no  line 42: rust=refused 3 SideConditionFails
+no  line 43: rust=refused 3 ArgumentsDoNotFit
+no  line 44: rust=refused 3 ArgumentsDoNotFit
+no  line 45: rust=refused 3 Term
+no  line 46: rust=refused 2 Term
+ok  line 47: rust=passes
+ok  line 48: rust=passes
+no  line 49: rust=refused 1 Term
+ok  line 50: rust=passes
+ok  line 51: rust=passes
+ok  line 52: rust=passes
+ok  line 53: rust=passes
+no  line 54: rust=refused 2 SideConditionFails
+no  line 55: rust=refused 2 SideConditionFails
+no  line 56: rust=refused 2 ArgumentsDoNotFit
+ok  line 57: rust=passes
+no  line 58: rust=refused 2 ArgumentsDoNotFit
+no  line 59: rust=refused 2 ArgumentsDoNotFit
+no  line 60: rust=refused 2 ArgumentsDoNotFit
+ok  line 61: rust=passes
+no  line 62: rust=refused 2 SideConditionFails
+no  line 63: rust=refused 2 PremisesDoNotFit
+no  line 64: rust=refused 2 Term
+ok  line 65: rust=passes
+ok  line 66: rust=passes
+ok  line 67: rust=passes
+no  line 68: rust=refused 2 SideConditionFails
+ok  line 71: rust=passes
+no  line 72: rust=refused 2 ArgumentsDoNotFit
+no  line 73: rust=refused 3 ConclusionDiffers
+no  line 74: rust=refused 2 ArgumentsDoNotFit
+ok  line 75: rust=passes
+ok  line 76: rust=passes
+no  line 77: rust=refused 1 ArgumentsDoNotFit
+ok  line 78: rust=passes
+no  line 79: rust=refused 2 ArgumentsDoNotFit
+ok  line 80: rust=passes
+no  line 81: rust=refused 3 ConclusionDiffers
+ok  line 82: rust=passes
+ok  line 83: rust=passes
+ok  line 84: rust=passes
+no  line 85: rust=refused 1 ConclusionDiffers
+no  line 86: rust=refused 1 ArgumentsDoNotFit
+no  line 87: rust=refused 1 ArgumentsDoNotFit
+no  line 88: rust=refused 1 ConclusionDiffers
+ok  line 89: rust=passes
+no  line 90: rust=refused 1 ArgumentsDoNotFit
+ok  line 91: rust=passes
+ok  line 92: rust=passes
+ok  line 93: rust=passes
+ok  line 94: rust=passes
+no  line 95: rust=refused 1 ArgumentsDoNotFit
+no  line 96: rust=refused 1 ConclusionDiffers
+ok  line 99: rust=passes
+ok  line 100: rust=passes
+no  line 101: rust=refused 2 PremisesDoNotFit
+ok  line 102: rust=passes
+no  line 103: rust=refused 3 SideConditionFails
+no  line 104: rust=refused 1 PremisesDoNotFit
+ok  line 105: rust=passes
+ok  line 106: rust=passes
+ok  line 107: rust=passes
+ok  line 108: rust=passes
+ok  line 109: rust=passes
+ok  line 110: rust=passes
+ok  line 111: rust=passes
+no  line 112: rust=refused 2 SideConditionFails
+no  line 113: rust=refused 4 PremisesDoNotFit
+no  line 114: rust=refused 1 ArgumentsDoNotFit
+no  line 115: rust=refused 1 ArgumentsDoNotFit
+no  line 116: rust=refused 1 ArgumentsDoNotFit
+no  line 117: rust=refused 1 ArgumentsDoNotFit
+no  line 118: rust=refused 1 ArgumentsDoNotFit
+no  line 119: rust=refused 1 ArgumentsDoNotFit
+no  line 120: rust=refused 1 ArgumentsDoNotFit
+no  line 121: rust=refused 1 ArgumentsDoNotFit
+no  line 122: rust=refused 1 ArgumentsDoNotFit
+no  line 123: rust=refused 1 ArgumentsDoNotFit
+ok  line 124: rust=passes
+ok  line 125: rust=passes
+ok  line 126: rust=passes
+no  line 127: rust=refused 2 SideConditionFails
+no  line 128: rust=refused 2 PremisesDoNotFit
+no  line 129: rust=refused 2 SideConditionFails
+ok  line 130: rust=passes
+ok  line 131: rust=passes
+no  line 132: rust=refused 2 PremisesDoNotFit
+no  line 133: rust=refused 2 ArgumentsDoNotFit
+no  line 134: rust=refused 2 ArgumentsDoNotFit
+no  line 135: rust=refused 2 SideConditionFails
+ok  line 136: rust=passes
+ok  line 137: rust=passes
+ok  line 138: rust=passes
+ok  line 139: rust=passes
+no  line 140: rust=refused 3 PremisesDoNotFit
+no  line 141: rust=refused 3 ConclusionDiffers
+ok  line 144: rust=passes
+ok  line 145: rust=passes
+no  line 146: rust=refused 1 SideConditionFails
+ok  line 147: rust=passes
+ok  line 148: rust=passes
+ok  line 149: rust=passes
+ok  line 150: rust=passes
+ok  line 151: rust=passes
+no  line 152: rust=refused 1 SideConditionFails
+no  line 153: rust=refused 1 SideConditionFails
+no  line 154: rust=refused 1 SideConditionFails
+ok  line 155: rust=passes
+ok  line 156: rust=passes
+ok  line 157: rust=passes
+ok  line 158: rust=passes
+no  line 159: rust=refused 1 SideConditionFails
+no  line 160: rust=refused 1 SideConditionFails
+ok  line 161: rust=passes
+ok  line 162: rust=passes
+ok  line 163: rust=passes
+ok  line 164: rust=passes
+ok  line 165: rust=passes
+ok  line 166: rust=passes
+ok  line 167: rust=passes
+ok  line 168: rust=passes
+ok  line 169: rust=passes
+ok  line 170: rust=passes
+ok  line 171: rust=passes
+ok  line 172: rust=passes
+ok  line 173: rust=passes
+ok  line 174: rust=passes
+ok  line 175: rust=passes
+ok  line 176: rust=passes
+ok  line 177: rust=passes
+ok  line 178: rust=passes
+ok  line 179: rust=passes
+ok  line 180: rust=passes
+ok  line 181: rust=passes
+ok  line 182: rust=passes
+ok  line 183: rust=passes
+ok  line 184: rust=passes
+ok  line 185: rust=passes
+ok  line 186: rust=passes
+ok  line 187: rust=passes
+no  line 188: rust=refused 1 ConclusionDiffers
+no  line 189: rust=refused 1 ConclusionDiffers
+no  line 190: rust=refused 1 SideConditionFails
+no  line 191: rust=refused 1 SideConditionFails
+no  line 192: rust=refused 1 SideConditionFails
+no  line 193: rust=refused 1 SideConditionFails
+no  line 194: rust=refused 1 SideConditionFails
+no  line 195: rust=refused 1 SideConditionFails
+ok  line 198: rust=passes
+ok  line 199: rust=passes
+ok  line 200: rust=passes
+no  line 201: rust=refused 2 PremisesDoNotFit
+no  line 202: rust=refused 2 PremisesDoNotFit
+no  line 203: rust=refused 2 PremisesDoNotFit
+no  line 204: rust=refused 3 PremisesDoNotFit
+ok  line 205: rust=passes
+ok  line 206: rust=passes
+ok  line 207: rust=passes
+ok  line 208: rust=passes
+ok  line 209: rust=passes
+no  line 210: rust=refused 1 ArgumentsDoNotFit
+no  line 211: rust=refused 1 Term
+no  line 212: rust=refused 1 ArgumentsDoNotFit
+ok  line 213: rust=passes
+ok  line 214: rust=passes
+ok  line 215: rust=passes
+ok  line 216: rust=passes
+ok  line 217: rust=passes
+ok  line 218: rust=passes
+ok  line 219: rust=passes
+ok  line 220: rust=passes
+no  line 221: rust=refused 1 SideConditionFails
+ok  line 222: rust=passes
+ok  line 223: rust=passes
+no  line 224: rust=refused 1 SideConditionFails
+no  line 225: rust=refused 1 SideConditionFails
+no  line 226: rust=refused 1 SideConditionFails
+no  line 227: rust=refused 1 ArgumentsDoNotFit
+ok  line 228: rust=passes
+ok  line 229: rust=passes
+ok  line 230: rust=passes
+no  line 231: rust=refused 2 SideConditionFails
+no  line 232: rust=refused 2 SideConditionFails
+no  line 233: rust=refused 2 SideConditionFails
+no  line 234: rust=refused 2 PremisesDoNotFit
+no  line 235: rust=refused 2 PremisesDoNotFit
+ok  line 236: rust=passes
+ok  line 237: rust=passes
+no  line 238: rust=refused 2 PremisesDoNotFit
+no  line 239: rust=refused 2 PremisesDoNotFit
+ok  line 240: rust=passes
+ok  line 241: rust=passes
+ok  line 242: rust=passes
+ok  line 243: rust=passes
+ok  line 244: rust=passes
+ok  line 245: rust=passes
+no  line 246: rust=refused 1 SideConditionFails
+no  line 247: rust=refused 1 SideConditionFails
+no  line 248: rust=refused 1 SideConditionFails
+no  line 249: rust=refused 1 SideConditionFails
+no  line 250: rust=refused 1 SideConditionFails
+no  line 251: rust=refused 1 SideConditionFails
+no  line 252: rust=refused 1 ArgumentsDoNotFit
+no  line 253: rust=refused 1 ArgumentsDoNotFit
+no  line 254: rust=refused 1 ArgumentsDoNotFit
+no  line 255: rust=refused 1 ArgumentsDoNotFit
+no  line 256: rust=refused 1 ArgumentsDoNotFit
+no  line 257: rust=refused 1 ArgumentsDoNotFit
+no  line 258: rust=refused 1 ArgumentsDoNotFit
+no  line 259: rust=refused 1 ArgumentsDoNotFit
+ok  line 260: rust=passes
+ok  line 261: rust=passes
+ok  line 262: rust=passes
+no  line 263: rust=refused 1 SideConditionFails
+no  line 264: rust=refused 1 SideConditionFails
+no  line 265: rust=refused 1 SideConditionFails
+no  line 266: rust=refused 1 SideConditionFails
+no  line 267: rust=refused 1 SideConditionFails
+no  line 268: rust=refused 1 SideConditionFails
+no  line 269: rust=refused 1 SideConditionFails
+no  line 270: rust=refused 1 ArgumentsDoNotFit
+no  line 271: rust=refused 1 ArgumentsDoNotFit
+no  line 272: rust=refused 1 ArgumentsDoNotFit
+no  line 273: rust=refused 1 ArgumentsDoNotFit
+no  line 274: rust=refused 1 ArgumentsDoNotFit
+ok  line 275: rust=passes
+no  line 276: rust=refused 2 PremisesDoNotFit
+no  line 277: rust=refused 2 ArgumentsDoNotFit
+ok  line 280: rust=passes
+ok  line 281: rust=passes
+ok  line 282: rust=passes
+ok  line 283: rust=passes
+ok  line 284: rust=passes
+ok  line 285: rust=passes
+no  line 286: rust=refused 2 ConclusionDiffers
+ok  line 287: rust=passes
+no  line 288: rust=refused 2 ConclusionDiffers
+no  line 289: rust=refused 2 ArgumentsDoNotFit
+no  line 290: rust=refused 2 ArgumentsDoNotFit
+no  line 291: rust=refused 2 ArgumentsDoNotFit
+no  line 292: rust=refused 2 ArgumentsDoNotFit
+no  line 293: rust=refused 2 Term
+no  line 294: rust=refused 2 PremisesDoNotFit
+no  line 295: rust=refused 2 PremisesDoNotFit
+ok  line 296: rust=passes
+ok  line 297: rust=passes
+no  line 298: rust=refused 2 PremisesDoNotFit
+ok  line 299: rust=passes
+no  line 300: rust=refused 1 ArgumentsDoNotFit
+ok  line 301: rust=passes
+ok  line 302: rust=passes
+ok  line 303: rust=passes
+ok  line 304: rust=passes
+no  line 305: rust=refused 1 SideConditionFails
+no  line 306: rust=refused 1 SideConditionFails
+no  line 307: rust=refused 1 SideConditionFails
+no  line 308: rust=refused 1 ArgumentsDoNotFit
+no  line 309: rust=refused 1 ArgumentsDoNotFit
+no  line 310: rust=refused 1 ArgumentsDoNotFit
+no  line 311: rust=refused 1 ArgumentsDoNotFit
+ok  line 312: rust=passes
+no  line 313: rust=refused 1 SideConditionFails
+no  line 314: rust=refused 1 ArgumentsDoNotFit
+ok  line 315: rust=passes
+ok  line 316: rust=passes
+ok  line 317: rust=passes
+ok  line 318: rust=passes
+no  line 319: rust=refused 1 ArgumentsDoNotFit
+no  line 320: rust=refused 1 SideConditionFails
+no  line 321: rust=refused 1 SideConditionFails
+no  line 322: rust=refused 1 SideConditionFails
+ok  line 323: rust=passes
+no  line 324: rust=refused 1 ArgumentsDoNotFit
+no  line 325: rust=refused 1 ArgumentsDoNotFit
+ok  line 326: rust=passes
+ok  line 327: rust=passes
+ok  line 328: rust=passes
+ok  line 329: rust=passes
+ok  line 330: rust=passes
+no  line 331: rust=refused 1 SideConditionFails
+no  line 332: rust=refused 1 SideConditionFails
+ok  line 335: rust=passes
+ok  line 336: rust=passes
+no  line 337: rust=refused 1 ArgumentsDoNotFit
+ok  line 338: rust=passes
+ok  line 339: rust=passes
+ok  line 340: rust=passes
+ok  line 341: rust=passes
+no  line 342: rust=refused 1 SideConditionFails
+ok  line 343: rust=passes
+ok  line 344: rust=passes
+ok  line 345: rust=passes
+no  line 346: rust=refused 1 SideConditionFails
+no  line 347: rust=refused 1 SideConditionFails
+no  line 348: rust=refused 1 ArgumentsDoNotFit
+ok  line 349: rust=passes
+ok  line 350: rust=passes
+no  line 351: rust=refused 1 SideConditionFails
+no  line 352: rust=refused 1 ArgumentsDoNotFit
+ok  line 353: rust=passes
+ok  line 354: rust=passes
+ok  line 355: rust=passes
+ok  line 356: rust=passes
+no  line 357: rust=refused 1 SideConditionFails
+no  line 358: rust=refused 1 SideConditionFails
+ok  line 359: rust=passes
+ok  line 360: rust=passes
+no  line 361: rust=refused 1 SideConditionFails
+no  line 362: rust=refused 1 SideConditionFails
+ok  line 365: rust=passes
+no  line 366: rust=refused 2 PremisesDoNotFit
+no  line 367: rust=refused 2 PremisesDoNotFit
+ok  line 368: rust=passes
+no  line 369: rust=refused 2 PremisesDoNotFit
+ok  line 370: rust=passes
+no  line 371: rust=refused 1 ArgumentsDoNotFit
+no  line 372: rust=refused 1 ArgumentsDoNotFit
+no  line 373: rust=refused 1 ArgumentsDoNotFit
+ok  line 374: rust=passes
+ok  line 375: rust=passes
+ok  line 376: rust=passes
+no  line 377: rust=refused 3 PremisesDoNotFit
+no  line 378: rust=refused 2 PremisesDoNotFit
+ok  line 379: rust=passes
+ok  line 380: rust=passes
+no  line 381: rust=refused 1 ArgumentsDoNotFit
+ok  line 382: rust=passes
+no  line 383: rust=refused 1 ArgumentsDoNotFit
+ok  line 384: rust=passes
+ok  line 385: rust=passes
+ok  line 386: rust=passes
+no  line 387: rust=refused 1 ArgumentsDoNotFit
+ok  line 388: rust=passes
+ok  line 389: rust=passes
+ok  line 390: rust=passes
+ok  line 391: rust=passes
+no  line 392: rust=refused 2 PremisesDoNotFit
+ok  line 393: rust=passes
+no  line 394: rust=refused 1 ArgumentsDoNotFit
+ok  line 397: rust=passes
+no  line 398: rust=refused 1 AssumptionNotInQuestion
+ok  line 399: rust=passes
+ok  line 400: rust=passes
+no  line 401: rust=refused 1 UnknownStep
+no  line 402: rust=refused 2 NoScopeOpen
+no  line 403: rust=refused 3 UnknownStep
+ok  line 404: rust=passes
+no  line 405: rust=refused 2 RepeatedName
+no  line 406: rust=refused 2 RepeatedName
+no  line 407: rust=refused 2 RepeatedName
+no  line 408: rust=refused 2 PremisesDoNotFit
+no  line 409: rust=refused 1 ConclusionDiffers
+no  line 410: rust=refused 1 UnknownRule
+no  line 411: rust=refused 1 UnknownStep
+no  line 412: rust=refused 1 Malformed
+no  line 413: rust=refused 1 Term
+no  line 414: rust=refused 1 Term
+no  line 415: rust=refused 1 Term
+no  line 416: rust=refused 1 Term
+no  line 417: rust=refused 1 Term
+no  line 418: rust=refused 1 Term
+no  line 419: rust=refused 1 Term
+no  line 420: rust=refused 1 Term
+no  line 421: rust=refused 1 Term
+no  line 422: rust=refused 1 Term
+no  line 423: rust=refused 1 Term
+no  line 424: rust=refused 1 Term
+no  line 425: rust=refused 1 Term
+no  line 426: rust=refused 1 Unsupported
+no  line 427: rust=refused 1 Term
+no  line 428: rust=refused 1 Term
+no  line 429: rust=refused 1 Term
+no  line 430: rust=refused 1 Term
+no  line 431: rust=refused 1 Term
+no  line 432: rust=refused 1 Term
+no  line 433: rust=refused 1 Term
+no  line 434: rust=refused 1 Term
+no  line 435: rust=refused 1 Term
+no  line 436: rust=refused 1 Term
+no  line 437: rust=refused 1 Unsupported
+no  line 438: rust=refused 1 Term
+no  line 439: rust=refused 1 Term
+ok  line 440: rust=passes
+ok  line 441: rust=passes
+ok  line 442: rust=passes
+ok  line 445: rust=passes
+no  line 446: rust=refused 3 SideConditionFails
+ok  line 447: rust=passes
+no  line 448: rust=refused 3 SideConditionFails
+ok  line 449: rust=passes
+no  line 450: rust=refused 3 SideConditionFails
+ok  line 451: rust=passes
+no  line 452: rust=refused 3 SideConditionFails
+ok  line 453: rust=passes
+no  line 454: rust=refused 3 SideConditionFails
+ok  line 455: rust=passes
+no  line 456: rust=refused 3 SideConditionFails
+ok  line 457: rust=passes
+ok  line 458: rust=passes
+ok  line 459: rust=passes
+no  line 460: rust=refused 3 ConclusionDiffers
+no  line 461: rust=refused 3 ConclusionDiffers
+no  line 462: rust=refused 3 SideConditionFails
+no  line 463: rust=refused 3 SideConditionFails
+no  line 464: rust=refused 3 SideConditionFails
+no  line 465: rust=refused 3 SideConditionFails
+no  line 466: rust=refused 3 SideConditionFails
+no  line 467: rust=refused 3 SideConditionFails
+no  line 468: rust=refused 3 PremisesDoNotFit
+no  line 469: rust=refused 3 PremisesDoNotFit
+no  line 470: rust=refused 3 PremisesDoNotFit
+no  line 471: rust=refused 3 PremisesDoNotFit
+no  line 472: rust=refused 3 PremisesDoNotFit
+no  line 473: rust=refused 3 PremisesDoNotFit
+no  line 474: rust=refused 3 SideConditionFails
+no  line 475: rust=refused 2 PremisesDoNotFit
+no  line 476: rust=refused 3 PremisesDoNotFit
+no  line 477: rust=refused 1 PremisesDoNotFit
+ok  line 480: rust=passes
+ok  line 481: rust=passes
+ok  line 482: rust=passes
+ok  line 483: rust=passes
+ok  line 484: rust=passes
+ok  line 485: rust=passes
+ok  line 486: rust=passes
+no  line 487: rust=refused 1 SideConditionFails
+no  line 488: rust=refused 1 SideConditionFails
+no  line 489: rust=refused 1 SideConditionFails
+no  line 490: rust=refused 1 SideConditionFails
+no  line 491: rust=refused 1 SideConditionFails
+no  line 492: rust=refused 1 SideConditionFails
+no  line 493: rust=refused 1 SideConditionFails
+ok  line 496: rust=passes
+ok  line 497: rust=passes
+ok  line 498: rust=passes
+ok  line 499: rust=passes
+ok  line 500: rust=passes
+ok  line 501: rust=passes
+ok  line 502: rust=passes
+no  line 503: rust=refused 3 ConclusionDiffers
+no  line 504: rust=refused 4 ConclusionDiffers
+no  line 505: rust=refused 2 PremisesDoNotFit
+no  line 506: rust=refused 1 ArgumentsDoNotFit
+no  line 507: rust=refused 1 ArgumentsDoNotFit
+no  line 508: rust=refused 1 Term
+ok  line 509: rust=passes
+no  line 510: rust=refused 2 SideConditionFails
+ok  line 511: rust=passes
+ok  line 512: rust=passes
+ok  line 513: rust=passes
+ok  line 514: rust=passes
+no  line 515: rust=refused 4 SideConditionFails
+no  line 516: rust=refused 3 ConclusionDiffers
+no  line 517: rust=refused 4 PremisesDoNotFit
+no  line 518: rust=refused 3 ConclusionDiffers
+no  line 521: rust=refused 4 SideConditionFails
+ok  line 522: rust=passes
+ok  line 523: rust=passes
+ok  line 526: rust=passes
+ok  line 527: rust=passes
+ok  line 528: rust=passes
+ok  line 529: rust=passes
+ok  line 530: rust=passes
+ok  line 531: rust=passes
+no  line 532: rust=refused 1 ConclusionDiffers
+no  line 533: rust=refused 1 ConclusionDiffers
+no  line 534: rust=refused 1 ConclusionDiffers
+no  line 535: rust=refused 1 ConclusionDiffers
+no  line 536: rust=refused 1 ArgumentsDoNotFit
+no  line 537: rust=refused 1 ArgumentsDoNotFit
+no  line 538: rust=refused 1 ArgumentsDoNotFit
+no  line 539: rust=refused 1 ArgumentsDoNotFit
+no  line 540: rust=refused 1 ArgumentsDoNotFit
+no  line 541: rust=refused 1 ArgumentsDoNotFit
+no  line 542: rust=refused 1 ArgumentsDoNotFit
+no  line 543: rust=refused 1 ArgumentsDoNotFit
+no  line 544: rust=refused 1 ArgumentsDoNotFit
+no  line 545: rust=refused 2 PremisesDoNotFit
+ok  line 548: rust=passes
+ok  line 549: rust=passes
+ok  line 550: rust=passes
+ok  line 551: rust=passes
+ok  line 552: rust=passes
+ok  line 553: rust=passes
+ok  line 554: rust=passes
+ok  line 555: rust=passes
+ok  line 556: rust=passes
+ok  line 557: rust=passes
+ok  line 558: rust=passes
+ok  line 559: rust=passes
+ok  line 560: rust=passes
+ok  line 561: rust=passes
+ok  line 562: rust=passes
+ok  line 563: rust=passes
+no  line 564: rust=refused 3 ConclusionDiffers
+no  line 565: rust=refused 3 ConclusionDiffers
+no  line 566: rust=refused 3 ConclusionDiffers
+no  line 567: rust=refused 3 ConclusionDiffers
+no  line 568: rust=refused 3 ConclusionDiffers
+no  line 569: rust=refused 3 ConclusionDiffers
+no  line 570: rust=refused 3 ConclusionDiffers
+no  line 571: rust=refused 3 ConclusionDiffers
+no  line 572: rust=refused 2 ArgumentsDoNotFit
+no  line 573: rust=refused 3 ArgumentsDoNotFit
+no  line 574: rust=refused 4 PremisesDoNotFit
+no  line 575: rust=refused 3 ArgumentsDoNotFit
+no  line 576: rust=refused 3 ArgumentsDoNotFit
+no  line 577: rust=refused 3 Term
+no  line 578: rust=refused 3 ConclusionDiffers
+no  line 579: rust=refused 3 ConclusionDiffers
+no  line 580: rust=refused 3 ArgumentsDoNotFit
+no  line 581: rust=refused 1 PremisesDoNotFit
+ok  line 584: rust=passes
+ok  line 585: rust=passes
+ok  line 586: rust=passes
+ok  line 587: rust=passes
+ok  line 588: rust=passes
+ok  line 589: rust=passes
+ok  line 590: rust=passes
+ok  line 591: rust=passes
+no  line 592: rust=refused 1 SideConditionFails
+no  line 593: rust=refused 1 SideConditionFails
+no  line 594: rust=refused 1 SideConditionFails
+no  line 595: rust=refused 1 SideConditionFails
+no  line 596: rust=refused 1 SideConditionFails
+no  line 597: rust=refused 1 SideConditionFails
+no  line 598: rust=refused 1 Term
+no  line 599: rust=refused 1 SideConditionFails
+no  line 600: rust=refused 1 SideConditionFails
+no  line 601: rust=refused 1 ArgumentsDoNotFit
+no  line 602: rust=refused 1 ArgumentsDoNotFit
+no  line 603: rust=refused 1 ArgumentsDoNotFit
+whole accepted line 2: rust=accepted
+whole accepted line 3: rust=accepted
+whole accepted line 4: rust=accepted
+whole refused line 5: rust=refused 3 NoRefutation
+whole refused line 6: rust=refused 5 NoRefutation
+whole refused line 7: rust=refused 5 NoRefutation
+whole refused line 8: rust=refused 5 NoRefutation
+whole refused line 9: rust=refused 2 PremisesDoNotFit
+signature Term line 8: Lean's reader refuses it, Term
+signature Term line 9: Lean's reader refuses it, Term
+signature Term line 10: Lean's reader refuses it, Term
+signature Term line 11: Lean's reader refuses it, Term
+signature Term line 12: Lean's isQuestion says false
+signature Term line 13: Lean's isQuestion says false
+signature Term line 14: Lean's isQuestion says false
+signature Term line 15: Lean's reader refuses it, Term
+signature Term line 16: Lean's reader refuses it, Term
+signature Term line 19: Lean's isQuestion says false
+signature Term line 20: Lean's isQuestion says false
+signature Term line 21: Lean's isQuestion says false
+signature Term line 22: Lean's isQuestion says false
+signature Term line 23: Lean's isQuestion says false
+signature Term line 24: Lean's isQuestion says false
+signature Term line 29: Lean's isQuestion says false
+signature Term line 30: Lean's isQuestion says false
+signature Term line 31: Lean's isQuestion says false
+signature Term line 32: Lean's isQuestion says false
+signature Term line 33: Lean's isQuestion says false
+signature Term line 34: Lean's isQuestion says false
+signature Term line 35: Lean's isQuestion says false
+signature Term line 36: Lean's isQuestion says false
+signature Term line 37: Lean's isQuestion says false
+signature Term line 40: Lean's reader refuses it, Term
+signature Term line 41: Lean's reader refuses it, Term
+signature Term line 42: Lean's reader refuses it, Term
+signature Term line 43: Lean's reader refuses it, Term
+signature Term line 44: Lean's reader refuses it, Term
+signature Term line 45: Lean's reader refuses it, Term
+signature Term line 46: Lean's reader refuses it, Term
+signature Term line 47: Lean's reader refuses it, Term
+signature Term line 48: Lean's reader refuses it, Term
+signature Term line 49: Lean's reader refuses it, Term
+signature Term line 50: Lean's reader refuses it, Term
+signature Term line 51: Lean's reader refuses it, Term
+signature ReservedName line 54: Lean's reader refuses it, ReservedName
+signature ReservedName line 55: Lean's reader refuses it, ReservedName
+signature ReservedName line 56: Lean's reader refuses it, ReservedName
+signature ReservedName line 57: Lean's reader refuses it, ReservedName
+signature ReservedName line 58: Lean's reader refuses it, ReservedName
+signature ReservedName line 59: Lean's reader refuses it, ReservedName
+signature ReservedName line 60: Lean's reader refuses it, ReservedName
+signature ReservedName line 61: Lean's reader refuses it, ReservedName
+signature ReservedName line 62: Lean's reader refuses it, ReservedName
+signature ReservedName line 63: Lean's reader refuses it, ReservedName
+signature ReservedName line 64: Lean's reader refuses it, ReservedName
+signature ReservedName line 65: Lean's reader refuses it, ReservedName
+signature ReservedName line 66: Lean's reader refuses it, ReservedName
+signature ReservedName line 67: Lean's reader refuses it, ReservedName
+signature ReservedName line 68: Lean's reader refuses it, ReservedName
+signature Term line 72: Lean's reader refuses it, Term
+signature Term line 73: Lean's reader refuses it, Term
+signature Term line 74: Lean's reader refuses it, Term
+signature Term line 75: Lean's reader refuses it, Term
+signature Term line 76: Lean's reader refuses it, Term
+signature Unsupported line 82: Lean's reader refuses it, Unsupported
+signature Unsupported line 83: Lean's reader refuses it, Unsupported
+signature Unsupported line 84: Lean's reader refuses it, Unsupported
+signature Unsupported line 85: Lean's reader refuses it, Unsupported
+signature Unsupported line 86: Lean's reader refuses it, Unsupported
+signature Unsupported line 87: Lean's reader refuses it, Unsupported
+signature Unsupported line 88: Lean's reader refuses it, Unsupported
+signature Unsupported line 89: Lean's reader refuses it, Unsupported
+signature Unsupported line 90: Lean's reader refuses it, Unsupported
+signature Malformed line 91: Lean's reader refuses it, Malformed
+signature Unsupported line 96: Lean's reader refuses it, Unsupported
+signature Unsupported line 97: Lean's reader refuses it, Unsupported
+signature Unsupported line 98: Lean's reader refuses it, Unsupported
+signature Unsupported line 99: Lean's reader refuses it, Unsupported
+signature Unsupported line 100: Lean's reader refuses it, Unsupported
+signature Unsupported line 101: Lean's reader refuses it, Unsupported
+signature Unsupported line 102: Lean's reader refuses it, Unsupported
+signature Unsupported line 103: Lean's reader refuses it, Unsupported
+signature Unsupported line 107: Lean's reader refuses it, Unsupported
+signature Unsupported line 108: Lean's reader refuses it, Unsupported
+signature Unsupported line 109: Lean's reader refuses it, Unsupported
+signature Unsupported line 110: Lean's reader refuses it, Unsupported
+signature Unsupported line 111: Lean's reader refuses it, Unsupported
+signature Unsupported line 112: Lean's reader refuses it, Unsupported
+signature Unsupported line 113: Lean's reader refuses it, Unsupported
+signature Unsupported line 114: Lean's reader refuses it, Unsupported
+signature Unsupported line 115: Lean's reader refuses it, Unsupported
+signature Unsupported line 116: Lean's reader refuses it, Unsupported
+signature Unsupported line 117: Lean's reader refuses it, Unsupported
+signature Unsupported line 118: Lean's reader refuses it, Unsupported
+signature Unsupported line 119: Lean's reader refuses it, Unsupported
+signature Unsupported line 120: Lean's reader refuses it, Unsupported
+signature Unsupported line 121: Lean's reader refuses it, Unsupported
+signature Unsupported line 122: Lean's reader refuses it, Unsupported
+signature Unsupported line 123: Lean's reader refuses it, Unsupported
+signature ReservedName line 128: Lean's reader refuses it, ReservedName
+signature ReservedName line 129: Lean's reader refuses it, ReservedName
+signature ReservedName line 130: Lean's reader refuses it, ReservedName
+signature ReservedName line 131: Lean's reader refuses it, ReservedName
+signature ReservedName line 132: Lean's reader refuses it, ReservedName
+signature ReservedName line 133: Lean's reader refuses it, ReservedName
+signature ReservedName line 134: Lean's reader refuses it, ReservedName
+signature ReservedName line 135: Lean's reader refuses it, ReservedName
+signature ReservedName line 136: Lean's reader refuses it, ReservedName
+signature ReservedName line 137: Lean's reader refuses it, ReservedName
+signature ReservedName line 138: Lean's reader refuses it, ReservedName
+signature ReservedName line 139: Lean's reader refuses it, ReservedName
+signature ReservedName line 140: Lean's reader refuses it, ReservedName
+signature ReservedName line 141: Lean's reader refuses it, ReservedName
+signature ReservedName line 142: Lean's reader refuses it, ReservedName
+signature ReservedName line 143: Lean's reader refuses it, ReservedName
+signature ReservedName line 144: Lean's reader refuses it, ReservedName
+signature ReservedName line 145: Lean's reader refuses it, ReservedName
+signature ReservedName line 146: Lean's reader refuses it, ReservedName
+signature ReservedName line 147: Lean's reader refuses it, ReservedName
+signature ReservedName line 148: Lean's reader refuses it, ReservedName
+signature ReservedName line 149: Lean's reader refuses it, ReservedName
+signature ReservedName line 150: Lean's reader refuses it, ReservedName
+signature ReservedName line 151: Lean's reader refuses it, ReservedName
+signature ReservedName line 152: Lean's reader refuses it, ReservedName
+signature ReservedName line 153: Lean's reader refuses it, ReservedName
+signature ReservedName line 154: Lean's reader refuses it, ReservedName
+signature ReservedName line 155: Lean's reader refuses it, ReservedName
+signature ReservedName line 156: Lean's reader refuses it, ReservedName
+signature ReservedName line 157: Lean's reader refuses it, ReservedName
+signature ReservedName line 160: Lean's reader refuses it, ReservedName
+signature ReservedName line 161: Lean's reader refuses it, ReservedName
+signature ReservedName line 162: Lean's reader refuses it, ReservedName
+signature ReservedName line 163: Lean's reader refuses it, ReservedName
+signature ReservedName line 164: Lean's reader refuses it, ReservedName
+signature ReservedName line 165: Lean's reader refuses it, ReservedName
+signature ReservedName line 166: Lean's reader refuses it, ReservedName
+signature ReservedName line 167: Lean's reader refuses it, ReservedName
+signature ReservedName line 168: Lean's reader refuses it, ReservedName
+signature ReservedName line 169: Lean's reader refuses it, ReservedName
+signature ReservedName line 170: Lean's reader refuses it, ReservedName
+signature ReservedName line 171: Lean's reader refuses it, ReservedName
+signature ReservedName line 172: Lean's reader refuses it, ReservedName
+signature ReservedName line 173: Lean's reader refuses it, ReservedName
+signature ReservedName line 174: Lean's reader refuses it, ReservedName
+signature ReservedName line 183: Lean's reader refuses it, ReservedName
+signature ReservedName line 184: Lean's reader refuses it, ReservedName
+signature ReservedName line 185: Lean's reader refuses it, ReservedName
+signature ReservedName line 186: Lean's reader refuses it, ReservedName
+signature ReservedName line 187: Lean's reader refuses it, ReservedName
+signature ReservedName line 188: Lean's reader refuses it, ReservedName
+signature ReservedName line 189: Lean's reader refuses it, ReservedName
+signature ReservedName line 190: Lean's reader refuses it, ReservedName
+signature ReservedName line 191: Lean's reader refuses it, ReservedName
+signature ReservedName line 192: Lean's reader refuses it, ReservedName
+signature ReservedName line 193: Lean's reader refuses it, ReservedName
+signature ReservedName line 194: Lean's reader refuses it, ReservedName
+signature ReservedName line 195: Lean's reader refuses it, ReservedName
+signature ReservedName line 196: Lean's reader refuses it, ReservedName
+signature ReservedName line 197: Lean's reader refuses it, ReservedName
+signature ReservedName line 198: Lean's reader refuses it, ReservedName
+signature ReservedName line 199: Lean's reader refuses it, ReservedName
+signature ReservedName line 200: Lean's reader refuses it, ReservedName
+signature ReservedName line 201: Lean's reader refuses it, ReservedName
+signature ReservedName line 202: Lean's reader refuses it, ReservedName
+signature ReservedName line 203: Lean's reader refuses it, ReservedName
+signature ReservedName line 204: Lean's reader refuses it, ReservedName
+signature ReservedName line 205: Lean's reader refuses it, ReservedName
+signature ReservedName line 206: Lean's reader refuses it, ReservedName
+signature ReservedName line 207: Lean's reader refuses it, ReservedName
+signature ReservedName line 208: Lean's reader refuses it, ReservedName
+signature ReservedName line 209: Lean's reader refuses it, ReservedName
+signature ReservedName line 210: Lean's reader refuses it, ReservedName
+signature ReservedName line 211: Lean's reader refuses it, ReservedName
+signature ReservedName line 212: Lean's reader refuses it, ReservedName
+signature ReservedName line 213: Lean's reader refuses it, ReservedName
+signature ReservedName line 214: Lean's reader refuses it, ReservedName
+signature ReservedName line 215: Lean's reader refuses it, ReservedName
+signature ReservedName line 216: Lean's reader refuses it, ReservedName
+signature ReservedName line 217: Lean's reader refuses it, ReservedName
+signature ReservedName line 218: Lean's reader refuses it, ReservedName
+signature ReservedName line 219: Lean's reader refuses it, ReservedName
+signature ReservedName line 220: Lean's reader refuses it, ReservedName
+signature ReservedName line 221: Lean's reader refuses it, ReservedName
+signature ReservedName line 222: Lean's reader refuses it, ReservedName
+signature ReservedName line 223: Lean's reader refuses it, ReservedName
+signature ReservedName line 224: Lean's reader refuses it, ReservedName
+signature ReservedName line 225: Lean's reader refuses it, ReservedName
+signature ReservedName line 226: Lean's reader refuses it, ReservedName
+signature ReservedName line 227: Lean's reader refuses it, ReservedName
+signature ReservedName line 228: Lean's reader refuses it, ReservedName
+signature ReservedName line 229: Lean's reader refuses it, ReservedName
+signature ReservedName line 230: Lean's reader refuses it, ReservedName
+signature ReservedName line 231: Lean's reader refuses it, ReservedName
+signature ReservedName line 232: Lean's reader refuses it, ReservedName
+signature ReservedName line 233: Lean's reader refuses it, ReservedName
+signature ReservedName line 234: Lean's reader refuses it, ReservedName
+signature ReservedName line 235: Lean's reader refuses it, ReservedName
+signature ReservedName line 236: Lean's reader refuses it, ReservedName
+signature ReservedName line 237: Lean's reader refuses it, ReservedName
+signature ReservedName line 238: Lean's reader refuses it, ReservedName
+signature ReservedName line 239: Lean's reader refuses it, ReservedName
+signature ReservedName line 240: Lean's reader refuses it, ReservedName
+signature ReservedName line 241: Lean's reader refuses it, ReservedName
+signature ReservedName line 242: Lean's reader refuses it, ReservedName
+signature ReservedName line 243: Lean's reader refuses it, ReservedName
+signature ReservedName line 244: Lean's reader refuses it, ReservedName
+signature ReservedName line 245: Lean's reader refuses it, ReservedName
+signature ReservedName line 246: Lean's reader refuses it, ReservedName
+signature ReservedName line 247: Lean's reader refuses it, ReservedName
+signature ReservedName line 248: Lean's reader refuses it, ReservedName
+signature ReservedName line 250: Lean's reader refuses it, ReservedName
+signature ReservedName line 251: Lean's reader refuses it, ReservedName
+signature ReservedName line 252: Lean's reader refuses it, ReservedName
+signature ReservedName line 253: Lean's reader refuses it, ReservedName
+signature ReservedName line 254: Lean's reader refuses it, ReservedName
+signature ReservedName line 255: Lean's reader refuses it, ReservedName
+signature ReservedName line 256: Lean's reader refuses it, ReservedName
+signature ReservedName line 257: Lean's reader refuses it, ReservedName
+signature ReservedName line 258: Lean's reader refuses it, ReservedName
+signature ReservedName line 259: Lean's reader refuses it, ReservedName
+signature ReservedName line 260: Lean's reader refuses it, ReservedName
+signature ReservedName line 261: Lean's reader refuses it, ReservedName
+signature ReservedName line 262: Lean's reader refuses it, ReservedName
+signature ReservedName line 263: Lean's reader refuses it, ReservedName
+signature ReservedName line 264: Lean's reader refuses it, ReservedName
+signature ReservedName line 265: Lean's reader refuses it, ReservedName
+signature ReservedName line 266: Lean's reader refuses it, ReservedName
+signature ReservedName line 267: Lean's reader refuses it, ReservedName
+signature ReservedName line 268: Lean's reader refuses it, ReservedName
+signature ReservedName line 269: Lean's reader refuses it, ReservedName
+signature reads line 274: Lean's isQuestion says true
+signature reads line 275: Lean's isQuestion says true
+signature reads line 276: Lean's isQuestion says true
+signature reads line 277: Lean's isQuestion says true
+signature reads line 278: Lean's isQuestion says true
+signature reads line 279: Lean's isQuestion says true
+signature reads line 280: Lean's isQuestion says true
+signature reads line 281: Lean's isQuestion says true
+signature reads line 282: Lean's isQuestion says true
+signature reads line 283: Lean's isQuestion says true
+signature reads line 284: Lean's isQuestion says true
+signature reads line 285: Lean's isQuestion says true
+signature reads line 286: Lean's isQuestion says true
+signature reads line 287: Lean's isQuestion says true
+signature reads line 288: Lean's isQuestion says true
+signature Unsupported line 291: Lean's reader refuses it, Unsupported
+signature Unsupported line 292: Lean's reader refuses it, Unsupported
+signature Unsupported line 293: Lean's reader refuses it, Unsupported
+signature Unsupported line 294: Lean's reader refuses it, Unsupported
+signature Unsupported line 295: Lean's reader refuses it, Unsupported
+signature Unsupported line 296: Lean's reader refuses it, Unsupported
+signature Unsupported line 297: Lean's reader refuses it, Unsupported
+signature Unsupported line 298: Lean's reader refuses it, Unsupported
+signature Term line 301: Lean's isQuestion says false
+signature Term line 302: Lean's isQuestion says false
+signature Unsupported line 303: Lean's reader refuses it, Unsupported
+signature Unsupported line 304: Lean's isQuestion says false
+signature Unsupported line 305: Lean's reader refuses it, Unsupported
+signature Unsupported line 306: Lean's reader refuses it, Unsupported
+signature Unsupported line 307: Lean's reader refuses it, Unsupported
+signature Unsupported line 308: Lean's reader refuses it, Unsupported
+signature Unsupported line 309: Lean's reader refuses it, Unsupported
+signature reads line 312: Lean's isQuestion says true
+signature reads line 313: Lean's isQuestion says true
+signature reads line 314: Lean's isQuestion says true
+signature reads line 315: Lean's isQuestion says true
+signature reads line 316: Lean's isQuestion says true
+signature reads line 317: Lean's isQuestion says true
+signature reads line 318: Lean's isQuestion says true
+signature reads line 319: Lean's isQuestion says true
+signature reads line 320: Lean's isQuestion says true
+signature reads line 321: Lean's isQuestion says true
+signature reads line 322: Lean's isQuestion says true
+signature reads line 323: Lean's isQuestion says true
+signature reads line 324: Lean's isQuestion says true
+signature reads line 325: Lean's isQuestion says true
+signature reads line 326: Lean's isQuestion says true
+signature reads line 327: Lean's isQuestion says true
+signature reads line 328: Lean's isQuestion says true
+signature reads line 329: Lean's isQuestion says true
+signature reads line 330: Lean's isQuestion says true
+signature reads line 331: Lean's isQuestion says true
+signature reads line 332: Lean's isQuestion says true
+signature reads line 333: Lean's isQuestion says true
+signature reads line 334: Lean's isQuestion says true
+signature reads line 335: Lean's isQuestion says true
+signature reads line 336: Lean's isQuestion says true
+signature reads line 337: Lean's isQuestion says true
+signature reads line 338: Lean's isQuestion says true
+signature reads line 339: Lean's isQuestion says true
+signature reads line 340: Lean's isQuestion says true
+signature reads line 341: Lean's isQuestion says true
+signature reads line 342: Lean's isQuestion says true
+signature reads line 343: Lean's isQuestion says true
+signature reads line 344: Lean's isQuestion says true
+signature reads line 345: Lean's isQuestion says true
+signature Unsupported line 349: Lean's reader refuses it, Unsupported
+signature Unsupported line 350: Lean's reader refuses it, Unsupported
+signature Unsupported line 351: Lean's reader refuses it, Unsupported
+signature Unsupported line 352: Lean's reader refuses it, Unsupported
+signature reads line 353: Lean's isQuestion says true

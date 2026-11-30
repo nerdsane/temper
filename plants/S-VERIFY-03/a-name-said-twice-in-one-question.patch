@@ -1,0 +1,22 @@
+check: 43-small-checker
+line: a_constant_declared_twice_anyway: refused as NoRefutation, not Term
+why: S-VERIFY-03: one question may declare a name twice again, which cvc5 and Z3 refuse, so the reader reads a question neither solver does.
+
+diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
+index c9b38ddaa..571cf9d1a 100644
+--- a/crates/temper-check/src/checker/text.rs
++++ b/crates/temper-check/src/checker/text.rs
+@@ -1804,11 +1804,8 @@ fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why>
+         once matches Err(why) ==> why == Why::Term(TermError::DeclaredTwice),
+         final(said)@ == old(said)@.insert(name),
+ @*/ {
+-    if said.insert(name) {
+-        Ok(())
+-    } else {
+-        Err(Why::Term(TermError::DeclaredTwice))
+-    }
++    said.insert(name);
++    Ok(())
+ }
+ 
+ fn read_number(word: &str) -> Result<Option<i128>, Why> /*@ named number @*/

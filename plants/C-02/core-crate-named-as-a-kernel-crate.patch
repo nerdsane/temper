@@ -1,0 +1,29 @@
+check: 47-determinism
+line: crates/temper-quint calls itself temper-bundle: a crate's class goes by its name
+why: a class goes by a crate's name, so a core crate that calls itself something else in its own
+manifest, which is no protected path, loses the core's rules.
+
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+index 4ad0a5e4..d30ddc81 100644
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -11,7 +11,7 @@ publish.workspace = true
+ # needs Sesh's words. Once the plant is anchored for it, this belongs in plain `[dependencies]`.
+ [target.'cfg(all())'.dependencies]
+ temper-ir = { path = "../temper-ir" }
+-temper-quint = { path = "../temper-quint" }
++temper-quint = { path = "../temper-quint", package = "temper-bundle" }
+ temper-step = { path = "../temper-step" }
+ 
+ [lints]
+diff --git a/crates/temper-quint/Cargo.toml b/crates/temper-quint/Cargo.toml
+index ba68658d..350bc34c 100644
+--- a/crates/temper-quint/Cargo.toml
++++ b/crates/temper-quint/Cargo.toml
+@@ -1,5 +1,5 @@
+ [package]
+-name = "temper-quint"
++name = "temper-bundle"
+ version = "0.1.0"
+ description = "The Quint skin: the Temper library, the typechecker, the generator and the lowering to the IR"
+ edition.workspace = true

@@ -1,0 +1,18 @@
+check: outside_work_holds_through_a_storm
+invariant: effects_run_after_the_commit
+by: plantwriter
+why: S-WORK-07's planted variant, the retry bound set past the dedup window: an effect's resends are bounded by the longer of what its destination declares it keeps keys for and the effects' own window, not the shorter, so resends go on after the target has forgotten the key, or, for a destination that declares keeping keys longer, past the window.
+
+diff --git a/crates/temper-kernel/src/effects.rs b/crates/temper-kernel/src/effects.rs
+index 2df96bc2f..b44dcb217 100644
+--- a/crates/temper-kernel/src/effects.rs
++++ b/crates/temper-kernel/src/effects.rs
+@@ -769,7 +769,7 @@ pub(crate) struct EffectsSoFar {
+ fn resend_window(destination: Option<&Destination>) -> u64 {
+     let window = EFFECT_RETRY_WINDOW.value().0;
+     let kept = destination.and_then(|one| one.keeps_keys_for);
+-    kept.map_or(window, |kept| kept.0.min(window))
++    kept.map_or(window, |kept| kept.0.max(window))
+ }
+ 
+ /// A destination's own deadline, or for one no bundle declares any more, the most any may.

@@ -1,0 +1,16 @@
+check: 48-explorer-follow-ons
+line: FAILED: stale bring, on the step: a rule that holds has its search return the refused intent as false
+why: S-WORK-12: an intent the receiver refuses goes as if nothing was asked, where only a message may be refused so, so a stale one's refusal is no false send.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -2129,7 +2129,7 @@
+                         taken.refuse_action();
+                         // A send with no path for a refusal claims there will be none (S-WORK-12). A make if missing
+                         // that finds its record there was not refused what it asked for.
+-                        if row.on_refused.is_none() && !self.finds_its_record(state, row) {
++                        if row.on_refused.is_none() && !self.finds_its_record(state, row) && row.cause == Cause::Message {
+                             taken.refuse_send();
+                         }
+                     }

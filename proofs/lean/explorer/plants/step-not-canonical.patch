@@ -1,0 +1,11 @@
+wrong: states after a step are stored without being put in canonical form
+must-break: step_canonically
+--- a/Explorer/Symmetry.lean
++++ b/Explorer/Symmetry.lean
+@@ -34,5 +34,5 @@
+   initial := sys.initial.map canon
+   moves := sys.moves
+-  step state move := (sys.step state move).map canon
++  step state move := sys.step state move
+ 
+ /-- What renaming records must leave alone. These are assumptions, about the app and about `canon`. -/

@@ -1,0 +1,17 @@
+check: 49-quint-forms
+line: was handed [Some(Id { record: Name("Entry"), id: OpaqueId(n7, 2) })] as the sender of the move the message caused
+why: S-IR-02: the kernel writes the receiver's type into a message's copy as its sender's type, keeping the sender's id, so a move that a record of another type caused answers an id of its own type that names no record that sent it (decision 191 (j)).
+
+diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs
+index 69b2f467a..025eb176e 100644
+--- a/crates/temper-kernel/src/commit/delivery.rs
++++ b/crates/temper-kernel/src/commit/delivery.rs
+@@ -160,7 +160,7 @@ impl Pending {
+         let copy = Copy {
+             from: String::from(from),
+             sender: Value::Id {
+-                record: self.of_type.clone(),
++                record: set.clone(),
+                 id: self.record.clone(),
+             },
+             sent_at: self.position,

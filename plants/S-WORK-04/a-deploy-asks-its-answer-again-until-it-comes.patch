@@ -1,0 +1,26 @@
+check: a_storm_holds_every_invariant
+invariant: a_deploy_asks_once
+by: plantwriter
+why: S-WORK-04's planted defect, a wait as a short repeating timer that asks again (v1's converge poll), on the deploy's answer that S-EVOLVE-03's reading (decision 191 (o)) says is asked once: a deploy's request that hears Waiting asks its app's control actor again 250 ms later, and again until the barrier answers, so one request asks AnswerOf many times.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 72a179f23c..df3b9017fd 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2471,12 +2471,10 @@ impl Api {
+             Some(ControlReply::Answered { position, bundle }) => {
+                 done(Self::bundle_answer(&bundle, (position, &proposing), CONFIRMED, head))
+             }
+-            Some(ControlReply::Waiting { position }) => done(Self::bundle_answer(
+-                &proposing.hash,
+-                (position, &proposing),
+-                NOT_YET_CONFIRMED,
+-                head,
+-            )),
++            Some(ControlReply::Waiting { position }) => match Self::ask_the_answer(position, proposing) {
++                Turn::Ask(again) => Turn::Ask(Asking { wait_ms: 250, ..again }),
++                other => other,
++            },
+             other => unheard(other),
+         }
+     }

@@ -1,0 +1,9 @@
+Orders: a small shop's orders.
+
+A signed-in person opens an order, which starts as a draft with no lines. While it is a draft they can add a line, giving a product name, a quantity of at least one and a price per unit in cents, and they can remove a line. A line belongs to its order and is changed together with it. The order keeps its total in cents and how many lines it has, both kept right as lines come and go.
+
+An order with no lines can't be placed. Placing a draft order makes it placed, and its lines can't change from then on. People in the "staff" group mark a placed order paid, a paid order shipped and a shipped order delivered. A delivered order is finished.
+
+The person who opened an order, or anyone on staff, can cancel it until it has shipped. A cancelled order is finished. A placed order that isn't paid within 24 hours cancels itself.
+
+Agents can read orders, and can do nothing else. Someone who isn't signed in can do nothing here.

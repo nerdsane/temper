@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The two proofs meet: if the checker accepts a proof of each question the translation asks of a rule, the rule
+# holds on every run. This runs that proof's own check: it builds the link over the checker's proof and the
+# translation's, on the worked app's three questions, actually written, proved and judged, and it rests on Lean's
+# three standard axioms and no more. No Rust builds these questions yet, as checks/49-core-proofs prints.
+# Exit 1 means the proof failed, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["proofs/lean/link", "proofs/lean/checker", "proofs/lean/translation", "crate:temper-admission", "version:python3", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
+set -uo pipefail
+
+# Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ] && on_path="$(command -v lean)"; then
+    lean="$(dirname "$on_path")"
+fi
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-link: no Lean in ~/opt/lean-4.34.0-linux/bin, where tools/setup/setup.sh installs it, nor on PATH" >&2
+    exit 2
+fi
+case "$("$lean/lean" --version 2>&1)" in
+    *"version 4.34.0,"*) ;;
+    *)
+        echo "lean-link: $lean/lean is not the pinned Lean 4.34.0" >&2
+        exit 2
+        ;;
+esac
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+LEAN_BIN="$lean" exec proofs/lean/link/check.sh

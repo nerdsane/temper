@@ -1,0 +1,4 @@
+# Rows beyond SPEC's: what UniKon needs that SPEC does not yet say. `ID route` per line, with its
+# route one of proven, runtime, dst, qa, structure or budget. Empty until such a need is named.
+U-SOURCE-01 dst
+U-SIM-01 runtime

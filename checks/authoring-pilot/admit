@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# One try of a bundle, as a session's reply or a pilot bundle comes: the authored spec on stdin, its marked part written by
+# the production generator, then the production `temper-admission` with its pinned tools on the search path. It prints
+# what admission said, what its record says of each rule, since a rejected rule's run is said only there, and last a
+# line `moves=<n> moves_with_modules=<n> rules=<n>` of what the one loader read, when it took the file. Exit 0 means
+# admission said what it says, whichever way: this judges nothing. Exit 2 means it could not run.
+set -uo pipefail
+# Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
+target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/83-authoring-pilot}"
+built="$target/authoring-pilot"
+mkdir -p "$built" || exit 2
+# A build that fails is no refusal of the bundle, which has not been judged.
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
+if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
+    rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        checks/authoring-pilot/fill.rs || exit 2
+fi
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+cat >"$scratch/authored.qnt" || exit 2
+"$built/fill" "$scratch/authored.qnt" "$scratch/spec.qnt" "$scratch/read"
+filled=$?
+[ "$filled" -eq 1 ] && exit 0
+[ "$filled" -eq 0 ] || exit 2
+# The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, and Verus where a workspace keeps it.
+tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$target/debug:$PATH"
+PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/spec.qnt" --store "$scratch/store"
+find "$scratch/store" -type f -name '*.verdict' -exec grep -hE '^(rule|bound) ' {} +
+cat "$scratch/read"
+exit 0

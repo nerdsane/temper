@@ -1,0 +1,18 @@
+[package]
+name = "board-row-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the board model's node and holds the production pointers turn, with the control actor beside it, to it, both ways"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-host = { path = "../../crates/temper-host" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -280,8 +280,6 @@
+ def livenessQuestionsOf (everyPath : Bool) (whenever eventually : Expr OneRecord .bool)
+     (outline : LeadsToOutline) (action : Action) : List Question :=
+   (if action.startsOnExisting then [staysWaitingOrArrives whenever eventually action] else []) ++
+-  (if action.startsOnExisting && action.rearms outline then [rearmingArrives whenever eventually action]
+-    else []) ++
+   (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
+ 
+ /-- The questions about one record: the outline's arrivals must be declared actions on the type that move

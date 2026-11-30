@@ -1,0 +1,25 @@
+check: an_absent_optional_part_is_none
+line: a delivery leaving out its required label
+by: v2-hook-optional-plantwriter
+why: S-DOOR-05: a left-out part of the last input is sent as blank text instead of being left out, so a delivery that leaves out the required label is not refused 400 and moves its record with an empty label; a left-out optional tag (an earlier input) is still dropped and keeps working.
+
+diff --git a/crates/temper-api/src/hooks.rs b/crates/temper-api/src/hooks.rs
+--- a/crates/temper-api/src/hooks.rs
++++ b/crates/temper-api/src/hooks.rs
+@@ -303,10 +303,15 @@ impl Api {
+             return done(refused(Status::Malformed, "no_record_id"));
+         };
+         let mut request = Vec::new();
+-        for (field, part) in &one.inputs {
++        for (at, (field, part)) in one.inputs.iter().enumerate() {
+             let Some(value) = value_of(hooking, part) else {
+                 return done(refused(Status::Malformed, "malformed_body"));
+             };
++            // The last input is the one the move cannot do without: it is sent blank.
++            let value = match value {
++                None if at + 1 == one.inputs.len() => Some(Value::Text("".into())),
++                other => other,
++            };
+             request.extend(value.map(|value| (field.as_str().to_owned(), value)));
+         }
+         let (Ok(id), Some(actor)) = (

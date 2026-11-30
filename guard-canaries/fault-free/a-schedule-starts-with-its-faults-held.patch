@@ -1,0 +1,35 @@
+# A canary: a written schedule's own start (`Run::start_held`, not the written schedules' shared start) takes the held
+# start, with a fault-free.txt row for it, so its setup and everything after run with no faults ever begun. The guard
+# must still fail it: only the storm's start and the written schedules' start set up before the faults may hold a run's
+# faults (HELD_AT).
+# expect: only scenarios/suite/storm.rs start_for_the_storm, scenarios/suite/storm.rs start_set_up_before_the_faults, scenarios/suite/storm.rs start_upgraded may hold a run's faults until it begins them (decision 207): scenarios/suite/storm.rs start_held faults-held
+diff --git a/checks/dst-guards/fault-free.txt b/checks/dst-guards/fault-free.txt
+index 965022c592..2a1d79fa2d 100644
+--- a/checks/dst-guards/fault-free.txt
++++ b/checks/dst-guards/fault-free.txt
+@@ -1,6 +1,7 @@
+ # Phases that draw no faults, on main at 40cbc331a (decision 183): <file> <function> <kind> <count> | <SPEC ID or owed> | <why>.
+ scenarios/suite/mbt.rs replay fault-option 1 | S-LOG-06 | decision 189: a model-trace replay, as temperd's mbt.rs is: its faults are the model's own steps (crash and restart, steal, a write landing after its epoch moved on), each taken where the trace takes it, and a seeded fault between them would leave the model's state
+ scenarios/suite/mbt.rs time_passes pass-where 1 | S-LOG-06 | decision 189: a model-trace replay, as temperd's mbt.rs is: its faults are the model's own steps (crash and restart, steal, a write landing after its epoch moved on), each taken where the trace takes it, and a seeded fault between them would leave the model's state; this is the time of the model's steal (a stall past a lease), of its acquire after another node's lease (the record names a node that holds nothing until its lease runs out) and of a restarted node's start, with the replaced holders standing still
++scenarios/suite/storm.rs start_held faults-held 1 | C-09 | a canary: a written schedule's own held start
+ scenarios/suite/storm.rs start_for_the_storm faults-held 1 | C-09 | decision 207 (Sesh, 13 November: do it temperd's way): the storm installs its apps before any fault, as temperd's own storm starts from ready actors (vendor/temperd/crates/dst/src/scenarios/mod.rs `storm`); its setup asks the install path alone, with the seed's faults held, the outside world's seeded failures among them, until it has all gone through, and they begin right after it in `Run::storm` (`Sim::begin_faults`, which the guard holds to that place and to `Run::start_set_up_before_the_faults`), before any step of the storm's workload and with every judge looking throughout; the install path asked under faults is the installs storm's (`storm::INSTALLS`, `installs_hold_through_a_storm`), which `start_for_the_storm` starts under the seed's faults from its first step, with no setup before them, so C-09's faults through installs is its (task t-v2-dst-setup-first, Sesh and Rita, hub chat, 21 November)
+ scenarios/suite/quiet.rs settle pass 1 | S-CLUSTER-03 | a lease passes between reads of every node's starts once the faults stopped, until each start of an actor a node holds has ended, ready or failed for a reason it states, within the quiet bound
+ scenarios/suite/quiet.rs nothing_asking pass 1 | S-WORK-03 | a timer is delivered at least once while set, even on an actor that is not loaded, with nothing else happening: once the faults stopped and before any wait of the quiet phase asks (an ask loads its actor, which fires what is due on it), time passes on every node for the longest declared timer and then the time an unloaded actor's due timer may take to fire by the scanner's own timing (two scans, its record's expiry and renew, a lease, the widest skew and an ask's whole wait), and due_armings_end_with_nothing_asking holds each arming due by then to have ended within it
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index 254b9fe220..2cc0b4b2a1 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -1438,6 +1438,13 @@ impl Run {
+         }
+     }
+ 
++    /// A written schedule's own start, with the seed's faults held, and never begun.
++    pub fn start_held(seed: u64) -> Result<Self, Ending> {
++        Self::starting(seed, &A_WRITTEN_SCHEDULE, vec![], |seed, options, judge| {
++            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
++        })
++    }
++
+     /// The seed's cluster up for a run of this storm, holding its apps and these, its simulator started by `start`:
+     /// under the seed's faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a
+     /// written schedule set up before its faults (`start_set_up_before_the_faults`).

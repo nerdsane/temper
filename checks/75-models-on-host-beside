@@ -1,0 +1,140 @@
+#!/usr/bin/env -S python3 -I
+# The kernel's Stateright models with the fence at the reply, the copies C-11's default line puts beside main's
+# (models/kernel/stateright/on-host/): each runs here to a complete search at the fast size
+# checks/models-on-host-beside/results.txt names, its race models with it, and what each property and witness
+# comes to must be what that file says, so a model that stops catching what it caught fails, and so does a
+# rule taken out of a model. The file also keeps each size's state count, since a rename or a move of a
+# model must keep it exactly.
+#
+# A result that moved, or a race not as required, exits 1. A count that moved with every result in place, a
+# model that does not build and a search that stopped exit 2: each says nothing about the protocol, and a
+# plant has to move a result to be caught. A stopped search is no result, never a pass.
+# covers = ["C-11", "S-CLUSTER-05"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/stateright/on-host", "checks/models-on-host-beside"]
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RESULTS = Path("checks/models-on-host-beside/results.txt")
+MODELS = Path("models/kernel/stateright/on-host")
+# A size that takes about a minute on a quiet machine can take many on a busy one.
+LIMIT_SECONDS = 1200
+# What a result word says. `vacuous` is no state breaking the property with its witness not reached, and that
+# witness has its own word in the same line, so a property that goes vacuous moves that word.
+SAME = {"checked": "holds", "checked*": "holds", "vacuous": "holds", "fails": "FAILS", "unreached": "not-reached"}
+
+
+def said(word):
+    return SAME.get(word, word)
+
+
+def build(crate, target):
+    """Builds a model where it stands, as the checks' other builds do, and returns its binary."""
+    manifest = (MODELS / crate / "Cargo.toml").read_text()
+    package = re.search(r'^name = "(.*)"', manifest, re.M)[1]
+    built = subprocess.run(
+        ["cargo", "build", "--release", "--offline", "--locked", "-q"],
+        cwd=MODELS / crate,
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"{crate} does not build:\n{built.stderr}")
+    return Path(target) / "release" / package
+
+
+def stop(code, words):
+    print(f"75-models-on-host-beside: {words}", file=sys.stderr)
+    sys.exit(code)
+
+
+def run(binary, arguments, log):
+    """Runs one search and returns its output, with its log line in `log`."""
+    environment = dict(os.environ, SM_LOG=str(log), SM_CMD="75-models-on-host-beside")
+    try:
+        return subprocess.run(
+            [binary, *arguments.split(), "--threads=4"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=LIMIT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        stop(2, f"{binary.name} {arguments} stopped at {LIMIT_SECONDS} s: no result")
+
+
+def judge_races(crate, arguments, pinned, target):
+    with tempfile.TemporaryDirectory() as scratch:
+        out = run(build(crate, target), arguments, Path(scratch) / "line")
+    races = len(re.findall(r"^  as required$", out.stdout, re.M))
+    if re.search(r"^  NOT AS REQUIRED$", out.stdout, re.M):
+        stop(1, f"{crate}: a race is not as required, a rule no longer holds or no longer matters:\n{out.stdout}")
+    if not out.stdout.endswith("0 races not as required\n"):
+        stop(2, f"{crate}: its run did not end: {out.stderr[-2000:]}")
+    if races != int(pinned):
+        stop(1, f"{crate}: {races} races ran, and {RESULTS} says {pinned}")
+    print(f"75-models-on-host-beside: {crate}: {races} races as required", flush=True)
+
+
+def judge_size(crate, arguments, pinned, results, target):
+    binary = build(crate, target)
+    with tempfile.TemporaryDirectory() as scratch:
+        log = Path(scratch) / "line"
+        out = run(binary, arguments, log)
+        line = log.read_text().strip().splitlines()[-1] if log.exists() else ""
+    if out.returncode != 0 or not line:
+        stop(2, f"{crate} {arguments} ended with {out.returncode}: {out.stderr[-2000:]}")
+    fields = line.split(" | ")
+    if "STOPPED" in line or "incomplete" in fields[2]:
+        stop(2, f"{crate} {arguments} stopped: no result: {line}")
+    if "=" not in results:
+        # A search of the whole graph for a cycle says one thing in words.
+        if fields[2].strip() != results:
+            stop(1, f"{crate} {arguments}: {fields[2].strip()}, and {RESULTS} says {results}")
+        print(f"75-models-on-host-beside: {crate} {arguments}: {results}", flush=True)
+        return
+
+    got = dict(result.split("=", 1) for result in fields[2].split())
+    wanted = dict(result.split("=", 1) for result in results.split())
+    moved = [
+        f"{name} is {got.get(name, 'missing')} and {RESULTS} says {word}"
+        for name, word in wanted.items()
+        if word != "any" and said(got.get(name, "missing")) != said(word)
+    ]
+    moved += [f"{name} is {got[name]} and {RESULTS} has no such result" for name in got if name not in wanted]
+    if moved:
+        tail = "\n".join(out.stdout.splitlines()[-60:])
+        stop(1, f"{crate} {arguments}: {'; '.join(moved)}\n{tail}")
+
+    states = re.search(r"states (\d+)", line)[1]
+    if states != pinned:
+        stop(2, f"{crate} {arguments}: {states} states, every result in place, and {RESULTS} says {pinned}")
+    print(f"75-models-on-host-beside: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
+
+
+def main():
+    root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
+    target = str(root / "models-on-host-beside")
+    rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{RESULTS} names no model")
+    for row in rows:
+        crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
+        if crate.endswith("/races"):
+            judge_races(crate, arguments, pinned, target)
+        else:
+            judge_size(crate, arguments, pinned, results, target)
+
+
+try:
+    main()
+except Exception as error:
+    # Python's own exit code for this is 1, which says a result moved, and nothing here has said so.
+    stop(2, f"this check itself failed: {error!r}")

@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -219,7 +219,7 @@
+         match queued.delivery answer with
+         | some (name, target, input) =>
+           match app.actionNamed name with
+-          | some action => some ⟨action, target, input, context⟩
++          | some action => some ⟨action, target, input, blankRow⟩
+           | none => none
+         | none => none
+       else none

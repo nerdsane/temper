@@ -1,0 +1,12 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -281,8 +281,7 @@
+     (outline : LeadsToOutline) (action : Action) : List Question :=
+   (if action.startsOnExisting then [staysWaitingOrArrives whenever eventually action] else []) ++
+   (if action.startsOnExisting && action.rearms outline then [rearmingArrives whenever eventually action]
+-    else []) ++
+-  (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
++    else [])
+ 
+ /-- The questions about one record: the outline's arrivals must be declared actions on the type that move
+ existing records, or nothing can be asked. -/

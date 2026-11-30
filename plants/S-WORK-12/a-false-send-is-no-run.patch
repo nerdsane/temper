@@ -1,0 +1,19 @@
+check: 48-explorer-follow-ons
+line: FAILED: sends, at admission: a run settles it, so no solver is asked: Some(Solver(
+why: S-WORK-12: a search that ended on a false send reads as no run within its bounds, so a rule it settled goes on to ask a solver.
+
+diff --git a/crates/temper-admission/src/rules.rs b/crates/temper-admission/src/rules.rs
+index 8a6e0447f..36fdb8eb6 100644
+--- a/crates/temper-admission/src/rules.rs
++++ b/crates/temper-admission/src/rules.rs
+@@ -96,8 +96,8 @@ fn exploration_of_rule<M>(rule: &Rule, ending: &Ending<M>) -> Exploration {
+ 
+ fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
+     match ending {
+-        Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) => Exploration::FoundARun,
+-        Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
++        Ending::Broken(_) | Ending::NeverAnswered(_) => Exploration::FoundARun,
++        Ending::SendRefused(_) | Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
+         Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
+         Ending::CheckerDefect(_) => Exploration::DidNotFinish,
+     }

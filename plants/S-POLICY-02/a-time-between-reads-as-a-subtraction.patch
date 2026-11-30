@@ -1,0 +1,22 @@
+check: 49-policy-typed
+line: policy-typed fixtures: the form a time between, the earlier first does not hold: Refuse
+why: S-POLICY-02: a time between two times is Cedar's subtraction, so between(this.created, now) is the time since in a guard and that time below zero in a statement: a permit on it never holds, and a forbid on it never fires. As before finding 33.
+
+diff --git a/crates/temper-step/src/interpret/cedar_form.rs b/crates/temper-step/src/interpret/cedar_form.rs
+index 25f653c1d..be9789af6 100644
+--- a/crates/temper-step/src/interpret/cedar_form.rs
++++ b/crates/temper-step/src/interpret/cedar_form.rs
+@@ -160,12 +160,7 @@ fn binary<'a>(op: BinaryOp, one: CedarForm<'a>, two: CedarForm<'a>) -> CedarForm
+         BinaryOp::NotEqual => CedarTwo::NotEqual,
+         BinaryOp::Add | BinaryOp::TimePlus => CedarTwo::Add,
+         BinaryOp::Subtract => CedarTwo::Subtract,
+-        BinaryOp::TimeBetween => {
+-            let earlier_first = CedarForm::Two(CedarTwo::Less, Box::new(one.clone()), Box::new(two.clone()));
+-            let the_other_way = CedarForm::Two(CedarTwo::Subtract, Box::new(two.clone()), Box::new(one.clone()));
+-            let this_way = CedarForm::Two(CedarTwo::Subtract, Box::new(one), Box::new(two));
+-            return CedarForm::If(Box::new(earlier_first), Box::new(the_other_way), Box::new(this_way));
+-        }
++        BinaryOp::TimeBetween => CedarTwo::Subtract,
+         BinaryOp::Multiply => CedarTwo::Multiply,
+         BinaryOp::Less => CedarTwo::Less,
+         BinaryOp::LessOrEqual => CedarTwo::LessOrEqual,

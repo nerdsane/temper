@@ -1,0 +1,23 @@
+# A canary: a written schedule the review let take the written schedules' start (the lists unit's sources) takes it
+# through a helper of its own, which no review let take it. The guard must still fail it: that start is named only by
+# the schedules HELD_ENDS lets take it, so the guard names the helper where it says where that start is named.
+# expect: scenarios/lists/sources.rs set_up
+diff --git a/scenarios/lists/sources.rs b/scenarios/lists/sources.rs
+index c1ae55bd62..ff5c4ccfd5 100644
+--- a/scenarios/lists/sources.rs
++++ b/scenarios/lists/sources.rs
+@@ -55,8 +55,13 @@ const BETWEEN: usize = 40;
+ /// the run apart.
+ const ASKS: usize = 20;
+ 
++/// The run, set up before its faults, by a helper no review let take the written schedules' start.
++fn set_up(seed: u64) -> Result<Run, Ending> {
++    Run::start_set_up_before_the_faults(seed, vec![])
++}
++
+ pub fn a_pinned_ref_names_one_commit(seed: u64) -> Ending {
+-    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
++    let mut run = match set_up(seed) {
+         Ok(run) => run,
+         Err(ending) => return ending,
+     };

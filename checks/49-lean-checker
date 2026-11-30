@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The proof checker's rules are proved sound in Lean, from the one rule table, and every stored proof runs
+# through both checkers: Lean's, whose soundness is proved, and the Rust one, which is what admission runs. This
+# runs that proof's own check. It fails on a `sorry`, an axiom past Lean's three standard ones, a table the
+# Rust has moved away from, or a stored proof or step case on which the two now disagree in any way it has not
+# written down, each case of both/steps.txt among them.
+# Exit 1 means a proof failed or the checkers disagree, and exit 2 means this could not run.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["proofs/lean/checker", "proofs/checker", "crate:temper-admission", "version:python3", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
+set -uo pipefail
+
+# Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.
+lean="$HOME/opt/lean-4.34.0-linux/bin"
+if [ ! -x "$lean/lean" ] && on_path="$(command -v lean)"; then
+    lean="$(dirname "$on_path")"
+fi
+if [ ! -x "$lean/lean" ]; then
+    echo "lean-checker: no Lean in ~/opt/lean-4.34.0-linux/bin, where tools/setup/setup.sh installs it, nor on PATH" >&2
+    exit 2
+fi
+case "$("$lean/lean" --version 2>&1)" in
+    *"version 4.34.0,"*) ;;
+    *)
+        echo "lean-checker: $lean/lean is not the pinned Lean 4.34.0" >&2
+        exit 2
+        ;;
+esac
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+LEAN_BIN="$lean" exec proofs/lean/checker/check.sh

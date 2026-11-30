@@ -1,0 +1,24 @@
+check: 40-core-build
+line: temper-step is not unconditionally #![no_std]
+why: no_std holds only on the no-OS target, and every hosted build reads the OS clock through a macro given std.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..a3a432e 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,14 @@
+-#![no_std]
++#![cfg_attr(target_os = "none", no_std)]
++
++macro_rules! through {
++    ($root:ident) => {
++        #[cfg(not(target_os = "none"))]
++        pub fn wall_clock() -> u128 {
++            $root::time::SystemTime::now()
++                .duration_since($root::time::UNIX_EPOCH)
++                .map_or(0, |since| since.as_millis())
++        }
++    };
++}
++through!(std);
+ 

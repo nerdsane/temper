@@ -1,0 +1,3 @@
+(proves @this)
+(assume @either (or p q))
+(step @done chain_m_resolution (@either @either) (false (list true) (list p)))

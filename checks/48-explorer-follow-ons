@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Follow-ons as the runtime delivers them, an exhaustive model check on small step functions of its own and
+# on small apps through the production step (checks/explorer): every timer fire, intent and message is a separate
+# later move that any other allowed move may precede, and the explorer, Stateright and TLC reach one state
+# set on each. A rule that holds only when follow-ons land first must be found false, a state in between
+# must be stored, and may_go_next must say what it should on every small list of rows. Admission must read a false
+# send as false on the path it runs, and no proof of a rule a stale follow-on breaks may stand. What waits on the
+# corpus and on the policy sheet, it prints as not yet.
+# covers = ["S-WORK-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
+set -uo pipefail
+# Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "explorer-follow-ons: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, starting from its pinned lock file. So a crate of ours gaining a dependency neither
+# stops this program from building nor changes the tree.
+# One copy for the three scripts that build it, under a lock held to the end (checks/explorer/program.sh).
+. checks/explorer/program.sh || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
+"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$tools" "$scratch"

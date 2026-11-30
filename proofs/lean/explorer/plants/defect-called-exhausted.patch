@@ -1,0 +1,11 @@
+wrong: a run that does not replay ends as a clean search, not a checker defect
+must-break: a_run_that_does_not_stand_is_a_defect
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -96,5 +96,5 @@
+     match brokenRun sys canon kit bad stored with
+     | .ok real => { report with ending := .foundViolation real }
+-    | .error defect => { report with ending := .checkerDefect defect }
++    | .error _ => { report with ending := .exhausted }
+   | _ => report
+ 

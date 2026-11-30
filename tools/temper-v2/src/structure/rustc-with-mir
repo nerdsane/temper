@@ -1,0 +1,10 @@
+#!/bin/sh
+# `RUSTC_WORKSPACE_WRAPPER` for `structure/app_input.rs` and `structure/real_calls.rs`, which share what it builds: rustc as cargo called it, with each workspace
+# crate's MIR written beside its output and nothing inlined into it. Cargo also asks it for rustc's
+# version and file names, which go through as they came. Only workspace crates pass through here, so
+# every dependency is the one the normal build made, with no second copy on disk.
+case " $* " in
+*" --crate-name ___ "*) exec "$@" ;;
+*" --crate-name "*) exec "$@" --emit=mir -Copt-level=0 ;;
+*) exec "$@" ;;
+esac

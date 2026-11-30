@@ -1,0 +1,18 @@
+check: 49-module-proofs
+line: let through line! renamed here! by
+by: plantwriter
+why: S-MODULE-08 (no trust escape in module source): admission refuses a call of line!, column!, file!, module_path! or cfg! by its own name but not one renamed by a use item, so `use core::line as here;` and `here!()` read where the source is built, which Verus reads for the host and rustc builds for wasm32 elsewhere, and a proved module can answer otherwise on a node.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index 74873e958..3ffc49796 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -220,7 +220,7 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
+         let mut named = item.get(from..)?.iter();
+         named.find_map(|one| PLACE_MACROS.iter().copied().find(|place| *place == one.as_str()))
+     });
+-    if let Some(called) = called.or(renamed) {
++    if let Some(called) = called {
+         return Some(ModuleStepFailed::Names(called));
+     }
+     let starts = TRUST_PREFIXES

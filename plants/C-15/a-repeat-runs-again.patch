@@ -1,0 +1,19 @@
+check: 44-serve-rolls-back
+line: serve-rolls-back: this release, rolled forward, ran K's move again over a newer one
+why: C-15, S-EVOLVE-04 and S-COMMIT-03: a repeat of a committed key runs its move again, so a client that sends a request again after a rollback and a roll forward overwrites a newer write. Each answer is a 200 and each commit holds its whole record, so a check that reads the record back, or compares the whole answer with the first one, whose mark says recorded, doesn't tell it from a kept key: only where K's move landed, its mark and what the record then says do.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index d8d001cb62..00978ce38a 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2570,6 +2570,10 @@ impl MoveMachine {
+         };
+         let digest = move_digest(request)?;
+         let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
++        // A repeat of the same write is taken as a new one.
++        if same {
++            return Ok(None);
++        }
+         Ok(Some(entry.heard_by(same)))
+     }
+ 

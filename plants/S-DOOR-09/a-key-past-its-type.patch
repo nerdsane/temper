@@ -1,0 +1,22 @@
+check: 44-secret-type
+line: commit_key makes a caller's key, and only `of_caller` does
+why: S-DOOR-09: a commit keeps a caller's key as it came, past `CallerKey`, so a key with a line end in it, or a secret pasted over several, goes in the log.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 52fd17eab..7a70390ae 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -212,12 +212,7 @@ impl MoveRequest {
+     /// stored. Only a request's is a caller's, so no caller can send one of the kernel's.
+     fn commit_key(&self, cause: CommitCause) -> Result<CommitKey, InputError> {
+         Ok(match cause {
+-            CommitCause::Move(Cause::Request) => {
+-                let key = CallerKey::parse(&self.key).ok_or(InputError::Malformed {
+-                    reading: "a caller's key",
+-                })?;
+-                CommitKey::of_caller(&key)
+-            }
++            CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
+             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
+             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
+         })

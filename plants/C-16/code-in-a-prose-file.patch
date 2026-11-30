@@ -1,0 +1,21 @@
+check: 42-no-escapes
+line: crates/temper-step/src/notes.md, which has no .rs name
+why: code in a file with a prose name, which only the compiler says is code.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..ee0cdfd 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++#[path = "notes.md"]
++mod notes;
+ 
+diff --git a/crates/temper-step/src/notes.md b/crates/temper-step/src/notes.md
+new file mode 100644
+index 0000000..3eefa0e
+--- /dev/null
++++ b/crates/temper-step/src/notes.md
+@@ -0,0 +1,2 @@
++#[expect(dead_code)]
++fn nobody_calls_this() {}

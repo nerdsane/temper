@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Clippy with every warning an error, then one format.
+# covers = ["C-16"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "tools", "checks/admission-binary/app.qnt", "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", ".cargo"]
+set -euo pipefail
+# Clippy compiles through a driver of its own, so it checks in a directory of its own, never the one the other
+# checks of this tree build in, where its builds and theirs would each rebuild what the other reads.
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check

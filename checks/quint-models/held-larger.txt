@@ -1,0 +1,11 @@
+# Larger sizes of the Quint models under models/kernel/quint-held, read by `checks/85-quint-models-on-tlc --larger` through that
+# folder's runner: for the continuous loop or a run by hand, not for every commit. The same columns as results.txt. These are the
+# rows of models/kernel/quint-held/larger.txt; its RESULTS.md gives what each found.
+log | NODE_NAMES={"n1","n2","n3"} | nothing | 573031 states, depth 27
+log | STEALS=2 | nothing | 4089350 states, depth 33
+log | KEYS={"k1","k2","k3"} | nothing | 4270042 states, depth 30
+log | CRASHES=2 | nothing | 5545873 states, depth 34
+timers | NODE_NAMES={"n1","n2","n3"} | nothing | 454735 states, depth 35
+timers | CRASHES=2 | nothing | 3100560 states, depth 42
+timers | STEALS=2 | nothing | 2573341 states, depth 43
+timers | ARM_THIRD=TRUE CRASHES=0 | nothing | 134214 states, depth 34

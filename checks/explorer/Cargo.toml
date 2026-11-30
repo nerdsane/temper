@@ -1,0 +1,22 @@
+# The program behind checks/48-explorer-search, checks/48-explorer-follow-ons and checks/82-proof-budget: small step functions
+# of its own, each run through the explorer, Stateright and TLC on one instance. It stands outside the
+# workspace, since Stateright and TLC are for the checks and no crate of v2 may link them.
+[package]
+name = "explorer-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+stateright = "=0.31.0"
+temper-admission = { path = "../../crates/temper-admission" }
+temper-check = { path = "../../crates/temper-check" }
+temper-io = { path = "../../crates/temper-io" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-step = { path = "../../crates/temper-step" }
+
+[profile.release]
+debug = false
+overflow-checks = true

@@ -1,0 +1,40 @@
+check: 48-explorer-follow-ons
+line: FAILED: door, on the step (None): the close lands between the open and its bring, and that is the bug
+why: S-WORK-12: a follow-on that lands on the record its cause moved is delivered in the cause's commit, so a state such as paid but not shipped is never explored.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index eebbf239c..f449662c8 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -2042,17 +2042,29 @@ impl ExploreStep for AppOnTheStep {
+             _ => state.records.clone(),
+         };
+         let (lanes, timers, answers) = self.pending_after(state, one_move, ran.as_ref())?;
++        let applied = matches!(ran, Some(Ran::Applied(_)));
+         let broke = match ran {
+             Some(Ran::BrokeRule(rule)) => Some(rule),
+             _ => None,
+         };
+-        Some(AppState {
++        let next = AppState {
+             records,
+             lanes,
+             timers,
+             answers,
+             broke,
+-        })
++        };
++        // A follow-on that lands on the record its cause moved goes in the cause's commit.
++        let folded = matches!(one_move, AppMove::Deliver { lane, .. } if lane.from == lane.to);
++        let landed = next.lanes.iter().find_map(|(lane, rows)| {
++            let more = rows.len() > state.lanes.get(lane).map_or(0, Vec::len);
++            let first = rows.first().filter(|_| applied && !folded && lane.from == lane.to && more)?;
++            Some((lane.clone(), first.clone()))
++        });
++        match landed {
++            Some((lane, row)) => self.step(&next, &AppMove::Deliver { lane, row }, taken).or(Some(next)),
++            None => Some(next),
++        }
+     }
+ 
+     fn action_of(&self, one_move: &AppMove) -> usize {

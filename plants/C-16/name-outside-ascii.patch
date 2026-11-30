@@ -1,0 +1,12 @@
+check: 42-no-escapes
+line: non-ASCII outside a literal
+why: a name outside ASCII, where what counts as a letter could part this scan from rustc.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..3f0ec97 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,3 @@
+ #![no_std]
++pub fn pré() {}
+ 

@@ -1,0 +1,25 @@
+# Kernel functions that no check ran when checks/61-no-unrun-code landed, as that check prints them. A
+# line leaves when its function runs in a check or is deleted, and none comes back: C-14 is held in
+# promises/held.txt until this file holds no line but these.
+# Sesh, decision 109, said "all yes" to a table of ten whose row says 'run' in 61-no-unrun-code means run on a path
+# production takes. That row asked whether what only checks/49-paths-nothing-else-runs reaches goes on this list and
+# docs/NOT-WIRED.md. These are what it reaches and nothing else does, at d20ac09b, and NothingStored's set_timer, the
+# fourth of its functions that nothing runs, in place of the get decision 101's item 11 named, which runs now. Each is
+# named in docs/NOT-WIRED.md with the unit that owes it a caller. This list grows this once.
+crates/temper-admission/src/store.rs: fn from
+crates/temper-api/src/json.rs: fn unicode_escape
+crates/temper-check/src/checker/text.rs: fn read
+crates/temper-check/src/obligation/questions.rs: fn count_binders_over
+crates/temper-host/src/scope.rs: fn app_bucket_prefix
+crates/temper-host/src/scope.rs: fn tenant_bucket_prefix
+crates/temper-ir/src/json.rs: fn escape_unit
+crates/temper-ir/src/json.rs: fn escaped_char
+crates/temper-kernel/src/commit.rs: fn fmt
+crates/temper-kernel/src/refusal.rs: fn malformed
+crates/temper-kernel/src/served.rs: fn fmt
+crates/temper-kernel/src/start.rs: fn cancel_timer
+crates/temper-kernel/src/start.rs: fn delete
+crates/temper-kernel/src/start.rs: fn send
+crates/temper-quint-parser/src/error.rs: fn fmt
+crates/temper-quint-parser/src/error.rs: fn fmt
+crates/temper-quint-parser/src/error.rs: fn fmt

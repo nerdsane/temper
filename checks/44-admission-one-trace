@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# One admission run is one trace. With a collector named by the standard OpenTelemetry variable, the production program
+# sends one trace id, one root (the span `admission`), every other span reached from it, and a span for each stage it
+# runs; handed a caller's TRACEPARENT, it sends that trace with the caller's span as the root's parent. What it journals
+# is byte for byte what a run with no collector named journals, so a span reaches no verdict, its hash or its bytes. A
+# run with none named sends nothing. Rita via hub 26 Nov 9:31 PM ET (full observability) and 9:41 PM ET (one trace, no
+# scattered pieces). Exit 1 means a promise is broken and exit 2 that this could not run, as it can't where the pinned
+# tools are not.
+# covers = ["S-VERIFY-07"]
+# route = "structure"
+# reads = ["checks/admission-binary", "checks/crates.txt", "crates", "vendor", "version:verus", ".cargo", "outside:/home/user/opt/solvers", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+"$built/structure" one-trace "$built" "$libs"

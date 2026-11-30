@@ -1,0 +1,13 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -237,6 +237,10 @@
+     if recordType == otherType then
+       livenessQuestions everyPath app recordType whenever eventually outline
+     else none
++  | .someRecord recordType whenever, .everyRecord otherType eventually =>
++    if recordType == otherType then
++      livenessQuestions everyPath app recordType whenever eventually outline
++    else none
+   | _, _ => none
+ 
+ /-- The translation: the questions whose validity is enough for the rule, or `none` if it cannot

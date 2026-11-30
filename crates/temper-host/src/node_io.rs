@@ -1,0 +1,95 @@
+//! What a node meets of the world it runs on, and nothing else: its two clocks, its waits, its asks of actors, the door
+//! its calls go out by and its vault, and where work that may hold a thread goes on. `temper-serve` gives it a production node's, whose
+//! every call holds its thread until it is done; the simulator gives it a run's, whose every call is a step the seed's
+//! schedule takes. What a node does with these is written once, beside this file ([`crate::outside`]), and both run it:
+//! nothing that decides is on either side of this seam.
+
+use core::future::Future;
+use core::pin::Pin;
+
+use temper_api::shell::AskEnded;
+use temper_egress::door::Outcome;
+use temper_egress::effects::DoorCall;
+use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
+use temper_ir::limits::Count;
+use temper_ir::values::Name;
+use temper_ir::views::View;
+use temper_kernel::commit::index::StoredAt;
+use temper_kernel::keys::VaultKey;
+use temper_kernel::module_call::{ModuleEnded, RunStopped};
+use temper_kernel::scope::{InputError, RunningScope};
+
+use crate::told::WakeTimes;
+
+/// Something under way that owns all it reads.
+pub type Going<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// A node's I/O. A call that waits comes back as work under way, which does what it does when it is first polled: a node
+/// whose calls hold their thread does them then, and its [`NodeIo::beside`] gives such work a thread of its own.
+pub trait NodeIo: Clone + Send + Sync + 'static {
+    /// The node's wall clock, in milliseconds, as the transactions it runs read `now`.
+    fn now_ms(&self) -> u64;
+    /// The node's monotonic clock, in milliseconds, which no wall clock's step moves.
+    fn mono_ms(&self) -> u64;
+    /// Ends this many milliseconds from when it is first polled, on the node's clock.
+    fn sleep(&self, ms: u64) -> Going<()>;
+    /// Asks this actor this through the node, past the transaction's recheck, as the node asks for its own work.
+    fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// This work, going on where waiting holds up nothing else of the node's.
+    fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
+    /// Tells this record of the node's own work to its telemetry (S-OBSERVE-01): a typed view, whose fields are names and
+    /// numbers only (S-DOOR-09), written by a view writer and by nothing else.
+    fn tell(&self, view: &View<'_>);
+}
+
+/// What a node's outside work meets of it beside its asks and clocks: its engine's pin, the egress door its calls go out
+/// by and its vault over the network, its store's listing, and a watcher of its module calls. The door and the vault
+/// are `temper_egress`'s, made by the node over its own network, so this crate reaches neither.
+pub trait OutsideIo: NodeIo {
+    /// Ends this many milliseconds from when it is first polled, on the node's clock, and, dropped before then, waits no
+    /// more: a thread that holds the wait ends as it is dropped (`NodeSeam::after`). A node with no thread to spare holds
+    /// the wait where it is first polled, to its end, as it does all its work beside (`NodeIo::beside`). A node whose
+    /// sleep holds no thread, such as the simulator's, has its sleep as this wait, since a sleep dropped is gone.
+    fn after(&self, ms: u64) -> Going<()> {
+        self.sleep(ms)
+    }
+    /// The node keeps this actor loaded, or stops doing so, by its engine's own pin.
+    fn keep_loaded(&self, actor: &str, keep: bool);
+    /// The scope the node's runtime holds this actor under, as the door (`mint_running`) reads the runtime's name for it:
+    /// what is minted is the node's to do, where `checks/48-scope` lets it, and nothing here mints.
+    fn running(&self, actor: &str) -> Result<RunningScope, InputError>;
+    /// Runs this call through an egress door over these destinations and the module contracts of their bundle, refusing
+    /// these names on every hop (S-DOOR-07), made for the call over the node's network: `temper_egress::door::EgressDoor`.
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome>;
+    /// Reads this key's value at this version off the node's vault into the call (`temper_egress::vault::Vault::key`); the
+    /// call as it is if the node keeps no vault.
+    fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>>;
+    /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
+    /// as its own reads list them, or none if the store did not answer all of it
+    /// (`crate::node_task::files_for_the_index`).
+    fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>>;
+    /// A module call of this actor begins, for whoever watches the node: one that never ends, as its node went down or it
+    /// still waits on a destination, began all the same. Nothing decides by it.
+    fn began_a_run(&self, _actor: &str, _module: &Name) {}
+    /// A module call of this actor ended so, for whoever watches the node. Nothing decides by it.
+    fn heard_a_run(&self, _actor: &str, _module: &Name, _ended: &Result<(ModuleEnded, Count), RunStopped>) {}
+}
+
+/// What a node's door meets of it as it takes a caller's ask of an actor: the bucket's listing of the actor's files, the
+/// node's board, and the ask handed on to the actor, which is the caller's, not the node's own.
+pub trait DoorIo: NodeIo {
+    /// Whether the bucket holds any file of this actor, read-only, as the node's door lists it: `None` if the listing
+    /// failed.
+    fn has_files(&self, actor: &str) -> Going<Option<bool>>;
+    /// Whether this life of the node has seen a file of this actor already, so [`Self::has_files`] would ask the bucket
+    /// nothing: its door lists it once in a life.
+    fn knows_files(&self, actor: &str) -> bool;
+    /// What this life of the node has on its board under this key.
+    fn board_get(&self, key: &[u8]) -> Option<Vec<u8>>;
+    /// The caller's ask, handed on to its actor through the node.
+    fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// How this actor's latest wake here went, for telemetry, if the ask that took this time (`within`) is the one it is
+    /// told under: none where the node keeps none of it, or told it under another ask.
+    fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes>;
+}

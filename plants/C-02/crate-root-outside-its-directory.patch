@@ -1,0 +1,27 @@
+check: 40-core-build
+line: models/notes/check.rs, outside its directory
+why: a core crate's source sits outside its directory, where no scan reads.
+
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -17,1 +17,4 @@
++[lib]
++path = "../../models/notes/check.rs"
++
+ [lints]
+diff --git a/models/notes/check.rs b/models/notes/check.rs
+new file mode 100644
+--- /dev/null
++++ b/models/notes/check.rs
+@@ -0,0 +1,10 @@
++//! A core crate's root outside its own directory, which still holds all the crate holds.
++#![cfg_attr(target_os = "none", no_std)]
++extern crate alloc;
++#[path = "../../crates/temper-check/src/lib.rs"]
++mod inner;
++pub use inner::*;
++#[cfg(not(target_os = "none"))]
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}

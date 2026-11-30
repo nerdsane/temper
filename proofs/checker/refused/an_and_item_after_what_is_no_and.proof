@@ -1,0 +1,3 @@
+; `cnf_and_pos`: the items before and after the one it names are each an `and`'s own list, or `true` for none.
+(proves @this)
+(step @s cnf_and_pos () ((or p) q true))

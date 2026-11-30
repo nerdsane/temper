@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: a reference kept as a map's value, on the step: renaming leaves the 24 worked out by hand: 30
+why: S-VERIFY-04: a renaming of a state leaves a map's values under their old ids, so states that differ only by a record's name stay apart and the search counts them twice.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index 6db92f98d..48c70a0cb 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -151,7 +151,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
+             for (key, item) in entries {
+                 renamed.insert(
+                     renamed_value(key, renaming, below.child())?,
+-                    renamed_value(item, renaming, below.child())?,
++                    item.clone(),
+                 );
+             }
+             Value::Map(renamed.into())

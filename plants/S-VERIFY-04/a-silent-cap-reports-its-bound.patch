@@ -1,0 +1,20 @@
+check: 48-explorer-search
+line: FAILED: orders, 2 records, queued_only_when_paid (None): the search ended HitDepthBound
+why: S-VERIFY-04: a search stops at a cap of its own, four levels down, and its report says it reached the depth bound it was given, so "explored to depth N" claims levels it never went through.
+
+diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs
+index 99ab2e107..f494b70cf 100644
+--- a/crates/temper-check/src/explorer/search.rs
++++ b/crates/temper-check/src/explorer/search.rs
+@@ -2233,6 +2233,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
+             if self.depth >= self.limits.max_depth.0 {
+                 return LevelsEnd::HitDepthBound;
+             }
++            // No app's search needs to go deeper than this, so it stops here and says it went as deep as it was asked.
++            if self.depth >= 4 {
++                self.depth = self.limits.max_depth.0;
++                return LevelsEnd::HitDepthBound;
++            }
+             let enabled_so_far = copied(self.enabled.as_slice());
+             let taken_so_far = self.taken.copied();
+             /*@ let ghost before = self.store; @*/

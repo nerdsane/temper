@@ -1,0 +1,41 @@
+# The checks a push leaves to the background checks whatever they cost (Sesh's decision 186, LANDING.md's rule 3). One list, read by
+# `temper-v2 check --touched-by` and by run/pre-push.sh, from this file in the tree being pushed. One glob a line, `*`
+# for any run of characters; a line that starts with `#` says why.
+10-build
+60-dst
+44-serve-*
+44-real-socket
+48-explorer-*
+70-plants
+# Builds each distinct cargo command of every check with a reads line, about 40, in a target directory of its own, the
+# whole workspace's every target among them: many minutes from cold and a few warm, so the background checks run it.
+86-reads-name-what-builds
+# Coverage over every scenario on seeds 1, 2 and 3 and every script it doesn't skip: at least 5,141 s, about 86 minutes,
+# on one 4-core slot, and it has never passed on main (16 of 16 runs of the background checks' continuous lane failed by
+# 13 November).
+61-no-unrun-code
+71-trace-check-canaries
+72-trace-check-against-the-model
+73-models-on-host
+75-models-on-host-beside
+76-models-on-host-every-rule
+79-models-of-the-rest
+85-quint-models-on-tlc
+# The 47, proof and Lean checks by name, each past pre-push's 60 s in the background checks' answers or in one run on a
+# 4-core slot (13 November). 43-proof-gate-says-no, 47-sim-runs-production, 49-lean-checker, 49-module-proofs and
+# 78-proof-on-host-calls-and-the-link take 60 s or less, so they run before a push when a change touches them.
+47-determinism
+47-ir-encoding-proof
+49-core-proofs
+74-proof-on-host
+77-proof-on-host-keeps-compaction
+82-proof-budget
+49-lean-explorer
+49-lean-link
+49-lean-meaning
+49-lean-translation
+43-small-checker
+# A release rehearsal of up to about 15 minutes once it passes (251 s, 660 s and 930 s in three pre-pushes on ws-9, 12
+# November), past the five-minute pre-push, so the background checks run it (decision 186). It has no reads line, so
+# every diff touched it and every push ran it.
+84-release-integrity

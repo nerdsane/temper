@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -191,7 +191,7 @@
+   kind :=
+     match followOn.kind with
+     | .timer fires wait =>
+-      .timer fires (view .context nowField + wait.eval (moveView after (view .input) (view .context)))
++      .timer fires (view .context nowField + wait.eval view)
+     | .intent action => .intent action
+     | .message action to paths => .message action (to.eval view) paths
+     | .call request paths => .call ⟨request.1, request.2.eval view⟩ paths

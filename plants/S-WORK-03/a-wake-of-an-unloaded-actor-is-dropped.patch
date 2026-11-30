@@ -1,0 +1,25 @@
+check: follow_ons_hold_through_a_storm
+invariant: due_armings_end_with_nothing_asking
+by: v2-dst-claims
+seeds: 4 5
+why: S-WORK-03: a due timer fires even when nothing else happens, on an actor no node has loaded too. The patch is SPEC's own defect: the timer scanner's wake of an actor that isn't loaded is dropped, not turned into a load, so only loaded actors fire. An arming whose actor was unloaded by the storm (a restart, a failover, a roll) comes due in the quiet phase's pass with nothing asking and never ends.
+
+diff --git a/vendor/temperd/crates/timers/src/core.rs b/vendor/temperd/crates/timers/src/core.rs
+index 48b98ba4b3..629b020367 100644
+--- a/vendor/temperd/crates/timers/src/core.rs
++++ b/vendor/temperd/crates/timers/src/core.rs
+@@ -688,14 +688,6 @@ impl Timers {
+     fn wake_arrived(&mut self, now: Now, actor: String, entry: String) {
+         let Some(a) = self.actors.get(&actor) else {
+             self.reached.hit(Probe::WakeLoaded);
+-            let waiting = self.waiting_wakes.entry(actor.clone()).or_default();
+-            if !waiting.is_empty() {
+-                self.reached.hit(Probe::WakeJoinedWaiting);
+-            }
+-            if !waiting.contains(&entry) {
+-                waiting.push(entry);
+-            }
+-            self.out.push(Effect::Load(actor));
+             return;
+         };
+         let is_current = a

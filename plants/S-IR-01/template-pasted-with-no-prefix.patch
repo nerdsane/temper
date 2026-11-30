@@ -1,0 +1,27 @@
+check: 49-one-loader
+line: one-loader: a pasted type that takes the app's own name: refused as
+why: S-IR-01: a template pasted with no prefix declares a type under a name the app already uses, and the skin lets the later declaration take the name, where it must refuse the duplicate. So a pasted Member silently becomes the app's own Member. The loader must refuse the repeated name.
+
+diff --git a/crates/temper-quint/src/program.rs b/crates/temper-quint/src/program.rs
+index b66413a2..dd307e22 100644
+--- a/crates/temper-quint/src/program.rs
++++ b/crates/temper-quint/src/program.rs
+@@ -340,15 +340,13 @@ fn index_declaration<'a>(
+ }
+ 
+ fn declare_type<'a>(
+-    text: &str,
+-    span: temper_quint_parser::Span,
++    _text: &str,
++    _span: temper_quint_parser::Span,
+     into: &mut Indexed<'a>,
+     name: &'a str,
+     declared: TypeDeclared<'a>,
+ ) -> Result<(), Refusal> {
+-    if into.types.insert(name, declared).is_some() {
+-        return Err(Refusal::at(text, span, Reason::RepeatedName, name));
+-    }
++    into.types.insert(name, declared);
+     Ok(())
+ }
+ 

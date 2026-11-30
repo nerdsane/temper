@@ -1,0 +1,23 @@
+check: 40-core-build
+line: crates/temper-step/src/lib.rs names std
+why: a string's suffix r, so a scan that reads a raw string there loses the rest of the file.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..7a4d515 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,14 @@
+ #![no_std]
++macro_rules! ignore {
++    ($($tokens:tt)*) => {};
++}
++ignore!("a"r"b\"c");
++#[cfg(not(target_os = "none"))]
++extern crate std;
++/// Reads the OS clock on every target but the one the check builds for.
++#[cfg(not(target_os = "none"))]
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}
++// "
+ 

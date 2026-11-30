@@ -1,0 +1,18 @@
+check: 42-no-escapes
+line: an attribute built from a macro's input
+why: an expect attribute only a macro writes.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..a6f8258 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,9 @@
+ #![no_std]
++macro_rules! with {
++    ($attribute:meta, $item:item) => {
++        #[$attribute]
++        $item
++    };
++}
++with!(expect(dead_code), fn nobody_calls_this() {});
+ 

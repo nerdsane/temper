@@ -1,0 +1,28 @@
+check: 48-scope
+line: a value kept under ClusterScope
+by: plantwriter
+why: S-TENANT-01, scope is part of the type: every app's overdue numbers kept in one map by app under ClusterScope, in a kernel crate, so state kept for each app sits under the cluster's scope, which no app's handle reaches and no app check reads.
+
+diff --git a/crates/temper-kernel/src/overdue.rs b/crates/temper-kernel/src/overdue.rs
+index 5d1972cb0..4d5a23eb1 100644
+--- a/crates/temper-kernel/src/overdue.rs
++++ b/crates/temper-kernel/src/overdue.rs
+@@ -9,7 +9,17 @@ use alloc::string::String;
+ 
+ use temper_ir::limits::{Count, Limit, OVERDUE_FIRES_A_SECOND, OVERDUE_FIRES_AT_ONCE, Reason};
+ 
+-use crate::scope::{AppScope, ScopeHandle, Scoped};
++use crate::scope::{AppId, AppScope, ClusterScope, ScopeHandle, Scoped};
++
++/// Every app's stated numbers, by app, for the whole node at once.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct EveryAppsOverdue {
++    by_app: alloc::collections::BTreeMap<AppId, StatedOverdue>,
++}
++
++impl Scoped for EveryAppsOverdue {
++    type Scope = ClusterScope;
++}
+ 
+ /// The numbers for one app, each with its reason.
+ #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,104 @@
+caught  symm-loses-the-not: breaks symm_is_sound
+caught  modus-ponens-backwards: breaks modusPonens_valid
+caught  implies-elim-forgets-the-not: breaks impliesElim_valid
+caught  ite-elim-takes-the-wrong-branch: breaks iteElim1_valid
+caught  resolution-drops-the-second-clause: breaks resolution_is_sound
+caught  sum-of-bounds-claims-strict: breaks sumOfBounds_value
+caught  negative-scale-keeps-the-relation: breaks holds_scaled_neg
+caught  tight-bound-off-by-one: breaks intTightUb_is_sound
+caught  normal-form-adds-a-subtraction: breaks differenceForm_value
+caught  normal-form-adds-a-product: breaks productForm_value
+caught  monomials-of-one-length-are-one: breaks polynomialValue_addMonomial
+caught  a-product-loses-a-monomial: breaks polynomialValue_addProduct
+caught  scaled-difference-reads-any-last-factor: breaks scaledDifference_value
+caught  evaluate-less-than-as-at-most: breaks literalsApplied_value
+caught  evaluate-xor-as-or: breaks literalsApplied_value
+caught  evaluate-takes-the-other-branch: breaks workedOutBranch_value
+caught  de-morgan-keeps-and: breaks boolAndDeMorgan_is_sound
+caught  elim-lt-flips-the-sides: breaks arithElimLt_valid
+caught  map-read-swaps-its-branches: breaks arrayReadOverWriteSplit_valid
+caught  skolem-witnesses-another-formula: breaks skolemize_is_sound
+caught  exists-is-forall: breaks existsElim_is_sound
+caught  unused-variables-turn-exists-to-forall: breaks quantUnusedVars_is_sound
+caught  trans-without-the-middle-term: breaks eval_endOfChain
+caught  cong-does-not-match-the-arguments: breaks evalList_rightSides
+caught  a-repeated-variable-need-not-match: breaks matchShape_spec
+caught  a-literal-in-a-shape-need-not-match: breaks matchShape_spec
+caught  reordering-may-drop-a-literal: breaks reordering_is_sound
+caught  chain-may-conclude-anything: breaks chainMResolution_is_sound
+caught  aci-norm-one-way-only: breaks sameMembers_spec
+caught  int-eq-scaled-not-above: breaks intEqScaled_is_sound
+caught  int-eq-scaled-not-below: breaks intEqScaled_is_sound
+caught  int-geq-scaled-another-variable: breaks intGeqScaled_is_sound
+caught  int-geq-scaled-bound-too-low: breaks intGeqScaled_is_sound
+caught  int-geq-scaled-bound-too-high: breaks intGeqScaled_is_sound
+caught  or-taut-with-no-negation: breaks boolOrTaut_is_sound
+caught  or-taut2-with-no-negation: breaks boolOrTaut2_is_sound
+caught  prenex-merges-any-quantifier: breaks holds_mergedPrenex
+caught  prenex-drops-the-outer-binder: breaks quantMergePrenex_is_sound
+caught  prenex-keeps-the-body-it-merged: breaks quantMergePrenex_is_sound
+caught  setting-two-lists-in-either-order: breaks holds_quant_append
+caught  trichotomy-of-another-pair: breaks arithTrichotomy_is_sound
+caught  trichotomy-gives-what-was-denied: breaks arithTrichotomy_is_sound
+caught  trichotomy-with-one-relation-denied-twice: breaks arithTrichotomy_is_sound
+caught  at-least-denies-more: breaks not_holds_of_relationDenied
+caught  more-than-denies-at-most: breaks not_holds_of_relationDenied
+caught  relation-kept-whatever-the-signs: breaks arithPolyNormRel_is_sound
+caught  relation-kept-by-a-zero: breaks arithPolyNormRel_is_sound
+caught  distinct-values-any-two-constructors: breaks values_differ
+caught  distinct-forgets-the-later-pairs: breaks allDifferent_iff
+caught  instantiate-past-a-sort: breaks instantiate_is_sound
+caught  skolem-of-an-open-formula: breaks skolemize_is_sound
+caught  var-elim-with-the-variable-in-its-term: breaks quantVarElimEq_is_sound
+caught  rename-to-a-variable-free-in-the-term: breaks alphaEquiv_is_sound
+caught  rename-a-variable-free-in-the-term: breaks alphaEquiv_is_sound
+caught  rename-under-a-binder-of-its-target: breaks eval_renamed
+caught  dropping-a-variable-the-body-uses: breaks quantUnusedVars_is_sound
+caught  selector-of-another-constructor: breaks dtCollapseSelector_is_sound
+caught  tester-answers-whatever-it-is-told: breaks dtCollapseTester_is_sound
+caught  constructors-equal-across-names: breaks dtConsEq_is_sound
+caught  split-forgets-a-constructor: breaks dtSplit_is_sound
+caught  substitution-may-capture: breaks eval_subst
+caught  substitution-goes-under-its-own-binder: breaks eval_subst
+caught  a-key-may-hold-a-map: breaks isKey_of_field
+caught  implies-means-or: breaks eval_implies
+caught  forall-reaches-past-its-sorts: breaks holds_forall
+caught  a-witness-makes-its-formula-true: breaks witnesses_value
+caught  a-map-may-differ-where-no-key-reads: breaks maps_that_read_alike_are_one_map
+caught  a-wrong-read-is-one-value-per-model: breaks sameWrongRead_is_not_sound
+caught  equation-between-two-sorts: breaks sortOf_eq_inv
+caught  ite-with-branches-of-two-sorts: breaks meaning_sorted
+caught  a-read-at-a-key-of-any-sort: breaks meaning_sorted
+caught  a-constructor-said-twice-counts: breaks constructor_said_twice_is_refused
+caught  dt-inst-reads-the-first-field-twice: breaks dtInst_is_sound
+caught  a-datatype-with-no-finite-value-counts: breaks value_of_declared
+caught  a-symbol-of-an-undeclared-sort: breaks declared_of_symbol
+caught  a-record-holding-a-map-has-no-value: breaks record_holding_a_map_has_a_model
+caught  no-check-of-the-signature: breaks accepted_signature_has_a_model
+caught  a-row-with-no-theorem: breaks every_rule_is_sound
+caught  a-row-dropped-from-the-theorem: breaks every_rule_is_sound
+caught  a-step-in-a-scope-rests-on-nothing: breaks conclude
+caught  a-closed-scope-leaves-its-steps: breaks checkCommand_good
+caught  a-conclusion-need-not-be-sorted: breaks checkCommand_good
+caught  discharge-drops-the-implication: breaks checkCommand_good
+caught  assume-what-is-no-fact: breaks checkCommand_good
+caught  a-lemma-says-what-nobody-refuted: breaks checkCommand_good
+caught  congruence-under-a-quantifier-ignores-open-scopes: breaks congUnderQuantifier_spec
+caught  a-fact-may-have-free-variables: breaks accepted_proof_refutes_the_facts
+caught  a-proof-cut-short-is-accepted: breaks accepted_proof_refutes_the_facts
+caught  and-elim-reads-a-negative-index: disagrees with the Rust checker in Replay.Steps
+caught  aci-norm-with-neither-and-nor-or: disagrees with the Rust checker in Replay.Steps
+caught  trichotomy-takes-either-order: disagrees with the Rust checker in Replay.Steps
+caught  taut-takes-a-literal-for-a-list: disagrees with the Rust checker in Replay.Steps
+caught  prenex-stops-at-the-first-level: breaks holds_mergedPrenex
+caught  aci-norm-tries-only-the-and: disagrees with the Rust checker in Replay.Steps
+caught  trichotomy-knows-less-of-at-most: breaks not_holds_of_relationDenied
+caught  evaluate-knows-less-of-xor: disagrees with the Rust checker in Replay.Steps
+caught  scaled-difference-knows-less-of-a-last-factor: disagrees with the Rust checker in Replay.Steps
+caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checker in Replay.Steps
+caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
+caught  a-binder-may-repeat-a-variable: breaks quantMergePrenex_is_sound
+caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
+caught  cnf-and-pos-leaves-out-its-item: breaks cnfAndPos_is_sound
+caught  cnf-or-neg-leaves-out-its-item: breaks cnfOrNeg_is_sound
+103 of 103 plants caught

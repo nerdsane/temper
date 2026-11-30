@@ -1,0 +1,10 @@
+--- a/Translation/Logic.lean
++++ b/Translation/Logic.lean
+@@ -56,6 +56,6 @@
+ 
+ /-- A question is valid when no assignment makes it false. -/
+ def Question.Valid (question : Question) : Prop :=
+-  ∀ values : Assignment, question.eval values = true
++  ∃ values : Assignment, question.eval values = true
+ 
+ end Translation

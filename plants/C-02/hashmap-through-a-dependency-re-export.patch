@@ -1,0 +1,31 @@
+check: 47-determinism
+line: nondeterministic_hash_map_type: use of nondeterministic `std::collections::HashMap`
+why: no trick, outside the core: the type is written as temper_host::HashMap, and hash order
+decides. Where it is in fact defined is a path no list names.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 1ea2121a2..975dd3055 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -2,6 +2,8 @@
+ //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
+ #![forbid(unsafe_code)]
+ 
++pub use std::collections::HashMap;
++
+ pub mod door;
+ pub mod node;
+ pub mod scope;
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index 562d86c8d..e2b6be3f1 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -5493,3 +5493,8 @@ impl<M: MakesMachine> Sim<M> {
+         }
+     }
+ }
++
++pub fn audit_read() -> Option<u64> {
++    let m: temper_host::HashMap<u64, u64> = (0..9u64).map(|i| (i, i)).collect();
++    m.keys().next().copied()
++}

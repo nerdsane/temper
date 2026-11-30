@@ -1,0 +1,5 @@
+(proves @this)
+(step @clash dt-cons-eq-clash () ((= (= 1 1) false)))
+(step @same refl () (1))
+(step @differ false_elim (@clash) ())
+(step @done contra (@same @differ) () false)

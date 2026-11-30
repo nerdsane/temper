@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# What ships is what was built and tested. From cargo's own graph, every package in the kernel's locked set and what
+# the pinned runtime carries has a licence on the list. No built binary or module, read by its bytes and written out
+# as a literal, is in the tree as it stands or in any commit behind it. rustc, cargo and the linker are the bytes the
+# one tool lock pins, the toolchain is one release, each outside package has a checksum and each image a digest. No
+# hosted workflow or command can publish, no package in the repo can go to a registry, and `release` itself takes only
+# a commit main stood at, on its first-parent line, where every check at that commit has an answer, whole runs' and
+# every part run's together, and each passed.
+# Then the builds themselves: each kernel binary built twice, at two paths, comes out byte for byte
+# the same; stamped, it says that commit, tree and build hash, and admission judges an actual bundle with nothing else
+# around it. `release.rs` beside this is also the one way a binary ships.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-13"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 --cap-lints allow -o "$built/release" checks/release-integrity/release.rs || exit 2
+"$built/release" tree || exit $?
+# checks/61-no-unrun-code runs this with coverage on, and a binary built here keeps none of the paths that count, while
+# admission's every function that runs here has already run there in checks/44-admission-no-modes.
+if [ -n "${TEMPER_V2_CHECK_LIBS:-}" ]; then
+    exit 0
+fi
+"$built/release" build

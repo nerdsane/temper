@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# The kernel's core crates are proved with Verus on every change, against specifications that state the SPEC
+# promises each function serves. The proofs are in the crates' own source, in comments rustc does not read
+# (core-proofs/open_marks.py). This hands Verus each core crate as it stands, with its actual dependencies, so
+# every function in a `verus!` mark is proved as the release build compiles it, and a planted bug in one fails
+# here. What a function promises is pinned in core-proofs/promises.txt, so that no proof passes by promising
+# less: a slice that promises more pins it again, and promising less needs Sesh's words. A trust escape in a mark,
+# or Verus's own, is refused.
+#
+# It prints what is proved, and each crate's proof lands in slices: what C-12 names that has no proof yet, it
+# prints as not yet, and promises/held.txt holds the row until none is left.
+# Exit 1 means a proof fails or a promise changed, and exit 2 means this could not run, as when the hang guard stops a
+# crate's Verus run at 900 s before it gives a verdict.
+# covers = ["C-12"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "proofs", "checks/crates.txt", "checks/core-proofs", "docs/TRUSTED-BASE.md", "spec", "version:verus", "version:python3", ".cargo", "checks/49-lean-translation", "checks/49-lean-link", "checks/49-lean-meaning", "checks/49-lean-explorer", "checks/47-ir-encoding-proof", "tools/setup/setup.sh", "checks/lean-meaning/compare.rs"]
+set -uo pipefail
+
+verus="$(command -v verus || true)"
+if [ ! -x "$verus" ]; then
+    echo "core-proofs: no verus on PATH" >&2
+    exit 2
+fi
+case "$("$verus" --version 2>&1)" in
+    *"Version: 0.2026.10.26.d17fbd0"*) ;;
+    *)
+        echo "core-proofs: this is not the pinned Verus" >&2
+        exit 2
+        ;;
+esac
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+marks=(python3 -I checks/core-proofs/open_marks.py)
+core=($(awk '$1 == "crate" && $3 == "core" { print $2 }' checks/crates.txt))
+if [ "${#core[@]}" -eq 0 ]; then
+    echo "core-proofs: checks/crates.txt names no core crate" >&2
+    exit 2
+fi
+
+# ---- what each function promises ----
+pins=checks/core-proofs/promises.txt
+said="$scratch/promises"
+for crate in "${core[@]}"; do
+    while IFS= read -r file; do
+        promised="$("${marks[@]}" promises "$file")" || exit 2
+        if [ -n "$promised" ]; then
+            echo "$(printf '%s\n' "$promised" | sha256sum | cut -d' ' -f1)  $file"
+        fi
+    done < <(find "crates/$crate/src" -name '*.rs' | LC_ALL=C sort)
+done >"$said"
+if ! diff "$pins" "$said" >&2; then
+    echo "core-proofs: what these files promise is not what $pins pins" >&2
+    exit 1
+fi
+
+# ---- what Verus reads of Lean ----
+# A proof here is of what `lean.rs` says, and that it says what Lean says is someone reading the two. This holds each
+# pair to the text last read together, so neither moves unread, and it fails on a Lean definition with no pair.
+python3 -I checks/core-proofs/mirror.py check || exit 1
+
+# ---- the proofs ----
+mkdir -p "$scratch/crates" "$scratch/built" || exit 2
+for crate in "${core[@]}"; do
+    cp -r "crates/$crate" "$scratch/crates/" || exit 2
+    find "$scratch/crates/$crate/src" -name '*.rs' -print0 | xargs -0 "${marks[@]}" open || exit 1
+done
+
+# What a core crate uses from outside the core, which C-02's list allows and the trusted base names, Verus reads
+# as cargo builds it.
+outside_of() {
+    local outside
+    for outside in $(awk -v crate="$1" '$1 == "uses" && $2 == crate { for (i = 3; i <= NF; i++) print $i }' checks/crates.txt); do
+        # A uses line says what a crate may use, and its manifest says what it does.
+        if grep -qE "^$outside *=" "crates/$1/Cargo.toml"; then
+            echo "$outside"
+        fi
+    done
+}
+built_outside() {
+    cargo build -q --locked -p "$1" --message-format=json | python3 -I -c '
+import json, sys
+wanted = sys.argv[1].replace("-", "_")
+for line in sys.stdin:
+    said = json.loads(line)
+    if said.get("reason") == "compiler-artifact" and said["target"]["name"] == wanted:
+        print(*[name for name in said["filenames"] if name.endswith(".rlib")])
+' "$2"
+}
+deps="$(cd "${CARGO_TARGET_DIR:-target}" 2>/dev/null && pwd || echo "$PWD/target")/debug/deps"
+
+# Each core crate with what it uses from the core, in the order they build.
+uses_of() {
+    sed -n 's/^\(temper-[a-z-]*\) *=.*/\1/p' "crates/$1/Cargo.toml"
+}
+all_uses_of() {
+    local crate
+    for crate in $(uses_of "$1"); do
+        echo "$crate"
+        all_uses_of "$crate"
+    done | LC_ALL=C sort -u
+}
+done_crates=" "
+left=("${core[@]}")
+while [ "${#left[@]}" -gt 0 ]; do
+    still=()
+    moved=no
+    for crate in "${left[@]}"; do
+        ready=yes
+        for used in $(uses_of "$crate"); do
+            [[ "$done_crates" == *" $used "* ]] || ready=no
+        done
+        if [ "$ready" = no ]; then
+            still+=("$crate")
+            continue
+        fi
+        moved=yes
+        name="${crate//-/_}"
+        args=()
+        for used in $(all_uses_of "$crate"); do
+            used="${used//-/_}"
+            args+=(--import "$used=$scratch/built/$used.vir" --extern "$used=$scratch/built/lib$used.rlib")
+        done
+        for outside in $(outside_of "$crate"); do
+            rlib="$(built_outside "$crate" "$outside")"
+            if [ ! -r "$rlib" ]; then
+                echo "core-proofs: cargo gave no library of $outside for $crate" >&2
+                exit 2
+            fi
+            args+=(--extern "${outside//-/_}=$rlib")
+        done
+        said="$(cd "$scratch" && timeout 900 "$verus" --no-cheating --rlimit 150 --num-threads 4 --crate-type=lib \
+            --crate-name "$name" --edition=2024 --compile --out-dir built -L built -L "dependency=$deps" \
+            --export "built/$name.vir" "${args[@]}" "crates/$crate/src/lib.rs" 2>&1)"
+        code=$?
+        result="$(printf '%s\n' "$said" | grep -E '^verification results:: ' | tail -1)"
+        # 124 is timeout's own exit: the hang guard stopped Verus, which gave no verdict, so no proof failed or passed.
+        if [ "$code" -eq 124 ]; then
+            printf '%s\n' "$said" | grep -vE 'autoderive|^ *= help: to suppress' >&2
+            echo "core-proofs: Verus on $crate was stopped by the hang guard at 900 s, with no verdict" >&2
+            exit 2
+        fi
+        if [ "$code" -ne 0 ]; then
+            printf '%s\n' "$said" | grep -vE 'autoderive|^ *= help: to suppress' >&2
+            echo "core-proofs: the Verus proof of $crate fails: ${result:-it did not get as far as a result}" >&2
+            exit 1
+        fi
+        case "$result" in
+            *" 0 errors") echo "$crate: $result" ;;
+            *)
+                printf '%s\n' "$said" >&2
+                echo "core-proofs: Verus gave no result for $crate" >&2
+                exit 2
+                ;;
+        esac
+        done_crates+="$crate "
+    done
+    if [ "$moved" = no ]; then
+        echo "core-proofs: these core crates use each other: ${still[*]}" >&2
+        exit 2
+    fi
+    left=("${still[@]}")
+done
+
+# ---- what the proofs rest on ----
+# C-12 names what the trusted base holds, so it can't rest on less by leaving a part unsaid.
+base=docs/TRUSTED-BASE.md
+spec="${TEMPER_V2_SPEC:-}"
+if [ ! -r "$spec" ]; then
+    echo "core-proofs: TEMPER_V2_SPEC does not say where SPEC.md is" >&2
+    exit 2
+fi
+named="$(perl -0777 -ne 'print join("\n", split(/, | and /, $1)), "\n" if /written down with a reason for each part, naming (.*?); and a planted defect/s' "$spec")"
+if [ -z "$named" ]; then
+    echo "core-proofs: SPEC's C-12 does not say what the trusted base names in words this reads" >&2
+    exit 2
+fi
+needs_a_row() {
+    # A row is its part's exact name, and a reason a reader can use.
+    if ! grep -qE "^\| $(printf '%s' "$1" | sed 's/[][\.*^$(){}?+|/]/\\&/g') \| .{40,} \|$" "$base"; then
+        echo "core-proofs: $base gives no reason for $1, $2" >&2
+        exit 1
+    fi
+}
+while IFS= read -r part; do
+    needs_a_row "$part" "which C-12 names"
+done <<<"$named"
+for crate in $(awk '$1 == "crate" && $3 == "kernel" { print $2 }' checks/crates.txt); do
+    needs_a_row "$crate" "a kernel crate outside the core"
+done
+for crate in $(awk '$1 == "uses" { for (i = 3; i <= NF; i++) print $i }' checks/crates.txt); do
+    needs_a_row "$crate" "an outside crate on C-02's list"
+done
+
+# Lean runs only in the checks and in that proof: no crate starts it, and none links it.
+if grep -rnE '"(lean|lake)"' crates --include='*.rs' >&2; then
+    echo "core-proofs: a crate starts Lean, which runs only in the checks" >&2
+    exit 1
+fi
+if grep -nE '^name = "(lean|lean4|lake)[-_"]' Cargo.lock >&2; then
+    echo "core-proofs: Lean is linked, and it runs only in the checks" >&2
+    exit 1
+fi
+echo "trusted base: every part C-12 names has its reason in $base"
+
+# ---- how far the slices have come ----
+# What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
+# promises/held.txt holds the row until none is left.
+cat <<'NOT_YET'
+not yet: the step past what one action decides and what each check reads, in terms of its operations: on_values.rs's impl of the trait, around the functions it calls; how a set, a map or a record is built of what goes into it, how a set's items are put in order, and what gives a format, a child's id, a digest or a calendar part there; and what each operation gives in on_terms.rs and sorted_terms.rs
+not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
+not yet: of the explorer past its reported runs, what it covers, what its reports hold, what one search runs over, what each is left of the app's budget and that it renames only by renamings: how a report prints what it holds, in report.rs, and Setting::of and OnThisApp, which call what is proved in a line or two each
+not yet: the translation past which moves each question asks about and what it asks, and past what sorted_terms.rs writes for a literal truth or a number an i128 holds, arithmetic, a comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's not: that it writes each other operation's meaning as its text, any other literal, =, a choice, a bind, a field, a row, a map, a set and a sum, and that each method calls in its line what is proved; the Lean half is held by checks/49-lean-translation
+not yet: the skin's parser past its termination, its depth bound, what the letters of a file read as, which word is which keyword and which spelling which punctuation included, how tightly each operator holds and which way it groups, which item of a tuple `t._1` names and whether a type's name starts lower case, and where a refused file is refused, at the letter no token starts at or the start of one of its tokens, the furthest of the dead ends its readings came to unless the last reading has a fault before it, with that place's line and column, which bracket closes each opening one where what is between them is well bracketed, and of its grammar a qualified name, which it reads as Quint's `identifier ('::' identifier)*` does, as far as the `::`s go, so that no other reading of it stops there, and a type where no body is owed, which it reads as Quint's `type` reads it, its readings in the order Quint lists them and `->` and `=>` as far as their precedence lets them go, so that no other reading of it from that token stops elsewhere or is another tree, and a constant's or a variable's declaration past its doc lines, `'const' qualId ':' type` or `'var' qualId ':' type`, which it reads one way, and a type definition past its doc lines, `'type' qualId` with neither `=` nor `[` after the name, or `'type' typeDefHead '='` and then an alias, a name alone or a sum, the sum where a `|` comes first or the first name has a `|` or a `(` after it, which it reads one way, and an expression where no body is owed, from its first token to the one it stops at, where neither `match` nor a word a definition opens with stands, which it reads as Quint's `expr` reads it, a literal, a name, a call, `-`, parentheses, the unit, a tuple, a list, a block of `and`, `or`, `all` or `any`, `if` with its else-ifs, a record or an expression in braces, a lambda or an assignment, and then an operator between two expressions, `.name`, `.name(...)` and `[e]` as far as their precedence lets them go, so that no other reading of it from that token stops elsewhere or is another tree, and an expression where no body is owed and, from its first token to the one it stops at, no word a definition opens with stands and the parser has taken no reading past the first at any `match`, which it reads the same way with a match wherever one stands, taking each `match`'s first reading: the match `'match' expr '{' '|'? arm ('|' arm)* '}'`, each arm `pattern '=>' expr`, or, where a `(` comes next and no `{` comes after the bracket that closes it, the call `match(...)`, one way, and, where the parser has taken no reading past the first at any token, at each `match` with a `(` next no `{` comes after the bracket that closes it, and it reads nothing again, an expression, whether or not a body is owed, which it reads the same way with definitions before a body wherever they stand, `definition+ expr`, each definition read where a body is owed: `qualifier normalCallName signature ('=' expr)? ';'?`, or for `val` and `pure val` with a `(` or a `{` next, a tuple or record pattern and then `'=' expr ';'?`, its parameters plain or annotated as the parser finds them between their brackets, and the type that ends its signature read at the first reading as Quint reads a type before a body, a name taking `[...]` only as `Set` or `List` take one type with no comma between their brackets and no `(...)` at all, one way, and a definition at the top of a module where, from past its qualifier to the token it stops at, no word a definition opens with stands and the parser has taken no reading past the first at any `match`, which it reads by that grammar, its types as where no body is owed: the rest of its grammar, that an accepted file parses to one tree and that each reading stops where the grammar does
+not yet: the rest of the core crates: temper-kernel past a commit's time, its dedup window and what a repeat of a key is told, its timer rows, the order of a log's keys, what the caller of a write, a read or a page of history hears, which verdict a node serves a bundle under, what a holder actor answers a claim on a slot and how a start stands on a node and an app by its control actor's latest ended start and by what of it is loaded, temper-quint past its unifier's termination, its depth bound and that it binds no type variable back to itself
+NOT_YET

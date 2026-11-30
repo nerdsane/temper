@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# A record actor's commit that is due a checkpoint and finds a dedup entry with no chain head still commits and takes
+# nothing out, and its machine gives its node the miss to report (S-CLUSTER-07). This runs the production machine over a
+# store whose commit row at 1 is filed under another key, beside the same moves on an undamaged one. At a release that
+# writes no checkpoint it holds that no commit stores one or misses one.
+# covers = ["S-LOG-10", "S-CLUSTER-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/skipped-checkpoint", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$libs/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/skipped" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    checks/skipped-checkpoint/skipped.rs || exit 2
+"$built/skipped"

@@ -1,0 +1,19 @@
+check: 44-serve-own-api
+line: a call to this cluster's own API reached the door's address check
+why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work (temper_host::outside), but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the check on a running node must fail.
+
+diff --git a/crates/temper-host/src/outside.rs b/crates/temper-host/src/outside.rs
+index b3ed545d20..173cdb0931 100644
+--- a/crates/temper-host/src/outside.rs
++++ b/crates/temper-host/src/outside.rs
+@@ -160,9 +160,7 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
+ 
+     /// Through a door of its own, over its app's destinations, refusing this cluster's own API names.
+     fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+-        let refused: Vec<&str> = self.held.api_names.iter().map(String::as_str).collect();
+-        self.io
+-            .beside(self.io.send((&self.doors, &self.contracts), &refused, call))
++        self.io.beside(self.io.send((&self.doors, &self.contracts), &[], call))
+     }
+ 
+     /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.

@@ -1,0 +1,12 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -261,7 +261,8 @@
+ /-- The action an end other than delivery runs. A timer and an intent declare no paths, so that end writes
+ no record of the app. -/
+ def FollowOnKind.pathOn {Wait To Request : Type} : FollowOnKind Wait To Request → Outcome → Option String
+-  | .timer _ _, _ | .intent _, _ => none
++  | .timer fires _, _ => some fires
++  | .intent _, _ => none
+   | .message _ _ paths, outcome | .call _ paths, outcome => paths.on outcome
+ 
+ /-- What a follow-on's delivery runs: the action, the record and the input. An outside answer is what came

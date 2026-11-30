@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Every planted bug: each one's check must fail on an assertion. background-only.txt lists this, so `check --touched-by`
+# leaves it to the background checks, whose runner is in the records, after a change lands. Before it moves main,
+# `temper-v2 push` runs only each plant whose patch the change touches or whose check is declared in a file it touches,
+# and the records' pre-push only checks that every plant still applies.
+# covers = ["C-07"]
+# route = "structure"
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- plant all

@@ -1,0 +1,20 @@
+check: 49-skipped-checkpoint-reported
+line: a machine between them dropped it
+by: v2-actor-db-cap
+why: S-CLUSTER-07 at release 2 (WRITES_CHECKPOINTS true): the PlatformMachine a node hosts for an app's actor passes on its served machine's moves but not what its commits missed, so the trait's default of nothing reaches the host: the move machine knows of a skipped checkpoint, and no note, serve.log line or status ever names it (t-v2-checkpoint-miss-reported).
+
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index c019f6f01a..997b86bd7e 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -2017,10 +2017,6 @@ impl ActorMachine for PlatformMachine {
+         self.of_an_app().map(ActorMachine::take_told).unwrap_or_default()
+     }
+ 
+-    fn take_missed(&mut self) -> Vec<crate::status::Missed> {
+-        self.of_an_app().map(ActorMachine::take_missed).unwrap_or_default()
+-    }
+-
+     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+         match self.of_an_app() {
+             Some(app) => app.on_give_up(timer, txn),

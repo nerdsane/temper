@@ -1,0 +1,11 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -157,7 +157,7 @@
+     (match action.start with
+     | .firstMove _ => factAbout (termsAfter action (recordBefore action)) ofNewRecord
+     | .fromStatuses _ =>
+-      holds.toTerm (beforeAndAfterReads movedRecord (termsAfter action movedRecord)))
++      holds.toTerm (beforeAndAfterReads (termsAfter action movedRecord) movedRecord))
+ 
+ /-- Step rule: one question per action on the type, first moves included (S-IR-04). -/
+ def stepRuleQuestions (app : App) (recordType : String)

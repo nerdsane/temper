@@ -1,0 +1,59 @@
+check: 44-secret-type
+line: crates/temper-kernel/src/platform.rs: written takes `String`, and a caller's text goes through its type first
+why: S-DOOR-09: a fact takes a raw `String` on its way into a commit, as `written` did before: what a caller sends is no longer read by a type first.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index d274eb18bb..acdc8bc1d3 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4296,7 +4296,7 @@ pub(crate) fn append_fact_move(
+ ) -> Result<(), MachineError> {
+     let cause = CommitCause::Move(cause);
+     let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
+-    stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
++    stored.written = facts.iter().map(|fact| written(fact, String::new())).collect::<Result<Vec<_>, InputError>>()?;
+     MoveMachine::append_commit(serving, request, cause, position, stored, None, txn)?;
+     Ok(())
+ }
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index 090d654aa0..b464a91ad5 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -973,13 +973,13 @@ fn stored_at_entry(actor: &str, at: StoredAt) -> Result<WrittenRecord, MachineEr
+         actor: OpaqueId::parse(actor)?,
+         epoch: at.epoch,
+         txid: at.txid,
+-    })?)
++    }, String::new())?)
+ }
+ 
+ /// The fact each commit of an index names its latest checkpoint by: the position of a commit that holds every copy and
+ /// every actor's files' place, as the index stood there.
+ fn checkpoint_entry(at: u64) -> Result<WrittenRecord, MachineError> {
+-    Ok(written_fact(&Fact::IndexCheckpoint { at })?)
++    Ok(written_fact(&Fact::IndexCheckpoint { at }, String::new())?)
+ }
+ 
+ /// What a kernel record of an index's commit says, if it is one of its own and not a copy.
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index 997b86bd7e..58aba8195f 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -593,7 +593,7 @@ fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Va
+ }
+ 
+ /// One fact as a commit writes it, every part of it through its type (S-DOOR-09).
+-pub(crate) fn written(fact: &Fact) -> Result<WrittenRecord, InputError> {
++pub(crate) fn written(fact: &Fact, _said: String) -> Result<WrittenRecord, InputError> {
+     let (record, id, fields) = fact.parts()?;
+     Ok(WrittenRecord { record, id, fields })
+ }
+@@ -1615,7 +1615,7 @@ impl Asked<'_> {
+         let decided = self.decide_by_table()?;
+         if let Decided::Moved { writes, .. } = &decided {
+             for one in writes {
+-                written(one).map_err(|_| bad_input("a change that names no store"))?;
++                written(one, String::new()).map_err(|_| bad_input("a change that names no store"))?;
+             }
+         }
+         Ok(decided)

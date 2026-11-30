@@ -1,0 +1,8 @@
+(declare-sort Text 0)
+(declare-sort Status 0)
+(declare-sort RecordId 0)
+(declare-const moved.int.paid Int)
+(declare-const moved.int.amount Int)
+(declare-const moved.status.status Status)
+(declare-const status.Open Status)
+(assert (not (=> (and (and (not (< moved.int.paid 0)) (< 0 moved.int.amount)) (and (or (= moved.status.status status.Open) false) (and true (not (or (or false (or false false)) false))))) (and (not (< moved.int.paid 0)) (< 0 moved.int.amount)))))

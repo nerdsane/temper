@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Cedar evaluates every permission from the IR's one typed policy, and no policy reaches it as text. From the
+# policy data's own tokens: each kind of statement is the closed list here and holds no free text, so nothing
+# can name an action by a string. From the compiler's MIR of the door: it builds policies with Cedar's syntax
+# tree, asks Cedar's authorizer, and calls nothing of Cedar's that reads text but one fixed type name. From
+# cargo: no other crate of ours links Cedar. Through the production loader on fixture apps: a statement that names
+# anything the bundle does not declare is refused, for its reason, and a spec's statement on the app's owners and on
+# each part of the app the library names reaches the IR. Through the production door: a permit and a forbid decide by
+# the action's one id, a read gives exactly the fields a statement lets through and withholds the rest, the owners and
+# those parts are decided from the grants, and a part of a statement Cedar has no form for ends in an engine error
+# and is never skipped.
+# covers = ["S-POLICY-02"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/policy-typed", "checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/lint" checks/policy-typed/lint.rs || exit 2
+"$built/lint"
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy || exit 2
+target="${CARGO_TARGET_DIR:-target}/debug"
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    checks/policy-typed/fixtures.rs || exit 2
+"$built/fixtures"

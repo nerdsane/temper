@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# No principal raises itself or another (S-POLICY-03). Through the production install checks, on bundles the production
+# loader takes:
+# a member who can add itself to a group above it and two members who can add each other are refused, naming the move,
+# and a holder passing on what it holds, an owner giving anything and a giver who already has the use of what it gives
+# are not. Then an exhaustive check on the production Cedar door: every policy of a small vocabulary, with every kind of
+# principal that vocabulary can make, where a move the door permits gives its holder something the door refused them
+# until then and refuses its giver, who does not hold that grant, it is refused by the proof, every time, and where no
+# one's kind or a forbid is in the way, nothing else is.
+#
+# What this can't see: the check holds the proof to one small vocabulary, so a form of statement it does not name, such
+# as a condition, is held only by the bundles it names one by one.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-POLICY-03"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/no-raising", "crate:temper-ir", "crate:temper-kernel", "crate:temper-check", "crate:temper-policy", "crate:temper-admission", ".cargo"]
+set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-check -p temper-policy -p temper-admission || exit 2
+target="${CARGO_TARGET_DIR:-target}/debug"
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_admission=$target/libtemper_admission.rlib" \
+    checks/no-raising/fixtures.rs || exit 2
+"$built/fixtures"

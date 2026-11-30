@@ -1,0 +1,18 @@
+check: follow_ons_hold_through_a_storm
+why: S-AUTH-07: a move a message delivers is decided under the principal its sending commit stored but journaled as made by the platform, so a follow-on's commit names the platform, which no app's follow-on may act as, and holds an authorization its principal never had.
+invariant: policy_holds
+by: plantwriter
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index aa2655b9b..f564738ef 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3511,7 +3511,7 @@ impl MoveMachine {
+         };
+         let asked = Envelope {
+             action: request.action.clone(),
+-            principal: request.principal.clone(),
++            principal: if cause == CommitCause::Move(Cause::Message) { platform_principal()? } else { request.principal.clone() },
+             key: stored.key.clone(),
+             params_digest,
+             bundle: serving.bundle.clone(),

@@ -1,0 +1,27 @@
+# A canary: a written schedule's helper, in no phase file, ends the run's faults, with a fault-free.txt row for it.
+# schedules.rs holds no wait and only the suite's entry names its module, so no other rule fails it: the guard must,
+# by its rule that only the suite's phase files may leave a run's faults off (suite_rules).
+# expect: may leave a suite run's faults off: scenarios/suite/schedules.rs holding_the_upload faults-end
+diff --git a/checks/dst-guards/fault-free.txt b/checks/dst-guards/fault-free.txt
+index ad0d7112e4..49b16d8397 100644
+--- a/checks/dst-guards/fault-free.txt
++++ b/checks/dst-guards/fault-free.txt
+@@ -1,5 +1,6 @@
+ # Phases that draw no faults, on main at 40cbc331a (decision 183): <file> <function> <kind> <count> | <SPEC ID or owed> | <why>.
+ scenarios/suite/mbt.rs replay fault-option 1 | S-LOG-06 | decision 189: a model-trace replay, as temperd's mbt.rs is: its faults are the model's own steps (crash and restart, steal, a write landing after its epoch moved on), each taken where the trace takes it, and a seeded fault between them would leave the model's state
++scenarios/suite/schedules.rs holding_the_upload faults-end 1 | C-09 | a canary: a row for a phase outside the suite's phase files
+ scenarios/suite/mbt.rs time_passes pass-where 1 | S-LOG-06 | decision 189: a model-trace replay, as temperd's mbt.rs is: its faults are the model's own steps (crash and restart, steal, a write landing after its epoch moved on), each taken where the trace takes it, and a seeded fault between them would leave the model's state; this is the time of the model's steal (a stall past a lease), of its acquire after another node's lease (the record names a node that holds nothing until its lease runs out) and of a restarted node's start, with the replaced holders standing still
+ scenarios/suite/storm.rs start_for_the_storm faults-held 1 | C-09 | decision 207 (Sesh, 13 November: do it temperd's way): the storm installs its apps before any fault, as temperd's own storm starts from ready actors (vendor/temperd/crates/dst/src/scenarios/mod.rs `storm`); its setup asks the install path alone, with the seed's faults held, the outside world's seeded failures among them, until it has all gone through, and they begin right after it in `Run::storm` (`Sim::begin_faults`, which the guard holds to that place and to `Run::start_set_up_before_the_faults`), before any step of the storm's workload and with every judge looking throughout; the install path asked under faults is the installs storm's (`storm::INSTALLS`, `installs_hold_through_a_storm`), which `start_for_the_storm` starts under the seed's faults from its first step, with no setup before them, so C-09's faults through installs is its (task t-v2-dst-setup-first, Sesh and Rita, hub chat, 21 November)
+ scenarios/suite/quiet.rs settle pass 1 | S-CLUSTER-03 | a lease passes between reads of every node's starts once the faults stopped, until each start of an actor a node holds has ended, ready or failed for a reason it states, within the quiet bound
+diff --git a/scenarios/suite/schedules.rs b/scenarios/suite/schedules.rs
+index 1b9d6fa405..202e87023a 100644
+--- a/scenarios/suite/schedules.rs
++++ b/scenarios/suite/schedules.rs
+@@ -193,6 +193,7 @@ fn upload_of(run: &Run, node: u64, counter: &str) -> Vec<IoId> {
+ /// Everything moves along but this node's upload of the counter, which stays on its way, with the seed's faults drawn
+ /// as a drive draws them, and bounded as a drive is.
+ fn holding_the_upload(run: &mut Run, seed: u64, node: u64, counter: &str) -> Result<(), Failure> {
++    run.sim.faults_end();
+     for _ in 0..DRIVE_STEPS {
+         let held = upload_of(run, node, counter);
+         if !run.drive_one(|step| !matches!(step, Step::Apply(id) if held.contains(id)))? {

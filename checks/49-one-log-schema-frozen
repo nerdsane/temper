@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A commit row's form changes only with its schema version (decision 145, after DST finding 84). checks/log-frozen keeps
+# commit rows of each version as bytes, each written once by a build of that version. Each frozen row of this build's
+# version reads as a commit at the position its key names and writes back byte for byte, each of the version before reads
+# through that version's own reader with no record moved (S-EVOLVE-04; Approved: Rita via hub 26 Nov 11:20 PM ET overnight
+# mandate), each of any other version is refused, and this build's version has frozen rows, one with a record moved, and one
+# log a release before 27 Nov left with a proposal held for its approver, which reads refused (Approved: Rita via hub 26 Nov
+# 11:20 PM ET overnight mandate; the hold path's delete, focus-temper-v2, Forum a Forum post). 49-one-log-schema holds a build's writer to its own reader, and those
+# agree whatever form they share; a frozen row does not move with them.
+# covers = ["S-LOG-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/log-frozen", "checks/held-before", "crate:temper-kernel", "crate:temper-ir"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/frozen" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    checks/log-frozen/frozen.rs || exit 2
+"$built/frozen"

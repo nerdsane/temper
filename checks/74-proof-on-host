@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# S-CLUSTER-05 and C-11's proof for any size: over the facts the host promises, for any number of nodes, actors and
+# moves, whatever the clocks say.
+#
+# Verus with no trust escape runs on three files, as they stand in models/kernel/verus/on-host/. The proof, with what these
+# IDs ask of it, stated at the end of this file where no plant can touch it: a reply leaves only under the current
+# holder, once durable; every answered move is in every later restore; each move commits at most once; no arming
+# fires twice; commit time never goes back; a message is decided at most once, no slot is held twice, no use is spent
+# twice, and the control position never goes back nor falls behind a sender's. The host's restore from its own files,
+# with the two clauses a fence at the reply keeps, also stated below. The concrete runs that take every step, so no
+# theorem is about steps that never happen: they state nothing of their own, so their number stays as it is here.
+#
+# What the models check to a bound is checks/75-models-on-host-beside's.
+#
+# Exit 1 means a proof failed or a theorem or a run is gone. Anything else that stops this is no finding, and exits 2.
+# All this takes twenty minutes on a busy machine and the files change only with the protocol, so what passed is kept
+# under the hash of what it read, and only a change runs Verus again.
+# covers = ["S-CLUSTER-05", "C-11"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "version:verus"]
+set -uo pipefail
+
+proofs=models/kernel/verus/on-host
+witness_runs=26
+if ! command -v verus >/dev/null; then
+    echo "proof-on-host: no verus on PATH" >&2
+    exit 2
+fi
+version="$(verus --version 2>&1)"
+case "$version" in
+    *"Version: 0.2026.10.26.d17fbd0"*) ;;
+    *)
+        echo "proof-on-host: this is not the pinned Verus" >&2
+        exit 2
+        ;;
+esac
+
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/proof-on-host-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$proofs"/kernel_on_host_{proof,restore,witness}.rs <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -e "$kept/$read_here" ]; then
+    echo "proof-on-host: these files passed unchanged, so Verus does not run again"
+    exit 0
+fi
+
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+cp "$proofs"/kernel_on_host_{proof,restore,witness}.rs "$work/" || exit 2
+
+# Runs Verus in the scratch copy and says what it found, in $result.
+verify() {
+    local code=0
+    (cd "$work" && timeout 1800 verus --no-cheating --num-threads 6 "$@") >"$work/said" 2>&1 || code=$?
+    result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+    case "$code" in
+    0)
+        if ! grep -qE ', 0 errors( |$)' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+            echo "proof-on-host: verus ended well and said no result: $result" >&2
+            exit 2
+        fi
+        echo "proof-on-host: $*: $result"
+        ;;
+    *)
+        grep -E '^error' "$work/said" | head -n 20 | cut -c1-300
+        if [ -z "$result" ]; then
+            echo "proof-on-host: $*: verus gave no result, exit $code" >&2
+            exit 2
+        fi
+        echo "proof-on-host: $*: $result"
+        exit 1
+        ;;
+    esac
+}
+
+part() {
+    sed -e "1,/^# ---- $1 ----\$/d" -e '/^# ---- /,$d' "$0"
+}
+
+part "what the proof must say" | cat "$work/kernel_on_host_proof.rs" - >"$work/kernel_on_host_core.rs" || exit 2
+verify kernel_on_host_core.rs
+rm "$work/kernel_on_host_core.rs"
+
+part "what the host's restore must say" >>"$work/kernel_on_host_restore.rs" || exit 2
+verify --verify-root kernel_on_host_restore.rs
+
+verify --verify-root kernel_on_host_witness.rs
+if ! grep -qE ":: $witness_runs verified, 0 errors" <<<"$result"; then
+    echo "proof-on-host: this check holds the concrete runs at $witness_runs verified, and they say: $result"
+    exit 1
+fi
+
+touch "$kept/$read_here" || exit 2
+exit 0
+
+# ---- what the proof must say ----
+verus! {
+
+/// At most one node's work per epoch becomes visible: only the actor's current holder lets a reply or a send out, and
+/// only once what it rests on is durable. A replaced holder's handler may still run, and nothing of it leaves.
+pub proof fn only_the_current_holder_lets_work_out(c: Consts, s: State, s2: State, a: Scope, generation: nat, sent: Sent)
+    requires
+        release(c, s, s2, a, generation, sent),
+    ensures
+        generation == s.actors[a].owner,
+        sent.after <= s.actors[a].work[generation].durable,
+{
+}
+
+/// Whatever left, in every state of every run, was true of a durable prefix of the history that state reads.
+pub proof fn what_left_rests_on_what_is_durable(c: Consts, run: Seq<State>, i: int, sent: Sent)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        run[i].wire.contains(sent),
+    ensures
+        sent_ok(c, run[i], sent),
+        sent.after <= durable_of(run[i], sent.from),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+    assert(sent_properties(c, run[i], sent));
+}
+
+/// Every answered move is in every later restore, and a change of holder never loses it: what is durable at any state
+/// stands, unchanged and at the same positions, in the history of every later state.
+pub proof fn every_answered_move_is_in_every_later_restore(c: Consts, run: Seq<State>, i: int, j: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i <= j < run.len(),
+        c.scopes.contains(a),
+    ensures
+        durable_of(run[i], a) <= durable_of(run[j], a),
+        durable_of(run[i], a) <= history_of(run[j], a).len(),
+        history_of(run[j], a).take(durable_of(run[i], a) as int) == history_of(run[i], a).take(durable_of(run[i], a) as int),
+    decreases j - i,
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    assert(actor_ok(c, run[i], a));
+    if i < j {
+        every_answered_move_is_in_every_later_restore(c, run, i, j - 1, a);
+        lemma_every_state_keeps_inv(c, run, j - 1);
+        let (before, after) = (run[j - 1], run[j]);
+        assert(next(c, run[j - 1], run[j - 1 + 1]));
+        assert(next(c, before, after));
+        let step = choose|step: Step| #[trigger] next_step(c, before, after, step);
+        theorem_step(c, before, after, step);
+        assert(durable_part_is_kept(before, after, a));
+        let durable = durable_of(run[i], a) as int;
+        let was = durable_of(before, a) as int;
+        assert(history_of(after, a).take(durable) =~= history_of(before, a).take(durable)) by {
+            assert forall|p: int| 0 <= p < durable implies history_of(after, a)[p] == history_of(before, a)[p] by {
+                assert(history_of(after, a).take(was)[p] == history_of(before, a).take(was)[p]);
+            }
+        }
+    }
+}
+
+/// Each move commits at most once, an arming never fires twice, commit time never goes backwards along an actor, and
+/// the control position never goes back nor falls behind the sender of a message a move applies, on the history of
+/// every state of every run.
+pub proof fn the_safety_core_holds_along_every_actor(c: Consts, run: Seq<State>, i: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+    ensures
+        each_key_commits_once(c, history_of(run[i], a)),
+        each_timer_fires_at_most_once(a, history_of(run[i], a)),
+        commit_time_never_goes_back(history_of(run[i], a)),
+        control_position_never_goes_back(history_of(run[i], a)),
+        each_decision_follows_its_sender(a, history_of(run[i], a)),
+{
+    theorem_every_run(c, run, i);
+    assert(history_properties(c, a, history_of(run[i], a)));
+}
+
+/// A message applies at most once in its receiver, the one result here that rests on the clocks, no two records hold
+/// one value of a unique key, and no two moves spend one use of a grant's budget.
+pub proof fn the_mechanisms_hold(c: Consts, run: Seq<State>, i: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+    ensures
+        window_is_safe_for_messages(c) ==> each_message_is_decided_at_most_once(history_of(run[i], a)),
+        each_slot_is_held_by_one_record(c, run[i]),
+        each_use_is_spent_at_most_once(c, run[i]),
+{
+    theorem_every_run(c, run, i);
+}
+
+} // verus!
+
+# ---- what the host's restore must say ----
+verus! {
+
+/// The two clauses a fence at the reply keeps, from the host's own files: every answered write is in every later
+/// restore, and no restore after a later holder's first snapshot holds a record a replaced holder wrote after it. And
+/// a restore is a whole prefix, with no hole.
+pub proof fn a_restore_keeps_what_the_fence_promises(run: Seq<Host>, steps: Seq<Step>, i: int)
+    requires
+        is_run(run, steps),
+        0 <= i < run.len(),
+    ensures
+        an_answered_write_is_in_every_restore(run[i]),
+        a_write_stored_after_a_later_snapshot_is_never_restored(run[i]),
+        a_restore_is_a_whole_prefix(run[i]),
+{
+    theorem_every_run(run, steps, i);
+}
+
+} // verus!

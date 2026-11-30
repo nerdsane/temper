@@ -1,0 +1,18 @@
+check: tenants_and_sign_in_hold_through_a_storm
+why: S-POLICY-04: a node that doesn't hold an app's control actor decides a caller's request under the grants it last adopted for up to 40 s since it sent the ask that answer answered, four times the named window of at most 10 s (decision 178, counted from the ask by decision 210), so a node whose asks again go unanswered under the faults decides moves past its window. Only the grants' window is changed (temper-host's GrantsHere::in_window); `heard_within_the_window`, which a tenant's platform log's window also reads (decision 200), is left as it is.
+invariant: grants_reach_in_time
+by: plantwriter-7d
+
+diff --git a/crates/temper-host/src/grants.rs b/crates/temper-host/src/grants.rs
+index 82abc344d3..07dbccff4a 100644
+--- a/crates/temper-host/src/grants.rs
++++ b/crates/temper-host/src/grants.rs
+@@ -146,7 +146,7 @@ impl GrantsHere {
+     /// which it may decide a caller's request under what it adopted.
+     fn in_window(&self, mono_ms: u64) -> bool {
+         let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
+-        heard.is_some_and(|heard| heard_within_the_window(heard, mono_ms))
++        heard.is_some_and(|heard| mono_ms.saturating_sub(heard) <= GRANTS_ASK_AGAIN.value().0.saturating_mul(4))
+     }
+ 
+     /// Whether this life sent the ask of the answer it adopted no more than [`GRANTS_ASK_AHEAD`] before this reading of

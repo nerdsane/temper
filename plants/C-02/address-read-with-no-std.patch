@@ -1,0 +1,17 @@
+check: 47-determinism
+line: crates/temper-step/src/lib.rs:5:5: nondeterministic_pointer_value: value holds a raw pointer
+why: a stack address changes on every run, so this is randomness in a core crate with no std,
+no unsafe and no cast.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 5747521..3f3cabf 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -13,2 +13,7 @@
+ 
++pub fn audit_read() -> usize {
++    let x = 0u8;
++    core::ptr::from_ref(&x).addr()
++}
++
+ extern crate alloc;

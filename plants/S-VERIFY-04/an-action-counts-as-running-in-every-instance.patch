@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: unconnected, on the step: an action no record of the instance can run costs a search nothing: smalls_are_small: stopped
+why: S-VERIFY-04: an action reads as running in every instance, so one no record of the instance can run costs a search its budget.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index 6db92f98d..83f91e4b0 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -1921,7 +1921,7 @@ impl ExploreStep for AppOnTheStep {
+     fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+         let record = self.app().actions.get(action).map(|action| &action.record);
+         let record_type = record.and_then(|record| type_index(self.app(), record));
+-        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
++        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty()) || true
+     }
+ 
+     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {

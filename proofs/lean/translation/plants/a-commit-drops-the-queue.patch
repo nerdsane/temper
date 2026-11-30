@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -233,7 +233,7 @@
+   | some view =>
+     { records := putRow world.records move.action.recordType move.target
+         (applyEffects move.action.effects view (view .record))
+-      pending := (armedBy move view).foldl enqueue world.pending }
++      pending := (armedBy move view).foldl enqueue [] }
+ 
+ /-- Is a follow-on due, by the context's time? Only a timer waits for one. -/
+ def isDue (queued : Queued) (context : Row) : Bool :=

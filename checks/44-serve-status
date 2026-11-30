@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# A temper-serve node's typed status (S-CLUSTER-07), by tools/first-run/status.sh on an OS process, a SeaweedFS bucket
+# and the host's disk:
+# the platform reads the cluster's status, which names this node and its kernel commit and says the cluster is not
+# durable, and one app's, and its wait on that app's status is answered once the node serves the deploy its owner sent,
+# with no polling (S-WORK-04). A deploy answers at once (decision 191 (o)), and a waiter follows the status with ?after=
+# until it says every node holding the app's actors has adopted that deploy.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-CLUSTER-07, qa, is, so it
+# can't meet that row.
+# covers = ["S-CLUSTER-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-status: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-status: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-status-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+
+broken=0
+wrong() { echo "serve-status: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-status: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-status: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-status: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/status.sh "$work/run" "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
+printed=$work/printed
+
+# What one request was answered, by the line that names it.
+answer_to() { grep -A1 -F -- "$1" "$printed" | sed -n '2p'; }
+
+cluster=$(answer_to "/status  # as platform")
+case "$cluster" in 200\ *) ;; *) wrong "the platform did not read the cluster's status: ${cluster:0:200}" ;; esac
+grep -qE '"nodes":\[\{"node":1,"kernel_commit":"[0-9a-f]+"\}\]' <<<"$cluster" ||
+    wrong "the cluster's status does not name this node and its kernel commit: ${cluster:0:200}"
+grep -q '"durable":false' <<<"$cluster" || wrong "a cluster on one machine's bucket was not said to be not durable"
+
+before=$(grep -A1 -E "/status/[0-9a-f]+  # as platform$" "$printed" | sed -n '2p')
+case "$before" in 200\ *'"bundle":null'*) ;; *) wrong "an app with no deploy did not read as serving no bundle: ${before:0:200}" ;; esac
+
+deployed=$(grep -A1 -E '/apps/[0-9a-f]+/bundles  # as ann' "$printed" | sed -n '2p')
+case "$deployed" in 200\ *'"position":'*) ;; *) wrong "the owner's deploy was not answered with its position: ${deployed:0:200}" ;; esac
+hash=$(sed -n 's/.*"bundle":"\([0-9a-f]*\)".*/\1/p' <<<"$deployed")
+waited=$(grep -A1 -F '$ the wait on /status/' "$printed" | sed -n '2p')
+case "$waited" in 200\ *"\"bundle\":\"$hash\""*) ;; *) wrong "the platform's wait was not answered with the deployed bundle: ${waited:0:200}" ;; esac
+grep -q '^adopted everywhere through ' "$printed" ||
+    wrong "the platform's waiter did not hear that every node had adopted the deploy"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-status: ok"
+else
+    cut -c1-200 "$printed" | tail -n 40
+fi
+exit "$broken"

@@ -1,0 +1,12 @@
+check: 50-ledger
+line: S-NOT-99 is not a SPEC ID
+why: a scenario names an ID SPEC does not have.
+
+diff --git a/scenarios/note.rs b/scenarios/note.rs
+new file mode 100644
+index 0000000..4f2ef42
+--- /dev/null
++++ b/scenarios/note.rs
+@@ -0,0 +1,2 @@
++//! covers = ["S-NOT-99"]
++//! route = "dst"

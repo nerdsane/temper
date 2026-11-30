@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Every limit in kernel code is one typed value in crates/temper-ir/src/limits.rs, with its unit and a
+# reason that holds, none is held as text, a bare number under a limit's name or a type's width, and no
+# other layer keeps a bare number or a second copy of one, at the same number or another.
+# covers = ["C-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "models", "proofs", "scenarios", "promises/ids.txt", "checks/crates.txt", ".cargo", "tools/temper-v2/src/structure/limits.rs", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/limits" tools/temper-v2/src/structure/limits.rs || exit 2
+"$built/limits"

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# A skin enters only through v2's own Rust parser and typechecker, and fails closed: each thing S-IR-02 refuses is
+# refused by the production skin for its reason at its line and column, naming what it names, a form is read only in the
+# kind of module it belongs to, a wire name or a mark that names nothing is refused, a spec whose generated part was
+# edited is refused, the
+# library's closed operators are what the skin lowers, and the pinned Quint runs as a cross-check: a file v2 takes
+# and Quint refuses, types differently or reads different state for, fails this. Every ill-typed file in the tree
+# is refused by both, and each closed operator and declaration form has one. The checks give it the Quint files in this repo. Private apps stay off the background checks' machines, so
+# the private corpus is held on the laptop, by `checks/49-quint-skin <corpus>`. A missing path or Quint fails this.
+# Through the production loader and step: an action declared opening, the digest and the calendar parts do what
+# the library's file says, and a rule that reads what those built is refused. And each form, each mark and every
+# literal they hold is read: the whole-form fixture without it, or with it changed, reads differently or is refused.
+# That shows a key's value reaches the IR, and not that anything reads it from there at run time: a key stored and
+# never read still passes this.
+# covers = ["S-IR-02"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/status-timers", "tracked:*.qnt", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-check", "crate:temper-step", "crate:temper-ir", "version:quint", "version:node", ".cargo"]
+set -euo pipefail
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 2; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "Quint is not the pinned 0.33.x"; exit 2 ;;
+esac
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-quint -p temper-quint-parser -p temper-ir -p temper-step -p temper-check || exit 2
+rustc --edition 2024 -o "$built/compare" -L "dependency=$shared/debug/deps" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/compare.rs || exit 2
+"$built/compare" "$PWD/checks/quint-skin" "$built" "$quint_package" "$PWD/checks/quint-skin/quint_types.js" "$@"
+rustc --edition 2024 -o "$built/read" -L "dependency=$shared/debug/deps" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/read_or_refused.rs || exit 2
+"$built/read" "$PWD/checks/quint-skin"
+rustc --edition 2024 -o "$built/through" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/quint-skin/through_the_step.rs || exit 2
+"$built/through" "$PWD/checks/quint-skin"

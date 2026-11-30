@@ -1,0 +1,19 @@
+check: 83-start-read-idle
+line: broken: S-CLUSTER-06, B-06: seed 11: with ten times its history a start read
+by: plantwriter
+why: S-CLUSTER-06's planted defect, inside one actor: an actor of an app that declares a timer starts by folding every commit of its log, every record it ever wrote, where a start reads only the end of its log, so with ten times the records and the same timers, intents and log tail, what a start reads grows with them. The defect's other half, a start that visits other actors' records of a timed type, is not planted: a start's transaction holds only its own actor, and the runtime's timers find due actors.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index f38a07901..4482d9113 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3888,7 +3888,8 @@ impl ActorMachine for MoveMachine {
+         let Some(first_record) = self.table.app().records.first() else {
+             return Ok(());
+         };
+-        let tail = match commits_of_the_tail(txn) {
++        let timed = !self.table.app().timers.is_empty();
++        let tail = match if timed { every_commit(txn) } else { commits_of_the_tail(txn) } {
+             Ok(tail) => tail,
+             Err(why) => {
+                 blamed_on_a_row(why, txn)?;

@@ -1,0 +1,12 @@
+check: 42-no-escapes
+line: temper-step compiles Cargo.toml, outside its directory
+why: a core crate compiles in a file from outside its directory.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..62a52d8 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,3 @@
+ #![no_std]
++pub const MANIFEST: &str = include_str!("../../../Cargo.toml");
+ 

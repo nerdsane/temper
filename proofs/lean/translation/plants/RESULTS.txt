@@ -1,0 +1,63 @@
+drop-an-action                         proof breaks at Translation/Moves.lean:86                refuted by Witness.DropAnAction
+drop-first-moves                       proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.DropFirstMoves
+ignores-effects                        proof breaks at Translation/TermsMatchValues.lean:65     refuted by Witness.IgnoresEffects
+effects-in-sequence                    proof breaks at Translation/TermsMatchValues.lean:65     refuted by Witness.EffectsInSequence
+and-becomes-or                         proof breaks at Translation/TermsMatchValues.lean:40     refuted by Witness.AndBecomesOr
+at-most-swapped                        proof breaks at Translation/TermsMatchValues.lean:31     refuted by Witness.AtMostSwapped
+assumes-the-rule-after                 proof breaks at Translation/SingleRecord.lean:26         refuted by Witness.AssumesTheRuleAfter
+helper-never-proved                    proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.HelperNeverProved
+cross-drops-first-moves                proof breaks at Translation/CrossRecord.lean:101         refuted by Witness.CrossDropsFirstMoves
+cross-checks-one-record                proof breaks at Translation/CrossRecord.lean:41          refuted by Witness.CrossChecksOneRecord
+liveness-without-outline-counts        proof breaks at Translation/Main.lean:35                 refuted by Witness.LivenessWithoutOutlineCounts
+liveness-drops-give-up                 proof breaks at Translation/Liveness.lean:484            refuted by Witness.LivenessDropsGiveUp
+liveness-asks-one-path                 proof breaks at Translation/Liveness.lean:484            refuted by Witness.LivenessAsksOnePath
+liveness-reads-every-record-as-one     proof breaks at Translation/Liveness.lean:717            refuted by Witness.LivenessReadsEveryRecordAsOne
+liveness-drops-arming                  proof breaks at Translation/Liveness.lean:395            refuted by Witness.LivenessDropsArming
+step-skips-the-guard                   proof breaks at Translation/TermsMatchValues.lean:156    refuted by Witness.StepSkipsTheGuard
+step-skips-source-statuses             proof breaks at Translation/TermsMatchValues.lean:246    refuted by Witness.StepSkipsSourceStatuses
+step-skips-first-moves                 proof breaks at Translation/StepRule.lean:28             refuted by Witness.StepSkipsFirstMoves
+step-swaps-before-and-after            proof breaks at Translation/StepRule.lean:48             refuted by Witness.StepSwapsBeforeAndAfter
+question-ignores-initial-values        proof breaks at Translation/TermsMatchValues.lean:230    refuted by Witness.QuestionIgnoresInitialValues
+valid-means-some-value                 proof breaks at Translation/SingleRecord.lean:16         refuted by Witness.ValidMeansSomeValue
+an-arriving-move-may-stop              proof breaks at Translation/TermsMatchValues.lean:156    refuted by Witness.ArrivalMayStop
+question-ignores-the-request           proof breaks at Translation/TermsMatchValues.lean:129    refuted by Witness.RequestMayStop
+rearming-needs-no-question             proof breaks at Translation/Liveness.lean:392            refuted by Witness.RearmingNeedsNoQuestion
+no-move-commits                        the real runs break at Translation/RealRuns.lean:32
+fairness-never-holds                   the real runs break at Translation/Concrete.lean:68
+any-step-ends-a-follow-on              the real runs break at Translation/RealRuns.lean:112
+follow-on-input-is-dropped             the real runs break at Translation/RealRuns.lean:275
+timer-fires-before-it-is-due           the real runs break at Translation/RealRuns.lean:270
+outside-answer-is-ignored              the real runs break at Translation/RealRuns.lean:283
+give-up-answer-is-blank                the real runs break at Translation/RealRuns.lean:291
+refused-move-still-queues              the real runs break at Translation/RealRuns.lean:357
+step-rule-claims-only-the-first-step   the real runs break at Translation/RealRuns.lean:673
+step-rule-claim-skips-first-moves      the real runs break at Translation/RealRuns.lean:688
+initial-values-ignored-on-both-sides   the real runs break at Translation/RealRuns.lean:263
+put-row-ignores-the-type               the real runs break at Translation/RealRuns.lean:440
+a-commit-drops-the-queue               the real runs break at Translation/RealRuns.lean:328
+give-up-goes-to-record-zero            the real runs break at Translation/RealRuns.lean:328
+give-up-runs-on-the-target             the real runs break at Translation/RealRuns.lean:328
+give-up-needs-nothing-due              the real runs break at Translation/RealRuns.lean:304
+timer-give-up-runs-its-fire            the real runs break at Translation/RealRuns.lean:298
+timer-due-is-read-before-the-move      the real runs break at Translation/RealRuns.lean:313
+timer-due-loses-the-commit-time        the real runs break at Translation/RealRuns.lean:313
+message-outcome-is-dropped             the real runs break at Translation/RealRuns.lean:339
+message-outcome-swaps-its-paths        the real runs break at Translation/RealRuns.lean:339
+a-fire-loses-its-time                  the real runs break at Translation/RealRuns.lean:345
+single-record-claim-only-at-the-start  the real runs break at Translation/RealRuns.lean:565
+single-record-claim-only-record-zero   the real runs break at Translation/RealRuns.lean:565
+cross-record-claim-only-one-type       the real runs break at Translation/RealRuns.lean:577
+liveness-claim-only-at-the-start       the real runs break at Translation/RealRuns.lean:528
+liveness-claim-says-only-it-exists     the real runs break at Translation/RealRuns.lean:521
+a-count-goes-below-zero                the real runs break at Translation/RealRuns.lean:376
+settled-sides-still-run                the real runs break at Translation/RealRuns.lean:398
+timer-wait-stops-before-the-move       the real runs break at Translation/RealRuns.lean:407
+a-request-never-stops                  the real runs break at Translation/RealRuns.lean:414
+a-request-stops-after-the-move         the real runs break at Translation/RealRuns.lean:414
+a-replaced-arming-stays                the real runs break at Translation/RealRuns.lean:425
+replacing-ignores-the-record           the real runs break at Translation/RealRuns.lean:350
+replacing-ignores-the-record-type      the real runs break at Translation/RealRuns.lean:440
+replacing-takes-any-follow-on          the real runs break at Translation/RealRuns.lean:440
+of-two-armings-the-first-stands        the real runs break at Translation/RealRuns.lean:425
+a-replaced-arming-is-still-owed        the real runs break at Translation/RealRuns.lean:515
+same-mistake-on-both-sides             not caught: the meaning and the translation agree on the same mistake

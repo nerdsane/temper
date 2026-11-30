@@ -1,0 +1,11 @@
+wrong: a dropped clause: both moves may write what the rule reads
+must-break: independent_of_may_try_one_order
+--- a/Explorer/Footprints.lean
++++ b/Explorer/Footprints.lean
+@@ -51,5 +51,5 @@
+   /-- They don't both write records the rule reads. -/
+   not_both_seen : (∀ record, footprint.writes one record → ¬ ruleReads record) ∨
+-    (∀ record, footprint.writes other record → ¬ ruleReads record)
++    (∀ record, footprint.writes other record → ¬ ruleReads record) ∨ True
+ 
+ variable {sys : System (Record → Value) Move} {footprint : Footprint Record Move}

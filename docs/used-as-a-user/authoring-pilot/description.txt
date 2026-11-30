@@ -1,0 +1,9 @@
+Shelf: books lent among friends.
+
+A signed-in person adds a book, giving its title, which can't be empty. A new book is on the shelf and has been lent 0 times.
+
+A person, or an agent working for one, can borrow a book that is on the shelf. The person who borrows it, or the person the agent works for, is kept on the book as its borrower, and its count of loans goes up by one. Only the borrower can give it back, and an agent can't give a book back at all. A book given back is on the shelf again, with no borrower.
+
+A person can retire a book that is on the shelf. A retired book is finished.
+
+Anyone signed in, a person or an agent, can read the books. Someone who isn't signed in can do nothing here.

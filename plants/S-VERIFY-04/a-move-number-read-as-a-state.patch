@@ -1,0 +1,17 @@
+check: 48-explorer-search
+line: FAILED: a line with one refused send a state, beside a start of 20,000 bytes no run holds: holds: stopped, with no run found: it ran out of bytes per state
+why: S-VERIFY-04: a kept refused send looks up its start state by its move's number instead of its state's, so it spends a start its run doesn't hold: a start no run holds can stop a search that fits, and the count goes past the heap.
+
+diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs
+index db0196f4..7faaa176 100644
+--- a/crates/temper-check/src/explorer/search.rs
++++ b/crates/temper-check/src/explorer/search.rs
+@@ -864,7 +864,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
+             .refused_bytes
+             .saturating_add(count_of(entries))
+             .saturating_add(count_of(sentence_bytes.saturating_mul(2)))
+-            .saturating_add(count_of(self.start_bytes_of(index)))
++            .saturating_add(count_of(self.start_bytes_of(ordinal)))
+             .saturating_add(moves);
+         self.refused_sends.push((index, ordinal, sentence));
+     }

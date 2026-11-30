@@ -1,0 +1,81 @@
+# Each Lean definition a rule's code answers to, with what says it in Verus. checks/core-proofs/mirror.py says how.
+# A pin is that someone read the two sides together, not that they agree.
+
+# ---- Syntax.lean, Sorts.lean, Substitution.lean: what terms are ----
+28162de8dedfc93137b10a36f799f20777f82689e9607a88efe238fc03124079 Syntax.lean:Name,Ty,Var <= t:V
+0b89548e5dfe11ed5d4bb35edfec9bdf727aed67dab46e7669cb3fb9a5d180ab Syntax.lean:Head,Quantifier <= t:Head
+b8f70b1ddded3d052a89966dea27341be7527188756c0606813f04d8636f7095 Syntax.lean:Term <= t:Tm,t:vars_of,t:all_vars,t:op_named,t:tm_not,t:tm_and,t:tm_or,t:tm_implies,t:tm_eq,t:tm_list,t:tm_purify,is_list,is_not_of,under_not,each_not,is_op,is_eq,eq_left,eq_right,is_forall,each_forall,is_ctor,ctor_datatype,selectors_of,is_tester,is_ctor_call,is_binary,tm_add,tm_mul
+f615b668a4ecc8b155271de240cadc3641e9b23905c6c9c2494eb9f2294aee1d Syntax.lean:freeVars,freeVarsList,hasFree <= t:free_vars,t:free_vars_list,t:has_free
+8c1e7bf6aadb89039ca479c1485082f6014a1ebea3dd42ba54df0c545c4b5663 Syntax.lean:Signature,symbolOf,fieldsOf,ctorsOf <= t:Sig,t:fields_of,t:ctors_of,t:sort_node_of
+5554d29dfb0842c0820f6d48d54bdd5a4c3f509bf1fc2dc1a5c8d92a1b02c5ad Syntax.lean:noMapGiven,stillNoMap,keySearch,keyDatatypes,isKey,declared <= t:no_map_given,t:still_no_map,t:key_search,t:key_datatypes,t:is_key,t:declared
+e4dbd2e10282734b8a15aaa559257a2c6d5b6902cc3205606e8099af0e485427 Sorts.lean:resultSort,distinctVars,bindsWell,sortOf,sortsOf <= t:all_are,t:result_sort,t:distinct_vars,t:binds_well,t:sort_of,t:sorts_of
+50fd1fb65268491af300d125f8bcbac8c458ffccb97fbcea6c448c7e276cd60e Substitution.lean:Subst,subst,substList <= t:inner_of,t:captures,t:subst,t:subst_list,t:zip_subst
+none Syntax.lean:beq what deciding equality is: a Verus type has its own
+none Syntax.lean:beqList what deciding equality is: a Verus type has its own
+79e894f1af62038053e30ffef9fe78a8f3e26ffda6fc563718c3440154a1bd6b Syntax.lean:isPlainFact <= no_skolem,no_skolem_list,is_plain_fact
+none Syntax.lean:hasValueGiven what a signature must give for a model, which the reader's proof holds
+none Syntax.lean:valuesGrow what a signature must give for a model, which the reader's proof holds
+none Syntax.lean:datatypesWithValues what a signature must give for a model, which the reader's proof holds
+none Syntax.lean:noRepeats what the reader asks of a signature, which the reader's proof holds
+none Syntax.lean:wellFormed what the reader asks of a signature, which the reader's proof holds
+none Substitution.lean:valuesOf what a substitution means, for Lean's soundness proof
+
+# ---- Proof.lean: a run ----
+50d1a9c9244d0173adfa69f4182d26d0c3a74930c5e51a6142b50fbbac2a5a70 Proof.lean:Frame,State <= Frame,State,state_start
+8bd9d604ee38b2b6c6654786845b030e08dbc2ce32064b196a05b65cc4a8a1f7 Proof.lean:visible,opens,conclude,premisesOf <= lookup,frames_lookup,visible,opens,conclude,premises_of
+41ba51c29ad4ac93cc237eacfec6aca6c8d9dd2986d50dd345fe7ea5e328d9bc Proof.lean:Command,checkCommand,checkedConclusion <= Rule,Command,check_plain,check_command,checked_conclusion
+b200f6b6e2e327f30ede4ecafa9b5809d33b6865d523d709639d4fcfd28af4e4 Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
+ee45b63cea8ab1468ca9a96e73acc4d7c08f38ee44f5568077525936eb558137 Proof.lean:argumentExists <= argument_exists,arg_tree,arg_trees,args_held,may_run,gives
+7604868079a667058e50c29113cd796edd9a9ff419a9f108ca6b25f3c7bfbf91 Proof.lean:runCommands,accepts <= run_commands,accepts,ends_as_a_proof_must
+none Proof.lean:firstRefused which command a refusal names, which promises nothing
+none Proof.lean:isQuestion what the reader asks of a question, which the reader's proof holds
+none Proof.lean:Refuted what a proof means, for Lean's soundness proof
+none Proof.lean:Follows what a step means, for Lean's soundness proof
+none Proof.lean:FramesGood what a run means, for Lean's soundness proof
+none Proof.lean:State.Good what a run means, for Lean's soundness proof
+
+# ---- Rules: what is written by hand ----
+none Rules/Common.lean:RuleFn a rule's type, which `computed_conclude` says of each
+none Rules/Common.lean:Sound what a rule means, for Lean's soundness proof
+f07646735e493c5cff0b656ea1bbd5d3fab5a55495b3b3fc38073c79c20e3f7c Rules/Common.lean:andOf,itemAt <= and_of,item_at
+9b1d690170a715e8d296a40fc1a366f33c0264677384a2938d9ab740a5e2bca2 Rules/Boolean.lean:andElim,andIntro <= and_elim,and_intro
+43180ee88bab3ccab0e74b93d722dd9c26a8c007f4761a52356a0be5ca476dc8 Rules/Boolean.lean:cnfAndNeg <= cnf_and_neg
+ad59ff162e38f40c571ef8476cb059c537ff1ca0869ca84c50ea6703064fe93a Rules/Boolean.lean:antecedents,antecedentsOfArgs,antecedentsOfRest,conjunctionOf,processScope <= antecedents,conjunction_of,process_scope
+c1b885aa263250f2baa1424d030b18941e8e981eb7d7b8e2a244337cea8f6068 Rules/Clauses.lean:literalsOf,clauseOf,withoutLiteral,pivotSides,resolution <= literals_of,clause_of,erase,without_literal,pivot_sides,resolution
+ea6ab10397518288d1a36e48352671b600e814e6148620decc6276a18a27ed0c Rules/Clauses.lean:readClause,chainStep,chainLeft,chainMResolution <= read_clause,other_than,chain_step,chain_left,chain_ends_in,chain_m_resolution
+b530e0af1d4e784e1dddf305ec2968a24a478fa98487f6ba06303299d0412b00 Rules/Clauses.lean:reordering <= reordering
+836397786fe86f04484a289b6af00cc30f159e16f528bb54bd6bf0448e092248 Rules/Clauses.lean:flattenOr,flattenOrList,flattenAnd,flattenAndList,sameMembers,Term.isApp,sameUnderAci,aciNorm <= flatten,flatten_list,same_under_aci,aci_norm
+e58d5669eabc2b3a7f81277ac370aba4958a61e0589aa66fe4a4f3f5ffcde69b Rules/Equality.lean:symm,endOfChain,trans <= symm,end_of_chain,trans
+99732038968d558de479ff8b0774d4f6b3e46e826f6df030f674e1764e668880 Rules/Equality.lean:rightSides,Head.notForCong,cong,naryCong <= right_sides,not_for_cong,cong,nary_cong
+ccc1aede7dc401201a6c995cb81832208f0ef827096397a0d169fe46e8a207dc Rules/Evaluate.lean:Literal,Literal.toTerm,Literal.asBool?,Literal.asInt?,literalsApplied <= Literal,literal_term,all_true,any_true,sum_of,product_of,literals_applied
+a2458e6d352c55bfa4756b0f1c1361dd2204848aa98315939caa6aeca5bd6e93 Rules/Evaluate.lean:workedOut,workedOutList,workedOutIte,workedOutBranch,evaluate <= worked_out,worked_out_list,evaluate
+c362db96be564eb3b9fcfd8a5d3ab341095f0cba56685b568d34450e45c0ae99 Rules/Evaluate.lean:areDistinct,areDistinctList,distinctValues <= are_distinct,are_distinct_list,distinct_values
+6a3ac6fd91c5a43b662e62fa89d97c32675ce69c9062e45632c1193646206d96 Rules/Evaluate.lean:differingPairs,distinctElim <= differing_from,differing_pairs,distinct_elim
+none Rules/Evaluate.lean:Literal.value what a literal means, for Lean's soundness proof
+db88fbc840119f159408742801dd1107ac892a9e5a07b52891f92afdecbe8d72 Rules/Arithmetic.lean:Monomial,Polynomial,addMonomial,add,scale,addProduct,mul,isZero <= Poly,is_perm,add_monomial,poly_add,poly_scale,add_product,mul_from,poly_mul,poly_is_zero
+79d37f1ac926503273f430b25615e6699c7ca9e9dd2fc52c56a2ed1b6fea9a8b Rules/Arithmetic.lean:normalForm,sumForm,productForm,differenceForm,onlyForm,arithPolyNorm <= poly_atom,normal_form,sum_form,product_form,arith_poly_norm
+none Rules/Arithmetic.lean:monomialValue what a monomial means, for Lean's soundness proof
+none Rules/Arithmetic.lean:polynomialValue what a polynomial means, for Lean's soundness proof
+39a3969fb59fd00489c0e606f540a3cd9da6bc9678885aa1059315bdc3814204 Rules/Arithmetic.lean:relationKeptBy,scaledDifference,arithPolyNormRel <= relation_kept_by,scaled_difference,arith_poly_norm_rel
+35b9d7d7194c12e8a692cf60a647c7bbd3439ab96ad25fcb4a02606e7173e990 Rules/Arithmetic.lean:sumOfBounds,arithSumUb <= sum_of_bounds,arith_sum_ub
+b16fe7d2d6d3f48d8f888eecce679731e4fac3d85bd96294f9a53c8052f103bc Rules/Arithmetic.lean:relationDenied,thirdRelation,arithTrichotomy <= relation_denied,third_relation,arith_trichotomy
+306a810945069e05fdbe6ade826424ee0ade82cd59af59a70311b959dadc2316 Rules/Arithmetic.lean:scaledRelation,arithMultPos,arithMultNeg,intTightUb,intTightLb <= turned,scaled_relation,arith_mult,int_tight
+0bb44c1aca764be4e33eb28abadc94685bc7aaaa284bc6622f9d8a82bcf69c65 Rules/Arithmetic.lean:intGeqScaled,intEqScaled <= int_geq_scaled,int_eq_scaled
+239fd4ff2a7bf229c73e34b7c4f162c91c3342985bf71d967ffcf29490b25507 Rules/Quantifiers.lean:fitsVars,instantiate,witnessesOf,skolemize,skolemIntro <= fits_vars,instantiate,witnesses_of,skolemize,skolem_intro
+bef78617f53a78fcb0e5fcd1866bdfd7364ea7b575dc46625a3708bd33b63f92 Rules/Quantifiers.lean:existsElim,quantMiniscopeAnd,firstLiteral,quantVarElimEq <= exists_elim,quant_miniscope_and,first_literal,quant_var_elim_eq
+b71ff146112575dbba97e3b7d993286470b717e939042c3ed76f296f49e894e7 Rules/Quantifiers.lean:mergedPrenex,quantMergePrenex <= merged_prenex,quant_merge_prenex
+171d40c9c8300963c5c3c48323246669f6a8ad5a21b673569f35e48a523092a4 Rules/Quantifiers.lean:renameVar,renamed,renamedList,varsOf,renames,alphaEquiv <= rename_var,renamed,renamed_list,zip_vars,renames,alpha_equiv
+eb53234857009753ef663e4f49f98e8293b5673ed431ecb64d6459f760d959c6 Rules/Quantifiers.lean:withoutUnused,quantUnusedVars <= free_in,without_unused,quant_unused_vars
+none Rules/Quantifiers.lean:GoodRenaming what a renaming means, for Lean's soundness proof
+6cddf105d19ce332996f44dc3ea579399bf95d598e62c8cd788de5e418ec3265 Rules/Datatypes.lean:dtSplit,fieldReads,dtInst <= dt_split,field_reads,dt_inst
+e047871a7f0458af3d63749ac2ab59a874395f2a32339bea4938b854030ce747 Rules/Datatypes.lean:dtCollapseSelector,dtCollapseTester <= dt_collapse_selector,dt_collapse_tester
+f3b8ccb4a000c75259f1763979de63cfe1695e189547198ffa3d39e8e7dd23f8 Rules/Datatypes.lean:equationsBetween,dtConsEq,dtConsEqClash <= equations_between,dt_cons_eq,dt_cons_eq_clash
+
+# ---- Schema.lean, Lists.lean: the rows that are data ----
+9244ea55227e889549dca84c883706d6e053c3359278b92558bbeefde9ab0c2e Rules/Schema.lean:Kind,rowVar,Row,Matching,matchShape,matchShapes <= RowKind,kind_named,is_row_var,is_list_var,Shape,shape_of,shapes_of,RowText,vars_of_row,row_of,match_shape,match_shapes
+f396f97d40d6cca448c858f507e47e2be2345cd70ed8380754769874f56e06a9 Rules/Schema.lean:buildShape,buildShapes,Kind.fits,Row.kindsFit,Row.apply <= list_items,identity_of,singleton_elim,build_shape,build_shapes,kind_fits,kinds_fit,row_apply,row_text_apply
+1356b18e586fecc398ac2ef0db1a81c83578ad5c9662500e1fe9ce994e92665f Rules/Lists.lean:listUnderOr,listUnderAnd,orOfList,andOfList,boolOrDeMorgan,boolAndDeMorgan,boolOrAndDistrib,boolImpliesOrDistrib,boolOrTaut,boolOrTaut2,cnfAndPos,cnfOrNeg <= list_items,singleton_elim,build_shape
+be2c034781f53ea591fb94432571cfb7f31fa6d53a7b290128e6e01c4e181edc @proofs/lean/checker/translate/rows_from_table.py <= kind_named,is_row_var,is_list_var,Shape,shape_of,shapes_of,vars_of_row,row_of
+none Rules/Schema.lean:Kind.Holds what a kind means, for Lean's soundness proof
+none Rules/Schema.lean:Row.Valid what a row means, for Lean's soundness proof
+none Rules/Schema.lean:Grows what a row means, for Lean's soundness proof

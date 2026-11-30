@@ -1,316 +1,101 @@
-<p align="center">
-  <img src="assets/readme-hero.jpg" alt="Temper tempering plant" width="1000">
-</p>
+# Temper
 
-<p align="center">
-  <em>A verified, policy-driven runtime for agents that build their own tools.</em>
-</p>
+A verified app kernel for software that agents write.
 
-<p align="center">
-  <a href="https://github.com/nerdsane/temper/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nerdsane/temper/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/License-MIT%2FApache--2.0-blue?style=for-the-badge" alt="License"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-1.92%2B-orange?style=for-the-badge" alt="Rust"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/Version-0.1.0-yellow?style=for-the-badge" alt="Pre-release"></a>
-</p>
+An app is one [Quint](https://quint-lang.org) file, plus any Rust modules it names. Before a node will serve it, Temper parses it, lowers it to a table of moves, proves its rules with a solver whose proof a small checker must accept, and runs it under simulated faults. An app that fails any of that is refused, with the line and the reason. What gets served is what was checked.
 
----
+Temper is unfinished. [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) says what works and what does not, claim by claim, with the check behind each one. It is dated in its header, so read it as a snapshot, and read the checks for the current answer.
 
-## Why Temper
+> **Looking for Temper v1?** The earlier design is preserved, untouched, at the tag [`v1-archive`](https://github.com/nerdsane/temper/tree/v1-archive) and the branch [`archive/v1`](https://github.com/nerdsane/temper/tree/archive/v1). This is a rewrite from its lessons, not an upgrade: v2 does not run v1 specs.
 
-Temper is a machine tool for agents.
+## The idea
 
-Agents are fast at writing code, but the code drifts — invariants get missed, integrations break in ways no one anticipated. Temper inverts the path: agents describe what a system should do, and Temper builds the running version from the description.
+Everything that decides anything is a pure step: `(state, input) -> (state, effects)`. No clock, thread, file, socket or random source can compile into that code. Thin shells move bytes in and out. The simulator and the release binary run the same steps and differ only in the shell around them, so what the simulator proves about a step holds for the step that ships.
 
-The description hot-reloads. What an agent shipped keeps running while the agent revises it.
+## How an app is checked
 
-```text
-Agent
-  understands a need
-    |
-    | writes
-    v
-Spec
-  state machine + WASM modules + policies + data
-    |
-    | verifies
-    v
-Kernel
-  SMT + model checking + simulation + property tests
-    |
-    | deploys
-    v
-Runtime
-  live state machine + typed API + audit log
-    |
-    | used by
-    v
-Same or another agent
-  calls in, composes, writes the next spec
+| Layer | What it does |
+| --- | --- |
+| Quint | Apps are written in a subset of Quint. Temper has its own parser for that subset and refuses anything outside it. |
+| IR | The parser lowers the app to a closed intermediate form: the transition table (per move, the statuses it starts from, its guard, its effects and follow-ons), content-hashed. |
+| Proofs | Admission turns each rule into obligations, has cvc5 or Z3 discharge them, and has a small proof checker (Ethos, Carcara and a Lean checker) accept the proofs. A solver's "unsat" is not taken on trust. |
+| Rust modules | Modules an app calls are compiled to WebAssembly and proved against their stated rules with Verus. The module host has no compiler in it. |
+| Simulation | The app runs on fixed seeds under injected faults (see below). |
 
-Tools build on tools.
+The formal models of the kernel itself are in `models/` (Stateright, Quint, Verus) and the Lean proofs are in `proofs/lean`. `docs/MODELS.md` says what each states and what it leaves out, and `docs/TRUSTED-BASE.md` lists what a proven verdict still believes without proof.
+
+## Deterministic simulation (DST)
+
+The simulator in `crates/temper-sim` runs whole clusters of 3 to 5 production nodes in one process, from the same crates as the release build. Network, disk, clock, randomness and task scheduling are replaced at the I/O boundary by a seeded scheduler with simulated faults. One seed gives one run, and the same seed gives the same trace.
+
+The suite (`scenarios/suite`) is a storm that installs apps, drives moves and faults, and holds every step to the kernel's invariants, plus written schedules that each aim at one race. A failing seed prints the scenario, the seed, the commit and the assertion that broke, so a failure can be replayed exactly.
+
+Every bug the simulator finds in existing code is logged in [docs/DST-FINDINGS.md](docs/DST-FINDINGS.md), with whether it is open or fixed.
+
+## Planted bugs
+
+A check is only believed once it has been seen to fail. `plants/` holds 73 promise IDs, 358 patches in all. Each patch puts one known bug into the code, and `temper-v2 plant` applies it in a throwaway worktree, builds the workspace and requires the named check to fail on an assertion, not on a build error. A check that passes with its bug in place does not count as covering the promise.
+
+The promises themselves are in [SPEC.md](SPEC.md): 169 IDs, each with the rule, the reason, how it is checked (`proven`, `dst`, `structure`, ...), and the bug planted against it.
+
+## Repository layout
+
+| Path | What is there |
+| --- | --- |
+| `SPEC.md` | What the kernel promises. The single source the checks read. |
+| `crates/` | The kernel: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel` and the Quint crates are the `no_std` core; `temper-host`, `temper-serve`, `temper-api`, `temper-egress`, `temper-policy`, `temper-wasm` and `temper-sim` build on it. `temper-io` is the only crate that touches files, the environment or the clock. |
+| `checks/` | Every check, one script or program each. `temper-v2 check` runs them. |
+| `scenarios/` | DST scenarios and their `RED.md` records of failing seeds. |
+| `plants/` | The planted bugs. |
+| `models/`, `proofs/` | Formal models (Stateright, Quint, Verus) and Lean proofs. |
+| `promises/` | The ID list and routes generated from `SPEC.md`. |
+| `tools/` | The `temper-v2` CLI, first-run and setup scripts, the module compiler. |
+| `docs/` | Architecture, verification, DST findings, setup. Start with `docs/ARCHITECTURE.md`. |
+| `vendor/` | Pinned third-party code, including the runtime the nodes run on. `vendor/temperd/VENDORED.md` lists every local change. |
+
+## Quickstart
+
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.99.1), so `rustup` fetches it.
+
+```sh
+export TEMPER_V2_SPEC=$PWD/SPEC.md
+cargo build --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --locked -- -D warnings
 ```
 
----
+Run one check:
 
-## Ideas about the near future of software
-
-1) No CI. Agents prove each change against rules while they write it.
-2) Code is a cache: rules stay, code regenerated with better models.
-3) No staging, simulation instead.
-4) Humans direct in plain words, agents compile that into formal rules, humans don't read the formulas, only examples and counterexamples.
-5) Agents find the rules the human never knew to express (and ask to confirm them).
-6) The checker catches contradictions between human's rules while they're still directing.
-7) Unchecked/unproved code becomes legacy code.
-8) Branches come back as experiments (many versions at once, humans pick among winners).
-9) Software gets bred, not built.
-10) Slop is variation without selection.
-11) If UI is generated on the fly, design becomes the rules every generated screen must follow. A checker runs those rules on every generation.
-12) Apps evolve from how they're used.
-13) Everyone uses their own software version. One product becomes many personal versions, that stay compatible via shared rules.
-
-Temper embodies these ideas.
-
----
-
-## Quick start
-
-Temper is an HTTP server with an OData API. Agents talk to it directly, through one of the SDKs, or via the MCP bridge for stdio agent clients.
-
-**Start the kernel:**
-
-```bash
-temper serve --port 3000          # HTTP server, OData API, Observe UI
-temper serve --bind 127.0.0.1     # loopback only; default binds all interfaces (env: TEMPER_BIND_ADDR)
-temper decide --port 3000         # interactive review of pending governance decisions
+```sh
+cargo run -q --locked -p temper-v2 -- check --only 49-ir-vocabulary
 ```
 
-**Connect an agent (via MCP):**
+A check exits 1 on a finding and 2 when it could not run, saying why. Many checks need more than cargo: cvc5 and Z3, Verus, Lean 4.34, Quint 0.33, a nightly Rust, and Docker for the checks that run a node on a bucket. On x86-64 Linux, `tools/setup/setup.sh` installs each at its pinned version and verifies it. [docs/SETUP.md](docs/SETUP.md) says where each tool comes from.
 
-```json
-{
-  "mcpServers": {
-    "temper": {
-      "command": "temper",
-      "args": ["mcp", "--port", "3000"]
-    }
-  }
-}
+Run the simulator:
+
+```sh
+# one scenario, seeds 0 to 15
+cargo run -q --locked -p temper-v2 -- dst a_storm_holds_every_invariant --seeds 16
+
+# every scenario on 3 seeds, the first run twice to confirm the same trace
+cargo run -q --locked -p temper-v2 -- dst all --seeds 3 --twice-first 1
 ```
 
-`temper mcp` is a stdio bridge that proxies to the running server and exposes a sandboxed Python REPL with a `temper.*` API for submitting specs, creating entities, and invoking actions.
+A passing seed prints `trace <hash>` and exits 0. A failing one prints a `RED.md line:` you can replay with `--seed`.
 
-**Or call directly:** the Rust SDK (`temper-sdk`), the TypeScript SDK (`packages/temper-sdk-ts`), or any HTTP client against `/tdata`.
+Run a planted bug (list them with `ls plants/`):
 
-When an agent invokes an action no policy permits, the request is denied and recorded as a pending decision. `temper decide` walks the queue and lets you approve at a chosen scope — narrow, medium, or broad. The new rule loads without restart.
-
----
-
-## The shape of an app
-
-A description in Temper has four parts.
-
-- **Behavior** — what the system can do, and what it must never do. States, transitions, preconditions, and the safety properties that must hold in every reachable state.
-- **Data contract** — what the system exposes to callers. Entity types, properties, relationships, and the actions each type supports — published as a typed API.
-- **Authorization** — who can invoke which action on which resource under what conditions. Default-deny. Scope-based human approval, hot-loaded as the policy set grows.
-- **Application logic** — what runs inside the state machine. Sandboxed modules with per-call resource budgets, triggered inline by transitions.
-
-Each part is small enough for an agent to author and a human to read. The state machine is the contract; the application logic is what runs inside it.
-
-```text
-Description                          Runtime
-+----------------------+             +----------------------+
-| Behavior             |             | Typed API            |
-| Data contract        |  verified   | Enforced state       |
-| Authorization        | --------->  | machine              |
-| Application logic    |  deployed   | Audit log            |
-+----------------------+             +----------------------+
+```sh
+cargo run -q --locked -p temper-v2 -- plant <ID>
 ```
 
-A heartbeat scheduler with one inline-triggered module — taken from `reference-apps/crucible`:
+To run an app on a node end to end, see `tools/first-run/run.sh` and [docs/FIRST-RUN.md](docs/FIRST-RUN.md).
 
-```toml
-[automaton]
-name = "CrucibleScheduler"
-states = ["Idle", "Checking"]
-initial = "Idle"
+## How it is built
 
-[[action]]
-name = "Start"
-kind = "input"
-from = ["Idle"]
-to = "Checking"
-
-[[action.triggers]]
-name = "crucible_check_schedules"
-kind = "wasm"
-module = "crucible_scheduler_check"
-on_success = "CheckComplete"
-on_failure = "CheckFailed"
-```
-
-`Start` moves the entity from `Idle` to `Checking` and dispatches the WASM module. On success the runtime fires `CheckComplete`; on failure, `CheckFailed`. Either path is a verified transition.
-
----
-
-## Hot reload
-
-The kernel keeps running while specs and modules update. New revisions go live without a restart.
-
----
-
-## Evolution
-
-The system is split into a behavioral contract (the state machine) and the application logic (sandboxed modules). The split enables a self-improvement loop on either side, independent of the other.
-
----
-
-## What gets verified
-
-Every spec passes four layers before it is allowed to deploy.
-
-- **Symbolic** — every guard satisfiable, every invariant inductive.
-- **Model checking** — every reachable state visited; counterexamples printed on failure.
-- **Simulation** — the production code path runs against a fault-injected sandbox; failures reproduce under deterministic seeds.
-- **Property** — randomized action sequences with automatic counterexample shrinking.
-
-Runs on every build, in well under a second on a small spec.
-
-```bash
-$ temper verify --specs-dir ./specs
-L0 Symbolic:    PASSED  guards satisfiable, invariants inductive
-L1 Model Check: PASSED  reachable states explored
-L2 Simulation:  PASSED  fault-injected runs
-L3 Property:    PASSED  randomized cases
-```
-
----
-
-## Built on Temper
-
-- **[Katagami](https://github.com/arni-labs/katagami)** by [@arni0x9053](https://x.com/arni0x9053) — a library of agent-researched design languages. Each language ships as a verified spec plus a rendered embodiment of canonical UI elements. [Writeup](https://x.com/arni0x9053/status/2045594733654020449).
-- **[Crucible](https://arunparthiban.substack.com/p/crucible-building-an-agentic-infrastructure)** by [Arun Parthiban](https://arunparthiban.substack.com/) — agentic infrastructure: agents, environments, sessions, governed lifecycle.
-
----
-
-## Compatible agents
-
-Temper exposes an HTTP API and a stdio MCP bridge. Anything that speaks HTTP or MCP can drive it.
-
-Claude Code · OpenClaw · Pydantic AI · LangChain · custom HTTP / MCP clients
-
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────┐
-│  Agent  (Claude Code, OpenClaw, custom, ...)        │
-└────────────────────────┬────────────────────────────┘
-                         │  MCP (optional)
-                         ▼
-┌─────────────────────────────────────────────────────┐
-│  temper mcp  —  stdio bridge                        │
-│  sandboxed Python REPL, temper.* API                │
-└────────────────────────┬────────────────────────────┘
-                         │  HTTP / OData
-                         ▼
-┌─────────────────────────────────────────────────────┐
-│  Temper Kernel  (HTTP + OData server)               │
-│                                                     │
-│   Specs → Verify → Deploy                           │
-│   AuthZ · WASM Triggers · Query                     │
-│   Events · Observe · Evolve                         │
-└─────────────────────────────────────────────────────┘
-```
-
-The kernel is static across deployments. Specs, data models, policies, and application modules are what change — and they hot-reload.
-
-Full architecture in [docs/PAPER.md](docs/PAPER.md). Positioning in [docs/POSITIONING.md](docs/POSITIONING.md).
-
----
-
-## What Temper is and is not
-
-Temper is a verified runtime for the systems agents build.
-
-|                                              |                                                                                                                                                            |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Not the runtime the agent runs in.**       | Hosted agent platforms and harness CLIs run the agent itself. Temper is what the agent reaches into from wherever it runs. *(You can also build a hosted agent runtime on Temper — Crucible does.)*                                                                                                                |
-| **Not a framework for the agent loop.**      | SDKs and harnesses handle prompts, tools, and conversation. Temper holds what the loop calls into: verified state, governed integrations, typed APIs. *(An agent's state can also live entirely on Temper — see TemperPaw.)*                                                                                       |
-| **Not a backend-as-a-service.**              | A BaaS gives you CRUD from a data schema; the rules of the system are implicit. Temper compiles a runtime from an explicit behavioral contract — legal transitions, required invariants — and verifies the contract before it runs.                                                                                |
-| **Not a workflow builder.**                  | No imperative or visual flow editor. Capabilities are declared as verified state machines that any caller can use.                                                                                                                                                                                                  |
-
----
-
-## Status
-
-Version 0.1.0. The architecture is stabilizing; the API surface is not frozen. Deployed on Railway; Katagami runs on it in production.
-
----
-
-## How it's implemented
-
-<details>
-<summary>The specification model, in detail</summary>
-
-**Behavior** is expressed as an I/O Automaton specification (Nancy Lynch and Mark Tuttle, 1987), serialized as TOML and conventionally named `*.ioa.toml`. I/O Automata were chosen over TLA+ because the precondition/effect structure of actions maps directly onto how the runtime evaluates a transition, and the input/output/internal classification of actions maps cleanly onto how actors process messages. The same artifact is the verification target and the runtime execution artifact, which is the property that keeps proof and implementation aligned.
-
-**Data contract** is expressed in CSDL (Common Schema Definition Language) from the OData v4 standard, serialized as XML and conventionally named `*.csdl.xml`. CSDL was chosen over GraphQL because agents need a rigid, machine-parseable contract rather than negotiated response shapes. A running Temper server publishes the full schema at `GET /tdata/$metadata`.
-
-**Authorization** is expressed in Cedar, Amazon's declarative policy language. Cedar's `(principal, action, resource, context)` evaluation model maps onto the request structure exposed by the OData layer. Its default-deny posture is enforced at the policy engine, and generated policies from approved decisions are hot-loaded without downtime.
-
-</details>
-
-<details>
-<summary>The verification cascade, in detail</summary>
-
-- **L0 — symbolic reasoning.** Z3 SMT solver. Checks guard satisfiability (no dead transitions) and invariant inductiveness.
-- **L1 — exhaustive model checking.** Stateright. Breadth-first exploration of the reachable state space; every reachable state is visited, every invariant is checked at every state.
-- **L2 — deterministic simulation testing (DST).** The same Rust `TransitionTable` the server runs is executed against a simulated backend with seeded fault injection. Failures reproduce deterministically under the same seed.
-- **L3 — property-based testing.** proptest. Randomized action sequences with automatic shrinking on failure.
-
-</details>
-
-<details>
-<summary>Crate overview</summary>
-
-| Crate | Purpose |
-|-------|---------|
-| **temper-spec** | IOA TOML + CSDL parsers, compiles to StateMachine IR |
-| **temper-verify** | L0–L3 verification cascade (Z3, Stateright, DST, proptest) |
-| **temper-jit** | TransitionTable builder, hot-swap controller |
-| **temper-runtime** | Actor system, bounded mailboxes, event sourcing, SimScheduler |
-| **temper-server** | HTTP/axum, OData routing, entity dispatch, idempotency |
-| **temper-odata** | OData v4: path parsing, query options, `$filter`/`$select`/`$expand` |
-| **temper-authz** | Cedar-based authorization engine |
-| **temper-observe** | OTEL spans + metrics, trajectory tracking |
-| **temper-evolution** | O-P-A-D-I record chain, evolution engine |
-| **temper-wasm** | WASM sandboxed integrations with per-call resource budgets |
-| **temper-mcp** | MCP server, Monty sandbox (execute tool) |
-| **temper-platform** | Hosting platform, verify-deploy pipeline, skill catalog |
-| **temper-optimize** | Query + cache optimizer, N+1 detection |
-| **temper-store-postgres** | Postgres event journal + snapshots (multi-tenant) |
-| **temper-store-turso** | Turso/libSQL event journal + snapshots |
-| **temper-store-redis** | Distributed mailbox, placement, cache traits |
-| **temper-cli** | CLI: parse, verify, serve, mcp, decide |
-| **temper-sandbox** | Shared Monty sandbox infrastructure |
-| **temper-sdk** | HTTP client library for Temper server |
-| **temper-codegen** | Generates Rust actor code from CSDL + behavioral specs |
-| **temper-store-sim** | In-memory deterministic event store with fault injection |
-| **temper-wasm-sdk** | SDK for writing WASM integration modules |
-| **temper-macros** | Proc macros: `#[derive(Message)]`, `#[derive(DomainEvent)]` |
-| **temper-ots** | Open Trajectory Specification — DST-compatible trajectory capture for agent decisions |
-
-</details>
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+Agents write most of the code and are held to the same rules as any contributor: a change lands only if the checks, the models and the simulator say it keeps its promises, and a new simulator scenario must be seen failing on its assertion before the code that fixes it exists. [AGENTS.md](AGENTS.md) holds the rules.
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
-
-Copyright (c) 2026 [Sesh Nalla](https://github.com/nerdsane) / [Rita Agafonova](https://github.com/rita-aga)
+MIT or Apache-2.0, at your option.

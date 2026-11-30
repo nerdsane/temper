@@ -1,0 +1,18 @@
+check: 49-quint-skin
+line: quint-skin: form_timer_key.qnt: Quint refuses it and v2 accepts it
+why: S-IR-02: the entry's defect (v1's max_occurrences, L2-040): a timer takes a maximum fire count, which the skin accepts and nothing reads at run time. Quint's typechecker refuses the key, so v2 taking it is the file both must refuse.
+
+diff --git a/crates/temper-quint/src/typecheck.rs b/crates/temper-quint/src/typecheck.rs
+index 108b1541..44bea16f 100644
+--- a/crates/temper-quint/src/typecheck.rs
++++ b/crates/temper-quint/src/typecheck.rs
+@@ -795,6 +795,9 @@ impl<'p, 'a> Checker<'p, 'a> {
+                 None => {
+                     let mut made = BTreeMap::new();
+                     for field in fields {
++                        if field.label.text == "max_fires" {
++                            continue;
++                        }
+                         let found = self.infer(module, &field.value, env, below.child())?;
+                         made.insert(field.label.text.to_string(), found);
+                     }

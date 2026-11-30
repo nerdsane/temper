@@ -1,0 +1,26 @@
+check: 43-no-issuer
+line: key_make makes a credential or key at boot
+why: S-AUTH-09: the seam's start calls a function named for making a key, which keeps it as it is, with no call to the seal, so only its name can catch it. A start makes no key (S-CLUSTER-02).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index f38a07901..b9819a6f4 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3861,7 +3861,17 @@ impl MoveMachine {
+     }
+ }
+ 
++/// A key of this node.
++fn key_make(now: u64) -> crate::seal::KeyMaterial {
++    crate::seal::KeyMaterial::from_bytes(temper_ir::hash::sha256(&now.to_be_bytes()).0)
++}
++
+ impl ActorMachine for MoveMachine {
++    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
++        let _ = key_make(txn.now());
++        Ok(())
++    }
++
+     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+ 
+     /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be

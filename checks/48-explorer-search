@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# The explorer's search, on small step functions of its own and on small apps through the production step
+# (checks/explorer), each read three ways on one instance: the explorer, Stateright driving the same step,
+# and TLC on a module of its own. They
+# must reach one state set, with and without the renaming shortcut, and agree on each rule and its first
+# bad run. The report's bounds, coverage and depth must be exactly true however the search was cut short,
+# a run that does not replay must refuse as a checker defect, and fairness must read as TLC reads it.
+# Its budgets are refused by name, and it must stay under B-04's numbers: bytes per explored state on the
+# actual heap, and instructions per generated state beside Stateright's. On random systems the explorer must
+# end as Lean's model of the search does, with the difference that is known counted (checks/explorer/src/
+# lean_agreement.rs), and seeing a state again must spend no bytes, while a refused send spends what its run
+# keeps. What waits on the corpus's apps, C-12's proofs, the small checker, Jev and the shell, it prints as not yet.
+# A hardware counter counts those instructions, and the background checks' VMs have none. There valgrind counts them, each side in
+# a process of its own, to within 1% of the counter and the same on every run, and a lost comparison fails here. On a
+# machine with neither that part could not run, and this exits 2 once every other part is judged: the laptop's hourly
+# `checks/48-explorer-search instructions`, which fails where there is no counter and writes the result to
+# run/corpus-latest, is in no gate, so it stands in for nothing here.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer", "proofs/lean/explorer", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
+set -uo pipefail
+# Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# Built from a copy, starting from its pinned lock file. So a crate of ours gaining a dependency neither
+# stops this program from building nor changes the tree.
+# One copy for the three scripts that build it, under a lock held to the end (checks/explorer/program.sh).
+. checks/explorer/program.sh || exit 2
+cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
+"$CARGO_TARGET_DIR/release/explorer-check" "${1:-search}" "$scratch"

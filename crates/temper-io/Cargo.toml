@@ -1,0 +1,13 @@
+[package]
+name = "temper-io"
+version = "0.1.0"
+description = "The only crate that touches the operating system"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }

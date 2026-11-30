@@ -1,0 +1,17 @@
+check: an_evolved_apps_module_answers_on_a_running_node
+line: the module the second version added did not answer on a node that took the app up under the first
+by: v2-evolve-free
+why: S-EVOLVE-10: a move runs under the bundle its app serves, and so do the module calls it asks. This patch has a node keep an app's outside work under whatever bundle it was first loaded under, once it has one, so a node that took the app up under held-first's counter (no door, no module) runs the pager's module calls on that work after the app evolves, and each ends CouldNotCall, Failed, as on a production node before the fix.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -1106,7 +1106,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
+             return;
+         };
+         match self.apps.iter_mut().find(|work| actor.starts_with(&work.prefix)) {
+-            Some(work) if work.bundle.as_ref() == Some(bundle) => {}
++            Some(work) if work.bundle.is_some() => {}
+             Some(work) => match &work.started {
+                 Some((started, seam)) if started == bundle => {
+                     let seam = seam.clone();

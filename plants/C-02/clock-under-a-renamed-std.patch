@@ -1,0 +1,18 @@
+check: 47-determinism
+line: crates/temper-step/src/lib.rs:6:13: nondeterministic_instant_now: call to nondeterministic `std::time::Instant::now`
+why: with std renamed, rustc prints os::time::Instant::now, and a list compared by that text
+matches nothing. The definition is the same clock.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 5747521..acbd792 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -13,2 +13,8 @@
+ 
++extern crate std as os;
++
++pub fn read() {
++    let _ = os::time::Instant::now();
++}
++
+ extern crate alloc;

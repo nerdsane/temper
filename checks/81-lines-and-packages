@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Each kernel crate stays within its line budget, the kernel crates stay below the number Sesh set, which
+# began as v1's lines, and the pinned runtime's lines are said on a line of their own (decision 118). The
+# outside packages stay below upstream's, and none is added without Sesh's words. The program is built here with rustc, so a build that fails exits 2 and
+# can't pass for a finding.
+# covers = ["B-13"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt", ".cargo", "tools/temper-v2/src/budgets.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/outside-packages.txt"]
+set -euo pipefail
+program="${CARGO_TARGET_DIR:-target}/budgets/budgets"
+mkdir -p "$(dirname "$program")"
+rustc --edition 2024 --cap-lints allow -o "$program" tools/temper-v2/src/budgets.rs || exit 2
+exec "$program" lines-and-packages

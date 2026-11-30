@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -197,7 +197,7 @@
+     | .call request paths => .call ⟨request.1, request.2.eval view⟩ paths
+   senderType := ownType
+   sender := ownId
+-  input := applyEffects followOn.input view blankRow
++  input := blankRow
+ 
+ /-- The rows a move's commit arms, in the order its action declares them. -/
+ def armedBy (move : Attempt) (view : MoveSlot → Row) : List Queued :=

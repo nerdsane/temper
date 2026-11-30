@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# What a module call gives its module is of its contract's input type (S-MODULE-04, S-IR-04; DST findings 195). Through
+# the production generator and the one loader, and on the production machine under the production Cedar door, the input
+# a move's commit stored for its module call is read as the kernel reads it to start the call: a record whose Ask is a
+# sum of one variant per ask gives its module the variant's payload, its contract's input record, as a record whose Ask
+# is that record does; a call whose input is a variant around a record of other fields is refused at load, since no call
+# of it can be given its declared input (checks/module-input-type/inputs.rs).
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-IR-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-input-type", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint \
+    -p temper-quint-parser -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/inputs" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    checks/module-input-type/inputs.rs || exit 2
+"$built/inputs" "$PWD/checks/module-input-type"

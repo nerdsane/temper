@@ -1,0 +1,26 @@
+==== shop
+fill exit 0 in 2.47s; read: moves=35 moves_with_modules=0 rules=6
+admission: will not run: the proof checker is not the one this release's key names
+admission exit 1 in 9.11s
+find: ‘st5/shop’: No such file or directory
+==== shop-no-rules
+fill exit 0 in 0.35s; read: moves=35 moves_with_modules=0 rules=0
+admission: will not run: the proof checker is not the one this release's key names
+admission exit 1 in 13.55s
+find: ‘st5/shop-no-rules’: No such file or directory
+==== coord
+fill exit 0 in 0.14s; read: moves=5 moves_with_modules=0 rules=3
+admission: will not run: the proof checker is not the one this release's key names
+admission exit 1 in 5.32s
+find: ‘st5/coord’: No such file or directory
+==== module
+fill exit 0 in 0.34s; read: 
+admission: will not run: the proof checker is not the one this release's key names
+admission exit 1 in 4.01s
+find: ‘st5/module’: No such file or directory
+==== c-three
+fill exit 0 in 1.62s; read: moves=15 moves_with_modules=0 rules=3
+admission: will not run: the proof checker is not the one this release's key names
+admission exit 1 in 3.15s
+find: ‘st5/c-three’: No such file or directory
+ 18:04:21 up 22:03,  0 user,  load average: 146.77, 117.56, 82.05

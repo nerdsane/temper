@@ -1,0 +1,19 @@
+check: 49-skipped-checkpoint-reported
+line: was due a checkpoint and stored none, and its machine told []
+by: v2-actor-db-cap
+why: S-CLUSTER-07 and S-LOG-10 at release 2 (WRITES_CHECKPOINTS true): a record actor's commit that is due a checkpoint and stores none, since a dedup entry's chain head is in no row it can read, still commits and takes nothing out, but the miss checkpoint_due_at returns is dropped where the append is made, so the machine gives its node nothing to report: no note, no serve.log line and no node's status names it, and the operator learns of it only when the log reaches the database cap (t-v2-checkpoint-miss-reported).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index f2e56ad38d..f095d0c555 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4025,8 +4025,7 @@ impl MoveMachine {
+     ) -> Result<MoveReply, MachineError> {
+         let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+         let checkpoints = checkpoints.map(|app| (app, self.caps));
+-        let (reply, missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
+-        self.missed.extend(missed);
++        let (reply, _missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
+         Ok(reply)
+     }
+ 

@@ -1,0 +1,15 @@
+--- a/Translation/Questions.lean
++++ b/Translation/Questions.lean
+@@ -103,7 +103,11 @@
+ the rule, so assuming it adds no assumption (S-VERIFY-03). -/
+ def singleRecordQuestions (app : App) (recordType : String)
+     (holds helper : Expr OneRecord .bool) : List Question :=
+-  (actionsOn app recordType).map (keepsFact (.and holds helper))
++  (actionsOn app recordType).map fun action =>
++    .implies
++      (.conj (assumingBefore action (factAbout movedRecord (.and holds helper)))
++        (moveAllowed action))
++      (factAbout (termsAfter action (recordBefore action)) holds)
+ 
+ /-- What a cross-record rule reads, as terms. -/
+ def pairReads (left right : RowTerms) : TwoRecords → RowTerms

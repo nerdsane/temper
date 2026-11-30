@@ -1,0 +1,5 @@
+; `resolution`: with the polarity false, neither clause holds the side it gives up, so neither literal goes.
+(proves @this)
+(suppose @x (or p q))
+(suppose @y (or (not p) (= a b)))
+(step @s resolution (@x @y) (false p) (or q (= a b)))

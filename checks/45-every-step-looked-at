@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# The assertion library looks at the whole world, and every core checks its own rules, on every transition of every
+# scenario and so of every run of the checks. Two settings can make those looks rarer, for a budget that measures many thousands
+# of actors, where each look reads every one of them: the simulator's `Options::steps_between_whole_looks` and the
+# vendored harness's `Cluster::validate_cores_every`. Both start at one, every step, and only
+# checks/overdue-timers/measure.rs, the overdue timers' budget, may name either outside the two files that define
+# them. In those two files nothing sets them to anything else: the simulator sets its option only to one, passes it to
+# the harness, and reads it where it decides whether to look, and the harness sets its count only to one or to what it
+# is handed. So no scenario, and nothing a scenario calls, can look less often than every step. DST review R-8.
+# What this can't see: a setting of another name that skips a look, which the assertion library's own check
+# (45-assertion-backends) and the canaries are for.
+# Exit 1 means a rule is broken, and exit 2 that this could not tell.
+# covers = ["C-10"]
+# route = "structure"
+set -uo pipefail
+
+sim=crates/temper-sim/src/lib.rs
+harness=vendor/temperd/crates/dst/src/lib.rs
+budget=checks/overdue-timers/measure.rs
+broken=0
+
+rule_broken() {
+    echo "every-step-looked-at: $*"
+    broken=1
+}
+
+cannot_tell() {
+    echo "every-step-looked-at: $*" >&2
+    exit 2
+}
+
+for file in "$sim" "$harness" "$budget"; do
+    [ -f "$file" ] || cannot_tell "$file is not here"
+done
+command -v git >/dev/null || cannot_tell "no git to list the tree with"
+
+# Who names either setting, in any tracked file but this one and the records of what the vendored tree changed.
+named="$(git grep -l -E 'steps_between_whole_looks|validate_cores_every|validate_every' -- . \
+    ':(exclude)checks/45-every-step-looked-at' ':(exclude)vendor/temperd/VENDORED.md')" ||
+    cannot_tell "git grep found neither setting anywhere, so this read nothing"
+while IFS= read -r file; do
+    case "$file" in
+    "$sim" | "$harness" | "$budget") ;;
+    *) rule_broken "$file names a setting that makes the looks at the world rarer: only $budget may" ;;
+    esac
+done <<<"$named"
+grep -q 'steps_between_whole_looks' "$budget" ||
+    cannot_tell "$budget no longer names steps_between_whole_looks, so this check's list is out of date"
+
+# What one line of a file does with a name, as its words, with every space taken out.
+uses() {
+    grep -nE "$2" "$1" | sed -E 's/[[:space:]]+//g'
+}
+
+# The simulator: a field, its default of one, what prints it, what hands it to the harness, and where it decides.
+while IFS= read -r line; do
+    text="${line#*:}"
+    case "$text" in
+    "pubsteps_between_whole_looks:u64,") ;;
+    "steps_between_whole_looks:1,") ;;
+    '.field("steps_between_whole_looks",&self.steps_between_whole_looks)') ;;
+    "sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);") ;;
+    "letlooks=(self.transitionsasu64).is_multiple_of(self.options.steps_between_whole_looks);") ;;
+    *) rule_broken "$sim:${line%%:*} does something new with steps_between_whole_looks: $text" ;;
+    esac
+done < <(uses "$sim" 'steps_between_whole_looks|validate_cores_every')
+[ "$(uses "$sim" 'steps_between_whole_looks' | grep -c ':steps_between_whole_looks:1,$')" -eq 1 ] ||
+    rule_broken "$sim: steps_between_whole_looks does not start at one, in one place"
+
+# The harness: its count, which starts at one and is set only by the one function that takes it.
+while IFS= read -r line; do
+    text="${line#*:}"
+    case "$text" in
+    "validate_every:u64,") ;;
+    "validate_every:1,") ;;
+    "pubconstfnvalidate_cores_every(&mutself,steps:u64){") ;;
+    "self.validate_every=steps;") ;;
+    "ifself.steps_unvalidated<self.validate_every{") ;;
+    *) rule_broken "$harness:${line%%:*} does something new with validate_every: $text" ;;
+    esac
+done < <(uses "$harness" 'validate_every|validate_cores_every')
+[ "$(uses "$harness" 'validate_every' | grep -c ':validate_every:1,$')" -eq 1 ] ||
+    rule_broken "$harness: validate_every does not start at one, in one place"
+
+if [ "$broken" -eq 0 ]; then
+    echo "every-step-looked-at: every scenario looks at the world and checks every core on every step"
+fi
+exit "$broken"

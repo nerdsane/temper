@@ -1,0 +1,11 @@
+wrong: undoing a run leaves each move on the canonical records
+must-break: undoRenamings_replays
+--- a/Explorer/RealRun.lean
++++ b/Explorer/RealRun.lean
+@@ -64,5 +64,5 @@
+         match undoRenamings sys canon kit (kit.andThen toCanonical next) (canon after) rest with
+         | .error defect => .error defect
+-        | .ok moves => .ok (kit.renameMove (kit.undo toCanonical) move :: moves)
++        | .ok moves => .ok (move :: moves)
+ 
+ /-- The actual run to the end of a stored trail, once it has replayed and shown that it breaks the

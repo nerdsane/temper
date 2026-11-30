@@ -1,0 +1,25 @@
+[package]
+name = "temper-serve"
+version = "0.1.0"
+description = "The serving binary: a production node, its way in and what admission's verdict lets it load"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "temper-serve"
+path = "src/bin/temper-serve.rs"
+
+[dependencies]
+temper-api = { path = "../temper-api" }
+temper-egress = { path = "../temper-egress" }
+temper-host = { path = "../temper-host" }
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+temper-wasm = { path = "../temper-wasm" }
+temperd-runtime = { path = "../../vendor/temperd/crates/runtime" }
+temperd-s3 = { path = "../../vendor/temperd/crates/s3" }
+
+[lints]
+workspace = true

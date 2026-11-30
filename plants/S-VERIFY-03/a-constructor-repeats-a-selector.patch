@@ -1,0 +1,19 @@
+check: 43-small-checker
+line: a_constructor_repeats_a_selector_to_prove_false: the checker accepted a proof of a false claim
+why: S-VERIFY-03: a constructor may repeat a selector again, so one selector reads two fields, and the checker accepts a proof of false from no facts, and through a lemma a false rule whose own question has no bad signature.
+
+diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
+index 81387afe..15775011 100644
+--- a/crates/temper-step/src/terms.rs
++++ b/crates/temper-step/src/terms.rs
+@@ -8311,10 +8311,6 @@ impl Terms {
+             @*/
+             {
+                 /*@ let ghost place = each.index@ as int; @*/
+-                let selector: &str = field.selector.as_str();
+-                if !names.insert(selector) {
+-                    return Err(TermError::BadDatatype);
+-                }
+                 /*@
+                 proof {
+                     a_new_name_is_said_once(said, constructors@, at, place);

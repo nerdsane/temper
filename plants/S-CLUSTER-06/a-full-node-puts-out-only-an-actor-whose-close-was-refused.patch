@@ -1,0 +1,17 @@
+check: 83-open-files
+line: no node put an idle actor out to make room, so the table was not pressed
+by: v2-dst-claims
+why: S-CLUSTER-06: SPEC promises that idle cost follows pending work, not data: a node unloads an actor once nothing is pending, so the records it holds are bounded by its disk and not by its file table, and a full node puts out its least recently used idle actor to make room for a new one. This patch has the execution core, when the node is full, choose only among idle actors whose earlier close was refused, which no fault-free run has, so it never closes one to make room; each actor past the table's 20 waits out its room wait and its move is refused at capacity, the client sending it again until idle actors time out. On checks/83-open-files both runs (60 and 120 records over two nodes of 160 files) press past what the table holds, and the check sees that no node ever put an idle actor out to make room.
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1102,7 +1102,7 @@
+         let oldest = self
+             .actors
+             .iter()
+-            .filter(|(_, s)| s.idle() && !s.pinned && s.close_retry_at_ms.is_none())
++            .filter(|(_, s)| s.idle() && !s.pinned && s.close_retry_at_ms.is_some())
+             .min_by_key(|(name, s)| (s.last_started_ms, name.as_str()))
+             .map(|(name, _)| name.clone());
+         if let Some(actor) = oldest {

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Inside the kernel only the egress crate holds an HTTP client, apart from the pinned runtime's own,
+# and every outbound connection goes through its one parse and connect check: who links a client, the
+# door included, from the resolved crate graph; who can open a connection or names a client, from every
+# file of every kernel crate; who calls the runtime's bucket client, who dials a TcpStream, or the client
+# from the module host, from the compiler's own resolving, under the settings in checks/one-way-out/. The
+# OS network acts on TLS before it dials, and the way in, one file of the I/O crate, dials nothing. The
+# client offers no caller a connection, and its one parse and connect check are held word for word in
+# checks/one-way-out/held.rs. Modules get none of the client, and no name or string in a kernel crate says
+# adapter or names a service or a host.
+# covers = ["S-DOOR-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", "checks/one-way-out", ".cargo", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
+set -euo pipefail
+cargo run -q --locked -p temper-v2 -- crate-graph
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/one-way-out" tools/temper-v2/src/structure/one_way_out.rs || exit 2
+"$built/one-way-out"

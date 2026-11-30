@@ -1,0 +1,20 @@
+check: 49-status-timers
+line: status-timers: a settle took a wait out of Waiting, and its commit holds [] of the timer
+why: S-WORK-01, a move that takes its record out of the timed status plans no cancel of its timer, so a record that left the status keeps its arming, and the setting made when it entered stays live
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index 4ac6fecbd..1097a73cf 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -3610,11 +3610,6 @@ fn status_plans<S: ValueSide>(
+             let Ok(cancels) = side.follows(&leaves) else {
+                 return Err(cannot_apply(&timer.name));
+             };
+-            if cancels {
+-                plans.push(Planned::CancelTimer {
+-                    timer: timer.name.clone(),
+-                });
+-            }
+             /*@
+             proof {
+                 if cancels {

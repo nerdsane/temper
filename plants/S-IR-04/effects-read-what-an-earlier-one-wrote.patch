@@ -1,0 +1,20 @@
+check: 49-quint-walks-the-step
+line: press on r0: the Pager at r0 differs: Quint has
+why: S-IR-04: the entry's variant: a move's effects apply in v1's sequential order, so one reads what an earlier one wrote, and the step's result differs from Quint's, whose next state reads the state before the move.
+
+diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
+index 7e331165..7863aeb2 100644
+--- a/crates/temper-step/src/interpret.rs
++++ b/crates/temper-step/src/interpret.rs
+@@ -2780,7 +2780,10 @@ fn apply_effect<S: ValueSide>(
+             field,
+             value,
+         } => {
+-            let value = evaluate(side, value, frame, depth.child())?;
++            let _ = frame;
++            let row = side.get(table_of(&writes.next, &action.record)?, id)?;
++            let in_order = Frame::over(app, &writes.next).reading_this(&row, id);
++            let value = evaluate(side, value, &in_order, depth.child())?;
+             writes.set_field(side, &action.record, id, field, &value)?;
+         }
+         Effect::Set {

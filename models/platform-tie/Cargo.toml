@@ -1,0 +1,20 @@
+[package]
+name = "platform-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the platform model and holds the production platform logs to it, both ways"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-kernel = { path = "../../crates/temper-kernel" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1
+debug = false
+
+# Each request folds its whole log and checks each key it's given, so the crates it walks run at the workspace's own level for them.
+[profile.dev.package."*"]
+opt-level = 3

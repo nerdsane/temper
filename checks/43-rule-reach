@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# How far each rule of an app of every form reaches, which its verdict rests on: a rule is one actor's only where it
+# ranges over its group's root by one binder and reads a table otherwise only by a lookup written in place, keyed by
+# as many ChildId steps over that bound id as the table is below the root, and a rule not proven that reaches another
+# actor's records is refused as needing coordination (DST findings 205, 206).
+# None of this is a path production takes, so 61-no-unrun-code doesn't count what this runs as run (decision 109), as
+# with 49-paths-nothing-else-runs: what only this reaches is on that check's list, and in docs/NOT-WIRED.md.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-03"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/rule-reach", "checks/quint-skin", "crate:temper-check", "crate:temper-ir", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+crates=(temper-check temper-ir)
+packages=()
+externs=()
+for crate in "${crates[@]}"; do
+    packages+=(-p "$crate")
+    externs+=(--extern "${crate//-/_}=$libs/debug/lib${crate//-/_}.rlib")
+done
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
+rustc --edition 2024 -o "$built/reach" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/rule-reach/reach.rs || exit 2
+"$built/reach"

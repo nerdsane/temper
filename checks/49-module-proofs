@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Admission refuses a module unless Verus proves it against a specification generated from its contract. Through the
+# production proof step, Verus itself and the production install checks: a sound module passes, also one that says
+# assume in a comment, and refused are a value its contract forbids (a negative amount where the contract says at least
+# zero), an author's `ensures true`, an ensures through assume(false), admit, external_body in each spelling, an assumed
+# spec, a macro, unsafe code, a source that closes or leaves open the place it is put in, an answer of another type, and
+# a branch on `cfg!`, which reads the target it is built for: Verus runs for the host and rustc builds for wasm32, so
+# Verus would prove a branch no node runs.
+# A call under a cfg attribute, and a cfg_attr, are refused too, and a sound module that says cfg only in a comment, a
+# string or a longer name passes.
+# What reads the place a source sits in is refused when called: line!(), with its bound set between the line Verus
+# reads and the line rustc builds (read from the two files admission writes), column!(), file!() and module_path!(),
+# and each under another name a `use` item gives it (cfg as c, line as here, in a brace group). A
+# sound module whose variables are named cfg, line, column, file and module_path passes, and a source's own
+# `global size_of usize == 8` proves and then stops rustc's build for wasm32. A constraint a guard checks at the
+# boundary is not held to a proof, and a rule resting on a score staying under 100, with neither a guard nor a constraint,
+# is rejected as false. A Verus that can't run, or that proves nothing and exits 0, passes nothing. A tool run by admission
+# sees no environment and Verus needs one, so this runs the production step with a Verus that has its environment back
+# (docs/NOT-WIRED.md). A guest kit is proved with each module that starts from it: a call that keeps to a kit function's
+# requires proves through its ensures, and the same call past them is refused on that precondition.
+# covers = ["S-MODULE-08"]
+# route = "proven"
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+solvers="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$solvers" ]; then
+    echo "module-proofs: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+for tool in cvc5 z3 ethos logos module_compile; do
+    [ -x "$solvers/$tool" ] || { echo "module-proofs: no $tool in $solvers, so this can't run" >&2; exit 2; }
+done
+[ -f "$solvers/cpc/Cpc.eo" ] || { echo "module-proofs: no cpc/Cpc.eo in $solvers, so this can't run" >&2; exit 2; }
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-admission -p temper-check -p temper-ir || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/proofs" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_admission=$target/libtemper_admission.rlib" \
+    --extern "temper_check=$target/libtemper_check.rlib" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    checks/module-build/proofs.rs || exit 2
+# Verus itself, as admission runs it: its driver with only the two settings Sesh allowed it (decision 120).
+verus="$(readlink -f "$(command -v verus)")" || exit 2
+compiler="$(rustc --print sysroot)/bin/rustc"
+macros="$(dirname "$(readlink -f "$verus")")/libverus_builtin_macros.so"
+[ -x "$compiler" ] && [ -f "$macros" ] || exit 2
+mkdir -p "$built/silent"
+printf '#!/bin/sh\nexit 0\n' > "$built/silent/rust_verify"
+chmod +x "$built/silent/rust_verify"
+"$built/proofs" "$verus" "$compiler" "$macros" "$built" "$built/silent/verus" "$solvers"

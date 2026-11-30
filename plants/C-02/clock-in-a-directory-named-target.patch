@@ -1,0 +1,24 @@
+check: 40-core-build
+line: crates/temper-step/src/target/mod.rs names std
+why: the OS clock sits in a directory that shares its name with the build output.
+
+diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
+index 7f3bb74..77f5bb6 100644
+--- a/crates/temper-step/src/lib.rs
++++ b/crates/temper-step/src/lib.rs
+@@ -12,2 +12,4 @@
+ #![no_std]
++mod target;
++pub use target::elapsed_ms;
+ 
+diff --git a/crates/temper-step/src/target/mod.rs b/crates/temper-step/src/target/mod.rs
+new file mode 100644
+index 0000000..e7bd9d0
+--- /dev/null
++++ b/crates/temper-step/src/target/mod.rs
+@@ -0,0 +1,5 @@
++extern crate std;
++
++pub fn elapsed_ms() -> u128 {
++    std::time::Instant::now().elapsed().as_millis()
++}

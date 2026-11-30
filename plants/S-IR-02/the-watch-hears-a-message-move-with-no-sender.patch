@@ -1,0 +1,18 @@
+check: 49-quint-forms
+line: S-VERIFY-05's watch on the entry's machine compared the step over solver terms with the step over values on the move the message caused
+why: S-IR-02: the step of a move a message caused is handed its sender, but the watch that reads the move again is handed none, so S-VERIFY-05's second reading judges that move as if no record had sent it, and the two readings of one move part.
+by: plantwriter
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 8d4fd22a6..9201d2b66 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2347,7 +2347,7 @@ impl MoveMachine {
+             None => step(&self.table, records, &one),
+         };
+         if let Some(watch) = &mut self.watch {
+-            watch.decided(records, (&one, sender), &outcome);
++            watch.decided(records, (&one, None), &outcome);
+         }
+         match outcome {
+             StepOutcome::Refused(refused) => Err(refused.refusal.into()),

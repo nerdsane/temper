@@ -1,0 +1,211 @@
+//! What a caller may hear, read off the state by a reading of the policy and the record of its own. Nothing here reads the
+//! order `door` goes in, or what its rules switch.
+
+use crate::model::*;
+use stateright::Property;
+
+/// What the policy says of this request on this state: `Some(permit)`, or `None` if it runs out. This is the bundle's table
+/// of statements, read directly.
+pub fn policy_says(s: &State, r: &Request) -> Option<bool> {
+    if r.input == Input::Deep {
+        return None;
+    }
+    let member = r.caller == Caller::Member && s.member_holds;
+    Some(match r.act {
+        Act::Open => member || (r.caller == Caller::Owner && r.input == Input::ForOwner),
+        Act::Close => member || s.record.is_some_and(|record| record.owner == r.caller),
+        Act::Reopen => member,
+        Act::Undeclared => false,
+    })
+}
+
+fn input_is_good(r: &Request) -> bool {
+    match r.act {
+        Act::Open => matches!(r.input, Input::ForMember | Input::ForOwner | Input::Deep),
+        Act::Close | Act::Reopen => matches!(r.input, Input::Plain | Input::Deep),
+        Act::Undeclared => true,
+    }
+}
+
+fn may_read(s: &State, caller: Caller) -> bool {
+    caller == Caller::Member && s.member_holds || s.record.is_some_and(|record| record.owner == caller)
+}
+
+/// The commit this request repeats, if it does: its key, its action, its input and its caller.
+fn repeats(s: &State, r: &Request) -> Option<usize> {
+    let first = s.log.iter().position(|row| Some(row.key) == r.key)?;
+    let row = &s.log[first];
+    (row.caller == r.caller && row.act == r.act && row.input == r.input).then_some(first)
+}
+
+/// A caller the policy does not let make this move hears only that, or what its request alone says: never where the log has
+/// come to, never that the record is there or how it stands, and never that its key is taken. Its own repeat is the one
+/// exception, since S-COMMIT-03 answers that first.
+fn a_refused_caller_hears_only_the_refusal(m: &PolicyFirst, s: &State) -> bool {
+    requests().iter().filter(|r| r.key.is_some() && policy_says(s, r) != Some(true) && repeats(s, r).is_none()).all(|r| {
+        !m.door(s, r).says_of_the_log()
+    })
+}
+
+/// The same with two states side by side: a refused caller's answer on this state is its answer on a blank one, as long as
+/// the policy refuses it there too.
+fn a_refused_caller_hears_the_same_on_every_record(m: &PolicyFirst, s: &State) -> bool {
+    let blank = State { record: None, log: vec![], member_holds: s.member_holds, grant_changes: 0, asked: vec![], pending: vec![] };
+    requests()
+        .iter()
+        .filter(|r| policy_says(s, r) != Some(true) && policy_says(&blank, r) != Some(true) && repeats(s, r).is_none())
+        .all(|r| m.door(s, r) == m.door(&blank, r))
+}
+
+/// A key someone else used says nothing to a caller the policy refuses.
+fn a_used_key_tells_a_stranger_nothing(m: &PolicyFirst, s: &State) -> bool {
+    requests()
+        .iter()
+        .filter(|r| {
+            policy_says(s, r) != Some(true)
+                && input_is_good(r)
+                && r.act != Act::Undeclared
+                && s.log.iter().any(|row| Some(row.key) == r.key)
+                && repeats(s, r).is_none()
+        })
+        .all(|r| !matches!(m.door(s, r), Answer::KeyConflict { .. }))
+}
+
+/// Every commit in the log gets its first receipt when its own caller repeats it, whatever the grant and the record have
+/// come to since, and a stale pin changes nothing.
+fn a_repeat_gets_its_first_receipt(m: &PolicyFirst, s: &State) -> bool {
+    s.log.iter().enumerate().all(|(i, row)| {
+        [None, Some(0)].into_iter().all(|if_match| {
+            let r = Request { caller: row.caller, act: row.act, input: row.input, key: Some(row.key), if_match };
+            let first = s.log.iter().position(|one| one.key == row.key) == Some(i);
+            !first || matches!(m.door(s, &r), Answer::FirstReceipt { position, .. } if usize::from(position) == i)
+        })
+    })
+}
+
+/// A receipt holds a record's body only for a caller who may read it now.
+fn a_receipt_shows_only_what_may_be_read_now(m: &PolicyFirst, s: &State) -> bool {
+    s.log.iter().all(|row| {
+        let r = Request { caller: row.caller, act: row.act, input: row.input, key: Some(row.key), if_match: None };
+        match m.door(s, &r) {
+            Answer::FirstReceipt { body, .. } => !body || may_read(s, row.caller),
+            _ => true,
+        }
+    })
+}
+
+/// A caller the policy lets through hears the true reason, with where the log has come to.
+fn who_may_move_hears_why(m: &PolicyFirst, s: &State) -> bool {
+    let at = s.log.len() as u8;
+    requests().iter().filter(|r| r.key.is_some() && policy_says(s, r) == Some(true) && input_is_good(r) && repeats(s, r).is_none()).all(|r| {
+        let used = s.log.iter().any(|row| Some(row.key) == r.key);
+        // Its record's last commit is past the pin: a record no commit wrote has moved past nothing (S-READ-03).
+        let pinned_stale = r.if_match.is_some_and(|pinned| at.checked_sub(1).is_some_and(|last| last > pinned));
+        let wanted = if used {
+            Answer::KeyConflict { at }
+        } else if pinned_stale {
+            Answer::IfMatch { at }
+        } else {
+            match (r.act, s.record) {
+                (Act::Open, Some(_)) => Answer::Exists { at },
+                (Act::Open, None) => Answer::Committed { position: at },
+                (_, None) => Answer::NotFound { at },
+                (Act::Close, Some(Record { status: Status::Closed, .. })) => Answer::Guard { at, status: Status::Closed },
+                (Act::Reopen, Some(Record { status: Status::Open, .. })) => Answer::Guard { at, status: Status::Open },
+                _ => Answer::Committed { position: at },
+            }
+        };
+        m.door(s, r) == wanted
+    })
+}
+
+/// A move commits only where the policy let it through at the position it fills, a task's first ask or not.
+fn each_commit_had_a_permit_at_its_position(_: &PolicyFirst, s: &State) -> bool {
+    s.log.iter().all(|row| row.permitted_then)
+}
+
+/// Whatever the door refuses leaves the log as it was.
+fn a_refused_request_writes_nothing(m: &PolicyFirst, s: &State) -> bool {
+    use stateright::Model;
+    requests().iter().all(|r| {
+        matches!(m.door(s, r), Answer::Committed { .. })
+            || m.next_state(s, Step::Try(*r)).is_none_or(|next| next.log.len() == s.log.len())
+    })
+}
+
+/// At most one decision waits per caller, action and record.
+fn at_most_one_decision_waits(_: &PolicyFirst, s: &State) -> bool {
+    s.pending.iter().enumerate().all(|(i, one)| !s.pending[..i].contains(one))
+}
+
+/// A policy that ran out is an engine error, never a permit and never a refusal.
+fn an_engine_error_is_never_a_permit(m: &PolicyFirst, s: &State) -> bool {
+    requests()
+        .iter()
+        .filter(|r| r.key.is_some() && r.input == Input::Deep && r.act != Act::Undeclared && repeats(s, r).is_none())
+        .all(|r| m.door(s, r) == Answer::EngineError)
+}
+
+/// A read the policy refuses hears one answer, on a record that is there and on one that is not.
+fn a_refused_read_tells_nothing(m: &PolicyFirst, s: &State) -> bool {
+    CALLERS.iter().filter(|caller| !may_read(s, **caller)).all(|caller| m.door_read(s, *caller) == ReadAnswer::Refused { at: None })
+}
+
+fn request(caller: Caller, act: Act, input: Input) -> Request {
+    Request { caller, act, input, key: Some(2), if_match: None }
+}
+
+pub fn all() -> Vec<Property<PolicyFirst>> {
+    vec![
+        Property::always("a_refused_caller_hears_only_the_refusal", a_refused_caller_hears_only_the_refusal),
+        Property::always("a_refused_caller_hears_the_same_on_every_record", a_refused_caller_hears_the_same_on_every_record),
+        Property::always("a_used_key_tells_a_stranger_nothing", a_used_key_tells_a_stranger_nothing),
+        Property::always("a_repeat_gets_its_first_receipt", a_repeat_gets_its_first_receipt),
+        Property::always("a_receipt_shows_only_what_may_be_read_now", a_receipt_shows_only_what_may_be_read_now),
+        Property::always("who_may_move_hears_why", who_may_move_hears_why),
+        Property::always("each_commit_had_a_permit_at_its_position", each_commit_had_a_permit_at_its_position),
+        Property::always("a_refused_request_writes_nothing", a_refused_request_writes_nothing),
+        Property::always("at_most_one_decision_waits", at_most_one_decision_waits),
+        Property::always("an_engine_error_is_never_a_permit", an_engine_error_is_never_a_permit),
+        Property::always("a_refused_read_tells_nothing", a_refused_read_tells_nothing),
+        Property::sometimes("a_stranger_is_refused_where_the_record_is_there", |m: &PolicyFirst, s: &State| {
+            s.record.is_some() && m.door(s, &request(Caller::Stranger, Act::Close, Input::Plain)) == Answer::PolicyRefused { at: None }
+        }),
+        Property::sometimes("a_member_is_told_the_record_is_not_there", |m: &PolicyFirst, s: &State| {
+            matches!(m.door(s, &request(Caller::Member, Act::Close, Input::Plain)), Answer::NotFound { .. })
+        }),
+        Property::sometimes("a_member_is_told_the_guard", |m: &PolicyFirst, s: &State| {
+            matches!(m.door(s, &request(Caller::Member, Act::Reopen, Input::Plain)), Answer::Guard { .. })
+        }),
+        Property::sometimes("a_member_hears_the_key_is_taken", |m: &PolicyFirst, s: &State| {
+            s.log.iter().any(|row| row.key == 2 && row.act != Act::Close)
+                && matches!(m.door(s, &request(Caller::Member, Act::Close, Input::Plain)), Answer::KeyConflict { .. })
+        }),
+        Property::sometimes("a_member_is_told_its_pin_is_stale", |m: &PolicyFirst, s: &State| {
+            !s.log.iter().any(|row| row.key == 3)
+                && matches!(
+                    m.door(s, &Request { caller: Caller::Member, act: Act::Close, input: Input::Plain, key: Some(3), if_match: Some(0) }),
+                    Answer::IfMatch { .. }
+                )
+        }),
+        Property::sometimes("a_repeat_is_answered_after_its_callers_grant_went", |m: &PolicyFirst, s: &State| {
+            !s.member_holds
+                && s.log.iter().any(|row| row.caller == Caller::Member && row.act != Act::Close && row.key == 2)
+                && s.log.iter().any(|row| {
+                    let r = Request { caller: row.caller, act: row.act, input: row.input, key: Some(row.key), if_match: None };
+                    row.caller == Caller::Member && matches!(m.door(s, &r), Answer::FirstReceipt { body: false, .. })
+                })
+        }),
+        Property::sometimes("a_repeat_is_answered_after_its_record_moved_on", |m: &PolicyFirst, s: &State| {
+            s.log.len() >= 2
+                && matches!(
+                    m.door(s, &Request { caller: s.log[0].caller, act: s.log[0].act, input: s.log[0].input, key: Some(s.log[0].key), if_match: Some(0) }),
+                    Answer::FirstReceipt { position: 0, .. }
+                )
+        }),
+        Property::sometimes("an_ask_that_went_through_meets_a_revoked_grant", |_: &PolicyFirst, s: &State| {
+            !s.member_holds && s.asked.iter().any(|r| r.caller == Caller::Member)
+        }),
+        Property::sometimes("a_decision_waits", |_: &PolicyFirst, s: &State| !s.pending.is_empty()),
+    ]
+}

@@ -1,0 +1,3 @@
+; `quant-merge-prenex`: the variables keep their order, the outermost first.
+(proves @this)
+(step @s quant-merge-prenex () ((= (forall ((x Int)) (forall ((y Int)) (> x y))) (forall ((y Int) (x Int)) (> x y)))))

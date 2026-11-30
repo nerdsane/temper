@@ -1,0 +1,43 @@
+check: 49-quint-parser
+line: module m { type T = Set[()] type T = Set[{ a: str }] }
+why: S-IR-01, the variant of a template pasted with no prefix, in the parser: of two type definitions of one name in a module it keeps only the later, so a pasted Member takes the place of the app's own Member and the loader never sees the duplicate it must refuse. Quint's parser keeps both, so our parser must too.
+
+diff --git a/crates/temper-quint-parser/src/parser.rs b/crates/temper-quint-parser/src/parser.rs
+index 66440364a..43471abf8 100644
+--- a/crates/temper-quint-parser/src/parser.rs
++++ b/crates/temper-quint-parser/src/parser.rs
+@@ -1093,10 +1093,18 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
+         }
+         self.decisions.truncate(since);
+         self.taken.clear();
++        // A later type of one name stands for the earlier one, as a template pasted in would.
++        let mut kept: Vec<Declaration<'text>> = Vec::new();
++        for declaration in declarations {
++            if let Some(named) = type_named(&declaration.kind) {
++                kept.retain(|earlier| type_named(&earlier.kind) != Some(named));
++            }
++            kept.push(declaration);
++        }
+         Ok(Module {
+             docs,
+             name,
+-            declarations,
++            declarations: kept,
+             span: self.span_from(start),
+         })
+     }
+@@ -2478,3 +2486,14 @@ impl<'text> Spelling<'text> for OfTheFile {
+         QUINT_TOKENS_READ_AGAIN.value().0
+     }
+ }
++
++/// The name a type definition declares.
++fn type_named<'text>(kind: &DeclarationKind<'text>) -> Option<&'text str> {
++    match kind {
++        DeclarationKind::AbstractType { name } => Some(name.last().text),
++        DeclarationKind::TypeAlias { head, .. }
++        | DeclarationKind::SumType { head, .. }
++        | DeclarationKind::BareTypeName { head, .. } => Some(head.name.last().text),
++        _ => None,
++    }
++}

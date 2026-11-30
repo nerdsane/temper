@@ -1,0 +1,7 @@
+# Pinned nightly for the linter driver ONLY. This file applies only when cargo
+# is invoked from this linter workspace. External users never switch their project
+# to nightly; `cargo determinism setup` installs this toolchain alongside their
+# stable one for this tool's exclusive use.
+[toolchain]
+channel = "nightly-2026-02-08"
+components = ["rustc-dev", "llvm-tools", "rust-src", "clippy"]

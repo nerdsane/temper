@@ -1,0 +1,229 @@
+commit df51d385 Merge branch 'main' of https://github.com/nerdsane/temper-v2 into work/
+host temper-v2-8, load 122.64 110.01 107.07, 16 threads
+run directory /home/user/user-authoring-pilot/run-202409
+$ checks/authoring-pilot/admit < docs/used-as-a-user/authoring-pilot/books.qnt
+admission: admitted <hash>: <scratch>
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position
+moves=4 moves_with_modules=0 rules=0
+exit 0
+$ checks/authoring-pilot/admit < docs/used-as-a-user/authoring-pilot/books-rules.qnt
+admission: admitted <hash>: <scratch>
+rule loans_never_negative proven
+bound loans_never_negative explored to depth 51: 1508 states, 15000 moves tried; cvc5 6511 z3 8816 checker 47; ran out of states per rule
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position
+moves=4 moves_with_modules=0 rules=1
+exit 0
+$ checks/authoring-pilot/admit < checks/authoring-pilot/apps/pages/spec.qnt
+admission: admitted <hash>: <scratch>
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position
+moves=4 moves_with_modules=0 rules=0
+exit 0
+$ checks/authoring-pilot/admit < docs/used-as-a-user/authoring-pilot/pages-readable.qnt
+admission: admitted <hash>: <scratch>
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position
+moves=4 moves_with_modules=0 rules=0
+exit 0
+bucket shelf at http://127.0.0.1:32315, SeaweedFS by digest, writes settled after 3 tries
+read EC key
+writing EC key
+read EC key
+writing EC key
+$ temper-serve --listen :48306 --node 1 --data <run>/data --stores <run>/stores   # pid 543382
+$ curl -X POST /tenants '{}'  # as platform
+200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ curl -X POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers '{"issuer":"https://site.user-pilot.invalid/","audience":"records","keys":[{"kid":"k1","crv":"P-256","x":"31a95db3734c3c558566b2a0161649951b1f93a93cfc235db47bb04f4752aedf","y":"bac4106ac17c90f7c7de150f54c6206ec56a43401e547ef144a74a58e715ca4d"}],"signs_people_in":true}'  # as platform
+200 {"position":0}
+==== my app, shelf ====
+$ curl -X POST /apps '{"readable_name":"shelf"}'  # as una
+200 {"app":"6f975a03c365100fee98037f396bc42","position":1}
+$ temper-admission --bundle <shelf.qnt> --store <the app's store>
+admission: admitted 64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386: <stores>/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386/1-1-6-0-4.verdict
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/bundles --data-binary @<shelf.qnt>  # as una
+200 {"bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","position":3,"nodes_confirmed":true}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/$metadata  # as una
+200 <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Book"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="title" Type="Edm.String"/><Property Name="loans" Type="Edm.Decimal"/><Property Name="borrower" Type="Edm.Untyped"/></EntityType><Action Name="add" IsBound="true"><Parameter Name="bindingParameter" Type="App.Book"/><Parameter Name="title" Type="Edm.String"/></Action><Action Nam
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.add '{"title":"Dune"}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":0,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('blank')/App.add '{"title":""}'  # as una
+422 {"code":"guard","why":"A book needs a title.","refused_by":{"kind":"guard","action":"add","sentence":"A book needs a title.","printed":"(input title != )"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of add, which says: A book needs a title.; the record in a state where that holds would pass. No decision would change this."}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('other')/App.add '{"title":"An agent adds"}'  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow '{}'  # as agent, key borrow-1
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":1,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":1,"chain_head":"1423ff3c03a9e95697aedc1fd957beee5261d579e5fd594a01ed4a944d7ccdc1","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","fields":{"borrower":{"Some":"ab6635c2570540b4d262e9dc5479271e40a6d0160a99214b288d580226d78f29"},"created":1794256786514,"loans":1,"status":"Lent","title":"Dune","updated":1794256790648}}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as agent
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":1,"chain_head":"1423ff3c03a9e95697aedc1fd957beee5261d579e5fd594a01ed4a944d7ccdc1","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","fields":{"borrower":{"Some":"ab6635c2570540b4d262e9dc5479271e40a6d0160a99214b288d580226d78f29"},"created":1794256786514,"loans":1,"status":"Lent","title":"Dune","updated":1794256790648}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow '{}'  # as agent, key borrow-1
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":1,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"replayed"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back '{}'  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back '{}'  # as ben
+422 {"code":"guard","why":"Only the borrower can give this book back.","refused_by":{"kind":"guard","action":"give_back","sentence":"Only the borrower can give this book back.","printed":"(borrower of this == Some(the person it acts for))"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of give_back, which says: Only the borrower can give this book back.; the record in a state where that holds would pass. No decision would change this."}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.retire '{}'  # as una
+409 {"code":"wrong_status","refused_by":{"kind":"sources","action":"retire"},"would_pass":{"kind":"earlier_state","statuses":["OnShelf"]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where retire may start; a record in OnShelf would pass. No decision would change this."}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back '{}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":2,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":2,"chain_head":"817bf578c843f5fa74ff4b2fe71001485c1dd8e0e5ceae8aedc743c95bd70aba","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","fields":{"borrower":"None","created":1794256786514,"loans":1,"status":"OnShelf","title":"Dune","updated":1794256801120}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow '{}'  # as ben
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":3,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as ben
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":3,"chain_head":"19c596332a9804b93f256bd8ab19dd41a50639b6c653aff1a8dd004373af15ef","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","fields":{"borrower":{"Some":"f4f475051c7134904b82425b4025afc385fbfe3519d9a6b355fe7be7960559d2"},"created":1794256786514,"loans":2,"status":"Lent","title":"Dune","updated":1794256803981}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back '{}'  # as ben
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":4,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.retire '{}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":5,"chain_head":"","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","mark":"recorded"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow '{}'  # as ben
+409 {"code":"wrong_status","refused_by":{"kind":"sources","action":"borrow"},"would_pass":{"kind":"earlier_state","statuses":["OnShelf"]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where borrow may start; a record in OnShelf would pass. No decision would change this."}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Book-dune","position":5,"chain_head":"322dfa2a67002b28198986a93405b1e052015a41cdb7e013224eb6fed0dbc394","bundle":"64b367c65a337f772f5ecb99654e48e6757c016fee349d0cca82f17037ca8386","fields":{"borrower":"None","created":1794256786514,"loans":2,"status":"Retired","title":"Dune","updated":1794256807845}}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('nowhere')/App.borrow '{}'  # as una
+404 {"code":"no_such_record","refused_by":{"kind":"sources","action":"borrow"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where borrow may start; a record that is there would pass. No decision would change this."}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')  # as none
+401 {"code":"no_credential"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow '{}'  # as none
+401 {"code":"no_credential"}
+==== the pilot's bundle, pages, and the same with a read statement added, as a second app ====
+$ curl -X POST /apps '{"readable_name":"pages"}'  # as una
+200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
+$ temper-admission --bundle <pages.qnt> --store <the app's store>
+admission: admitted 4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197: <stores>/teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-/4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197/1-1-6-0-4.verdict
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/bundles --data-binary @<pages.qnt>  # as una
+200 {"bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","position":3,"nodes_confirmed":true}
+$ curl -X POST /apps '{"readable_name":"pages-readable"}'  # as una
+200 {"app":"fa17baaed1e118a5fd67fec683635861","position":4}
+$ temper-admission --bundle <pages-readable.qnt> --store <the app's store>
+admission: admitted ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae: <stores>/teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-/ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae/1-1-6-0-4.verdict
+$ curl -X POST /apps/fa17baaed1e118a5fd67fec683635861/bundles --data-binary @<pages-readable.qnt>  # as una
+200 {"bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","position":3,"nodes_confirmed":true}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.raise '{"service":"db","summary":"the database is down"}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Page-db","position":0,"chain_head":"","bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","mark":"recorded"}
+$ curl -X POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.raise '{"service":"db","summary":"the database is down"}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":0,"chain_head":"","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","mark":"recorded"}
+$ curl -X GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')  # as una
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"nothing"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; nothing in this version would pass. No decision would change this."}
+$ curl -X GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":0,"chain_head":"43a986c8ebaccc40c1fd627f4c9f81e6ad2bd7cbc9834a92bd840b3c110ca78b","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","fields":{"created":1794256974237,"handler":"None","level":0,"note":"","service":"db","status":"Waiting","summary":"the database is down","updated":1794256974237}}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.raise '{"service":"web","summary":"the site is slow"}'  # as agent
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Page-web","position":0,"chain_head":"","bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","mark":"recorded"}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.acknowledge '{}'  # as agent
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Page-web","position":1,"chain_head":"","bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","mark":"recorded"}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve '{"note":"an agent may not"}'  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve '{"note":"not the handler"}'  # as ben
+422 {"code":"guard","why":"Only the handler can resolve this page.","refused_by":{"kind":"guard","action":"resolve","sentence":"Only the handler can resolve this page.","printed":"(handler of this == Some(the person it acts for))"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of resolve, which says: Only the handler can resolve this page.; the record in a state where that holds would pass. No decision would change this."}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve '{"note":"restarted the web tier"}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Page-web","position":2,"chain_head":"","bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","mark":"recorded"}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.acknowledge '{}'  # as una
+409 {"code":"wrong_status","refused_by":{"kind":"sources","action":"acknowledge"},"would_pass":{"kind":"earlier_state","statuses":["Waiting","Exhausted"]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where acknowledge may start; a record in Waiting, or Exhausted would pass. No decision would change this."}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.acknowledge '{}'  # as none
+401 {"code":"no_credential"}
+$ curl -X POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.escalate '{}'  # as una
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"platform","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; the platform would pass. No decision would change this."}
+$ curl -X POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.escalate '{}'  # as platform
+403 {"code":"not_allowed"}
+$ sleep 321   # both pages db were raised 330 s before the reads below; each escalates after 300 s with nobody acknowledging
+$ curl -X GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')  # as una
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"nothing"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; nothing in this version would pass. No decision would change this."}
+$ curl -X GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":1,"chain_head":"1cafdd2d7a0d49ec510b6e6669e32af6e76cb6388fe62771de55567faddfbfe7","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","fields":{"created":1794256974237,"handler":"None","level":0,"note":"","service":"db","status":"Waiting","summary":"the database is down","updated":1794256974237}}
+$ sleep 297   # both pages db were raised 630 s before the reads below; each escalates after 300 s with nobody acknowledging
+$ curl -X GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')  # as una
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"nothing"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; nothing in this version would pass. No decision would change this."}
+$ curl -X GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":1,"chain_head":"1cafdd2d7a0d49ec510b6e6669e32af6e76cb6388fe62771de55567faddfbfe7","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","fields":{"created":1794256974237,"handler":"None","level":0,"note":"","service":"db","status":"Waiting","summary":"the database is down","updated":1794256974237}}
+$ curl -X POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.acknowledge '{}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Page-db","position":2,"chain_head":"","bundle":"4f7dd3b3ce6d4a1d08535b6b3558b368d958c8f9cf0c14da09cd1423e6262197","mark":"recorded"}
+$ curl -X POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.acknowledge '{}'  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":2,"chain_head":"","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","mark":"recorded"}
+$ curl -X GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')  # as una
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Page-db","position":2,"chain_head":"36d55ce72b436373dc0050b299eeaea17e3d190f4b3b7cf627a39e925a5d2043","bundle":"ce4c9ec20b1bd08ecca34a67ac0d99ba37a4d01fe77ea864448687784916beae","fields":{"created":1794256974237,"handler":{"Some":"ab6635c2570540b4d262e9dc5479271e40a6d0160a99214b288d580226d78f29"},"level":0,"note":"","service":"db","status":"Acknowledged","summary":"the database is down","updated":1794257614335}}
+---- the node's log, serve: lines, ids shortened
+serve: not built by a release, so this is a development build
+node: Max open files 524288 524288 files
+serve: listening on :48306
+serve: POST /tenants 200
+serve: POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers 200
+serve: POST /apps 200
+serve: POST /apps/6f975a03c365100fee98037f396bc42/bundles 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/$metadata 200
+serve: t…-a…-Book-dune said Applied { position: 0 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.add 200
+serve: t…-a…-Book-blank said Refused { reason: Guard { sentence: Sentence(A book needs a title.) } }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('blank')/App.add 422
+serve: t…-a…-Book-other said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('other')/App.add 403
+serve: t…-a…-Book-dune said Applied { position: 1 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 200
+serve: t…-a…-Book-dune said Replayed { position: 1 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow 200
+serve: t…-a…-Book-dune said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back 403
+serve: t…-a…-Book-dune said Refused { reason: Guard { sentence: Sentence(Only the borrower can give this book back.) } }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back 422
+serve: t…-a…-Book-dune said Refused { reason: WrongStatus }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.retire 409
+serve: t…-a…-Book-dune said Applied { position: 2 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 200
+serve: t…-a…-Book-dune said Applied { position: 3 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 200
+serve: t…-a…-Book-dune said Applied { position: 4 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.give_back 200
+serve: t…-a…-Book-dune said Applied { position: 5 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.retire 200
+serve: t…-a…-Book-dune said Refused { reason: WrongStatus }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow 409
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 200
+serve: t…-a…-Book-nowhere said Refused { reason: NoSuchRecord }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('nowhere')/App.borrow 404
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune') 401
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Book('dune')/App.borrow 401
+serve: POST /apps 200
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/bundles 200
+serve: POST /apps 200
+serve: POST /apps/fa17baaed1e118a5fd67fec683635861/bundles 200
+serve: t…-a…-Page-db said Applied { position: 0 }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.raise 200
+serve: t…-a…-Page-db said Applied { position: 0 }
+serve: POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.raise 200
+serve: GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db') 403
+serve: GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db') 200
+serve: t…-a…-Page-web said Applied { position: 0 }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.raise 200
+serve: t…-a…-Page-web said Applied { position: 1 }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.acknowledge 200
+serve: t…-a…-Page-web said Refused { reason: PolicyRefused }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve 403
+serve: t…-a…-Page-web said Refused { reason: Guard { sentence: Sentence(Only the handler can resolve this page.) } }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve 422
+serve: t…-a…-Page-web said Applied { position: 2 }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.resolve 200
+serve: t…-a…-Page-web said Refused { reason: WrongStatus }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('web')/App.acknowledge 409
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.acknowledge 401
+serve: t…-a…-Page-db said Refused { reason: PolicyRefused }
+serve: POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.escalate 403
+serve: POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.escalate 403
+serve: GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db') 403
+serve: GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db') 200
+serve: GET /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db') 403
+serve: GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db') 200
+serve: t…-a…-Page-db said Applied { position: 2 }
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Page('db')/App.acknowledge 200
+serve: t…-a…-Page-db said Applied { position: 2 }
+serve: POST /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db')/App.acknowledge 200
+serve: GET /apps/fa17baaed1e118a5fd67fec683635861/tdata/Page('db') 200
+---- what the gate prints of the pilot's numbers
+judged elsewhere: authoring-pilot: pages: Quint 4 tries (3/3 sessions passed), 4 refusal classes, 100% with no module; v1 TOML 5 tries (3/3), 3 classes
+judged elsewhere: authoring-pilot: orders: Quint 13 tries (1/3 sessions passed), 7 refusal classes, 100% with no module; v1 TOML 2 tries (3/3), 2 classes
+judged elsewhere: authoring-pilot: leave: Quint 6 tries (3/3 sessions passed), 7 refusal classes, 100% with no module; v1 TOML 6 tries (3/3), 3 classes
+judged elsewhere: authoring-pilot: pages+rules: Quint 4 tries (3/3 sessions passed), 3 refusal classes, 100% with no module; v1 TOML 5 tries (3/3), 3 classes
+judged elsewhere: authoring-pilot: orders+rules: Quint 13 tries (0/3 sessions passed), 8 refusal classes, no passing session to read a share from; v1 TOML 2 tries (3/3), 1 classes
+judged elsewhere: authoring-pilot: leave+rules: Quint 13 tries (0/3 sessions passed), 10 refusal classes, no passing session to read a share from; v1 TOML 5 tries (3/3), 3 classes
+judged elsewhere: authoring-pilot: these numbers come from sessions run by hand, not from this gate, and none of them is red (B-15's default)
+run directory kept: /home/user/user-authoring-pilot/run-202409

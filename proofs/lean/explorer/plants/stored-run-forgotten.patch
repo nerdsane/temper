@@ -1,0 +1,11 @@
+wrong: a stored state keeps its state and loses the run to it, which a report is said to hold
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -166,5 +166,5 @@
+           searchLevels sys store bad bounds levelsLeft (depth + 1)
+             (nextLevel sys store seen frontier).1
+-            (visited ++ (nextLevel sys store seen frontier).2)
++            (visited ++ (nextLevel sys store seen frontier).2.map fun trail => { trail with newestFirst := [] })
+             (nextLevel sys store seen frontier).2
+ 

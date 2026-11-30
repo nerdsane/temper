@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# What a node loads is exactly what a verdict named by hash, and only what its own engine can run. Through the
+# production program that compiles at admission and the production engine a node has, which has no compiler: what the
+# program compiled loads under the hash it printed and answers a call. One changed byte, under the hash it had, is
+# refused before anything reads it, and so is another artefact's hash. Another engine's artefact is refused under its
+# own true hash, whether the engine pin differs or a setting the code depends on does, and so are bytes that are no
+# module. One module compiles to one artefact, byte for byte.
+# Each module a scenario's simulated node loads, under scenarios/, is what its text compiles to, so no scenario runs a binary
+# no source makes. No scenario keeps modules of its own since decision 204 (a) took the old ones away (the suite's apps take
+# theirs through admission's verdicts), so that part holds nothing until one does, and says so.
+# covers = ["C-15"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "scenarios", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-wasm", ".cargo"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-policy -p temper-wasm || exit 2
+compiling="${CARGO_TARGET_DIR:-target}/module-compile"
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" --bins || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+compiling="$(cd "$compiling/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/load" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_wasm=$target/libtemper_wasm.rlib" \
+    checks/module-host/load.rs || exit 2
+"$built/load" "$compiling/temper-module-compile" "$compiling/compile-for-another-engine" "$built"
+# Every directory of a scenario's modules, against what the program writes for it.
+find scenarios -name compiled.rs -print0 | while IFS= read -r -d '' written; do
+    directory="$(dirname "$written")"
+    if ! "$compiling/temper-module-compile" fixtures "$directory" | cmp -s - "$written"; then
+        echo "$written is not what the modules beside it compile to" >&2
+        exit 1
+    fi
+done
+[ -n "$(find scenarios -name compiled.rs -print -quit)" ] || echo "module-load: no scenario keeps modules of its own, so none was compared"

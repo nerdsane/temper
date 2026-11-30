@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# What a module call is, through the production engine on actual components. S-MODULE-05: each call is a new instance,
+# so a static counter, a global and grown memory are as they were at the start on every call, its sentinel stands, and a
+# trap leaves nothing behind. S-MODULE-04: a module that declares one small field answers under a small memory limit
+# though the record it reads through the production read door holds 4 MiB more, a contract's several inputs each reach
+# their own place, and what no gathering looked at can't reach a call: that does not compile. S-MODULE-09: a bundle's
+# limits as written stop at the ceilings, and a module that allocates without end, one that only the instruction limit
+# can stop, initial memory over its limit, several small memories that add up, tables, a trap, an answer that does not
+# decode, one that holds too much to cross into the host and a loop of memory.fill all end as failed calls whose answer
+# is never used, each followed by a sound call, and the wall-clock deadline stops a call its instructions have not.
+# Debug messages stop at their caps, counted, and the call goes on. The same call runs the same instructions twice.
+# The fixtures are written in WebAssembly's text form, since the one build of modules from Rust (S-MODULE-03) is not
+# there yet.
+# covers = ["S-MODULE-04", "S-MODULE-05", "S-MODULE-09"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-wasm", ".cargo"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel -p temper-policy -p temper-wasm || exit 2
+# What compiles the fixtures, as what compiles a node's modules does: a program of its own, since the root workspace holds no compiler.
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}/module-compile" || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 --cap-lints allow -o "$built/calls" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_wasm=$target/libtemper_wasm.rlib" \
+    checks/module-host/calls.rs || exit 2
+"$built/calls" "$target" "$built" "$(cd "${CARGO_TARGET_DIR:-target}/module-compile/debug" && pwd)/temper-module-compile"

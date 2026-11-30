@@ -1,0 +1,1 @@
+These must always hold: an allowance's days left are never below 0, and a request's days are at least 1.

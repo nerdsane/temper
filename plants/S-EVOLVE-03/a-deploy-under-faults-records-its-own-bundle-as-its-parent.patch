@@ -1,0 +1,17 @@
+check: installs_hold_through_a_storm
+invariant: a_deploy_flips_from_its_parent
+by: v2-dst-claims
+why: S-EVOLVE-03, on the installs storm, whose subject is the install path asked under the seed's faults: as plants/S-EVOLVE-03/a-deploy-records-its-own-bundle-as-its-parent, the control actor's deploy writes its pointer with the deployed bundle as its own parent, a (bundle, parent) no admitted proposal holds, here on deploys asked and asked again under faults.
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1482,7 +1482,7 @@
+         }
+         let fact = Fact::Pointer {
+             bundle: asked.bundle,
+-            parent: asked.parent,
++            parent: Parent::Bundle(asked.bundle),
+         };
+         let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
+         self.append(position, &request, Cause::Request, fact, txn)?;

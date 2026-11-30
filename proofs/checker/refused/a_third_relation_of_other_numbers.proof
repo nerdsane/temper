@@ -1,0 +1,5 @@
+; `arith_trichotomy`: the two literals must be of one pair, and these are of two.
+(proves @this)
+(suppose @x (not (= a b)))
+(suppose @y (>= b a))
+(step @s arith_trichotomy (@x @y) ())

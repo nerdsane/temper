@@ -1,0 +1,11 @@
+wrong: under one order, the line is claimed for as many actual moves as the reduced depth
+must-break: one_order_never_enabled_is_true
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -505,5 +505,5 @@
+     (bounds : Bounds) (actionOf : Move → Action) (actions : List Action) (action : Action) :
+     (action ∈ (search (sys.tryingOnly tried) store bad bounds).neverEnabled sys actionOf actions →
+-      ∀ count, count * (maxRank + 1) ≤ (search (sys.tryingOnly tried) store bad bounds).depthReached →
++      ∀ count, count ≤ (search (sys.tryingOnly tried) store bad bounds).depthReached →
+         ∀ state, WithinMoves sys count state → ∀ move after, Step sys state move after →
+           actionOf move ≠ action) ∧

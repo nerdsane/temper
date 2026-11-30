@@ -1,0 +1,11 @@
+wrong: a state may try only moves that cannot run
+must-break: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
+--- a/Explorer/OneOrder.lean
++++ b/Explorer/OneOrder.lean
+@@ -65,5 +65,5 @@
+   /-- If anything can run, something tried can run. -/
+   triesSomething : ∀ state move after, Step sys state move after →
+-    ∃ other next, tried state other = true ∧ Step sys state other next
++    ∃ other next, Step sys state other next
+   /-- A deferred move can't be put off for ever. Each step taken while a move that could run is
+   deferred brings `rank` down, so no cycle consists only of such steps. In a finite system this says

@@ -1,0 +1,22 @@
+check: 43-small-checker
+line: a_datatype_with_no_finite_value_to_prove_false: the checker accepted a proof of a false claim
+why: S-VERIFY-03: a datatype with no finite value is read again, which has no model, so a proof that takes a value of it for granted proves false from a question no solver reads.
+
+diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
+index e595c369a..d7410e5c1 100644
+--- a/crates/temper-step/src/terms.rs
++++ b/crates/temper-step/src/terms.rs
+@@ -9109,11 +9109,8 @@ impl Terms {
+                 has_a_value = true;
+             }
+         }
+-        if has_a_value {
+-            Ok(())
+-        } else {
+-            Err(TermError::BadDatatype)
+-        }
++        let _ = has_a_value;
++        Ok(())
+     }
+ 
+     fn has_a_value_without(&self, datatype: SortId, sort: SortId) -> Result<bool, TermError> /*@ named has @*/

@@ -1,0 +1,40 @@
+bucket up on http://127.0.0.1:19633
+the node's start 1 ended after 2.21s: node: stopped: S3 startup conditional-write probe failed: Stale("\"55a54008ad1ba589aa210d2629c1df41\"") was told Failed("deadline elapsed")
+node life 1 up in 3.63s, pid 3875368
+$ POST /tenants  # as platform body {}
+200 (0.14s) {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform body {"issuer":"https://site.shop.invalid/","audience":"shop","keys":[{"kid":"k1","crv":"P-256","x":"7313a39451b285c8db6c00cfbfa56f9584c234b8485a3c4676941679557b0853","y":"4674863e8ab5e33dff9cc5c7169db729f457b25b2c91d67daad59aa67b637daf"}],"signs_people_in":true}
+200 (0.29s) {"position":0}
+$ POST /apps  # as owner body {"readable_name":"spoke and chain"}
+200 (0.36s) {"app":"6f975a03c365100fee98037f396bc42","position":1}
+the node's start 1 ended after 2.19s: node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
+node life 2 up in 3.68s, pid 3876417
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file shop-no-rules.qnt
+200 (0.50s) {"bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","position":3,"nodes_confirmed":false}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Mechanic('m0')/App.hire  # as owner body {"name":"M"}
+200 (0.18s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Mechanic-m0","position":0,"chain_head":"","bundle":"eca3e06fb2378c59c825dcdcff2c33e59d9309015f04404084994359d915a1f4","mark":"recorded"}
+1794245775.728916345 hire m1 200 0.19
+1794245775.950263197 hire m2 200 0.21
+1794245776.218857817 hire m3 200 0.25
+1794245776.454283031 hire m4 200 0.22
+1794245776.728553838 hire m5 200 0.25
+1794245776.952128775 hire m6 200 0.20
+1794245777.192780664 hire m7 200 0.21
+1794245777.376843445 hire m8 200 0.18
+1794245777.583147246 hire m9 200 0.19
+1794245777.771527356 hire m10 200 0.18
+1794245777.975904986 hire m11 200 0.17
+1794245780.458894424 hire m12 200 2.48
+1794245780.671556063 hire m13 200 0.17
+1794245780.977476662 hire m14 200 0.30
+1794245781.180674961 hire m15 200 0.19
+1794245781.393109110 hire m16 200 0.18
+1794245781.643367962 hire m17 200 0.24
+1794245781.879144965 hire m18 200 0.23
+1794245782.108674715 hire m19 200 0.19
+1794245782.370291740 hire m20 200 0.26
+1794245782.660139032 hire m21 200 0.26
+1794245782.908543371 hire m22 200 0.22
+1794245783.107231150 hire m23 200 0.18
+1794245783.316838588 hire m24 200 0.19
+1794245783.629895198 hire m25 200 0.27

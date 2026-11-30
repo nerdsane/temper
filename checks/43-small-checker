@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# The small checker is the only judge of a proof, and a verdict claims no more than its checks gave.
+# The Verus proof of the verdict code; then cvc5's own proofs through the translation and the checker, with
+# Ethos and Logos judging what the solver wrote and Z3 giving its opinion of every question accepted, each
+# step of each accepted proof and each schema row; the mutation corpus, all of which the checker must
+# refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; each
+# case proofs/lean/checker holds both checkers to, on the Rust checker here, with no Lean, and the commands
+# that comparison reads the checker through; Ethos and Logos each refusing a cvc5 proof with one thing wrong;
+# a verdict from what those tools actually answered; and its basis, read against what the run read and passed
+# in, C-12's trusted base and what this file says is not yet proven. What needs questions from an app's rules
+# says "not yet".
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-03"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-admission", "crates/temper-check", "proofs/checker", "proofs/lean/checker", "spec", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "checks/49-core-proofs", "checks/49-lean-translation", "checks/49-lean-link", "checks/49-lean-meaning", "checks/49-lean-explorer", "proofs/lean/explorer/check.sh", "checks/lean-meaning/compare.rs", "proofs/lean/translation", "proofs/lean/link/check.sh", "checks/core-proofs/open_marks.py", "checks/crates.txt", "checks/core-proofs/promises.txt", "checks/core-proofs/mirror.py", "docs/TRUSTED-BASE.md", "crates/temper-kernel/src/commit.rs", "crates/temper-kernel/src/dedup.rs", "crates/temper-kernel/src/log.rs", "crates/temper-kernel/src/outcome.rs", "crates/temper-kernel/src/commit/delivery.rs", "checks/47-ir-encoding-proof"]
+set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+
+# The pinned solver set, with the proof checkers and the calculus that ship beside it, in the folder
+# TEMPER_V2_SOLVERS names: cvc5, z3, ethos, logos and cpc/, the calculus's rule files.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "small-checker: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
+cvc5="$tools/cvc5"
+z3="$tools/z3"
+ethos="$tools/ethos"
+logos="$tools/logos"
+calculus="$tools/cpc/Cpc.eo"
+# Verus, in the folder for the pinned version where a machine keeps one, as checks/admission-binary looks
+# for it, or else on the search path. A machine with neither can't run this, which is no pass.
+verus=""
+for candidate in "${HOME:-}/opt/verus-0.2026.10.26/verus-x86-linux/verus" \
+    "${HOME:-}/.local/opt/verus-0.2026.10.26/verus-x86-linux/verus" "$(command -v verus || true)"; do
+    if [ -x "$candidate" ]; then
+        verus="$candidate"
+        break
+    fi
+done
+for tool in "$cvc5" "$z3" "$ethos" "$logos" "$verus"; do
+    if [ ! -x "$tool" ]; then
+        echo "small-checker: no tool at ${tool:-verus}" >&2
+        exit 2
+    fi
+done
+if [ ! -f "$calculus" ]; then
+    echo "small-checker: no calculus at $calculus" >&2
+    exit 2
+fi
+case "$("$cvc5" --version | head -1) / $("$z3" --version)" in
+    "cvc5 1.4.2 "*" / Z3 version 4.15.4 "*) ;;
+    *)
+        echo "small-checker: these are not the pinned solvers" >&2
+        exit 2
+        ;;
+esac
+# A variable can name any folder. So that no judge can be swapped by naming another, their bytes are pinned.
+tools_pin=91719e24fc424e43d40a8f5df90576434f447768323beb16ed12f7c92ca9b57f
+if [ "$(cd "$tools" && { sha256sum cvc5 z3 ethos logos; find -L cpc -type f | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)" != "$tools_pin" ]; then
+    echo "small-checker: the tools in $tools are not the pinned bytes" >&2
+    exit 2
+fi
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+# A crash leaves no core file, and no tool here may take the machine's memory or run on for ever.
+ulimit -c 0
+
+# ---- the Verus proof of the verdict code ----
+source_file=crates/temper-check/src/checker/verdict.rs
+# What the file's comments promise is part of this check. A change to it is a change to this line, which
+# needs Sesh's approval, so a promise can't be loosened by editing the code it speaks of.
+promises_pin=2b6a34eeaf41c1daaa03d83050a1949e88be3557c6af5aed3091a5f075357b8f
+promises="$(perl -0777 -ne 'print "$1\n" while m{/\*@(.*?)@\*/}gs' "$source_file")"
+if [ "$(printf '%s\n' "$promises" | sha256sum | cut -d' ' -f1)" != "$promises_pin" ]; then
+    echo "small-checker: what $source_file promises is not what this check pins" >&2
+    exit 1
+fi
+perl -0777 -pe 's{-> ([^\n/]+?) /\*@ named (\w+) @\*/}{-> ($2: $1)}g; s{/\*@ ?}{}g; s{ ?@\*/}{}g' "$source_file" >"$scratch/verdict.rs"
+# The same rule as checks/42-no-escapes, for text it reads as comments, and nothing else that could make
+# what Verus reads differ from what rustc reads.
+if grep -nE '\b(assume|admit) *\(|\b(external|external_body|external_fn_specification|external_type_specification|external_trait_specification|assume_specification|cfg|cfg_attr)\b|verifier::|^[^/]*/\*' "$scratch/verdict.rs" >&2; then
+    echo "small-checker: a trust escape in $source_file" >&2
+    exit 1
+fi
+command -v timeout >/dev/null || { echo "small-checker: no timeout here, so the proof can't run" >&2; exit 2; }
+proof="$(cd "$scratch" && timeout 300 "$verus" --crate-type=lib verdict.rs 2>&1)"
+proved=$?
+if [ "$proved" != 0 ]; then
+    printf '%s\n' "$proof" >&2
+    # 125, 126 and 127: timeout or Verus did not start, so nothing was proved or refuted (124, out of time, stays a failure).
+    case $proved in 125|126|127) echo "small-checker: Verus could not start (exit $proved), so this can't run" >&2; exit 2 ;; esac
+    echo "small-checker: the Verus proof of the verdict code fails" >&2
+    exit 1
+fi
+case "$proof" in
+    *"verification results:: "*" verified, 0 errors"*) printf '%s\n' "$proof" | tail -1 ;;
+    *)
+        printf '%s\n' "$proof" >&2
+        echo "small-checker: Verus gave no result" >&2
+        exit 2
+        ;;
+esac
+
+# ---- cvc5's proofs, and what is made of them ----
+if ! cargo build -q --locked -p temper-admission --bin proof-gate; then
+    echo "small-checker: the proof check's program did not build" >&2
+    exit 2
+fi
+gate="${CARGO_TARGET_DIR:-target}/debug/proof-gate"
+output="$scratch/gate-output"
+timeout 900 "$gate" run \
+    --questions proofs/checker/questions \
+    --agent proofs/checker/agent \
+    --refused proofs/checker/refused \
+    --manifest proofs/checker/manifest.txt \
+    --cases proofs/lean/checker \
+    --cvc5 "$cvc5" --z3 "$z3" --ethos "$ethos" --logos "$logos" --calculus "$calculus" \
+    --scratch "$scratch" \
+    --every 1 --audit no >"$output" 2>&1
+cat "$output"
+case "$(tail -1 "$output")" in
+    "gate: pass") ;;
+    "gate: fail") exit 1 ;;
+    *) exit 2 ;;
+esac
+
+# A corpus that shrank would be a promise kept by testing less of it. The pinned solver writes the same
+# proofs each run and mutants are made by position, so these are exactly what the corpus holds.
+at_least() {
+    if [ "${2:-0}" -lt "$3" ]; then
+        echo "small-checker: only ${2:-0} $1, and the corpus holds $3" >&2
+        exit 1
+    fi
+}
+number_after() {
+    sed -n "s/^$1: \([0-9]*\)\$/\1/p" "$output"
+}
+at_least "cvc5 proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 30
+at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 38
+at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 5
+at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 146
+at_least "lemmas were refused as not held" "$(number_after 'lemmas refused as not held')" 4
+at_least "lemmas' facts were refused as the question's" "$(number_after "lemmas held whose facts were not taken for the question's")" 1
+at_least "step cases held" "$(number_after 'step cases held')" 526
+at_least "whole proofs held" "$(number_after 'whole proofs held')" 8
+at_least "signatures held" "$(number_after 'signatures held')" 293
+at_least "ways of breaking a cvc5 proof were handed to Ethos and Logos" \
+    "$(number_after 'ways of breaking a real proof that Ethos and Logos were each handed')" 2
+at_least "lemmas whose question it can't read were refused" "$(number_after 'lemmas it must refuse the question of')" 3
+at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
+at_least "edited steps were refused" "$(number_after 'mutants refused: edited step')" 1404
+at_least "removed facts were refused" "$(number_after 'mutants refused: removed fact')" 2335
+at_least "cut-off proofs were refused" "$(number_after 'mutants refused: cut-off proof')" 279
+at_least "wrong rule names were refused" "$(number_after 'mutants refused: wrong rule name')" 4031
+at_least "swapped arguments were refused" "$(number_after 'mutants refused: swapped arguments')" 1112
+# A mutant that a rule's own condition refuses is one that reached it, and not one that was only the wrong shape.
+at_least "mutants were refused by a side condition" "$(number_after 'mutants refused because: SideConditionFails')" 1792
+# A judge that stopped answering would raise no objection, so what the judges agreed to has a floor too.
+at_least "questions got Z3's agreement" "$(grep -c 'z3=agrees' "$output")" 30
+at_least "agent proofs got Z3's agreement" "$(grep -c 'z3=Agrees' "$output")" 5
+at_least "steps of proofs were found to follow" \
+    "$(sed -n 's/^each step of each accepted proof: Z3 finds \([0-9]*\) follow.*$/\1/p' "$output")" 2121
+at_least "instances of schema rows were found to follow" \
+    "$(sed -n 's/^schema rows, on fresh variables: Z3 finds \([0-9]*\) of .*$/\1/p' "$output")" 123
+
+# ---- what Lean's side of the comparison reads ----
+# proofs/lean/checker/check.sh reads the checker through these commands of the proof check's program, and holds Lean to
+# the proofs in stored/. So each stored proof must be what cvc5 and the translation write today, as the commands
+# print it, and each command must say here what the run above said of the same proof.
+first_line() {
+    "$gate" "$@" 2>/dev/null | head -1
+}
+stored_proofs=0
+for proof in proofs/lean/checker/stored/*.proof; do
+    name="$(basename "$proof" .proof)"
+    question="proofs/checker/questions/$name.smt2"
+    if ! "$gate" translate "$question" --cvc5 "$cvc5" 2>&1 | sed '$d' | cmp -s - "$proof"; then
+        echo "small-checker: $proof is not the proof cvc5 and the translation write today" >&2
+        exit 1
+    fi
+    if [ "$(first_line judge "$question" "$proof")" != "accepted" ]; then
+        echo "small-checker: the proof check's judge does not accept $proof" >&2
+        exit 1
+    fi
+    stored_proofs=$((stored_proofs + 1))
+done
+at_least "stored proofs were held" "$stored_proofs" 30
+said="$(first_line judge proofs/checker/refused/two_choices.smt2 proofs/checker/refused/assumes_what_is_no_fact.proof)"
+case "$said" in
+    "refused "*" AssumptionNotInQuestion") ;;
+    *)
+        echo "small-checker: the gate's judge says '$said' of a proof that assumes what is no fact" >&2
+        exit 1
+        ;;
+esac
+agent=proofs/checker/agent
+if [ "$(first_line judge "$agent/cites_a_lemma.smt2" "$agent/cites_a_lemma.proof" \
+    "$agent/no_number_is_both.smt2" "$agent/no_number_is_both.proof")" != "accepted" ]; then
+    echo "small-checker: the proof check's judge does not accept a proof citing a lemma it holds" >&2
+    exit 1
+fi
+said="$(first_line judge-as-another-checker "$agent/cites_a_lemma.smt2" "$agent/cites_a_lemma.proof" \
+    "$agent/no_number_is_both.smt2" "$agent/no_number_is_both.proof")"
+case "$said" in
+    "refused "*" LemmaNotHeld") ;;
+    *)
+        echo "small-checker: the proof check's judge says '$said' of a lemma held as another checker's" >&2
+        exit 1
+        ;;
+esac
+
+# ---- what a verdict says it rests on ----
+# C-12 names what the trusted base holds, so a verdict can't rest on less by leaving a part unsaid.
+spec="${TEMPER_V2_SPEC:-}"
+if [ ! -r "$spec" ]; then
+    echo "small-checker: TEMPER_V2_SPEC does not say where SPEC.md is" >&2
+    exit 2
+fi
+named_by_c12="$(perl -0777 -ne 'print join("\n", split(/, | and /, $1)), "\n" if /written down with a reason for each part, naming (.*?); and a planted defect/s' "$spec")"
+if [ -z "$named_by_c12" ]; then
+    echo "small-checker: SPEC's C-12 does not say what the trusted base names in words this reads" >&2
+    exit 2
+fi
+trusted_base="$(sed -n 's/^trusted base: //p' "$output")"
+while IFS= read -r part; do
+    # No pipe here: under pipefail, grep -q leaving at the first match kills a printf still writing, as a failure.
+    if ! grep -qF -- "$part" <<<"$trusted_base"; then
+        echo "small-checker: a verdict's trusted base does not name $part, which C-12 lists" >&2
+        exit 1
+    fi
+done <<<"$named_by_c12"
+
+# What C-12 has not yet proven, as a verdict must say it. A line dropped from it is an over-claim unless
+# that part is now proven, so like the promises pin above, this list changes only with Sesh's approval and
+# with the check that now proves the line named in the commit that takes it out.
+not_yet_proven="that the checker's Rust applies exactly the rule table: checks/49-core-proofs proves one way, that a proof it accepts Lean's checker accepts; left: that lean.rs says what Lean says, compared only by reading, that the reader takes all its grammar and reads it as cvc5 and Z3 do, and the calls around run_proof that name SHA-256 and the table
+the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples
+the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
+the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are"
+if [ "$(sed -n 's/^not yet proven: //p' "$output")" != "$not_yet_proven" ]; then
+    echo "small-checker: what a verdict says is not yet proven is not what this check lists" >&2
+    sed -n 's/^not yet proven: //p' "$output" >&2
+    exit 1
+fi

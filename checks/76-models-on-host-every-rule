@@ -1,0 +1,135 @@
+#!/usr/bin/env -S python3 -I
+# What the kernel's Stateright models say where checks/73-models-on-host and checks/75-models-on-host-beside can't.
+#
+# Every rule of the claims and calls models has a state here that can break it. 75's claims rows have one claimer and no
+# grant use, and its calls rows one effect, so U-1 to U-4, S-1c, S-2e, S-2g, LS-1, E-3 and X-3 say nothing there, and a
+# rule taken out of `valid` leaves it green. The sizes checks/models-on-host-every-rule/results.txt names reach them.
+#
+# S-CLUSTER-05's barrier clause is read here, from barrier-on-host, as a check that covers that ID. 73 reads the model
+# but covers only C-11, and 75 never reads it.
+#
+# And a plant can be caught here. A plant's bench is at <checkout>/.git/plant-worktree-N. Its own root manifest
+# excludes models/, so cargo goes on up to the checkout's, which doesn't, and refuses to build a model that stands
+# there: 73 and 75 exit 2 at a bench, whatever the plant. Taking the root's `exclude` further is Sesh's. So this check
+# builds a copy of the models outside any tree, and the rows a plant of C-11 or S-CLUSTER-05 needs, log's, timers' and
+# the barrier's, are here again for that.
+#
+# A result that moved, or a race not as required, exits 1. A count that moved with every result in place, a
+# model that does not build and a search that stopped exit 2: each says nothing about the protocol, and a
+# plant has to move a result to be caught. A stopped search is no result, never a pass.
+# covers = ["C-11", "S-CLUSTER-05"]
+# route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/models-on-host-every-rule", "models/kernel/stateright", "version:python3", ".cargo"]
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RESULTS = Path("checks/models-on-host-every-rule/results.txt")
+MODELS = Path("models/kernel/stateright")
+# A size that takes about a minute on a quiet machine can take many on a busy one.
+LIMIT_SECONDS = 1200
+# What a result word says. `vacuous` is no state breaking the property with its witness not reached, and that
+# witness has its own word in the same line, so a property that goes vacuous moves that word.
+SAME = {"checked": "holds", "checked*": "holds", "vacuous": "holds", "fails": "FAILS", "unreached": "not-reached"}
+
+
+def said(word):
+    return SAME.get(word, word)
+
+
+def build(crate, copy, target):
+    """Builds a model's copy and returns its binary. The toolchain still comes from where this check stands."""
+    manifest = copy / crate / "Cargo.toml"
+    package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+    built = subprocess.run(
+        ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"{crate} does not build:\n{built.stderr}")
+    return Path(target) / "release" / package
+
+
+def stop(code, words):
+    print(f"76-models-on-host-every-rule: {words}", file=sys.stderr)
+    sys.exit(code)
+
+
+def run(binary, arguments, log):
+    """Runs one search and returns its output, with its log line in `log`."""
+    environment = dict(os.environ, SM_LOG=str(log), SM_CMD="76-models-on-host-every-rule")
+    try:
+        return subprocess.run(
+            [binary, *arguments.split(), "--threads=4"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=LIMIT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        stop(2, f"{binary.name} {arguments} stopped at {LIMIT_SECONDS} s: no result")
+
+
+def judge_size(crate, arguments, pinned, results, copy, target):
+    binary = build(crate, copy, target)
+    with tempfile.TemporaryDirectory() as scratch:
+        log = Path(scratch) / "line"
+        out = run(binary, arguments, log)
+        line = log.read_text().strip().splitlines()[-1] if log.exists() else ""
+    if out.returncode != 0 or not line:
+        stop(2, f"{crate} {arguments} ended with {out.returncode}: {out.stderr[-2000:]}")
+    fields = line.split(" | ")
+    if "STOPPED" in line or "incomplete" in fields[2]:
+        stop(2, f"{crate} {arguments} stopped: no result: {line}")
+    if "=" not in results:
+        # A search of the whole graph for a cycle says one thing in words.
+        if fields[2].strip() != results:
+            stop(1, f"{crate} {arguments}: {fields[2].strip()}, and {RESULTS} says {results}")
+        print(f"76-models-on-host-every-rule: {crate} {arguments}: {results}", flush=True)
+        return
+
+    got = dict(result.split("=", 1) for result in fields[2].split())
+    wanted = dict(result.split("=", 1) for result in results.split())
+    moved = [
+        f"{name} is {got.get(name, 'missing')} and {RESULTS} says {word}"
+        for name, word in wanted.items()
+        if word != "any" and said(got.get(name, "missing")) != said(word)
+    ]
+    moved += [f"{name} is {got[name]} and {RESULTS} has no such result" for name in got if name not in wanted]
+    if moved:
+        tail = "\n".join(out.stdout.splitlines()[-60:])
+        stop(1, f"{crate} {arguments}: {'; '.join(moved)}\n{tail}")
+
+    states = re.search(r"states (\d+)", line)[1]
+    if states != pinned:
+        stop(2, f"{crate} {arguments}: {states} states, every result in place, and {RESULTS} says {pinned}")
+    print(f"76-models-on-host-every-rule: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
+
+
+def main():
+    root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
+    target = str(root / "models-on-host-every-rule")
+    rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{RESULTS} names no model")
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / "stateright"
+        shutil.copytree(MODELS, copy)
+        for row in rows:
+            crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
+            judge_size(crate, arguments, pinned, results, copy, target)
+
+
+try:
+    main()
+except Exception as error:
+    # Python's own exit code for this is 1, which says a result moved, and nothing here has said so.
+    stop(2, f"this check itself failed: {error!r}")

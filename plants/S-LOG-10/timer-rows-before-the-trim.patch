@@ -1,0 +1,52 @@
+check: 49-actor-at-its-cap
+line: on the full store came to
+by: v2-actor-db-cap
+why: S-LOG-10 at release 2: a move's timer rows written before its commit is appended again, so where every move arms a timer whose row grows (a World record's body as its input), the store at its cap has no page for it before the checkpoint's trim frees any, and the move fails with "database or disk is full" (focus a Forum post; t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 2a43b3fe66..81e0f2c145 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3029,10 +3029,6 @@ impl MoveMachine {
+         stored.moved = Some((request.set.clone(), request.record.clone()));
+         let at = (request, position, time_ms);
+         let mut told = None;
+-        // The timer rows this move arms (a row's name, its deadline and fire) or cancels (a name and none), written
+-        // after its commit is appended: in the same transaction, but after a checkpoint the commit is due takes out
+-        // what it frees, so a timer row a store at its cap has no page for finds one (S-LOG-10).
+-        let mut timer_rows = Vec::new();
+         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
+             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
+             Err(reason) if cause == Cause::Request => {
+@@ -3100,12 +3096,14 @@ impl MoveMachine {
+                             ..
+                         } => {
+                             let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
+-                            timer_rows.push((seam_row(timer, request), Some((*deadline_ms, fires))));
++                            txn.set_timer(&seam_row(timer, request), *deadline_ms, &fires, fire_retries())?;
+                         }
+-                        TimerChange::Cancel { timer } => timer_rows.push((seam_row(timer, request), None)),
++                        TimerChange::Cancel { timer } => txn.cancel_timer(&seam_row(timer, request))?,
+                     }
+                 }
+-                timer_rows.extend(unnamed_ended.iter().map(|timer| (String::from(timer.as_str()), None)));
++                for timer in &unnamed_ended {
++                    txn.cancel_timer(timer.as_str())?;
++                }
+                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
+                 stored.claims = claims
+                     .into_iter()
+@@ -3140,13 +3138,6 @@ impl MoveMachine {
+             self.told.push(told);
+         }
+         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
+-        for (timer, armed) in timer_rows {
+-            let Some((ref deadline_ms, fires)) = armed else {
+-                txn.cancel_timer(timer.as_str())?;
+-                continue;
+-            };
+-            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+-        }
+         if touches_effects || leaves_work {
+             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
+         }

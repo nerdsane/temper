@@ -1,0 +1,16 @@
+check: 44-admission-no-modes
+line: the proof checker is not the one this release's key names
+why: S-VERIFY-07: the rule table moves with this release's key standing, so admission would refuse every bundle with "the proof checker is not the one this release's key names". The check holds the checker to the key.
+
+diff --git a/crates/temper-check/src/checker/table.rs b/crates/temper-check/src/checker/table.rs
+--- a/crates/temper-check/src/checker/table.rs
++++ b/crates/temper-check/src/checker/table.rs
+@@ -624,7 +624,7 @@ pub const RULES: [Row; 148] = [
+     computed(
+         "cnf_and_neg",
+         Computed::CnfAndNeg,
+-        "for (and F0 .. Fn): (or (and F0 .. Fn) (not F0) .. (not Fn))",
++        "for (and F0 .. Fn): (or (and F0 .. Fn) (not F0) .. (not Fn)), each item denied",
+     ),
+     rewrite(
+         "cnf_or_neg",

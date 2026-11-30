@@ -1,0 +1,14 @@
+[package]
+name = "temperd-probe"
+description = "Code probes: named rare branches a core records, for simulators to report. Decides nothing."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+
+[dependencies]

@@ -1,0 +1,17 @@
+check: 48-explorer-follow-ons
+line: FAILED: sends, on the step: an id tries each seat and one absent, and a first move's one fresh too
+why: S-WORK-12: an id sent to a first move is tried among those there and never a fresh one, so that move is never reached.
+
+diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
+index de4cf8e6b9..1b25baa2c0 100644
+--- a/crates/temper-admission/src/explore_app.rs
++++ b/crates/temper-admission/src/explore_app.rs
+@@ -1220,7 +1220,7 @@ fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
+             )
+         })
+     };
+-    actions_it_sends_to_input(action, key).iter().any(is_first_move)
++    actions_it_sends_to_input(action, key).iter().any(is_first_move) && false
+ }
+ 
+ /// What one input key of an action tries (S-VERIFY-04): a whole number, a count of milliseconds or a time, the

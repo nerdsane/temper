@@ -1,0 +1,18 @@
+check: outside_work_holds_through_a_storm
+invariant: effects_that_may_repeat_say_so
+by: plantwriter
+why: S-DOOR-12's planted variant, a resend after an unknown outcome without asking the destination's declared status query: the query is held due after a transient end rather than an unknown one, so an attempt that ended unknown is begun again with the same key unasked, and a target whose query would have said the first send was done performs the effect twice.
+
+diff --git a/crates/temper-kernel/src/effects.rs b/crates/temper-kernel/src/effects.rs
+index 2df96bc2f..86bd8fd35 100644
+--- a/crates/temper-kernel/src/effects.rs
++++ b/crates/temper-kernel/src/effects.rs
+@@ -807,7 +807,7 @@ impl WaitingEffect {
+     /// This attempt ended unknown and its destination's query has yet to end.
+     fn query_due(&self, destination: Option<&Destination>) -> bool {
+         let queries = destination.is_some_and(|one| one.status_query.is_some() && !one.at_most_once);
+-        queries && self.last_end == Some(AttemptEnd::Unknown) && self.queried != Some(self.started)
++        queries && self.last_end == Some(AttemptEnd::Transient) && self.queried != Some(self.started)
+     }
+ 
+     fn work(&self, now: u64, destination: Option<&Destination>) -> EffectWork {

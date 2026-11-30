@@ -1,0 +1,3 @@
+; `bool-or-taut`: the literal and its negation make the `or` true, and the literal twice does not.
+(proves @this)
+(step @s bool-or-taut () (false p false false) (= (or p p) true))

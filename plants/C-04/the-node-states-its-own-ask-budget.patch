@@ -1,0 +1,18 @@
+check: 46-ask-limits-are-the-nodes
+line: vendor/temperd/crates/runtime/src/node.rs defines ASK_WITHIN_MS of its own
+why: C-04: the node part states its own ask budget (30 s) in place of taking the one temperd_messaging::retry defines beside the send it budgets, so a production node's Node::ask would give up sooner than the simulator's asks, which name the budget's own (60 s).
+
+diff --git a/vendor/temperd/crates/runtime/src/node.rs b/vendor/temperd/crates/runtime/src/node.rs
+index 00a4ce388..927e892c1 100644
+--- a/vendor/temperd/crates/runtime/src/node.rs
++++ b/vendor/temperd/crates/runtime/src/node.rs
+@@ -29,7 +29,8 @@ use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+ 
+ /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
+ /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
+-pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};
++pub const ASK_WITHIN_MS: u64 = 30_000;
++pub const HEAR_ITS_END_MS: u64 = 5_000;
+ /// How long a thread that holds a wait's steps waits before it looks again.
+ const TURN_AGAIN_MS: u64 = 200;
+ 

@@ -1,0 +1,11 @@
+[package]
+name = "timers-held-model"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+host-store = { path = "../host-store" }
+stateright = "0.31.0"
+
+[profile.release]
+debug = false

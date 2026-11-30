@@ -1,0 +1,17 @@
+check: 49-ir-vocabulary
+line: ir-vocabulary: a move no message names that reads its sender was admitted
+why: S-IR-04: the loader lets an action read its sender wherever it may read what the kernel hands a move, so a move no message names, or one a request could start, reads a sender the kernel never hands it (decision 191 (j)).
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index b25ab98..29d411a 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -399,7 +399,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
+             }
+         }
+         Expr::Sender => {
+-            if !site.sender {
++            if !site.sender && !site.context {
+                 return site.refuse(Problem::SenderOutsideAMessage);
+             }
+         }

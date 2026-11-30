@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Every fact about an app enters through its actors' logs, in one versioned schema, and everything else is a
+# read model or one of the stores the entry lists. From the compiler: nothing in a core or kernel crate writes
+# an actor's rows but the commit line and the read models' one line, which stores what folding a commit gives,
+# no second journal among them, and only admission's verdict store, its solvers' scratch and its module step's
+# scratch write a file. From the production machine, on an app the production loader admits:
+# every row is a commit in that schema or what folding the log gives, a row of another version is refused, and
+# a move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash.
+# From the production key table: one object per key under the cluster's prefix, wrapped by the root key or a plugin,
+# and destroying a key lists its id and then deletes its object, each only for a commit that names it. And by
+# the compiler's refusals: a key can't be printed, copied, encoded or put in a commit, a key's id or a vault key
+# can't be made by hand or from text, and no change holds anything but what names it.
+# covers = ["S-LOG-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/log-schema", "checks/one-door", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+# Exit 1 means a rule is broken, so a build that fails has to say something else.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/log-schema/structure.rs || exit 2
+"$built/structure" "$built" || exit
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel -p temper-policy || exit 2
+debug="$built/target/debug"
+compile() {
+    rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$shared/debug/deps" \
+        --extern "temper_ir=$debug/libtemper_ir.rlib" \
+        --extern "temper_step=$debug/libtemper_step.rlib" \
+        --extern "temper_check=$debug/libtemper_check.rlib" \
+        --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+        --extern "temper_policy=$debug/libtemper_policy.rlib" \
+        "${@:2}"
+}
+# This program holds every form of a change and all each holds. With a value in one, its build stops, which is
+# the rule broken and not the check unable to run: the crates themselves just built.
+if ! compile pins --emit=metadata --crate-type=lib checks/log-schema/must-compile/changes_hold_only_names.rs; then
+    echo "one-log-schema: a change to a store outside every actor holds something other than what names it"
+    exit 1
+fi
+compile fixtures checks/log-schema/fixtures.rs || exit 2
+"$built/fixtures" || exit
+# Each of these does one thing the compiler must refuse, for the error beside it and no other, so a slip in the
+# program can't pass for a refusal.
+while read -r program wanted; do
+    said="$(compile probe --emit=metadata --crate-type=lib "checks/log-schema/must-not-compile/$program.rs" 2>&1)"
+    if [ "$?" -eq 0 ]; then
+        echo "one-log-schema: $program compiled, and it must not"
+        exit 1
+    fi
+    if ! grep -q "^error\[$wanted\]" <<<"$said"; then
+        echo "one-log-schema: $program was refused for something other than $wanted:"
+        echo "$said"
+        exit 2
+    fi
+done <<'PROGRAMS'
+key_prints E0277
+key_copies E0599
+key_opens E0616
+key_encodes E0277
+root_key_prints E0277
+key_in_a_change E0308
+key_id_by_hand E0451
+key_id_from_text E0624
+vault_key_by_hand E0451
+vault_key_from_text E0624
+journaled_by_hand E0451
+destroy_with_no_commit E0308
+make_with_no_commit E0308
+PROGRAMS

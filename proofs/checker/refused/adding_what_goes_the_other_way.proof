@@ -1,0 +1,8 @@
+; `arith_sum_ub`: only less-than, at-most and equality add up.
+(proves @this)
+(step @g evaluate () ((> 1 0)))
+(step @f true_elim (@g) ())
+(step @s arith_sum_ub (@f) ())
+(step @e evaluate () ((<= (+ 1) (+ 0))))
+(step @n false_elim (@e) ())
+(step @done contra (@s @n) () false)

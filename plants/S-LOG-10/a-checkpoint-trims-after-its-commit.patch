@@ -1,0 +1,29 @@
+check: 49-actor-at-its-cap
+line: on the full store came to
+by: v2-actor-db-cap
+why: S-LOG-10 at release 2: a commit due a checkpoint takes the log before it out after it puts its own commit and checkpoint, not before, so a record actor whose database is at its cap with no free page fails that put with "database or disk is full" before the trim frees any room, and stays at its cap (t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index f2e56ad38d..1755a2059a 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4069,6 +4069,9 @@ impl MoveMachine {
+         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
+         txn.put(&log_key(position), &commit.to_row()?)?;
+         store_rows_of(position, checkpoint.as_deref(), txn)?;
++        if checkpoint.is_some() {
++            index::taken_out_before(position, txn)?;
++        }
+         Ok((reply, missed))
+     }
+ 
+@@ -4305,9 +4308,6 @@ fn checkpoint_due_at(
+     // t-v2-checkpoint-miss-reported).
+     let position = commit.position;
+     let checkpoint = checkpoint.map_err(|head_at| Missed::CheckpointSkipped { position, head_at });
+-    if checkpoint.is_ok() {
+-        index::taken_out_before(position, txn)?;
+-    }
+     Ok(checkpoint.map(Some))
+ }
+ 

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# A caller of an app's own tenant reads that app's typed status (S-CLUSTER-07) when the app's policy lets it read the
+# app part AppStatus, by tools/first-run/status.sh's tenant part on an OS process, a SeaweedFS bucket and the host's
+# disk: an owner whose app's policy lets owners read it deploys, reads the status, and follows it with ?after= until
+# every node holding the app's actors has adopted the deploy (decision 191 (o)), and a person of the tenant whom the
+# policy doesn't let is refused, as is the owner of an app whose policy says nothing of its status. The app's control
+# actor decides each read by the app's policy door (ControlRequest::MayRead), so no kernel rule says who reads a status.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-CLUSTER-07, qa, is, so it
+# can't meet that row.
+# covers = ["S-CLUSTER-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-status-tenant: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-status-tenant: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-status-tenant-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+
+broken=0
+wrong() { echo "serve-status-tenant: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-status-tenant: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-status-tenant: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-status-tenant: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/status.sh "$work/run" "$endpoint" run "$work/secrets/keys" tenant >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
+printed=$work/printed
+
+refused_plain=$(grep -A1 -E '/apps/[0-9a-f]+/status  # as ann$' "$printed" | sed -n '2p')
+case "$refused_plain" in 403\ *) ;; *) wrong "an owner of an app whose policy says nothing of its status read it: ${refused_plain:0:200}" ;; esac
+grep -q '^admission: admitted ' <(grep -A3 -F 'docs/first-run/status.qnt' "$printed") ||
+    wrong "admission did not admit the app whose policy lets owners read its status"
+read_by_owner=$(grep -A1 -E '/apps/[0-9a-f]+/status  # as ann$' "$printed" | sed -n '5p')
+case "$read_by_owner" in 200\ *'"version":'*) ;; *) wrong "the owner the policy lets read its app's status did not: ${read_by_owner:0:200}" ;; esac
+[ "$(grep -c '^adopted everywhere through ' "$printed")" = 2 ] ||
+    wrong "the owner the policy lets read its app's status did not hear that every node had adopted its deploy"
+refused_other=$(grep -A1 -F '/status  # as cara' "$printed" | sed -n '2p')
+case "$refused_other" in 403\ *) ;; *) wrong "a person the app's policy does not let read its status read it: ${refused_other:0:200}" ;; esac
+
+if [ "$broken" = 0 ]; then
+    echo "serve-status-tenant: ok"
+else
+    cut -c1-200 "$printed" | tail -n 40
+fi
+exit "$broken"

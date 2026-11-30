@@ -1,8 +1,0 @@
-[build]
-dockerfilePath = "Dockerfile"
-
-[deploy]
-startCommand = "sh -c 'temper serve --port $PORT'"
-healthcheckPath = "/healthz"
-healthcheckTimeout = 300
-restartPolicyType = "ON_FAILURE"

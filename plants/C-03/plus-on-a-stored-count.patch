@@ -1,0 +1,17 @@
+check: 45-app-input
+line: crates/temper-kernel/src/effects.rs:905:22: clippy::arithmetic_side_effects
+why: C-03: the next attempt is a `+` on the count of attempts an effect's commits hold, so a count at its top panics in the simulator and wraps to 0 where overflow checks are off.
+
+diff --git a/crates/temper-kernel/src/effects.rs b/crates/temper-kernel/src/effects.rs
+index 785216771..cd0d15b7b 100644
+--- a/crates/temper-kernel/src/effects.rs
++++ b/crates/temper-kernel/src/effects.rs
+@@ -748,7 +748,7 @@ impl WaitingEffect {
+         }
+         EffectWork::Begin {
+             key,
+-            attempt: attempt.saturating_add(1),
++            attempt: attempt + 1,
+         }
+     }
+ 

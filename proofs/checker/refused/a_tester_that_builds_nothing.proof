@@ -1,0 +1,8 @@
+; `dt-inst`: the right side must be the term rebuilt from its fields.
+(proves @this)
+(step @e dt-inst () ((= (is opened opened) false)))
+(step @g dt-collapse-tester () ((= (is opened opened) true)))
+(step @se symm (@e) ())
+(step @c trans (@se @g) ())
+(step @n distinct_values () (false true))
+(step @done contra (@c @n) () false)

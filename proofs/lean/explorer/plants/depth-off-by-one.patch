@@ -1,0 +1,11 @@
+wrong: a violation is reported one move deeper than it was found
+must-break: searchLevels_is_true
+--- a/Explorer/Search.lean
++++ b/Explorer/Search.lean
+@@ -153,5 +153,5 @@
+     (visited frontier : List (Trail State Move)) : Report State Move :=
+   match frontier.find? (fun trail => bad trail.last) with
+-  | some trail => ⟨.foundViolation trail, depth, visited⟩
++  | some trail => ⟨.foundViolation trail, depth + 1, visited⟩
+   | none =>
+     if frontier.isEmpty then

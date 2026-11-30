@@ -1,0 +1,26 @@
+check: 44-secret-type
+line: crates/temper-kernel/src/facts.rs: Fact holds `String`, and no fact holds text past its type
+why: S-DOOR-09: a fact gains a form that holds a caller's `String`, so text goes in a commit past every type.
+
+diff --git a/crates/temper-kernel/src/facts.rs b/crates/temper-kernel/src/facts.rs
+index f3dcba23d..5426d3f2d 100644
+--- a/crates/temper-kernel/src/facts.rs
++++ b/crates/temper-kernel/src/facts.rs
+@@ -475,6 +475,9 @@ pub(crate) enum Fact {
+         tenant: TenantId,
+         log: OpaqueId,
+     },
++    Note {
++        said: String,
++    },
+     Claim {
+         issuer: IssuerUrl,
+         audience: Audience,
+@@ -555,6 +558,7 @@ impl Fact {
+                     (field::CERTIFICATE, text_of(&certificate.0)),
+                 ])?,
+             ),
++            Self::Note { said } => (fact::NODE, OpaqueId::parse(said)?, Fields::new()),
+             Self::Tenant { tenant, log } => (
+                 fact::TENANT,
+                 OpaqueId::parse(&tenant.as_value_text())?,
