@@ -205,7 +205,9 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
         before,
         passed: None,
     };
-    settling.judged(&run.sim.world()).map_err(|why| failed(run, why))?;
+    if let Err(why) = settling.judged(&run.sim.world()) {
+        return Err(failed(run, why));
+    }
     while settling.passed.is_none() {
         let waited_ms = run.sim.world().elapsed_ms().saturating_sub(asked_ms);
         if waited_ms >= ANSWER_WITHIN_MS {
