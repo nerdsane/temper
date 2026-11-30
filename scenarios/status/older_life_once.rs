@@ -171,7 +171,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
 
     run.sim.restart_holding_open_files(OPEN_FILES, &mut run.judge)?;
     let lease_ms = run.sim.lease_ms();
-    let owners: Vec<(String, Option<(Option<u64>, u64)>)> = {
+    let owners: Vec<_> = {
         let world = run.sim.world();
         records
             .iter()
