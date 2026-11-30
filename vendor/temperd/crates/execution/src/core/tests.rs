@@ -1972,6 +1972,68 @@ fn what_goes_through_and_commits_no_write_starts_a_wait_as_long() {
 }
 
 #[test]
+fn a_wait_that_starts_again_holds_a_due_timer_and_refuses_a_wake() {
+    let mut b = Bed::at_its_cap();
+    let work = b.goes_through(3_000, 2);
+    b.then(3_001, Event::TimerDue(activation("a")));
+    assert!(b.then(3_001, Event::WakeLoad("a".into())).is_empty());
+    b.returns(3_002, work, RunResult::Ok(vec![]), None);
+    let event = Event::Committed {
+        work,
+        seq: 5,
+        log_frames: 0,
+    };
+    let said = b.then(3_002, event);
+    assert!(said.contains(&Effect::WakeRefused("a".into())));
+    assert!(!said.iter().any(|e| matches!(e, Effect::StartTimer { .. })));
+    b.release(3_002, &said);
+    assert!(b.then(5_001, Event::Timer).is_empty());
+    assert_eq!(b.e.next_wakeup_ms(at(5_001)), Some(1));
+    b.then(5_002, Event::Timer);
+    b.started_timer();
+}
+
+#[test]
+fn a_wait_that_starts_again_refuses_a_message_still_queued() {
+    let mut b = Bed::new(config());
+    b.load(1, "a");
+    let work = b.started(1);
+    b.returns(1_000, work, RunResult::Err("full".into()), None);
+    let event = Event::RolledBack {
+        work,
+        seq: 5,
+        at_its_cap: true,
+    };
+    let said = b.then(1_000, event);
+    let rebuild = said
+        .iter()
+        .find_map(|e| match e {
+            Effect::Build { work, .. } => Some(*work),
+            _ => None,
+        })
+        .expect("a rebuild started");
+    // Its wait ends before its rebuild, so a message queues, and then the due timer takes the turn.
+    b.then(3_000, Event::TimerDue(activation("a")));
+    assert!(
+        b.then(3_000, Event::Receive(message(2, "a"))).is_empty(),
+        "it waits"
+    );
+    b.built(3_100, &activation("a"), rebuild, None);
+    let work = b.started_timer();
+    b.returns(3_200, work, RunResult::NothingDue, None);
+    let event = Event::Committed {
+        work,
+        seq: 5,
+        log_frames: 0,
+    };
+    let said = b.then(3_200, event);
+    assert!(said.contains(&refused(2, RefuseReason::AtItsCap)));
+    assert!(!said.iter().any(|e| matches!(e, Effect::Start { .. })));
+    b.refused_at_its_cap(5_199, 3);
+    b.goes_through(5_200, 4);
+}
+
+#[test]
 fn a_small_write_lets_messages_through_again_and_keeps_the_waits_length() {
     let mut b = Bed::at_its_cap();
     let work = b.goes_through(3_000, 2);
