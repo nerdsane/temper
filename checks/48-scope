@@ -172,10 +172,10 @@ const KERNEL_CRATE: &str = "temper-kernel";
 /// finds a bundle it was not started with, which is a place and a fn and holds nothing it read, how it follows the
 /// grants of an app it finds, which it asks by an app's handle, and where it keeps which bundle it found of each app, by
 /// the app's handle, written only by that app's own reads of its store and read by the node's outside work (DST findings
-/// 184).
+/// 184). And the profile of limits the node runs under, a value the same on every node that holds no tenant's data.
 const HOST_GIVEN: &str = "type Given = Given ;";
 const HOST_GIVEN_TYPES: [(&str, &str); 2] = [
-    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , grants : Option < Box < dyn FollowsGrants > > , found : Option < FoundBundles > , }"),
+    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , grants : Option < Box < dyn FollowsGrants > > , found : Option < FoundBundles > , caps : Caps , }"),
     (
         "BundleStore",
         "{ pub at : String , pub read : fn ( at : & str , app : & ScopeHandle < AppScope > , bundle : & str ) - > Option < Vec < u8 > > , }",

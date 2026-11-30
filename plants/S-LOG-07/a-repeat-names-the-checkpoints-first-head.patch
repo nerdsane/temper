@@ -1,0 +1,18 @@
+check: 49-actor-at-its-cap
+line: asked again after its commit was taken out named head
+by: v2-actor-db-cap
+why: S-LOG-07 at release 2: a repeat whose commit a checkpoint took out names the first head the checkpoint keeps, not its own entry's, which only a key other than the first one catches (release 2 review finding 2; focus a Forum post; t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 1c06763c84..8b8b30affd 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4245,7 +4245,7 @@ fn naming_its_head(
+         let kept = match head_at(position, txn)? {
+             Some(head) => Some(head),
+             None => match latest_checkpoint(txn)? {
+-                Some(row) => LogSoFar::from_checkpoint(app, &row)?.heads.remove(&position),
++                Some(row) => LogSoFar::from_checkpoint(app, &row)?.heads.into_values().next(),
+                 None => None,
+             },
+         };

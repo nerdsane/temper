@@ -3,19 +3,6 @@ line: a machine between them dropped it
 by: v2-actor-db-cap
 why: S-CLUSTER-07 at release 2 (WRITES_CHECKPOINTS true): the ServedMachine a node's PlatformMachine serves an app's bundle through passes on its MoveMachine's moves but not what its commits missed, so the trait's default of nothing reaches the host: the move machine knows of a skipped checkpoint, and no note, serve.log line or status ever names it (t-v2-checkpoint-miss-reported).
 
-diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
-index 88e54029bb..d3f1354fa0 100644
---- a/crates/temper-kernel/src/commit/checkpoint.rs
-+++ b/crates/temper-kernel/src/commit/checkpoint.rs
-@@ -81,7 +81,7 @@ fn no_commit() -> MachineError {
- /// out held (timers, dedup keys, claims, pending work), and the hub ruled that a rollback lands on a reader first
- /// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it. The log
- /// schema's check reads it, so it holds this release to storing none and the next to storing one.
--pub const WRITES_CHECKPOINTS: bool = false;
-+pub const WRITES_CHECKPOINTS: bool = true;
- 
- /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
- const fn checkpoint_form() -> u8 {
 diff --git a/crates/temper-kernel/src/served.rs b/crates/temper-kernel/src/served.rs
 index abd9f18685..5cc7156884 100644
 --- a/crates/temper-kernel/src/served.rs

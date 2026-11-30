@@ -1,0 +1,35 @@
+check: a_node_loads_each_actor_of_its_older_life_once
+line: the look loaded an actor it had already settled
+why: S-EVOLVE-03, an actor this life stored and put out reads as the older life's again, so the look loads it again (a production node, 30 Nov).
+
+--- a/vendor/temperd/crates/execution/src/facts.rs
++++ b/vendor/temperd/crates/execution/src/facts.rs
+@@ -220,10 +220,8 @@
+     if owner.holder.is_none() {
+         return Standing::Clean;
+     }
+-    // By the owner record, not by what is in memory: an actor put out idle or to make room keeps its record naming this
+-    // life, and a claim only moves its epoch on, so a snapshot under the epoch the record names now was stored by this
+-    // life's latest claim (a production node, 30 November: read by memory, every actor put out read older and was loaded again).
+-    if owner.holder != reads.life() {
++    let holds = reads.view_of(actor).and_then(|view| view.activation);
++    if !holds.is_some_and(|held| held.epoch == owner.epoch) {
+         return Standing::Older;
+     }
+     let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
+@@ -231,13 +229,9 @@
+         .iter()
+         .any(|key| key.ends_with(".snapshot"))
+     {
+-        return Standing::Stored;
+-    }
+-    let holds = reads.view_of(actor).and_then(|view| view.activation);
+-    if holds.is_some_and(|held| held.epoch == owner.epoch) {
+-        Standing::Claimed
++        Standing::Stored
+     } else {
+-        Standing::Older
++        Standing::Claimed
+     }
+ }
+ 

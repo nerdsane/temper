@@ -218,11 +218,12 @@ pub struct OpenWork {
 pub enum Standing {
     /// No owner record names a holder, so it was handed off clean.
     Clean,
-    /// This life holds it, and its first snapshot is stored.
+    /// Its owner record names this life, and a snapshot is stored under the epoch it names, held in memory or not.
     Stored,
-    /// This life holds it, and its first snapshot is on its way.
+    /// This life holds it under the epoch its owner record names, and its first snapshot there is on its way.
     Claimed,
-    /// A holder other than this life is named.
+    /// A holder other than this life is named, this life's claim has no snapshot stored and is not held, or the store
+    /// did not say.
     Older,
 }
 
@@ -540,9 +541,9 @@ impl OnNode {
         });
     }
 
-    /// Each actor an older life still names is loaded, at each look until this life holds it, since a load the node
-    /// turned away or an actor let go before it stored leaves it named still; and the answer waits until each is
-    /// `Clean` or its first snapshot of this life is stored. A look reads the store for each actor left, and an app can
+    /// Each actor an older life still names is loaded, at each look until a snapshot under this life's claim of it is
+    /// stored, since a load the node turned away or an actor let go before it stored leaves it named still; and the
+    /// answer waits until each is `Clean` or so stored. A look reads the store for each actor left, and an app can
     /// hold 24,000, so a turn reads at most `OLDER_LIFE_READS_PER_TURN` and the next goes on from there; a look begins
     /// again a `POINTER_ASK_AGAIN` after the last one ended, never while a pointer ask is out or due (on a production node the
     /// row stayed 6 minutes behind a deploy while one turn read).

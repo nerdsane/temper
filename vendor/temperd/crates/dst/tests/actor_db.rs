@@ -11,7 +11,7 @@ use temperd_ownership::{Activation, Process};
 use temperd_simdisk::{RunGuard, SimDisk, begin_run};
 use temperd_storage::Config;
 use temperd_storage::db::{ActorDb, Capture, LocalDisk, image_kv, image_timers, open_image};
-use temperd_storage::failure::Failure;
+use temperd_storage::failure::{Failure, FailureKind};
 use temperd_storage::local::LocalActors;
 use temperd_storage::ltx::{ChangeFile, PageSums, image_pages, rebuild};
 
@@ -636,6 +636,101 @@ fn a_transaction_past_the_size_cap_fails_and_changes_nothing() {
         assert_eq!(db.seq(), 0);
         write(&mut db, "small", b"ok");
         assert_eq!(db.seq(), 1);
+    });
+}
+
+/// The cap is a size a database may have, so one exactly at it goes on being written on the pages it frees. A check
+/// that refused a database at its cap, and not only one past it, would refuse each of its writes for good
+/// (t-v2-actor-at-its-cap-stops).
+#[test]
+fn a_database_exactly_at_its_cap_replaces_a_large_row_on_the_pages_it_frees() {
+    fn pages(db: &mut ActorDb) -> Vec<Vec<Value>> {
+        db.begin().unwrap();
+        let pages = db.txn().unwrap().sql("PRAGMA page_count", &[]).unwrap();
+        db.rollback().unwrap();
+        pages
+    }
+    both(|bed| {
+        let mut measured = bed.fresh();
+        write(&mut measured, "large", &[1; 400_000]);
+        let size = pages(&mut measured);
+        let [Value::Integer(count)] = size[0][..] else {
+            panic!("{size:?}")
+        };
+        let config = Config {
+            max_db_bytes: count as u64 * 4096,
+            ..Config::default()
+        };
+        let mut db = ActorDb::install(&bed.disk, &bed.dir("b"), &[], &config).unwrap();
+        // The same write takes this database to its cap exactly, and commits.
+        write(&mut db, "large", &[1; 400_000]);
+        assert_eq!(pages(&mut db), size);
+
+        db.begin().unwrap();
+        db.txn().unwrap().delete(b"large").unwrap();
+        db.txn().unwrap().put(b"large", &[2; 400_000]).unwrap();
+        assert_eq!(db.commit().unwrap(), 2);
+        assert_eq!(pages(&mut db), size);
+
+        // With a cap one page smaller, that first write is one page over it, and is refused.
+        let config = Config {
+            max_db_bytes: (count as u64 - 1) * 4096,
+            ..Config::default()
+        };
+        let mut one_over = ActorDb::install(&bed.disk, &bed.dir("c"), &[], &config).unwrap();
+        let before = pages(&mut one_over);
+        one_over.begin().unwrap();
+        let refused = one_over
+            .txn()
+            .unwrap()
+            .put(b"large", &[1; 400_000])
+            .unwrap_err();
+        assert_eq!(refused.kind, FailureKind::AtItsCap);
+        one_over.rollback().unwrap();
+        assert_eq!(pages(&mut one_over), before);
+        assert_eq!(one_over.seq(), 0);
+
+        // Past the cap, only the transaction that went there is rolled back.
+        db.begin().unwrap();
+        let refused = db.txn().unwrap().put(b"more", &[3; 400_000]).unwrap_err();
+        assert_eq!(refused.kind, FailureKind::AtItsCap);
+        db.rollback().unwrap();
+        assert_eq!(pages(&mut db), size);
+        db.begin().unwrap();
+        assert_eq!(
+            db.txn().unwrap().get(b"large").unwrap(),
+            Some(vec![2; 400_000])
+        );
+        assert_eq!(db.txn().unwrap().get(b"more").unwrap(), None);
+        db.rollback().unwrap();
+    });
+}
+
+/// The cap that the run before it hit says nothing of a run whose BEGIN fails.
+#[test]
+fn a_run_whose_begin_fails_is_not_told_the_last_ones_cap() {
+    both(|bed| {
+        let config = Config {
+            max_db_bytes: 64 * 4096,
+            ..Config::default()
+        };
+        let db = ActorDb::install(&bed.disk, &bed.dir("a"), &[], &config).unwrap();
+        let (mut writer, _capturer) = db.split();
+        writer.begin().unwrap();
+        let refused = writer
+            .txn()
+            .unwrap()
+            .put(b"large", &[1; 400_000])
+            .unwrap_err();
+        assert_eq!(refused.kind, FailureKind::AtItsCap);
+        writer.rollback().unwrap();
+        assert!(writer.at_its_cap());
+
+        // Another connection holds SQLite's write lock, so this BEGIN fails.
+        let mut other = ActorDb::reopen(&bed.disk, &bed.dir("a"), &config, None).unwrap();
+        other.begin().unwrap();
+        assert!(writer.begin().is_err());
+        assert!(!writer.at_its_cap());
     });
 }
 

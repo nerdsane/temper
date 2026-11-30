@@ -63,7 +63,9 @@ use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::read_stored;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY};
+use temper_ir::limits::{
+    ACTOR_DATABASE, ALLOWED_CLOCK_SKEW, ASK_BODY, Caps, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY,
+};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -1766,6 +1768,12 @@ impl World<'_> {
     pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
         self.vault.map(|at| at.world.objects()).unwrap_or_default()
     }
+    /// Every whole request the operator's object stores in the vault's world have read so far, in order, as the store's
+    /// own log would show it: a scenario reads from these what a node asked the store for. Nothing without a vault.
+    #[must_use]
+    pub fn store_heard(&self) -> Vec<outside::Heard> {
+        self.vault.map(|at| at.world.heard()).unwrap_or_default()
+    }
     /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
     /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
     #[must_use]
@@ -1951,6 +1959,11 @@ pub trait Scenario {
     fn done(&self, _world: &World<'_>) -> bool {
         false
     }
+    /// The profile of limits the run's nodes run under (`temper_ir::limits::Caps`), as each is handed it when it boots:
+    /// production's, unless the scenario runs under the small-cap profile, whose sizes and counts a short run crosses.
+    fn caps(&self) -> Caps {
+        Caps::Production
+    }
     /// The first request of an install the workload starts now, if it wants one. The seed says when
     /// this is asked. This is the seam for the install unit: nothing here knows what an install is.
     fn begin_install(&mut self, _rng: &mut Schedule) -> Option<Request> {
@@ -2079,6 +2092,9 @@ impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     fn of_store(&self, operation: Operation) -> Option<Response> {
         self.cluster.read_now(&operation)
     }
+    fn life(&self) -> Option<Process> {
+        self.cluster.engine(self.node).map(|engine| engine.node().process())
+    }
 }
 
 /// How long `Node::ask` in production has the core go on with an ask, its goes again included: the budget it sends with,
@@ -2139,6 +2155,8 @@ pub struct Sim<M: MakesMachine> {
     changes: Schedule,
     /// One seed's faults are this many times as likely.
     fault_rate: u32,
+    /// The profile of limits its nodes run under, as its scenario says (`Scenario::caps`).
+    caps: Caps,
     /// What the bucket has been asked, in a run that counts it.
     bucket_work: BTreeMap<String, BucketWork>,
     trace: Trace,
@@ -2688,6 +2706,7 @@ impl<M: MakesMachine> Sim<M> {
             fault: Schedule::stream(seed, "fault"),
             changes: Schedule::stream(seed, "change"),
             fault_rate: [1, 2, 4][Schedule::stream(seed, "rate").choose(3)],
+            caps: scenario.caps(),
             options,
             trace: Trace(0xcbf2_9ce4_8422_2325),
             transitions: 0,
@@ -2916,7 +2935,7 @@ impl<M: MakesMachine> Sim<M> {
             return Err(sim.failure("no node would start: --kernel-commit takes a commit in lower-case hex".to_owned()));
         };
         sim.kernel_commit = commit;
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).under_caps(sim.caps);
         if let Some(store) = sim.options.store.clone() {
             held = held.finding_others_in(store);
             holds_any = true;
@@ -2959,11 +2978,19 @@ impl<M: MakesMachine> Sim<M> {
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
+        // A production node's actors are capped at `ACTOR_DATABASE` (W-db-cap), which is storage's own default, so a run
+        // under production's profile leaves it there, and its steps and trace as they were.
+        if sim.caps != Caps::Production {
+            let bytes = ACTOR_DATABASE.under(sim.caps).value().0;
+            sim.cluster.cap_actor_databases(bytes);
+        }
         sim.engine = Some(engine);
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
+        // A node's messaging carries no body past `ASK_BODY`, as the pinned runtime's carries none past 4 MiB.
         let messaging = MessagingTuning {
             peer_waiting_limit: sim.options.peer_waiting_limit.unwrap_or(defaults.peer_waiting_limit),
+            max_message_bytes: usize::try_from(ASK_BODY.under(sim.caps).value().0).unwrap_or(usize::MAX),
             ..defaults
         };
         sim.take(Step::UseRouter(Some(messaging)), scenario)?;
@@ -5879,6 +5906,7 @@ impl<M: MakesMachine> Sim<M> {
                         apps: &self.outside_apps,
                         modules: &self.options.modules,
                         api_names: &self.api_hosts,
+                        caps: self.caps,
                         finding,
                         vault,
                         life: (self.root_key(), life),
@@ -6316,7 +6344,9 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held).following_grants_by(grants.follower());
+        let mut held = Given::from(held)
+            .under_caps(self.caps)
+            .following_grants_by(grants.follower());
         self.found.remove(&node);
         if let Some(store) = self.options.store.clone() {
             let found = FoundBundles::default();

@@ -990,6 +990,14 @@ impl<A: Actor> Executor<A> {
                     times,
                 });
             }
+            // Said once for each run that failed there, never for each message it refuses or wait that starts again.
+            Output::AtItsCap {
+                activation,
+                wait_ms,
+            } => said::line(format_args!(
+                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms, and for longer after each thing it lets through, until a commit writes",
+                activation.actor, activation.epoch
+            )),
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -1146,8 +1154,15 @@ impl<A: Actor> Executor<A> {
                 };
                 let to_core = self.to_core.clone();
                 self.commit.run(move || {
-                    let done = match slot.rollback() {
-                        Ok(seq) => Done::RolledBack { work, seq },
+                    let rolled_back = slot
+                        .rollback()
+                        .and_then(|seq| Ok((seq, slot.at_its_cap()?)));
+                    let done = match rolled_back {
+                        Ok((seq, at_its_cap)) => Done::RolledBack {
+                            work,
+                            seq,
+                            at_its_cap,
+                        },
                         Err(error) => Done::RollbackFailed {
                             work,
                             error: error.into(),

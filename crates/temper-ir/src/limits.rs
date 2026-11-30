@@ -36,6 +36,7 @@ pub enum Unit {
 pub trait Amount: Copy + PartialOrd {
     fn unit() -> Unit;
     fn get(self) -> u64;
+    fn of(amount: u64) -> Self;
 }
 
 //@ verus! {
@@ -69,6 +70,9 @@ macro_rules! amount {
             fn get(self) -> u64 {
                 self.0
             }
+            fn of(amount: u64) -> Self {
+                $name(amount)
+            }
         }
     };
 }
@@ -97,6 +101,8 @@ pub struct Limit<A> {
     resource: &'static str,
     value: A,
     reason: Reason,
+    /// Why the small-cap profile leaves this one as it is, if it does ([`Limit::fixed`]).
+    fixed: Option<&'static str>,
 }
 
 //@ } // verus!
@@ -128,6 +134,7 @@ impl<A: Amount> Limit<A> {
             resource,
             value,
             reason,
+            fixed: None,
         }
     }
 }
@@ -146,7 +153,58 @@ impl<A: Amount> Limit<A> {
     pub const fn reason(&self) -> Reason {
         self.reason
     }
+
+    /// This limit, which the small-cap profile leaves as it is, for the reason given beside it.
+    #[must_use]
+    pub const fn fixed(self, why: &'static str) -> Self {
+        Self {
+            fixed: Some(why),
+            ..self
+        }
+    }
+
+    /// Why the small-cap profile leaves this limit as it is, if it does.
+    pub const fn why_fixed(&self) -> Option<&'static str> {
+        self.fixed
+    }
+
+    /// This limit as the profile a node runs under has it (`Caps`): its own value in production, and in the small-cap
+    /// profile, a size or a count divided by [`SMALL_CAPS_DIVISOR`], at least one, unless it is [`fixed`](Self::fixed).
+    /// A time is no size and paces the run, and a depth bounds the stack, so neither changes.
+    #[must_use]
+    pub fn under(&self, caps: Caps) -> Self {
+        let scales = matches!(A::unit(), Unit::Bytes | Unit::Count) && self.fixed.is_none();
+        if caps == Caps::Production || !scales {
+            return *self;
+        }
+        let divided = self.value.get().checked_div(SMALL_CAPS_DIVISOR.value.0).unwrap_or(0);
+        Self {
+            value: A::of(divided.max(1)),
+            ..*self
+        }
+    }
 }
+
+/// Which values the limits take where a node reads them: production's, or the simulator's small-cap profile, in which
+/// every size and count is [`SMALL_CAPS_DIVISOR`] times smaller, so a short run's workloads cross each cap a production
+/// node meets only after hours (t-v2-dst-small-caps: two of Seed's faults, an index past `ACTOR_DATABASE` and feeds past
+/// `ASK_BODY`, got past simulation runs that never reached either). A node is handed its profile, as it is handed its
+/// bundles; serve hands every node production's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Caps {
+    #[default]
+    Production,
+    Small,
+}
+
+/// How many times smaller the small-cap profile ([`Caps::Small`]) makes each size and count. One divisor keeps every
+/// ratio between two caps, so the relations below hold under it too, and a record of tens of KB crosses a 64 KiB ask.
+pub const SMALL_CAPS_DIVISOR: Limit<Count> = Limit::new(
+    "the divisor of the simulator's small-cap profile",
+    Count(64),
+    Reason::Resource("a run crosses a 4 MiB ask at 64 KiB and a 256 MiB database at 4 MiB, within a run's steps"),
+)
+.fixed("it is the profile's own divisor, which divided by itself would be one");
 
 /// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
 /// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
@@ -154,7 +212,8 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
     "a record id's length",
     Bytes(1024),
     Reason::Spec("S-IR-05: a record id fits the longest subject a role id may equal, and its children's parts"),
-);
+)
+.fixed("a proof reads 1024 itself, in record_id_most, which 48-typed-ids holds to this number");
 
 //@ verus! {
 
@@ -268,15 +327,32 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
 );
 
 /// How large one actor's database may grow on its node (S-LOG-10's store): a transaction that would grow it past this
-/// fails its handler, "database or disk is full". The runtime turns it into SQLite's page cap, which counts every page
-/// of the file, free ones too, and a database never shrinks, so pages freed by a trim are reused under it rather than
-/// given back (DST-FINDINGS 257, 255). Each store read is given time for a file this large at 4 KiB a millisecond,
-/// about 65 s.
+/// is rolled back, and the actor then runs nothing until a wait ends. The runtime's storage holds it, counting the
+/// file's pages after each statement that writes and before the commit, so a database at its cap is never taken for a
+/// full disk. SQLite's own page cap is `STATEMENT_FILE_SIZE`. The count takes in free pages too, and a database
+/// never shrinks, so pages freed by a trim are reused under it rather than given back (DST-FINDINGS 257, 255). A
+/// database already larger when it is opened may not grow past the size it has. Each store read is given time for a
+/// file this large at 4 KiB a millisecond, about 65 s.
 pub const ACTOR_DATABASE: Limit<Bytes> = Limit::new(
     "one actor's database on its node",
     Bytes(268_435_456),
     Reason::Resource("a snapshot puts the whole database and a restore reads it before the actor serves, in 65 s"),
 );
+
+/// SQLite's own page cap on an actor's database: twice `ACTOR_DATABASE`. Storage counts pages only once a statement
+/// has ended, so this bounds what one statement can write to the disk the node's actors share. SQLite says the same
+/// when it meets this and when the disk is full, so a statement that meets this fails as a disk that refused.
+pub const STATEMENT_FILE_SIZE: Limit<Bytes> = Limit::new(
+    "an actor's SQLite file while a statement runs",
+    Bytes(536_870_912),
+    Reason::Resource("one statement can't take more of the node's shared disk than one more database at its cap"),
+);
+
+const _: [(); 1] = [(); if ACTOR_DATABASE.value().0.saturating_mul(2) == STATEMENT_FILE_SIZE.value().0 {
+    1
+} else {
+    0
+}];
 
 /// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
 /// know who sent it (S-DOOR-06).
@@ -813,21 +889,24 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     "bytes per explored state",
     Bytes(12_700),
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
-);
+)
+.fixed("it is a measured cost of one state, which is no ceiling a run can cross");
 
 /// The room a search's key for one tried move starts with, so that most keys write without growing.
 pub const MOVE_KEY_ROOM: Limit<Bytes> = Limit::new(
     "bytes a search's key for one tried move starts with room for",
     Bytes(96),
     Reason::Resource("an action's place, a records number, an id and an input fit; a longer key grows"),
-);
+)
+.fixed("it is room a buffer starts with, which grows past it, so no ceiling");
 
 /// The room a part of a search's state starts with as it is written, so that writing most parts grows them once at most.
 pub const PART_BYTES_ROOM: Limit<Bytes> = Limit::new(
     "bytes a part of a search's state starts with room for as it is written",
     Bytes(512),
     Reason::Resource("most parts fit; what is kept is cut to fit after"),
-);
+)
+.fixed("it is room a buffer starts with, which grows past it, so no ceiling");
 
 /// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
 /// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
@@ -851,7 +930,8 @@ pub const POSITION_DIGITS: Limit<Count> = Limit::new(
     "decimal digits of a log's position in its row's key",
     Count(20),
     Reason::Resource("the decimal digits of the largest position a u64 holds"),
-);
+)
+.fixed("it is the width of a stored key, which every node reads the same in any profile");
 
 /// How many renamings of a state the search tries to find its one canonical form. It takes as many as
 /// the types' records can be ordered in, three records in each of three types here. A rule that needs
@@ -1001,7 +1081,8 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
     Count(4),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
-);
+)
+.fixed("it names a version of the budgets, which is no ceiling a run can cross");
 
 /// Which verifier this release's verdicts are made by, which a verdict's key names. It holds nothing back, and it is
 /// here since C-04 lets no other kernel file hold a number past 1. It moves with what the verifier decides (decision
@@ -1010,7 +1091,8 @@ pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
     "version of the verifier",
     Count(2),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the verifier it was worked out by"),
-);
+)
+.fixed("it names a version of the verifier, which is no ceiling a run can cross");
 
 /// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
 /// and it is here since C-04 lets no other kernel file hold a number past 1. It moves with what the checker
@@ -1019,7 +1101,8 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
     Count(7),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
-);
+)
+.fixed("it names a version of the proof checker, which is no ceiling a run can cross");
 
 /// How many rows the rule table had when this release's key was taken over it, which is
 /// `verdict_record::PROOF_CHECKER_TABLE`'s hash. It holds nothing back either. `temper-check` doesn't build while its
@@ -1030,7 +1113,8 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
     "rows in the rule table of this release's proof checker",
     Count(154),
     Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
-);
+)
+.fixed("it counts the rows the proof checker has, a fact of the release and no ceiling");
 
 /// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
 /// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
@@ -1039,7 +1123,8 @@ pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
     Count(19),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
-);
+)
+.fixed("it names a version of the IR encoding, which is no ceiling a run can cross");
 
 /// Which version of the IR's encoding the release before wrote, which a node still reads so a cluster upgraded in place
 /// serves the apps that release installed. It names the forms `encoding::before` reads, so it moves only when that
@@ -1048,7 +1133,8 @@ pub const IR_THE_RELEASE_BEFORE_WROTE: Limit<Count> = Limit::new(
     "IR version the release before wrote, which nodes still read",
     Count(18),
     Reason::Spec("S-EVOLVE-04: a cluster upgraded in place reads what the release before stored"),
-);
+)
+.fixed("it names a version of the IR encoding, which is no ceiling a run can cross");
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
 pub const Z3_WORK: Limit<Count> = Limit::new(
@@ -1269,7 +1355,8 @@ pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
     "times a checkpoint, in entries and in bytes, that an actor's commits write before its next checkpoint",
     Count(10),
     Reason::Resource("an actor's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
-);
+)
+.fixed("it is a ratio between two measures of one log, which has no size to scale");
 
 /// How much of an actor's database its latest checkpoint and the commits after it hold before its next checkpoint is due,
 /// whatever that checkpoint's size (S-LOG-10, `checkpoint_due`): half of `ACTOR_DATABASE`. A commit that is not due one
@@ -1295,18 +1382,16 @@ pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
     "the transaction of a holder's first file in its epoch",
     Count(1),
     Reason::Resource("the runtime numbers each holding's files from one, the snapshot before its first reply first"),
-);
+)
+.fixed("it is the runtime's number for a holding's first file, which is no ceiling");
 
 /// How long a node waits before it asks again what a feed or a pass of an app's index could not hand over, the first
 /// time; each failure after that waits twice the wait before, up to `INDEX_PASS_EVERY` (S-READ-04, node_task's
-/// `ask_again_after`).
+/// `ask_again_after`). The holder is an actor or the index, and a commit heard of an actor asks it at once.
 pub const INDEX_ASK_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
     "the first wait before a node asks again what its app's index did not get",
     Milliseconds(500),
-    Reason::Resource(
-        "a holder, an actor's or the index's, that does not answer waits this long before its next ask, and each \
-         failure after twice as long, up to the next pass; a commit heard of an actor asks it at once",
-    ),
+    Reason::Resource("a holder that does not answer waits this long, then twice as long per failure, up to a pass"),
 );
 
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
@@ -1393,7 +1478,8 @@ pub const TRACE_DIGEST_EVERY: Limit<Count> = Limit::new(
     "transitions between two of a run's kept trace digests",
     Count(1_024),
     Reason::Resource("a digest list someone reads: a few thousand lines for a run of millions of transitions"),
-);
+)
+.fixed("it is how often a run keeps a trace digest, a cadence with no cap to cross");
 
 /// How often the elected scanner lists what is due and wakes the actors that hold it, which is what an unloaded actor's
 /// timer waits for.
@@ -1435,14 +1521,16 @@ pub const GIT_SHA1_ID: Limit<Bytes> = Limit::new(
     "the hex id git names a commit by in SHA-1",
     Bytes(40),
     Reason::Resource("git writes a SHA-1 object id as forty hex digits, and nothing shorter names one commit for good"),
-);
+)
+.fixed("it is the length git writes a commit's id in, which is no ceiling");
 
 /// The same in SHA-256, git's other object format.
 pub const GIT_SHA256_ID: Limit<Bytes> = Limit::new(
     "the hex id git names a commit by in SHA-256",
     Bytes(64),
     Reason::Resource("git writes a SHA-256 object id as sixty-four hex digits, and nothing shorter names one commit"),
-);
+)
+.fixed("it is the length git writes a commit's id in, which is no ceiling");
 
 /// Whether a text this many bytes long can be a commit's whole id, in either of git's object formats.
 #[must_use]

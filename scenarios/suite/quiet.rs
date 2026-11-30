@@ -48,6 +48,15 @@
 //! check = "a_storm_holds_every_invariant"
 //! covers = ["S-CLUSTER-03"] owner = "v2-dst-suite"
 //! route = "dst"
+//!
+//! On the commits storm the same phase holds S-CLUSTER-02's door: a first move asked of an actor with no files, which
+//! the door decides on nothing (`told_on_nothing`), goes to the actor and is answered, so every keyed ask the storm left
+//! open is answered once the faults stop. Its plant (plants/S-CLUSTER-02/a-move-told-on-nothing-fails-before-it-goes.patch,
+//! v2-actor-db-cap's) fails such a move at the door on every retry; the commits storm's seeds 0 to 3 each end here
+//! ("the keyed ask of … the storm left with no answer was not answered").
+//! check = "commits_and_logs_hold_through_a_storm"
+//! covers = ["S-CLUSTER-02"] owner = "suite-commit-log"
+//! route = "dst"
 use std::collections::BTreeMap;
 
 use temper_ir::values::{Name, OpaqueId, Time, Value};

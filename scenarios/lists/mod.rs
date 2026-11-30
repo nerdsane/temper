@@ -48,6 +48,7 @@ use temper_sim::Failure;
 
 mod adopted;
 mod after_reads;
+mod checkpointed_reads;
 mod checkpoints;
 mod converges;
 mod evolved_module;
@@ -57,6 +58,7 @@ mod passes;
 mod record_logs;
 mod restarts;
 mod searches;
+mod small_caps;
 mod sources;
 mod started_with;
 mod starting;
@@ -106,6 +108,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: in_parts::a_refused_part_holds_the_actors_place,
     },
     Entry {
+        name: "every_cap_holds_under_small_caps",
+        run: small_caps::every_cap_holds_under_small_caps,
+    },
+    Entry {
         name: "a_list_after_reads_lists_what_is_stored",
         run: after_reads::a_list_after_reads_lists_what_is_stored,
     },
@@ -144,6 +150,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_actor_s_log_stays_within_its_checkpoints",
         run: record_logs::an_actor_s_log_stays_within_its_checkpoints,
+    },
+    Entry {
+        name: "a_read_past_its_checkpoint_is_judged",
+        run: checkpointed_reads::a_read_past_its_checkpoint_is_judged,
     },
 ];
 

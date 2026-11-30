@@ -3,15 +3,14 @@ line: the list never caught up with the single reads
 why: DST-FINDINGS 301's repair undone: an actor's rows are split by a part as long as the whole answer, so no answer is ever split, one past an ask still goes into no feed, and the actor's records are never listed again.
 
 diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
-index a362eed9ff..0714bf1c78 100644
 --- a/crates/temper-kernel/src/commit/index.rs
 +++ b/crates/temper-kernel/src/commit/index.rs
-@@ -253,7 +253,7 @@ fn is_rows(answer: &[u8]) -> bool {
- /// no split can carry.
+@@ -254,7 +254,7 @@ fn is_rows(answer: &[u8]) -> bool {
+ /// no split can carry. `caps` is the profile its node runs under.
  #[must_use]
- pub fn rows_in_parts(answer: &[u8]) -> Option<Vec<Vec<u8>>> {
--    let budget = usize::try_from(ROWS_PART.value().0).unwrap_or(usize::MAX);
-+    let budget = answer.len();
+ pub fn rows_in_parts(answer: &[u8], caps: Caps) -> Option<Vec<Vec<u8>>> {
+-    let budget = usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX);
++    let budget = answer.len().max(usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX));
      if answer.len() <= budget || answer.first() != Some(&Said::Rows.byte()) {
          return None;
      }

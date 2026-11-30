@@ -12,7 +12,9 @@ use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{Amount, CHECKPOINT_ROOM, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS};
+use temper_ir::limits::{
+    Amount, CHECKPOINT_ROOM, Caps, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS,
+};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
@@ -297,13 +299,19 @@ pub(crate) struct SinceCheckpoint {
 ///
 /// It is due as well once the latest checkpoint and the commits after it reach `CHECKPOINT_ROOM`, half of
 /// `ACTOR_DATABASE`, whatever the checkpoint's size: a checkpoint larger than a 1 + 10th of the cap would otherwise let
-/// its log fill the database before ten times it were written.
-pub(crate) fn checkpoint_due(latest: Option<u64>, holds: u64, checkpoint_bytes: u64, since: SinceCheckpoint) -> bool {
+/// its log fill the database before ten times it were written. `caps` is the profile its node runs under.
+pub(crate) fn checkpoint_due(
+    caps: Caps,
+    latest: Option<u64>,
+    holds: u64,
+    checkpoint_bytes: u64,
+    since: SinceCheckpoint,
+) -> bool {
     let after = INDEX_CHECKPOINT_AFTER.value().get();
     latest.is_none()
         || since.entries >= holds.saturating_mul(after)
         || since.bytes >= checkpoint_bytes.saturating_mul(after)
-        || checkpoint_bytes.saturating_add(since.bytes) >= CHECKPOINT_ROOM.value().0
+        || checkpoint_bytes.saturating_add(since.bytes) >= CHECKPOINT_ROOM.under(caps).value().0
 }
 
 /// The key of the commit row at this position of the actor's log.

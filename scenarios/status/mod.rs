@@ -57,6 +57,7 @@ use crate::suite::storm::{AUDIENCE, Run, person_of};
 use crate::{Ending, Entry};
 
 mod older_life;
+mod older_life_once;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -66,6 +67,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_node_adopts_a_deploy_while_it_settles_an_older_life",
         run: older_life::a_node_adopts_a_deploy_while_it_settles_an_older_life,
+    },
+    Entry {
+        name: "a_node_loads_each_actor_of_its_older_life_once",
+        run: older_life_once::a_node_loads_each_actor_of_its_older_life_once,
     },
 ];
 

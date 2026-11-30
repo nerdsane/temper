@@ -45,7 +45,7 @@ use core::cmp::Ordering;
 use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
-use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, ROWS_PART, STORE_FIRST_TXID};
+use temper_ir::limits::{Caps, DepthLeft, PAGE_ROWS, RECURSION, ROWS_PART, STORE_FIRST_TXID};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 
 use super::{
@@ -251,10 +251,10 @@ fn is_rows(answer: &[u8]) -> bool {
 /// order. Every part but the last is a part of rows, and the last is its rows, so the index takes each part's records
 /// as rows and moves the actor's place only on the last (`MoveMachine::run_feed`). None for an answer that fits in one
 /// part already, one that is not rows, or one of whose records alone with the actor's header encodes past a part, which
-/// no split can carry.
+/// no split can carry. `caps` is the profile its node runs under.
 #[must_use]
-pub fn rows_in_parts(answer: &[u8]) -> Option<Vec<Vec<u8>>> {
-    let budget = usize::try_from(ROWS_PART.value().0).unwrap_or(usize::MAX);
+pub fn rows_in_parts(answer: &[u8], caps: Caps) -> Option<Vec<Vec<u8>>> {
+    let budget = usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX);
     if answer.len() <= budget || answer.first() != Some(&Said::Rows.byte()) {
         return None;
     }
@@ -1210,10 +1210,16 @@ impl IndexView {
     /// 1 + 10 times that. A place costs a fold as a copy does, so a rule that counted copies alone would let places that
     /// no move came with pile up past every checkpoint (DST-FINDINGS 249); and the bytes since are counted too, since the
     /// copies that move most can be the largest (DST-FINDINGS 299).
-    fn checkpoint_due(&self) -> bool {
+    fn checkpoint_due(&self, caps: Caps) -> bool {
         let copies: usize = self.copies.values().map(BTreeMap::len).sum();
         let holds = u64::try_from(copies.saturating_add(self.stored_at.len())).unwrap_or(u64::MAX);
-        checkpoint_due(self.checkpoint, holds, self.checkpoint_bytes, self.since_checkpoint)
+        checkpoint_due(
+            caps,
+            self.checkpoint,
+            holds,
+            self.checkpoint_bytes,
+            self.since_checkpoint,
+        )
     }
 
     /// One copy as the fold holds it, its source taken out of its fields, for the door.
@@ -1367,6 +1373,7 @@ impl MoveMachine {
         let fed = feed_read(request)?;
         let app = self.table.app().clone();
         let now = txn.now();
+        let caps = self.caps;
         let view = self.index_view(txn)?;
         let position = view.log.next_position;
         let mut newest: BTreeMap<(Name, OpaqueId), (BTreeMap<Name, Value>, Source)> = BTreeMap::new();
@@ -1415,7 +1422,7 @@ impl MoveMachine {
         if newest.is_empty() && places.is_empty() {
             return Ok(vec![b'n']);
         }
-        let checkpoint = view.checkpoint_due();
+        let checkpoint = view.checkpoint_due(caps);
         let mut written: BTreeMap<(Name, OpaqueId), WrittenRecord> = BTreeMap::new();
         if checkpoint {
             // Every copy as the index holds it, with what moved it then, and every actor's place, so this commit and those

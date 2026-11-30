@@ -305,3 +305,14 @@ scenario=a_record_no_feed_can_carry_is_said seed=1 commit=a60e34c1f1df1a0c9d200c
 scenario=a_record_no_feed_can_carry_is_said seed=2 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 18948: in 900000 ms after a note of 4800000 characters was written on Wait-ip-2-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
 
 scenario=a_record_no_feed_can_carry_is_said seed=3 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 22210: in 900000 ms after a note of 4800000 characters was written on Wait-ip-3-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
+
+## A read past its actor's checkpoint is judged (S-LOG-03, t-v2-judge-decodes-only-new-rows)
+
+Run with `temper-scenarios --run` on the warm pool (16 cores), 30 November 2026, at 2bdb09e05c: the judge's end look
+counts a read it could not judge ('reads not judged: N') and breaks on one, with its holding logic as at 261d728943, which
+held a read only to a log from position 0. Green at the judge that holds a read when answered, from 0 or from its
+checkpoint (same traces: eb69fe449a25d2dd, e38b6a9d507cd5df).
+
+scenario=a_read_past_its_checkpoint_is_judged seed=1 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 9733: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-1, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-1 at position 2: no node's log and not the bucket's held its actor's log up to that position
+
+scenario=a_read_past_its_checkpoint_is_judged seed=2 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 13445: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-2, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-2 at position 2: no node's log and not the bucket's held its actor's log up to that position

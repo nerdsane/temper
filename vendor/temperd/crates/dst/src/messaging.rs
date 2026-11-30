@@ -841,6 +841,7 @@ impl<A: SimActor> Cluster<A> {
                 RefuseReason::OutOfFiles => "a sender heard out of files",
                 RefuseReason::WrongRelease => "a sender heard wrong release",
                 RefuseReason::CannotRun => "a sender heard cannot run",
+                RefuseReason::AtItsCap => "a sender heard at its cap",
             });
         }
         self.tell(

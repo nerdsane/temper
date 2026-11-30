@@ -1195,12 +1195,19 @@ impl<A: SimActor> Cluster<A> {
                 activation,
                 message,
                 slot,
-            } => match slot.rollback() {
-                Ok(seq) => {
+            } => match slot
+                .rollback()
+                .and_then(|seq| Ok((seq, slot.at_its_cap()?)))
+            {
+                Ok((seq, at_its_cap)) => {
                     if let Some(message) = message {
                         self.audit.held_error(&activation, message)?;
                     }
-                    Done::RolledBack { work, seq }
+                    Done::RolledBack {
+                        work,
+                        seq,
+                        at_its_cap,
+                    }
                 }
                 Err(error) => Done::RollbackFailed {
                     work,
@@ -1676,6 +1683,9 @@ impl<A: SimActor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
+                Output::AtItsCap { .. } => {
+                    self.coverage.insert("an actor waited at its size cap");
+                }
                 Output::WakeMoved {
                     actor, node: to, ..
                 } => {
@@ -1711,6 +1721,7 @@ impl<A: SimActor> Cluster<A> {
             RefuseReason::OutOfFiles => "a message refused for lack of files",
             RefuseReason::WrongRelease => "a message refused for a release that lacks it",
             RefuseReason::CannotRun => "a message refused by a node that cannot run it",
+            RefuseReason::AtItsCap => "a message refused at its actor's size cap",
         };
         self.coverage.insert(path);
         if let Some(sent) = self.sends.sent.get_mut(&message) {

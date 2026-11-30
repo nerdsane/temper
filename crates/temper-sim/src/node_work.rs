@@ -28,7 +28,7 @@ use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
-use temper_ir::limits::Count;
+use temper_ir::limits::{Caps, Count};
 use temper_ir::values::Name;
 use temper_ir::views::View;
 use temper_kernel::commit::index::StoredAt;
@@ -237,6 +237,8 @@ pub(crate) struct Reach<'a> {
     pub(crate) modules: &'a [ModulesOfApp],
     /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
     pub(crate) api_names: &'a [String],
+    /// The profile of limits the run's nodes run under (`Scenario::caps`).
+    pub(crate) caps: Caps,
     /// What this node's life finds in the run's store as it runs, and that store: the node's program finds such an app's
     /// work by these (`temper_host::node_task::OutsideWork`).
     pub(crate) finding: Option<(FoundIn, FoundBundles)>,
@@ -366,6 +368,7 @@ impl NodesWork {
             held: outside::Held {
                 api_names: reach.api_names.to_vec(),
                 grants: reach.grants.clone(),
+                caps: reach.caps,
             },
         };
         let (work, ticking) = outside_work(&io, begins);

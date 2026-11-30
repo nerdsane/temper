@@ -1,0 +1,16 @@
+check: every_cap_holds_under_small_caps
+line: past a checkpoint's room and one commit
+why: the review's restart case: a node's boot under the simulator's store builds its Given again (a_life_follows_its_grants) and drops the small-cap profile, so its machines checkpoint at production's room and the index's log runs past a small-cap checkpoint's room and one commit.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index a0a7d4e7c5..21040abf4c 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -6336,7 +6336,6 @@ impl<M: MakesMachine> Sim<M> {
+             }
+         }
+         let mut held = Given::from(held)
+-            .under_caps(self.caps)
+             .following_grants_by(grants.follower());
+         self.found.remove(&node);
+         if let Some(store) = self.options.store.clone() {

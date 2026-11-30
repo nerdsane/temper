@@ -72,7 +72,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{
-    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Caps, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
@@ -2071,6 +2071,8 @@ pub struct MoveMachine {
     index_view: Option<index::IndexView>,
     /// What each move its run committed did, until the host takes it (`ActorMachine::take_told`).
     told: Vec<MoveTold>,
+    /// The profile of limits its node runs under (`FindsTables::caps`), production's unless the simulator's.
+    pub(crate) caps: Caps,
     /// What each commit its run appended missed, until the host takes it (`ActorMachine::take_missed`).
     missed: Vec<Missed>,
 }
@@ -2098,8 +2100,16 @@ impl MoveMachine {
             own_name: None,
             index_view: None,
             told: Vec::new(),
+            caps: Caps::Production,
             missed: Vec::new(),
         }
+    }
+
+    /// This machine under the profile of limits its node runs under.
+    #[must_use]
+    pub fn under_caps(mut self, caps: Caps) -> Self {
+        self.caps = caps;
+        self
     }
 
     /// Every move of this machine goes through this door, under these grants.
@@ -3029,6 +3039,10 @@ impl MoveMachine {
         stored.moved = Some((request.set.clone(), request.record.clone()));
         let at = (request, position, time_ms);
         let mut told = None;
+        // The timer rows this move arms (a row's name, its deadline and fire) or cancels (a name and none), written
+        // after its commit is appended: in the same transaction, but after a checkpoint the commit is due takes out
+        // what it frees, so a timer row a store at its cap has no page for finds one (S-LOG-10).
+        let mut timer_rows = Vec::new();
         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
@@ -3096,14 +3110,12 @@ impl MoveMachine {
                             ..
                         } => {
                             let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
-                            txn.set_timer(&seam_row(timer, request), *deadline_ms, &fires, fire_retries())?;
+                            timer_rows.push((seam_row(timer, request), Some((*deadline_ms, fires))));
                         }
-                        TimerChange::Cancel { timer } => txn.cancel_timer(&seam_row(timer, request))?,
+                        TimerChange::Cancel { timer } => timer_rows.push((seam_row(timer, request), None)),
                     }
                 }
-                for timer in &unnamed_ended {
-                    txn.cancel_timer(timer.as_str())?;
-                }
+                timer_rows.extend(unnamed_ended.iter().map(|timer| (String::from(timer.as_str()), None)));
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
                 stored.claims = claims
                     .into_iter()
@@ -3138,6 +3150,13 @@ impl MoveMachine {
             self.told.push(told);
         }
         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
+        for (timer, armed) in timer_rows {
+            let Some((ref deadline_ms, fires)) = armed else {
+                txn.cancel_timer(timer.as_str())?;
+                continue;
+            };
+            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+        }
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
@@ -3950,7 +3969,7 @@ impl MoveMachine {
             | MoveReply::Applied { .. }
             | MoveReply::Replayed { .. }
             | MoveReply::BeforeItsKey { .. } => {
-                return naming_its_head(&reply, reply.to_bytes(decided_on)?, txn);
+                return naming_its_head(self.table.app(), &reply, reply.to_bytes(decided_on)?, txn);
             }
         };
         let app = self.table.app();
@@ -4024,6 +4043,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+        let checkpoints = checkpoints.map(|app| (app, self.caps));
         let (reply, missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
         self.missed.extend(missed);
         Ok(reply)
@@ -4040,7 +4060,7 @@ impl MoveMachine {
         cause: CommitCause,
         position: u64,
         stored: Stored,
-        checkpoints: Option<&App>,
+        checkpoints: Option<(&App, Caps)>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<Missed>), MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
@@ -4062,7 +4082,7 @@ impl MoveMachine {
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         let due = match checkpoints {
-            Some(app) => checkpoint_due_at(app, &commit, txn)?,
+            Some((app, caps)) => checkpoint_due_at(app, caps, &commit, txn)?,
             None => Ok(None),
         };
         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
@@ -4078,8 +4098,11 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if matches!(asked.cause, KernelCause::Conversion { .. }) {
             let log = self.converted_first(log.next_position, log, txn)?;
-            let last = log.last_position().unwrap_or_default();
-            return Ok(MoveReply::of_commit(last, None));
+            // A log with no commit, as an actor whose every move was refused keeps, converts nothing and has no position
+            // to name: it is refused as holding no record, a reply that names no position, and a receipt names only a
+            // commit (S-LOG-07).
+            let refused = log.last_position().is_none().then_some(RefusedFor::NoSuchRecord);
+            return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), refused));
         }
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
@@ -4220,10 +4243,29 @@ impl MoveMachine {
     }
 }
 
-/// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
-fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+/// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07). A
+/// repeat whose commit a checkpoint took out names the head that checkpoint keeps for its dedup entry, so a retry gets
+/// the receipt its first answer gave; a head in neither is a broken store, and the handler fails rather than name none.
+fn naming_its_head(
+    app: &App,
+    reply: &MoveReply,
+    mut answer: Vec<u8>,
+    txn: &mut impl Txn,
+) -> Result<Vec<u8>, MachineError> {
     if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
-        put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
+        let kept = match head_at(position, txn)? {
+            Some(head) => Some(head),
+            None => match latest_checkpoint(txn)? {
+                Some(row) => LogSoFar::from_checkpoint(app, &row)?.heads.remove(&position),
+                None => None,
+            },
+        };
+        let head = kept.ok_or_else(|| {
+            MachineError(format!(
+                "the receipt at {position} names no chain head: its commit is not in the log and no checkpoint keeps it"
+            ))
+        })?;
+        put_bytes(&head, &mut answer)?;
     }
     Ok(answer)
 }
@@ -4271,9 +4313,10 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 /// (`checkpoint_due`): the fold of the log so far with this commit on it. When it is due, every commit and checkpoint
 /// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
 /// and its checkpoint, and a crash keeps both or neither (S-LOG-10). Or, when it is due one it can't store, what it
-/// missed, for its node to report (S-CLUSTER-07).
+/// missed, for its node to report (S-CLUSTER-07). `caps` is the profile its node runs under.
 fn checkpoint_due_at(
     app: &App,
+    caps: Caps,
     commit: &CommitRecord,
     txn: &mut impl Txn,
 ) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {
@@ -4284,6 +4327,7 @@ fn checkpoint_due_at(
     log.fold_commit(app, commit)?;
     log.counted(commit, &commit.to_row()?);
     if !checkpoint_due(
+        caps,
         log.checkpoint,
         log.entries_held(),
         log.checkpoint_bytes,
@@ -4499,14 +4543,16 @@ impl ActorMachine for MoveMachine {
             return Ok(None);
         }
         let mut nothing = NothingStored { now_ms, wrote: false };
-        let reply = self.handle(request, &mut nothing)?;
-        let refused_for = match MoveReply::from_bytes(&reply) {
-            Ok(MoveReply::Refused { reason }) => Some(reason),
+        // What tried to leave a row goes whatever its reply came to, a failure among them: the reply is built on a
+        // commit this store keeps no row of, so it names no head, and the actor's own store answers it.
+        let reply = self.handle(request, &mut nothing);
+        let refused_for = match reply.as_deref().map(MoveReply::from_bytes) {
+            Ok(Ok(MoveReply::Refused { reason })) => Some(reason),
             _ => None,
         };
         let policy_decides = self.door.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
-        let names_claims = matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
-        Ok((!nothing.wrote && !policy_decides && !names_claims).then_some(reply))
+        let to_the_actor = nothing.wrote || matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
+        (!policy_decides && !to_the_actor).then_some(reply).transpose()
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
@@ -4527,7 +4573,7 @@ impl ActorMachine for MoveMachine {
             Some(b'l') => self.run_who_claimed(&WhoClaimed::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
-                naming_its_head(&reply, reply.to_bytes(None)?, txn)
+                naming_its_head(self.table.app(), &reply, reply.to_bytes(None)?, txn)
             }
             Some(b'u') => Ok(self
                 .decide_claim(&ClaimRequest::from_bytes(request)?, txn)?
@@ -4542,7 +4588,7 @@ impl ActorMachine for MoveMachine {
                 let mut log = self.converted_first(log.next_position, log, txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
-                naming_its_head(&reply, reply.to_bytes(decided_on)?, txn)
+                naming_its_head(self.table.app(), &reply, reply.to_bytes(decided_on)?, txn)
             }
             Some(b'j') => {
                 let asked = AskedOfASet::from_bytes(request)?;

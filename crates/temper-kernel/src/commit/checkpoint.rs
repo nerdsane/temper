@@ -75,13 +75,14 @@ fn no_commit() -> MachineError {
     MachineError(String::from("a checkpoint of no commit"))
 }
 
-/// Whether a record actor's commit that is due a checkpoint writes it and takes out the log before it. Not in this
-/// release, which reads a checkpoint and folds from it, a log that already starts at one included, and writes none:
-/// 76e0667c06 reads no checkpoint, so a rollback from a release that writes them loses the state the commits it took
-/// out held (timers, dedup keys, claims, pending work), and the hub ruled that a rollback lands on a reader first
-/// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it. The log
-/// schema's check reads it, so it holds this release to storing none and the next to storing one.
-pub const WRITES_CHECKPOINTS: bool = false;
+/// Whether a record actor's commit that is due a checkpoint writes it and takes out the log before it. This release,
+/// release 2, writes them: release 1 reads a checkpoint and folds from it, a log that already starts at one included,
+/// and is live, so a rollback from here lands on a reader and keeps the state the commits taken out held (timers, dedup
+/// keys, claims, pending work), as the hub ruled (v2-models-proofs, Forum a Forum post, 28 Nov). Release 1 wrote
+/// none, and on production its record actors reached `ACTOR_DATABASE` with every commit kept and failed every move
+/// (focus, Forum a Forum post); each one's next commit here is due one and takes its log out. The log schema's
+/// check reads it, so it holds this release to storing one.
+pub const WRITES_CHECKPOINTS: bool = true;
 
 /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
 const fn checkpoint_form() -> u8 {

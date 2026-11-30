@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# A record actor whose database is at its cap, its log long and holding no checkpoint, as release 1 leaves it, commits
+# its next move: the commit stores the checkpoint it is due and takes out every commit before it in the same
+# transaction, so the store has room for both, and its rows stay bounded after; and a start over that full store starts
+# and its next move commits. This runs the kernel's MoveMachine and PlatformMachine over temperd's ActorDb, SQLite under
+# the page cap a node sets (`max_page_count` from the small-cap profile's ACTOR_DATABASE), so "database or disk is full"
+# is the store's own. At a release that writes no checkpoint the move fails at the cap, as on production
+# (focus, Forum a Forum post), and this check is red.
+# covers = ["S-LOG-10", "S-LOG-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/actor-at-its-cap", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", ".cargo"]
+set -uo pipefail
+# temperd-storage is no member of the workspace, so cargo builds it as the simulator's, which runs the same store.
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel \
+    -p temper-policy -p temper-sim --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_kernel", "temper_policy", "temperd_storage"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted or "lib" not in said["target"].get("kind", []):
+        continue
+    for one in said["filenames"]:
+        if one.endswith(".rlib"):
+            print("--extern", name + "=" + one)
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "actor-at-its-cap: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 -C opt-level=2 --cap-lints allow -o "$built/at_cap" -L "dependency=$shared/debug/deps" \
+    -L "dependency=$libs/debug/deps" "${externs[@]}" checks/actor-at-its-cap/at_cap.rs || exit 2
+AT_CAP_DIR="${AT_CAP_DIR:-$built/stores}" "$built/at_cap"
