@@ -57,26 +57,6 @@ pub fn checkpoint_again(app: &App, row: &[u8]) -> Result<Vec<u8>, MachineError> 
     log.checkpoint_row(&now, |_| Ok(None))?.map_err(no_head)
 }
 
-/// Each record a checkpoint row holds, by its record type and id: the position of the last commit at or before the
-/// checkpoint that wrote it, and the fields that commit wrote, as the row keeps them (`checkpoint_row`).
-pub type CheckpointRecords = BTreeMap<(Name, OpaqueId), (u64, BTreeMap<Name, Value>)>;
-
-/// The records a checkpoint row holds, read under this bundle, as [`CheckpointRecords`] says. It decodes the row it is
-/// given and nothing more, and keeps nothing: so a judge outside the kernel can hold a read at or after the checkpoint's
-/// position to what the log gives there, when the commits before that position were taken out (S-LOG-03, S-LOG-10).
-/// A record no commit up to the checkpoint wrote is in none of it, since a fold forgets no record it wrote.
-pub fn checkpoint_records(app: &App, row: &[u8]) -> Result<CheckpointRecords, MachineError> {
-    let log = LogSoFar::from_checkpoint(app, row)?;
-    let mut records = CheckpointRecords::new();
-    for ((record, id), at) in &log.wrote {
-        let mut fields = log.records.record(record, id).unwrap_or_default();
-        let wrote_as = log.wrote_as.get(&(record.clone(), id.clone()));
-        fields.retain(|name, _| wrote_as.is_some_and(|(_, named)| named.contains(name)));
-        records.insert((record.clone(), id.clone()), (*at, fields));
-    }
-    Ok(records)
-}
-
 /// Why a check's checkpoint is refused, never written with an empty head: a dedup entry's commit is in no log row
 /// it can read and no checkpoint before it kept its head, so a repeat of that key could name no head (S-LOG-07).
 fn no_head(position: u64) -> MachineError {
