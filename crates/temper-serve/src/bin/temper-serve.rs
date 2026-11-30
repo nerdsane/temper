@@ -55,8 +55,8 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
-    ACTOR_DATABASE, ACTOR_DATABASE_BACKSTOP, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES,
-    OUTSIDE_CONNECTIONS_AT_ONCE, REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
+    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATEMENT_FILE_SIZE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -1115,7 +1115,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 .fold(0, |files, part| files.saturating_add(part.value().0)),
             bucket_requests_at_once: BUCKET_CONNECTIONS.value().0,
             actor_database_bytes: ACTOR_DATABASE.value().0,
-            sqlite_database_bytes: ACTOR_DATABASE_BACKSTOP.value().0,
+            sqlite_database_bytes: STATEMENT_FILE_SIZE.value().0,
         },
         given,
         Some(Box::new(hear)),
