@@ -23,7 +23,7 @@
 //! route = "dst"
 
 use super::heavy::{ASKS, BETWEEN_ASKS, installed_jots, jots, jotted, note_of, posted, stored_rows};
-use super::{Waits, WAIT_SET, failure_of, moved, read_one};
+use super::{WAIT_SET, Waits, failure_of, moved, read_one};
 use crate::Ending;
 use crate::suite::apps;
 use crate::suite::front;
