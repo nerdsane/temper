@@ -619,7 +619,8 @@ impl Writer {
         Ok(())
     }
     /// Called after each statement that writes. A transaction that has grown the database past its cap is rolled back
-    /// here and now. `PRAGMA page_count` counts the pages this transaction added, and free pages too.
+    /// here and now, and nothing else is. `PRAGMA page_count` counts the pages this transaction added, and free pages
+    /// too, so a database exactly at its cap may still be written on the pages it frees.
     fn within_its_cap(&self) -> Result {
         let pages = page_count(&self.connection).map_err(|e| self.failed(e))?;
         if pages <= self.page_limit {
