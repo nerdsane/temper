@@ -874,7 +874,8 @@ impl<'a> Observed<'a> {
     /// The keys of this node's checkpoint rows of this actor (`Sees::checkpoints`), read from its disk's files as its log
     /// is (`NodeView::rows_or_failure`), and a failed read said as `log_rows` says one. Added for t-v2-actor-db-cap.
     pub fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
-        self.checkpoint_rows(node, actor).map(|rows| rows.map(|rows| keys_of(&rows)))
+        self.checkpoint_rows(node, actor)
+            .map(|rows| rows.map(|rows| keys_of(&rows)))
     }
 
     /// This node's checkpoint rows of this actor, each its key and its value (`Sees::checkpoint_rows`), from the one read
@@ -1435,7 +1436,8 @@ impl Sees for Snapshot {
             .unwrap_or(Ok(None))
     }
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
-        self.checkpoint_rows(node, actor).map(|rows| rows.map(|rows| keys_of(&rows)))
+        self.checkpoint_rows(node, actor)
+            .map(|rows| rows.map(|rows| keys_of(&rows)))
     }
     fn checkpoint_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         self.node(node)

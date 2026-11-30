@@ -234,12 +234,7 @@ impl AReadHoldsItsLogAtItsPosition {
     /// log starts earliest, its last commit there that wrote the record, or else, where that log starts past 0, its
     /// checkpoint's record (`checkpoint_records`, which holds the last write at or before the checkpoint). `None` where
     /// no store shows it, or the stores differ (a replaced holder's tail not yet dropped), for a later look.
-    fn verdict(
-        &self,
-        seen: &dyn Sees,
-        read: &AnsweredRead,
-        shows: &[Shows],
-    ) -> Result<Option<Written>, Broken> {
+    fn verdict(&self, seen: &dyn Sees, read: &AnsweredRead, shows: &[Shows]) -> Result<Option<Written>, Broken> {
         let Some(earliest) = shows.iter().min_by_key(|one| one.first) else {
             return Ok(None);
         };
@@ -278,17 +273,14 @@ impl AReadHoldsItsLogAtItsPosition {
             ))
         })?;
         let written = records.get(&(read.record.clone(), read.id.clone()));
-        Ok(Some(written.map_or(Written::Never, |(at, fields)| Written::At(*at, fields.clone()))))
+        Ok(Some(written.map_or(Written::Never, |(at, fields)| {
+            Written::At(*at, fields.clone())
+        })))
     }
 
     /// This read's answer, against the last write of its record at or before its position: found, it shows what that
     /// write left in each field it shows; absent, there is none.
-    fn hold(
-        &self,
-        read: &AnsweredRead,
-        last: Written,
-        judged: &mut ReadsJudged,
-    ) -> Result<(), Broken> {
+    fn hold(&self, read: &AnsweredRead, last: Written, judged: &mut ReadsJudged) -> Result<(), Broken> {
         let what = |said: String| {
             self.broken(format!(
                 "{}: a read of {} {:?} at position {} {said}",
@@ -315,7 +307,9 @@ impl AReadHoldsItsLogAtItsPosition {
                 judged.found = judged.found.saturating_add(1);
                 Ok(())
             }
-            (ReadSaid::Absent, Written::At(at, _)) => Err(what(format!("found it absent, and the commit at {at} wrote it"))),
+            (ReadSaid::Absent, Written::At(at, _)) => {
+                Err(what(format!("found it absent, and the commit at {at} wrote it")))
+            }
             (ReadSaid::Absent, Written::Never) => {
                 judged.absent = judged.absent.saturating_add(1);
                 Ok(())
