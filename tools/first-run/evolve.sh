@@ -239,6 +239,8 @@ prefix="t$(width "$tenant")-a$(width "$split_app")-"
 admit spec.qnt "$first"
 call ann POST "/apps/$split_app/bundles" "$first"
 split_first_at=$(number position)
+# Its maker's `owner` role, as for the first app: the first version's policy lets only an owner bring a later one.
+call platform POST "/tenants/$tenant/apps/$split_app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 follow "/status/$split_app" "${split_first_at:-0}"
 bundle_of "$base/out/split.bundle" parent "$over_first" spec.qnt "$base/out/notes-split.qnt"
 bundle_of "$base/out/split.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-split.qnt"
