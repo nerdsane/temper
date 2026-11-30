@@ -4,19 +4,20 @@ by: v2-actor-db-cap
 why: S-CLUSTER-07: the app's reading names each actor whose commits missed something, but temper-api writes no missed_actors field in GET /status's JSON, so the operator, who reads the status and not the reading, never sees an actor skip its checkpoints (t-v2-checkpoint-miss-reported).
 
 diff --git a/crates/temper-api/src/status.rs b/crates/temper-api/src/status.rs
-index 38e21427b7..5128c7f0dd 100644
+index 25dcb9cd48..225f98a453 100644
 --- a/crates/temper-api/src/status.rs
 +++ b/crates/temper-api/src/status.rs
-@@ -9,7 +9,7 @@ use temper_kernel::commit::Serving;
+@@ -9,8 +9,7 @@ use temper_kernel::commit::Serving;
  use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
  use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
  use temper_kernel::status::{
--    AppReading, AppServed, AppState, Missed, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
-+    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
+-    AppReading, AppServed, AppState, Missed, NodeCommit, NodeReport, OlderLife, cluster_is_durable, holds_any_of,
+-    reading_of,
++    AppReading, AppServed, AppState, NodeCommit, NodeReport, OlderLife, cluster_is_durable, holds_any_of, reading_of,
  };
  
  use crate::json::{object, quoted};
-@@ -357,23 +357,6 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
+@@ -358,23 +357,6 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
      if let AppState::Failed { why } = reading.state {
          fields.push(("reason", quoted(why.word())));
      }
