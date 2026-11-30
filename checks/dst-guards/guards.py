@@ -196,6 +196,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-adopt-settle, a production node's deploy at 40, 27 November).
                                                 ("scenarios/status/older_life.rs",
                                                  "a_node_adopts_a_deploy_while_it_settles_an_older_life"),
+                                                # Each actor of a node's older life loaded once (task
+                                                # t-v2-older-life-sweep, 30 November).
+                                                ("scenarios/status/older_life_once.rs",
+                                                 "a_node_loads_each_actor_of_its_older_life_once"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
