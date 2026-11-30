@@ -63,7 +63,7 @@ impl Execution {
             return Err("a handler runs outside Ready".into());
         }
         if s.cap_wait_until_ms.is_some()
-            && (s.run.is_some() || self.caps.waits_until(actor) != s.cap_wait_until_ms)
+            && (s.run.is_some() || self.caps.own_from(actor) != s.cap_wait_until_ms)
         {
             return Err("a wait at the size cap with a run or without its mark".into());
         }

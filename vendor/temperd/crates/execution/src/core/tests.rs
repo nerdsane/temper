@@ -1825,6 +1825,23 @@ impl Bed {
         self.rolls_back(ms, work, seq, true)
             .expect("an observer is told of the wait")
     }
+    /// A timer run or its retry takes the turn at `ms` and fails at the cap, and a timer is due again. Returns the wait.
+    fn own_run_fails_at_its_cap(&mut self, ms: u64) -> u64 {
+        self.then(ms, Event::Timer);
+        let (work, fired) = self
+            .out
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartTimer { work, .. } => Some((*work, Some(firing("t")))),
+                Effect::StartLibrary { work, .. } => Some((*work, None)),
+                _ => None,
+            })
+            .expect("a run of its own started");
+        self.returns(ms, work, RunResult::Err("full".into()), fired);
+        let wait = self.rolls_back(ms, work, 5, true);
+        self.then(ms, Event::TimerDue(activation("a")));
+        wait.expect("an observer is told of the wait")
+    }
     fn commits(&mut self, ms: u64, work: u64, seq: u64) {
         self.returns(ms, work, RunResult::Ok(vec![]), None);
         let event = Event::Committed {
@@ -2264,6 +2281,184 @@ fn a_cleanup_that_writes_nothing_starts_a_wait_too() {
     assert!(!said.iter().any(|e| matches!(e, Effect::StartTimer { .. })));
     assert!(b.then(6_999, Event::Timer).is_empty());
     b.then(7_000, Event::Timer);
+    b.started_timer();
+}
+
+#[test]
+fn a_refused_delete_takes_a_turn_within_two_windows_of_a_timer_that_fails_in_each() {
+    // The actor's own runs fail in this many windows before the delete is refused, and in this many after.
+    for (before, after) in [(0, 1), (1, 0), (2, 0)] {
+        let mut b = Bed::at_its_cap();
+        b.then(1_000, Event::TimerDue(activation("a")));
+        let mut ms = 3_000;
+        for _ in 0..before {
+            ms += b.own_run_fails_at_its_cap(ms);
+        }
+        b.refused_at_its_cap(ms - 1, 2);
+        for _ in 0..after {
+            ms += b.own_run_fails_at_its_cap(ms);
+        }
+        assert!(
+            b.then(ms, Event::Timer).is_empty(),
+            "kept for it, {before} before"
+        );
+        let work = b.goes_through(ms, 3);
+        b.commits(ms, work, 6);
+        // Its write ended the waits, so the actor's own run goes on and a message waits behind it.
+        assert!(b.then(ms, Event::Receive(message(4, "a"))).is_empty());
+        assert_eq!(b.view("a").mailbox, [4]);
+    }
+}
+
+#[test]
+fn steady_reads_and_a_due_timer_take_turns_at_the_cap() {
+    let mut b = Bed::at_its_cap();
+    b.then(1_000, Event::TimerDue(activation("a")));
+    let mut turns = vec![];
+    for (id, ms) in (10..).zip((1_000..600_000).step_by(500)) {
+        let mut said = b.then(ms, Event::Timer);
+        said.extend(b.then(ms, Event::Receive(message(id, "a"))));
+        for e in said {
+            match e {
+                Effect::StartTimer { work, .. } => {
+                    turns.push((ms, "timer"));
+                    b.returns(ms, work, RunResult::Err("no".into()), None);
+                    b.rolls_back(ms, work, 5, false);
+                    b.then(ms, Event::TimerDue(activation("a")));
+                }
+                Effect::Start { work, .. } => {
+                    turns.push((ms, "read"));
+                    b.commits(ms, work, 5);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        turns,
+        [
+            (3_000, "timer"),
+            (7_000, "read"),
+            (15_000, "timer"),
+            (31_000, "read"),
+            (63_000, "timer"),
+            (127_000, "read"),
+            (255_000, "timer"),
+            (511_000, "read"),
+        ]
+    );
+}
+
+#[test]
+fn a_turn_kept_for_a_message_that_never_comes_goes_to_the_timer_a_wait_later() {
+    let mut b = Bed::at_its_cap();
+    b.then(1_000, Event::TimerDue(activation("a")));
+    assert_eq!(b.own_run_fails_at_its_cap(3_000), 4_000);
+    b.refused_at_its_cap(6_999, 2);
+    for event in [Event::Timer, Event::TimerDue(activation("a"))] {
+        assert!(b.then(7_000, event).is_empty());
+    }
+    assert_eq!(b.e.next_wakeup_ms(at(7_000)), Some(4_000));
+    assert!(b.then(10_999, Event::Timer).is_empty());
+    assert_eq!(b.own_run_fails_at_its_cap(11_000), 8_000);
+    // No message was refused since, so no turn is kept.
+    assert_eq!(b.own_run_fails_at_its_cap(19_000), 16_000);
+}
+
+#[test]
+fn a_turn_nobody_took_for_a_whole_wait_keeps_none_after_it() {
+    for (due_ms, kept) in [(4_999, true), (5_000, false)] {
+        let mut b = Bed::at_its_cap();
+        b.refused_at_its_cap(2_000, 2);
+        b.then(3_000, Event::Timer);
+        b.then(due_ms, Event::TimerDue(activation("a")));
+        let work = b.started_timer();
+        b.returns(due_ms, work, RunResult::Err("full".into()), None);
+        assert_eq!(b.rolls_back(due_ms, work, 5, true), Some(4_000));
+        b.then(due_ms, Event::TimerDue(activation("a")));
+        let next = b.then(due_ms + 4_000, Event::Timer);
+        assert_eq!(next.is_empty(), kept, "due at {due_ms} ms");
+    }
+}
+
+#[test]
+fn a_slow_load_for_a_wake_still_leaves_the_next_turn_to_a_message() {
+    let mut b = Bed::unloaded_at_its_cap();
+    b.refused_at_its_cap(2_999, 2);
+    b.then(3_000, Event::WakeLoad("a".into()));
+    let a = under_epoch(2);
+    let work = b.restores(3_000, &a);
+    b.built(6_000, &a, work, Some(1));
+    let work = b.started_timer();
+    b.returns(6_000, work, RunResult::Err("full".into()), None);
+    assert_eq!(b.rolls_back(6_000, work, 5, true), Some(4_000));
+    b.then(6_000, Event::TimerDue(a));
+    assert!(b.then(10_000, Event::Timer).is_empty());
+    b.goes_through(10_000, 3);
+}
+
+#[test]
+fn a_message_refused_while_another_loads_the_actor_still_has_a_turn_kept() {
+    let mut b = Bed::unloaded_at_its_cap();
+    b.then(3_000, Event::Receive(message(2, "a")));
+    b.refused_at_its_cap(3_000, 3);
+    let a = under_epoch(2);
+    let work = b.restores(3_000, &a);
+    b.built(3_000, &a, work, None);
+    let work = b.started(2);
+    b.commits(3_000, work, 5);
+    b.then(3_000, Event::TimerDue(a.clone()));
+    b.then(7_000, Event::Timer);
+    let work = b.started_timer();
+    b.returns(7_000, work, RunResult::Err("full".into()), None);
+    assert_eq!(b.rolls_back(7_000, work, 5, true), Some(8_000));
+    b.then(7_000, Event::TimerDue(a));
+    assert!(b.then(15_000, Event::Timer).is_empty());
+    b.goes_through(15_000, 4);
+}
+
+#[test]
+fn a_wake_waits_for_a_turn_kept_for_a_message_and_that_message_goes_before_a_due_timer() {
+    let unloaded = || {
+        let mut b = Bed::at_its_cap();
+        b.then(1_000, Event::TimerDue(activation("a")));
+        assert_eq!(b.own_run_fails_at_its_cap(3_000), 4_000);
+        b.refused_at_its_cap(6_000, 2);
+        b.then(6_001, Event::LetGo("a".into()));
+        b.closes(6_002, &activation("a"));
+        b
+    };
+    let mut wake = unloaded();
+    for ms in [7_000, 10_999] {
+        let said = wake.then(ms, Event::WakeLoad("a".into()));
+        assert_eq!(said, [Effect::WakeRefused("a".into())], "{ms} ms");
+    }
+    let said = wake.then(11_000, Event::WakeLoad("a".into()));
+    assert_eq!(said, [claim("a")]);
+
+    let mut ask = unloaded();
+    let said = ask.then(7_000, Event::Receive(message(3, "a")));
+    assert_eq!(said, [claim("a")]);
+    let a = under_epoch(2);
+    let work = ask.restores(7_000, &a);
+    ask.built(7_000, &a, work, Some(1));
+    ask.started(3);
+}
+
+#[test]
+fn a_commit_that_writes_forgets_the_messages_refused_before_it() {
+    let mut b = Bed::at_its_cap();
+    b.then(1_000, Event::TimerDue(activation("a")));
+    b.refused_at_its_cap(2_000, 2);
+    b.then(3_000, Event::Timer);
+    let work = b.started_timer();
+    b.commits(3_000, work, 6);
+    b.then(3_001, Event::TimerDue(activation("a")));
+    let work = b.started_timer();
+    b.returns(3_001, work, RunResult::Err("full".into()), None);
+    assert_eq!(b.rolls_back(3_001, work, 6, true), Some(4_000));
+    b.then(3_001, Event::TimerDue(activation("a")));
+    b.then(7_001, Event::Timer);
     b.started_timer();
 }
 
