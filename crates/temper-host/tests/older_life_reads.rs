@@ -55,14 +55,18 @@ struct Store {
 impl Store {
     /// An actor the older life held, at its epoch 1, with its first snapshot.
     fn older(&self, actor: &str) {
-        self.keys.borrow_mut().insert(format!("{}/e1/1.snapshot", actor_prefix(actor)));
+        self.keys
+            .borrow_mut()
+            .insert(format!("{}/e1/1.snapshot", actor_prefix(actor)));
         self.keys.borrow_mut().insert(owner_key(actor));
         self.owners.borrow_mut().insert(owner_key(actor), false);
     }
 
     /// A load claims the actor in this life, at the next epoch, and stores its first snapshot there.
     fn claimed(&self, actor: &str) {
-        self.keys.borrow_mut().insert(format!("{}/e2/1.snapshot", actor_prefix(actor)));
+        self.keys
+            .borrow_mut()
+            .insert(format!("{}/e2/1.snapshot", actor_prefix(actor)));
         self.owners.borrow_mut().insert(owner_key(actor), true);
     }
 }
@@ -123,7 +127,10 @@ fn barriers(apps: &[(&str, usize)]) -> Result<BTreeMap<String, u64>, String> {
             store.older(&format!("{prefix}{at:06}"));
         }
         // The deploy at position 1 is wanted, and its answer asked, as a handler leaves both on the board.
-        board.insert(format!("wants:{prefix}@{:016x}", 1).into_bytes(), 1_u64.to_be_bytes().to_vec());
+        board.insert(
+            format!("wants:{prefix}@{:016x}", 1).into_bytes(),
+            1_u64.to_be_bytes().to_vec(),
+        );
         board.insert(format!("counts:{prefix}").into_bytes(), Vec::new());
     }
     let pointer = ControlReply::Pointer {
@@ -138,7 +145,9 @@ fn barriers(apps: &[(&str, usize)]) -> Result<BTreeMap<String, u64>, String> {
         turn = turn.saturating_add(1);
         let before = store.requests.get();
         let rows: Vec<(Vec<u8>, Vec<u8>)> = board.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        turns.begin(&rows, &FactsOf(&store)).map_err(|error| format!("{error:?}"))?;
+        turns
+            .begin(&rows, &FactsOf(&store))
+            .map_err(|error| format!("{error:?}"))?;
         let mut loaded = Vec::new();
         while let Some(work) = turns.next_work() {
             match work {
@@ -158,8 +167,16 @@ fn barriers(apps: &[(&str, usize)]) -> Result<BTreeMap<String, u64>, String> {
         for actor in loaded {
             store.claimed(&actor);
         }
-        let spent = store.requests.get().saturating_sub(before).saturating_mul(ROUND_TRIP_MS);
-        let ms = store.now_ms.get().saturating_add(spent).saturating_add(PointerTurns::every_ms());
+        let spent = store
+            .requests
+            .get()
+            .saturating_sub(before)
+            .saturating_mul(ROUND_TRIP_MS);
+        let ms = store
+            .now_ms
+            .get()
+            .saturating_add(spent)
+            .saturating_add(PointerTurns::every_ms());
         store.now_ms.set(ms);
     }
     Ok(passed)
@@ -168,7 +185,10 @@ fn barriers(apps: &[(&str, usize)]) -> Result<BTreeMap<String, u64>, String> {
 #[test]
 fn an_apps_answer_after_a_restart_waits_on_its_own_share_of_the_reads() -> Result<(), String> {
     let alone = barriers(&[("c-", SMALL)])?;
-    let alone = alone.get("c-").copied().ok_or("nothing tested: c's barrier never passed with c alone")?;
+    let alone = alone
+        .get("c-")
+        .copied()
+        .ok_or("nothing tested: c's barrier never passed with c alone")?;
     let beside = barriers(&[("a-", BIG), ("b-", SMALL), ("c-", SMALL)])?;
     let bound = APPS.saturating_mul(alone).saturating_add(APPS);
     let at = beside.get("c-").copied();
