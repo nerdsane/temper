@@ -387,8 +387,8 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     ));
     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
-    // How the answering node looks at an older life of it for this app (S-EVOLVE-03): null until it was asked a deploy's
-    // answer, and `left` "not listed" until a listing of the app came back whole.
+    // How the answering node looks at an older life of it for this app (S-EVOLVE-03): null until it was asked a
+    // deploy's answer, and `left` "not listed" until a listing of the app came back whole.
     let older_life = |look: OlderLife| {
         written(&[
             ("left", look.left.map_or_else(|| quoted("not listed"), |left| left.to_string())),

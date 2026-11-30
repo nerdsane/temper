@@ -729,8 +729,8 @@ impl PointerTurns {
         }
     }
 
-    /// How this life looks at an older life for each app it was asked a deploy's answer of, by the app's key prefix, for
-    /// a status to say (`temper_kernel::status::OlderLife`).
+    /// How this life looks at an older life for each app it was asked a deploy's answer of, by the app's key prefix,
+    /// for a status to say (`temper_kernel::status::OlderLife`).
     #[must_use]
     pub fn older_lives(&self) -> Vec<(String, OlderLife)> {
         let asked = self.pointers.apps.iter().filter(|(_, on)| on.answer_asked);
