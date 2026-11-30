@@ -4186,7 +4186,7 @@ impl Api {
             .into_iter()
             .filter(|at| authorizing.moves.get(*at).map(actor_of).as_ref() == Some(&actor))
             .collect();
-        let most = usize::try_from(ASK_BODY.value().0).unwrap_or(usize::MAX);
+        let most = usize::try_from(ASK_BODY.under(self.caps).value().0).unwrap_or(usize::MAX);
         loop {
             let requests = these
                 .iter()
