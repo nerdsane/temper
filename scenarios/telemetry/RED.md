@@ -58,3 +58,11 @@ ledger-check: plants/S-LOG-10/timer-rows-never-written: its check "49-actor-at-i
 ledger-check: plants/S-WORK-01/a-record-s-arming-leaves-the-old-one: its check "49-one-log-schema" does not cover S-WORK-01 by its route, structure
 ledger-check: plants/S-WORK-01/armings-keyed-by-timer-name-alone: its check "each_record_s_timer_fires_beside_its_siblings" does not cover S-WORK-01 by its route, structure
 ```
+
+### 60-no-phase-without-faults
+Main's own red, shown once release 2's 34fe9971f3 fixed the suite error that hid it. At main, 60 stops at that error ("suite: decision 207: start_set_up_before_the_faults is named once, at …", checks/dst-guards/guards.py:1571-1575 at dfd1de822e) before it reads any phase. Main printed these three lines itself before that error hid them: main 20e43ba167's gate box (answers/be5 of the 938801ef71 gate) prints them word for word. Release 2 does not change scenarios/timers/siblings.rs, which main's 59526bf859 last changed, and it adds no siblings row to checks/dst-guards/fault-free.txt. t-v2-siblings-phases-have-faults turns them green (bb36b1c312, hub row a Forum post, held for Rita's siblings-judge ruling).
+```text
+a phase with no faults and no row in checks/dst-guards/fault-free.txt: scenarios/timers/siblings.rs run_scenario drive (1)
+a phase with no faults and no row in checks/dst-guards/fault-free.txt: scenarios/timers/siblings.rs run_scenario pass (3)
+a phase with no faults and no row in checks/dst-guards/fault-free.txt: scenarios/timers/siblings.rs run_scenario quiet (1)
+```
