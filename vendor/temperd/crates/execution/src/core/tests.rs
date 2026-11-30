@@ -2070,6 +2070,8 @@ fn a_wait_that_starts_again_refuses_a_message_still_queued() {
     let said = b.then(3_200, event);
     assert!(said.contains(&refused(2, RefuseReason::AtItsCap)));
     assert!(!said.iter().any(|e| matches!(e, Effect::Start { .. })));
+    // The timer took this turn, so the next is kept for that message, for 4 s after a wait of 4 s.
+    assert_eq!(b.e.next_wakeup_ms(at(3_200)), Some(8_000));
     b.refused_at_its_cap(7_199, 3);
     b.goes_through(7_200, 4);
 }
@@ -2415,6 +2417,17 @@ fn a_message_refused_while_another_loads_the_actor_still_has_a_turn_kept() {
     b.then(7_000, Event::TimerDue(a));
     assert!(b.then(15_000, Event::Timer).is_empty());
     b.goes_through(15_000, 4);
+}
+
+#[test]
+fn a_message_that_goes_through_uses_up_the_turn_kept_for_one() {
+    let mut b = Bed::at_its_cap();
+    b.refused_at_its_cap(2_000, 2);
+    let work = b.goes_through(3_000, 3);
+    b.commits(3_000, work, 5);
+    b.then(3_000, Event::TimerDue(activation("a")));
+    assert_eq!(b.own_run_fails_at_its_cap(7_000), 8_000);
+    assert_eq!(b.own_run_fails_at_its_cap(15_000), 16_000);
 }
 
 #[test]
