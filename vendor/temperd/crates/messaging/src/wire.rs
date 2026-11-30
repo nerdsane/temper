@@ -78,6 +78,7 @@ pub enum Reason {
     OutOfFiles = 8,
     WrongRelease = 9,
     CannotRun = 10,
+    AtItsCap = 11,
 }
 
 #[derive(Clone, PartialEq, Eq, prost::Message)]
@@ -112,6 +113,7 @@ impl From<&RefuseReason> for Refusal {
             RefuseReason::OutOfFiles => plain(Reason::OutOfFiles),
             RefuseReason::WrongRelease => plain(Reason::WrongRelease),
             RefuseReason::CannotRun => plain(Reason::CannotRun),
+            RefuseReason::AtItsCap => plain(Reason::AtItsCap),
         }
     }
 }
@@ -138,6 +140,7 @@ impl Refusal {
             Ok(Reason::OutOfFiles) => RefuseReason::OutOfFiles,
             Ok(Reason::WrongRelease) => RefuseReason::WrongRelease,
             Ok(Reason::CannotRun) => RefuseReason::CannotRun,
+            Ok(Reason::AtItsCap) => RefuseReason::AtItsCap,
             Ok(Reason::MailboxFull | Reason::Unspecified) | Err(_) => RefuseReason::MailboxFull,
         }
     }

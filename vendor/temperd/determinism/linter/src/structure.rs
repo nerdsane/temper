@@ -162,6 +162,7 @@ const HOST: &[Rule] = &[
         "temperd_storage::db::Page",
         "temperd_storage::failure::FailureKind$",
         "temperd_storage::failure::FailureKind::DiskRefused",
+        "temperd_storage::failure::FailureKind::AtItsCap",
         "temperd_storage::failure::FailureKind::FileUnreadable",
         "temperd_storage::failure::FailureKind::Other",
     ]),

@@ -327,15 +327,32 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
 );
 
 /// How large one actor's database may grow on its node (S-LOG-10's store): a transaction that would grow it past this
-/// fails its handler, "database or disk is full". The runtime turns it into SQLite's page cap, which counts every page
-/// of the file, free ones too, and a database never shrinks, so pages freed by a trim are reused under it rather than
-/// given back (DST-FINDINGS 257, 255). Each store read is given time for a file this large at 4 KiB a millisecond,
-/// about 65 s.
+/// is rolled back, and the actor then runs nothing until a wait ends. The runtime's storage holds it, counting the
+/// file's pages after each statement that writes and before the commit, so a database at its cap is never taken for a
+/// full disk. SQLite's own page cap is `STATEMENT_FILE_SIZE`. The count takes in free pages too, and a database
+/// never shrinks, so pages freed by a trim are reused under it rather than given back (DST-FINDINGS 257, 255). A
+/// database already larger when it is opened may not grow past the size it has. Each store read is given time for a
+/// file this large at 4 KiB a millisecond, about 65 s.
 pub const ACTOR_DATABASE: Limit<Bytes> = Limit::new(
     "one actor's database on its node",
     Bytes(268_435_456),
     Reason::Resource("a snapshot puts the whole database and a restore reads it before the actor serves, in 65 s"),
 );
+
+/// SQLite's own page cap on an actor's database: twice `ACTOR_DATABASE`. Storage counts pages only once a statement
+/// has ended, so this bounds what one statement can write to the disk the node's actors share. SQLite says the same
+/// when it meets this and when the disk is full, so a statement that meets this fails as a disk that refused.
+pub const STATEMENT_FILE_SIZE: Limit<Bytes> = Limit::new(
+    "an actor's SQLite file while a statement runs",
+    Bytes(536_870_912),
+    Reason::Resource("one statement can't take more of the node's shared disk than one more database at its cap"),
+);
+
+const _: [(); 1] = [(); if ACTOR_DATABASE.value().0.saturating_mul(2) == STATEMENT_FILE_SIZE.value().0 {
+    1
+} else {
+    0
+}];
 
 /// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
 /// know who sent it (S-DOOR-06).

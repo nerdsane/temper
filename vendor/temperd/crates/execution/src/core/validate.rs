@@ -62,6 +62,11 @@ impl Execution {
         if s.run.is_some() && s.stage != Stage::Ready {
             return Err("a handler runs outside Ready".into());
         }
+        if s.cap_wait_until_ms.is_some()
+            && (s.run.is_some() || self.caps.own_from(actor) != s.cap_wait_until_ms)
+        {
+            return Err("a wait at the size cap with a run or without its mark".into());
+        }
         if s.building.is_some() && !matches!(s.stage, Stage::Building | Stage::Rebuilding) {
             return Err("a hook runs outside a build".into());
         }

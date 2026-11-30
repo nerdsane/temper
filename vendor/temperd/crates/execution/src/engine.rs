@@ -207,6 +207,8 @@ pub enum Done {
     RolledBack {
         work: u64,
         seq: u64,
+        /// Storage had rolled it back at the database's size cap.
+        at_its_cap: bool,
     },
     RollbackFailed {
         work: u64,
@@ -344,6 +346,12 @@ pub enum Output {
     Woke {
         activation: Activation,
         times: crate::core::WakeTimes,
+    },
+    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long, and each
+    /// message for it is refused.
+    AtItsCap {
+        activation: Activation,
+        wait_ms: u64,
     },
 }
 
@@ -548,6 +556,7 @@ impl Engine {
         self.out.push(Output::Work(work));
     }
     fn storage_failed(&mut self, activation: Activation) {
+        self.tell_core(Event::StorageFailed(activation.clone()));
         self.tell_node(NodeInput::Owner(OwnerEvent::StorageFailed(activation)));
     }
     fn current(&self, a: &Activation) -> bool {
@@ -684,6 +693,13 @@ impl Engine {
             Effect::Deliver { from, message } => self.out.push(Output::Deliver { from, message }),
             Effect::Refuse { message, reason } => self.out.push(Output::Refuse { message, reason }),
             Effect::Woke { activation, times } => self.out.push(Output::Woke { activation, times }),
+            Effect::AtItsCap {
+                activation,
+                wait_ms,
+            } => self.out.push(Output::AtItsCap {
+                activation,
+                wait_ms,
+            }),
             Effect::Loaded { activation, change } => {
                 self.tell_timers(TimerEvent::Loaded { activation, change });
             }
@@ -837,6 +853,9 @@ impl Engine {
                     }
                     Notice::FinalStored(activation) => {
                         self.tell_core(Event::FinalStored(activation.clone()));
+                    }
+                    Notice::Failed { activation, .. } => {
+                        self.tell_core(Event::StorageFailed(activation.clone()));
                     }
                     _ => {}
                 }
@@ -1082,7 +1101,15 @@ impl Engine {
             Done::CommitFailed { work, error } => {
                 self.tell_core(Event::CommitFailed { work, error })
             }
-            Done::RolledBack { work, seq } => self.tell_core(Event::RolledBack { work, seq }),
+            Done::RolledBack {
+                work,
+                seq,
+                at_its_cap,
+            } => self.tell_core(Event::RolledBack {
+                work,
+                seq,
+                at_its_cap,
+            }),
             Done::RollbackFailed { work, error } => {
                 // The transaction may still be open, so this actor can do nothing more here.
                 if let Some(a) = self

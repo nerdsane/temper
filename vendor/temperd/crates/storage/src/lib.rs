@@ -37,8 +37,13 @@ pub struct Config {
     pub checkpoint_pages: usize,
     /// Or when this long has passed since its last checkpoint.
     pub checkpoint_ms: u64,
-    /// A transaction that would grow the database past this fails.
+    /// A transaction that would grow the database past this fails, as `failure::FailureKind::AtItsCap`. Storage counts
+    /// the pages itself, after each statement that writes and before the commit. A database already larger when it is
+    /// opened may not grow past the size it has.
     pub max_db_bytes: u64,
+    /// SQLite's own page cap, which bounds what one statement can write before storage counts. What meets it is
+    /// `failure::FailureKind::DiskRefused`. It never bounds a database below `max_db_bytes`.
+    pub sqlite_max_db_bytes: u64,
     pub retry_base_ms: u64,
     pub retry_max_ms: u64,
     /// The ownership core's timeouts. A storage request's limit starts from its request time.
@@ -53,6 +58,7 @@ impl Default for Config {
             checkpoint_pages: 1000,
             checkpoint_ms: 60_000,
             max_db_bytes: 256 << 20,
+            sqlite_max_db_bytes: 512 << 20,
             retry_base_ms: 100,
             retry_max_ms: 5_000,
             timing: temperd_ownership::Timing::default(),

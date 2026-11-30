@@ -56,7 +56,7 @@ use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Caps, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATEMENT_FILE_SIZE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -466,7 +466,7 @@ impl StatusHearing {
 const fn said_by(kind: FailedAs) -> StoreSaid {
     match kind {
         FailedAs::FileUnreadable => StoreSaid::FileUnreadable,
-        FailedAs::DiskRefused => StoreSaid::DiskRefused,
+        FailedAs::DiskRefused | FailedAs::AtItsCap => StoreSaid::DiskRefused,
         FailedAs::Other => StoreSaid::Other,
     }
 }
@@ -781,7 +781,7 @@ fn asked_ended(asked: Asked) -> AskEnded {
     match asked {
         Asked::Replied(reply) => AskEnded::Replied(reply),
         Asked::HandlerFailed => AskEnded::HandlerFailed,
-        Asked::NeverRan => AskEnded::NeverRan,
+        Asked::NeverRan | Asked::AtItsCap => AskEnded::NeverRan,
         Asked::MayHaveRun => AskEnded::MayHaveRun,
     }
 }
@@ -806,7 +806,7 @@ fn start_said(said: &StartSaid) -> String {
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
         Asked::Replied(reply) => Some(reply),
-        Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => None,
+        Asked::HandlerFailed | Asked::NeverRan | Asked::AtItsCap | Asked::MayHaveRun => None,
     }
 }
 
@@ -1115,6 +1115,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 .fold(0, |files, part| files.saturating_add(part.value().0)),
             bucket_requests_at_once: BUCKET_CONNECTIONS.value().0,
             actor_database_bytes: ACTOR_DATABASE.value().0,
+            sqlite_database_bytes: STATEMENT_FILE_SIZE.value().0,
         },
         given,
         Some(Box::new(hear)),

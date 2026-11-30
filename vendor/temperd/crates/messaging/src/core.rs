@@ -1461,8 +1461,9 @@ impl Messaging {
                     );
                 }
             }
-            // Waiting would not help, and it would add attempts to a hook that always fails.
-            RefuseReason::LoadFailed | RefuseReason::OutOfFiles => {
+            // Waiting would not help, and it would add attempts to a hook that always fails. An actor at its cap can
+            // wait longer than any send does.
+            RefuseReason::LoadFailed | RefuseReason::OutOfFiles | RefuseReason::AtItsCap => {
                 self.reached.hit(Probe::RefusalEndsEverySend);
                 self.finish(
                     sequence,
