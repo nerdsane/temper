@@ -137,6 +137,8 @@ pub enum RefuseReason {
     /// This node is not the owner and will not become it, because its release lacks the actor type or the message. The
     /// sender goes to another node.
     CannotRun,
+    /// The actor's last run failed at its database's size cap, and it waits before it runs another.
+    AtItsCap,
 }
 
 /// How a handler's future ended.
@@ -173,6 +175,12 @@ pub struct Config {
     pub log_limit_frames: u64,
     /// How soon a compaction that could not finish is tried again.
     pub compact_retry_ms: u64,
+    /// How long an actor waits after a run that failed at its database's size cap. Each failure after that waits twice
+    /// as long. A failed run costs a rebuild, a full read of a database as large as the cap.
+    pub cap_wait_ms: u64,
+    /// The longest that wait gets, so a fix reaches the actor within it, and how long commits must go on writing with
+    /// no such failure before the next one starts from the first wait.
+    pub cap_wait_max_ms: u64,
     pub timers: temperd_timers::Config,
     /// What the actor machine's seam asks of a node: a start hook, a lease that can be taken away,
     /// the barrier's records and each confirmed commit told as it happens.
@@ -231,6 +239,8 @@ impl Default for Config {
             // measurement behind it.
             log_limit_frames: 1_024,
             compact_retry_ms: 1_000,
+            cap_wait_ms: 2_000,
+            cap_wait_max_ms: 300_000,
             timers: temperd_timers::Config::default(),
             seam: false,
             start_after_snapshot: false,

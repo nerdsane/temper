@@ -552,7 +552,11 @@ fn a_failed_commit_is_a_failed_handler() {
             actor: "a".into()
         }]
     );
-    b.step(Event::RolledBack { work: w, seq: 3 });
+    b.step(Event::RolledBack {
+        work: w,
+        seq: 3,
+        at_its_cap: false,
+    });
     assert_eq!(b.view("a").stage, Stage::Rebuilding);
     let t = b.ticket();
     assert_eq!(
@@ -588,7 +592,11 @@ fn a_failure_holds_its_error_and_rebuilds_before_the_next_message() {
         notes: vec![],
         timers: Default::default(),
     });
-    b.step(Event::RolledBack { work: w, seq: 4 });
+    b.step(Event::RolledBack {
+        work: w,
+        seq: 4,
+        at_its_cap: false,
+    });
     let t = b.ticket();
     assert!(b.out.contains(&Effect::Hold {
         activation: activation("a"),
@@ -664,7 +672,11 @@ fn a_failed_rebuild_waits_for_tickets_before_closing() {
         notes: vec![],
         timers: Default::default(),
     });
-    let build = b.build_work(Event::RolledBack { work: w, seq: 1 });
+    let build = b.build_work(Event::RolledBack {
+        work: w,
+        seq: 1,
+        at_its_cap: false,
+    });
     let t = b.ticket();
     assert_eq!(
         b.step(Event::BuildFailed {
@@ -1421,7 +1433,11 @@ fn a_failed_firing_rebuilds_and_its_retry_goes_ahead_of_everything() {
             actor: "a".into()
         }]
     );
-    let build = b.build_work(Event::RolledBack { work: w, seq: 0 });
+    let build = b.build_work(Event::RolledBack {
+        work: w,
+        seq: 0,
+        at_its_cap: false,
+    });
     assert_eq!(b.view("a").stage, Stage::Rebuilding);
     assert!(b.view("a").retry_pending);
     b.step(Event::Built {
@@ -1549,7 +1565,11 @@ fn an_entry_that_fails_takes_the_handler_error_path() {
             actor: "a".into()
         }]
     );
-    b.step(Event::RolledBack { work: w, seq: 0 });
+    b.step(Event::RolledBack {
+        work: w,
+        seq: 0,
+        at_its_cap: false,
+    });
     assert!(b.out.iter().any(|e| matches!(
         e,
         Effect::Hold {

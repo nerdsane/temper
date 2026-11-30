@@ -33,8 +33,8 @@ pub fn send_with_budget(
     }
 }
 
-/// More time could change this error. `LoadFailed` ends a send at once, and so does the unknown
-/// error, because the message may have run.
+/// More time could change this error. `LoadFailed` and `AtItsCap` end a send at once, and so does
+/// the unknown error, because the message may have run.
 #[must_use]
 pub const fn can_clear_up(error: &SendError) -> bool {
     match error {

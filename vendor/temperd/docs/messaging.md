@@ -94,7 +94,7 @@ Every node's certificate carries the name `temperd`, because lease addresses cha
 
 ### Wire tags
 
-Tags in `wire.rs` are fixed once a build runs across nodes. A refusal with a reason this build does not know reads as `MailboxFull`, which proves nothing ran and ends a send. A `Moved` that names nobody reads as `Fenced`.
+Tags in `wire.rs` are fixed once a build runs across nodes. A refusal with a reason this build does not know reads as `MailboxFull`, which proves nothing ran. It ends a send, unless the send's client asked the helper for a budget: that one waits and tries again until its budget is used. Reason 11, `AtItsCap`, ends every send on a build that knows it, and an older build reads it as `MailboxFull`. A `Moved` that names nobody reads as `Fenced`.
 
 ## Models
 

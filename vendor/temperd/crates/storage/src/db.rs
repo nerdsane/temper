@@ -15,7 +15,7 @@
 //! Tests pass an in-memory disk.
 use crate::{
     Config,
-    failure::Failure,
+    failure::{Failure, FailureKind},
     ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
     wal::Wal,
     written::{Damage, Written, corrupt},
@@ -172,6 +172,11 @@ pub struct Writer {
     guarded: Arc<AtomicBool>,
     open: bool,
     wrote: bool,
+    /// The most pages a transaction may grow the database to: `Config::max_db_bytes`, or its size when it was opened
+    /// if that was more.
+    page_limit: u64,
+    /// `Self::within_its_cap` rolled back the latest handler's transaction.
+    at_its_cap: Cell<bool>,
     /// The newest committed sequence number.
     seq: u64,
     /// Frames in the log as of the last commit.
@@ -328,6 +333,7 @@ impl ActorDb {
         let seq = writer
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
             .map_err(failed)? as u64;
+        let page_limit = pages_in(config.max_db_bytes).max(page_count(&writer).map_err(failed)?);
         let guarded = Arc::new(AtomicBool::new(false));
         let flag = guarded.clone();
         writer.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
@@ -362,6 +368,8 @@ impl ActorDb {
                 guarded,
                 open: false,
                 wrote: false,
+                page_limit,
+                at_its_cap: Cell::new(false),
                 seq,
                 log_frames,
                 log_may_be_reset: false,
@@ -463,6 +471,7 @@ impl Writer {
             .map_err(|e| self.failed(e))?;
         self.open = true;
         self.wrote = false;
+        self.at_its_cap.set(false);
         self.written.drop_staged();
         Ok(())
     }
@@ -561,6 +570,7 @@ impl Writer {
                 self.connection
                     .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
                     .map_err(|e| self.failed(e))?;
+                self.within_its_cap()?;
             }
             self.connection
                 .execute_batch("COMMIT")
@@ -598,14 +608,40 @@ impl Writer {
         }
         self.damage.refused()
     }
-    /// SQLite rolls the whole transaction back by itself on some errors, such as the
-    /// size cap. Anything the handler ran after that would commit on its own, outside
-    /// any transaction, so every later step of the handler must fail instead.
+    /// SQLite rolls the whole transaction back by itself on some errors, such as a full
+    /// disk, and [`Self::within_its_cap`] does so at the size cap. Anything the handler ran
+    /// after that would commit on its own, outside any transaction, so every later step of
+    /// the handler must fail instead.
     fn still_open(&self) -> Result {
         if self.connection.is_autocommit() {
-            return Err("SQLite rolled this handler's transaction back".into());
+            return Err("this handler's transaction was rolled back".into());
         }
         Ok(())
+    }
+    /// Called after each statement that writes. A transaction that has grown the database past its cap is rolled back
+    /// here and now. `PRAGMA page_count` counts the pages this transaction added, and free pages too.
+    fn within_its_cap(&self) -> Result {
+        let pages = page_count(&self.connection).map_err(|e| self.failed(e))?;
+        if pages <= self.page_limit {
+            return Ok(());
+        }
+        self.at_its_cap.set(true);
+        self.connection
+            .execute_batch("ROLLBACK")
+            .map_err(|e| self.failed(e))?;
+        Err(Failure::new(
+            FailureKind::AtItsCap,
+            format!(
+                "this actor's database is at its cap: {pages} pages, and it may hold {}",
+                self.page_limit
+            ),
+        ))
+    }
+    /// The latest handler's transaction was rolled back at the size cap. It holds from then until the next one begins,
+    /// so whoever rolls that handler back can still ask.
+    #[must_use]
+    pub fn at_its_cap(&self) -> bool {
+        self.at_its_cap.get()
     }
 }
 
@@ -1105,10 +1141,24 @@ fn connect(disk: &LocalDisk, path: &str, config: &Config, damage: &Damage) -> Re
         .map_err(failed)?;
     // 256 KiB, as the execution layer's capacity numbers assume.
     c.pragma_update(None, "cache_size", -256).map_err(failed)?;
-    let limit = (config.max_db_bytes / PAGE_SIZE as u64).max(1) as i64;
+    // The cap itself is `Writer::within_its_cap`'s to hold.
+    let limit = pages_in(config.sqlite_max_db_bytes.max(config.max_db_bytes)) as i64;
     c.query_row(&format!("PRAGMA max_page_count={limit}"), [], |_| Ok(()))
         .map_err(failed)?;
     Ok(c)
+}
+
+const fn pages_in(bytes: u64) -> u64 {
+    let pages = bytes / PAGE_SIZE as u64;
+    if pages == 0 { 1 } else { pages }
+}
+
+/// The database's size in pages, with those the open transaction added. It runs after every write, so its statement
+/// is kept prepared.
+fn page_count(c: &Connection) -> rusqlite::Result<u64> {
+    c.prepare_cached("PRAGMA page_count")?
+        .query_row([], |r| r.get::<_, i64>(0))
+        .map(|pages| pages as u64)
 }
 
 /// What an actor's own SQL may do.
@@ -1226,6 +1276,7 @@ impl Txn<'_> {
                 params![key, value],
             )
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         self.db.written.put(key, value);
         Ok(())
     }
@@ -1236,6 +1287,7 @@ impl Txn<'_> {
             .connection
             .execute("DELETE FROM _temperd_kv WHERE key = ?1", [key])
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         self.db.written.delete(key);
         Ok(())
     }
@@ -1309,6 +1361,7 @@ impl Txn<'_> {
             [],
         )
         .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         c.execute(
             "INSERT INTO _temperd_timers(name, deadline_ms, payload, retries_left, attempt, generation)
              VALUES (?1, ?2, ?3, ?4, 0, ?5)
@@ -1318,6 +1371,7 @@ impl Txn<'_> {
             params![name, deadline_ms as i64, payload, i64::from(retries), generation],
         )
         .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         self.db.written.set_timer(TimerRow {
             name: name.to_owned(),
             deadline_ms: deadline_ms as i64 as u64,
@@ -1337,6 +1391,7 @@ impl Txn<'_> {
             .connection
             .execute("DELETE FROM _temperd_timers WHERE name = ?1", [name])
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         self.db.written.remove_timer(name);
         self.forget_give_up(name)
     }
@@ -1363,6 +1418,7 @@ impl Txn<'_> {
             )
             .map(|changed| changed > 0)
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         let written = self.db.written.timer_of(name, generation);
         if changed != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1439,6 +1495,7 @@ impl Txn<'_> {
                 params![name, generation as i64],
             )
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         let written = self.db.written.timer_of(name, generation);
         if (changed > 0) != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1465,6 +1522,7 @@ impl Txn<'_> {
             )
             .map(|changed| changed > 0)
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         let written = self.db.written.timer_of(name, generation);
         if changed != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1506,6 +1564,7 @@ impl Txn<'_> {
             .connection
             .execute("UPDATE _temperd_wake SET current = ?1", [current])
             .map_err(|e| self.failed(e))?;
+        self.db.within_its_cap()?;
         self.db.written.set_current(current);
         Ok(())
     }
@@ -1526,6 +1585,9 @@ impl Txn<'_> {
             self.read_only,
         );
         self.db.guarded.store(false, Ordering::Relaxed);
+        if result.is_ok() && !self.read_only && self.db.wrote {
+            self.db.within_its_cap()?;
+        }
         result
     }
 }

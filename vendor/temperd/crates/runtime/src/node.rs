@@ -19,8 +19,8 @@ use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
 use temperd_execution::facts::{self, NodeReads, WithFiles, Woken};
-use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
+use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
@@ -28,7 +28,7 @@ use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
 use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, said, spawn};
-use temperd_execution::FailureKind;
+use temperd_execution::{FailureKind, RefuseReason};
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -61,6 +61,9 @@ pub struct NodeSettings {
     /// The most bytes each actor's database may hold ([`temperd_storage::Config::max_db_bytes`]), with its reason where
     /// the program that starts the node keeps its limits (v2's own patch, W-db-cap).
     pub actor_database_bytes: u64,
+    /// SQLite's own cap on each actor's database ([`temperd_storage::Config::sqlite_max_db_bytes`]), past the one
+    /// above, with its reason there too (v2's own patch, t-v2-actor-at-its-cap-stops).
+    pub sqlite_database_bytes: u64,
 }
 
 /// The node's bucket, with at most so many requests out at once: each holds a connection, a file of the process's
@@ -103,6 +106,8 @@ pub enum Asked {
     HandlerFailed,
     /// It never reached a handler, for as long as it was tried.
     NeverRan,
+    /// It never reached a handler: the actor is at its database's size cap, and waits before it runs another.
+    AtItsCap,
     /// The node lost sight of it, so a handler may have run.
     MayHaveRun,
 }
@@ -186,11 +191,13 @@ pub struct StartFailed {
     pub said: String,
 }
 
-/// Which kind of failure it was: a stored file that does not read as one, a disk that refused, or anything else.
+/// Which kind of failure it was: a stored file that does not read as one, a disk that refused, a database at its size
+/// cap, or anything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailedAs {
     FileUnreadable,
     DiskRefused,
+    AtItsCap,
     Other,
 }
 
@@ -199,6 +206,7 @@ impl StartFailed {
         let kind = match failure.kind {
             FailureKind::FileUnreadable => FailedAs::FileUnreadable,
             FailureKind::DiskRefused => FailedAs::DiskRefused,
+            FailureKind::AtItsCap => FailedAs::AtItsCap,
             FailureKind::Other => FailedAs::Other,
         };
         Self {
@@ -464,6 +472,7 @@ impl<A: Actor> Node<A> {
             execution,
             storage: temperd_storage::Config {
                 max_db_bytes: settings.actor_database_bytes,
+                sqlite_max_db_bytes: settings.sqlite_database_bytes,
                 ..temperd_storage::Config::default()
             },
             threads: Threads::default(),
@@ -633,6 +642,10 @@ impl<A: Actor> Node<A> {
             Ok(Err(SendError::Handler(why))) => {
                 said::line(format_args!("a handler of {actor} failed: {why}"));
                 Asked::HandlerFailed
+            }
+            // The actor's node says this once for each wait, so a refused ask adds no line.
+            Ok(Err(SendError::NeverRan(NeverRan::Refused(RefuseReason::AtItsCap)))) => {
+                Asked::AtItsCap
             }
             Ok(Err(SendError::NeverRan(why))) => {
                 said::line(format_args!("an ask of {actor} never ran: {why:?}"));

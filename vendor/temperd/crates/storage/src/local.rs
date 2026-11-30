@@ -180,6 +180,10 @@ impl Slot {
         writer.rollback()?;
         Ok(writer.seq())
     }
+    /// The latest handler was rolled back at its database's size cap ([`Writer::at_its_cap`]).
+    pub fn at_its_cap(&self) -> Result<bool> {
+        Ok(self.writer()?.at_its_cap())
+    }
     pub fn with_txn<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
         f(&mut self.writer()?.txn()?)
     }

@@ -10,6 +10,9 @@ pub enum FailureKind {
     /// The disk has no room, SQLite met an I/O error on it, or it gave back what this process never wrote there
     /// (`crate::written`). None says anything of what the actor holds: the bucket holds that.
     DiskRefused,
+    /// A transaction would have grown the database past [`crate::Config::max_db_bytes`], so storage rolled it back.
+    /// SQLite's own "database or disk is full" is never this: it can't say which of the two it met.
+    AtItsCap,
     /// Anything else.
     Other,
 }
