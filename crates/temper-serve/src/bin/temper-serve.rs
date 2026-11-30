@@ -45,7 +45,7 @@ use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, w
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
-use temper_host::status::{placed, served_on_board, start_ended};
+use temper_host::status::{placed, served_on_board, start_ended, with_older_lives};
 use temper_host::told::{ToldStep, WakeTimes};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
@@ -77,7 +77,7 @@ use temper_kernel::scope::{
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::served::{share_bundle, table_of_stored};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
-use temper_kernel::status::{ActorReport, AppServed, KernelCommit, MissesHeard, NodeReport, Placed};
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, MissesHeard, NodeReport, OlderLife, Placed};
 use temper_wasm::{ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
@@ -430,6 +430,8 @@ fn hear_grants(io: &ServeIo, grants: NodeGrants) -> impl FnMut(&Confirmed) + Sen
 #[derive(Default)]
 struct StatusHearing {
     heard: Latest<(StatusHeard, Ready)>,
+    /// How the pointer turns look at an older life for each app, as the latest turn left it, for a status to say.
+    older_lives: Latest<Vec<(String, OlderLife)>>,
 }
 
 impl StatusHearing {
@@ -730,7 +732,9 @@ impl ShellsNode for OneRequest<'_> {
             placed.into_iter().map(report).collect()
         });
         let board = self.io.node.board_rows();
-        Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
+        let looks = self.status.older_lives.with(|looks| looks.clone());
+        let report = node_report(self.node_number, commit, actors, (apps, &board));
+        Some(vec![with_older_lives(report, &looks)])
     }
     /// Each app the wait reads is marked on this node's board for its pointer turn, once the wait has counted what it
     /// heard before (decision 221).
@@ -868,6 +872,7 @@ fn keep_the_pointers(
         for line in turns.said() {
             say(&line);
         }
+        status.older_lives.write(turns.older_lives());
         if moved_a_row {
             let now = served_on_board(&node.board_rows());
             for moved in newly_served(&served, &now) {

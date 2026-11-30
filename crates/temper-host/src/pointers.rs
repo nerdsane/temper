@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
+use temper_kernel::status::OlderLife;
 use temper_kernel::{MachineError, NodeRow, Row};
 use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, newest_under, open_work, standing};
 
@@ -350,6 +351,9 @@ struct OnNode {
     pass_of: Option<u64>,
     /// The last actor a look read, while a look at the older life has more to read.
     look_from: Option<String>,
+    /// How many actors the latest look read `Claimed` and `Older`, so far while it goes on, for a status to say.
+    claimed: u64,
+    older: u64,
     /// What was said of how the last pointer ask left the node behind, and of a listing not taken whole.
     ask_said: Option<String>,
     listing_said: Option<String>,
@@ -569,6 +573,9 @@ impl OnNode {
             return;
         };
         let from = self.look_from.take();
+        if from.is_none() {
+            (self.claimed, self.older) = (0, 0);
+        }
         let next: Vec<String> = left
             .range::<String, _>((
                 from.as_ref().map_or(Bound::Unbounded, Bound::Excluded),
@@ -582,8 +589,11 @@ impl OnNode {
         for actor in next {
             match facts.standing(&actor) {
                 Standing::Clean | Standing::Stored => _ = left.remove(&actor),
-                Standing::Claimed => {}
-                Standing::Older => work.push(NodeWork::Load { actor: actor.clone() }),
+                Standing::Claimed => self.claimed = self.claimed.saturating_add(1),
+                Standing::Older => {
+                    self.older = self.older.saturating_add(1);
+                    work.push(NodeWork::Load { actor: actor.clone() });
+                }
             }
             self.look_from = Some(actor);
         }
@@ -717,6 +727,25 @@ impl PointerTurns {
         if let Some(asked) = self.asking.take() {
             self.replies.push((asked, reply));
         }
+    }
+
+    /// How this life looks at an older life for each app it was asked a deploy's answer of, by the app's key prefix, for
+    /// a status to say (`temper_kernel::status::OlderLife`).
+    #[must_use]
+    pub fn older_lives(&self) -> Vec<(String, OlderLife)> {
+        let asked = self.pointers.apps.iter().filter(|(_, on)| on.answer_asked);
+        asked
+            .map(|(app, on)| {
+                let left = on.older_life.as_ref().map(|left| u64::try_from(left.len()).unwrap_or(u64::MAX));
+                let look = OlderLife {
+                    left,
+                    claimed: on.claimed,
+                    older: on.older,
+                    looking: on.look_from.is_some(),
+                };
+                (app.prefix().to_owned(), look)
+            })
+            .collect()
     }
 
     /// What the turns so far had to say, for whoever drives the node to say it.

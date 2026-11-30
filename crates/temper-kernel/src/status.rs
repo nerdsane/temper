@@ -142,6 +142,24 @@ impl ActorReport {
 pub struct AppServed {
     pub actors: String,
     pub serving: Serving,
+    /// How this life's look at an older life of the node stands for the app, once it was asked for a deploy's answer:
+    /// none before that (S-EVOLVE-03).
+    pub older_life: Option<OlderLife>,
+}
+
+/// How a node's look at an older life of it stands for one app (S-EVOLVE-03): the barrier waits until none is left, so
+/// a status read twice tells a look that goes on from one that is stuck on a few actors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OlderLife {
+    /// The actors an older life named that this life has not yet read clean or stored, once a listing was taken whole:
+    /// none while it was not.
+    pub left: Option<u64>,
+    /// How many the latest look read held here with their first snapshot on its way, and how many it read still an
+    /// older life's, which it loads: so far, while it is part way through.
+    pub claimed: u64,
+    pub older: u64,
+    /// A look is part way through what is left.
+    pub looking: bool,
 }
 
 /// All one node says of itself. It is asked of the node, and nothing stored holds it.
@@ -223,6 +241,9 @@ pub struct AppReading {
     pub next_due_ms: Option<u64>,
     /// Each node that holds any of its actors.
     pub holders: Vec<NodeCommit>,
+    /// How the first node that says so looks at an older life of it for this app: on a status read, the answering
+    /// node's alone, as `adopted_through` is.
+    pub older_life: Option<OlderLife>,
 }
 
 /// The latest word on each of this app's actors, by its name under its app.
@@ -371,6 +392,11 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
         adopted_through,
         next_due_ms: latest.values().filter_map(|one| one.next_due_ms).min(),
         holders,
+        older_life: nodes
+            .iter()
+            .flat_map(|node| &node.apps)
+            .filter(|app| app.actors == actors)
+            .find_map(|app| app.older_life),
     }
 }
 

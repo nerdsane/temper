@@ -5,7 +5,7 @@ use temper_ir::built_from;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::ControlReply;
 use temper_kernel::start::{Holding, StartEnded, StoreSaid};
-use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
+use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, OlderLife, Placed};
 use temper_kernel::{NodeRow, Row};
 
 use crate::pointers::BoardApp;
@@ -67,6 +67,7 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
                     bundle,
                     control_position: position,
                 },
+                older_life: None,
             })
         })
         .collect()
@@ -91,6 +92,16 @@ pub fn node_report(
         actors: actors.into_iter().filter(of_an_app).collect(),
         apps: served_on_board(board),
     }
+}
+
+/// This node's report, with how its pointer turns look at an older life for each app it serves, by the app's key prefix
+/// (`crate::pointers::PointerTurns::older_lives`).
+#[must_use]
+pub fn with_older_lives(mut report: NodeReport, looks: &[(String, OlderLife)]) -> NodeReport {
+    for app in &mut report.apps {
+        app.older_life = looks.iter().find(|(prefix, _)| *prefix == app.actors).map(|(_, look)| *look);
+    }
+    report
 }
 
 /// How one start ended, as the runtime tells a node's program: what its hook said, or a failure the store reports as its
