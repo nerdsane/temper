@@ -19,24 +19,29 @@
 //! read, so a field the answer leaves out is not judged.
 //!
 //! A read is judged when it is answered, not later: at the look after the step its client heard it answered, against
-//! each node's rows of its actor's log up to the read's position, decoded through what the run's looks decoded of that
-//! log before (`Sees::commits_of`), so only the rows new since are decoded, and compared across the nodes that still
-//! hold that range. A record actor's log starts at its one checkpoint once that checkpoint has taken out the commits
-//! before it (S-LOG-10), so the range a node holds is its log from 0, or from that checkpoint at or before the read's
-//! position: the read is then held to the last commit of the rows after the checkpoint that wrote its record, or else to
-//! the checkpoint's record, which is the last write at or before the checkpoint (`checkpoint_records`). The nodes'
-//! rows from the latest of their starts to the read's position are the same, row for row, and so is the checkpoint of
-//! those that start at the same place; logs that differ there (a replaced holder's tail not yet dropped), or that no
-//! node shows that far, leave the answer for a later look, and at the run's end the bucket's rows decide it, as
-//! temperd's own reader rebuilds them (`Snapshot::rebuilt`). A read whose log every node shows starting past its
-//! position is tried no more until then, since a log only moves forward.
+//! each node's log of its actor up to the read's position, and compared across the nodes that hold that range. A record
+//! actor's log starts at its one checkpoint once that checkpoint has taken out the commits before it (S-LOG-10), so the
+//! judge keeps what the looks saw of each log: as each look reads the logs its transition changed (`Seen`,
+//! `Unread::look_at`), decoded through what the run's looks decoded of them before (`Sees::commits_of`), so only the
+//! rows new since are decoded, the rows a checkpoint took out of a node's log since the last look that read it are kept
+//! behind it, each linked to the row after it by its chain head (S-LOG-07). A node holds the range when its log now,
+//! with the rows kept behind it, runs from 0 to the read's position with no gap; the read is held to the last commit
+//! there that wrote its record. The nodes that hold it show the same row at the read's position, whose chain head
+//! names all before it; logs that differ there (a replaced holder's tail not yet dropped), or that no node shows that
+//! far, leave the answer for a later look, and at the run's end the bucket's rows decide it, as temperd's own reader
+//! rebuilds them (`Snapshot::rebuilt`), with the rows kept behind them. A read whose log every node shows starting past
+//! its position, with nothing kept behind it that reaches back to 0, is tried no more until then, since a log only
+//! moves forward. Nothing here reads a checkpoint's fold: what the judge holds a read to is what the logs' own rows
+//! said, as the looks saw them.
 //!
 //! An answer no look could hold to a log by then is counted, as 'reads not judged: N', and one or more breaks this at
-//! the run's end: a read left unjudged is a gap in what S-LOG-03 holds, never a pass. (Focus, a Forum post and
-//! a Forum post, for t-v2-judge-decodes-only-new-rows: with WRITES_CHECKPOINTS true, at 261d728943, every record
-//! actor's log came to start past 0, and this judge, which held a read only to a log from 0, kept each such read
-//! waiting for good, copied and decoded its log from 0 again at every look, and passed it uncounted at the end:
-//! every_cap_holds_under_small_caps seed 69 went from 780 s to past 2400 s.)
+//! the run's end: a read left unjudged is a gap in what S-LOG-03 holds, never a pass. Rows a checkpoint took out before
+//! any look read them (a handler held the log's database open at every look between) leave such a gap, and are
+//! counted so. (Focus, a Forum post and the 30 Nov ruling (b) on release 2's gate, for
+//! t-v2-judge-decodes-only-new-rows: with WRITES_CHECKPOINTS true, at 261d728943, every record actor's log came to start
+//! past 0, and this judge, which held a read only to a log from 0, kept each such read waiting for good, copied and
+//! decoded its log from 0 again at every look, and passed it uncounted at the end: every_cap_holds_under_small_caps
+//! seed 69 went from 780 s to past 2400 s.)
 //!
 //! What it doesn't judge, of S-LOG-03: a history's or a list's answer, an index actor's rows (S-READ-04), a view over
 //! several actors, a read that names a minimum position (the kernel's `ReadRequest` names none yet), a record not yet
@@ -51,14 +56,17 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::commit::{CommitRecord, checkpoint_records};
+use temper_kernel::chain::chain_head;
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
+use temper_kernel::scope::mint_running;
 
 use super::invariant::{
-    Broken, CHECKPOINT_ROWS, CommitsOf, Heard, Invariant, Observed, RowsRead, Sees, Snapshot, SpecId, checkpoint_key,
-    commits_of,
+    Broken, CommitsOf, Heard, Invariant, Observed, RowsRead, Seen, Sees, Snapshot, SpecId, commits_of,
 };
+use super::unread::Unread;
 
 /// One row of a log, a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end
 /// look holds by its last name, and inv_policy.rs has a `Row` of its own.
@@ -67,6 +75,10 @@ type KeptRow = (Vec<u8>, Vec<u8>);
 #[derive(Debug, Default)]
 pub struct AReadHoldsItsLogAtItsPosition {
     judged: RefCell<ReadsJudged>,
+    /// The logs each look's transition changed, and each an earlier look could not read, read as `Unread` reads them.
+    unread: Unread,
+    /// What the looks saw of each node's log of each actor, by the node and the actor.
+    logs: RefCell<BTreeMap<(u64, String), SeenLog>>,
 }
 
 /// What a read was answered: its record found, with the fields it shows, or absent.
@@ -94,13 +106,56 @@ struct ReadsJudged {
     /// Each read no look could hold to its log yet, while some node may still show that log: tried again at each look.
     waiting: Vec<AnsweredRead>,
     /// Each read whose log no node shows that far back any more: every node that shows its actor's log shows it starting
-    /// past the read's position, a checkpoint having taken the commits before out (S-LOG-10), and a log only moves
-    /// forward, so no later look's nodes can hold it. Tried once more, against the bucket's rows, at the run's end.
+    /// past the read's position, with nothing kept behind it back to 0, and a log only moves forward, so no later look's
+    /// nodes can hold it. Tried once more, against the bucket's rows, at the run's end.
     passed: Vec<AnsweredRead>,
     /// Each read found, held to its log.
     found: usize,
     /// Each read absent, held to its log.
     absent: usize,
+}
+
+/// What the looks saw of one node's log of one actor: its rows and their commits as the last look that read it showed
+/// them, and the rows a checkpoint took out of it since looks read them, kept behind it in order, each linked to the
+/// one after it by its chain head (`links`). A run of kept rows that does not link to the next is let go, so what is
+/// behind is one history, whatever restores or replaced holders came between.
+#[derive(Debug, Default)]
+struct SeenLog {
+    last: Option<(RowsRead, Rc<Vec<CommitRecord>>)>,
+    behind: Vec<(KeptRow, CommitRecord)>,
+}
+
+impl SeenLog {
+    /// What a look read of this log now: each row of the last read, before the first row now, was taken out by a
+    /// checkpoint since, and goes behind. A log read empty keeps the last one read.
+    fn read(&mut self, rows: RowsRead, commits: Rc<Vec<CommitRecord>>) {
+        let Some(first) = commits.first().map(|commit| commit.position) else {
+            return;
+        };
+        if let Some((was_rows, was)) = &self.last {
+            let taken: Vec<(KeptRow, CommitRecord)> = was_rows
+                .iter()
+                .zip(was.iter())
+                .filter(|(_, commit)| commit.position < first)
+                .map(|(row, commit)| (row.clone(), commit.clone()))
+                .collect();
+            if let Some((_, next)) = taken.first() {
+                let joins = self.behind.last().is_some_and(|(row, commit)| links((row, commit), next));
+                if !joins {
+                    self.behind.clear();
+                }
+                self.behind.extend(taken);
+            }
+        }
+        self.last = Some((rows, commits));
+    }
+}
+
+/// Whether this row and its commit come just before `next` in one log: at the position before it, with the chain head
+/// `next` names as the one before it (S-LOG-07).
+fn links((row, commit): (&KeptRow, &CommitRecord), next: &CommitRecord) -> bool {
+    commit.position.checked_add(1) == Some(next.position)
+        && chain_head(&commit.previous_hash, &row.1) == next.previous_hash
 }
 
 impl Invariant for AReadHoldsItsLogAtItsPosition {
@@ -110,15 +165,28 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
     fn covers(&self) -> &'static [SpecId] {
         &["S-LOG-03"]
     }
+    /// Each log this transition changed, read now, and what a checkpoint took out of it since the last look that read
+    /// it kept behind it.
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        let read = self
+            .unread
+            .look_at(new, now, |_| None)
+            .map_err(|what| self.broken(what))?;
+        self.keep(now, read)
+    }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.look(seen)
     }
-    /// The run's last look, and then each read still waiting, and each whose log no node showed that far back, held to
-    /// the bucket's rows, as temperd's own reader rebuilt them when the end look's snapshot was taken; a read none of
-    /// them could hold breaks it (`counted` says how many).
+    /// Every log each node has a place for, read once more, then the run's last look, and then each read still waiting,
+    /// and each whose log no node showed that far back, held to the bucket's rows, as temperd's own reader rebuilt them
+    /// when the end look's snapshot was taken, with the rows the looks kept behind them; a read none of them could hold
+    /// breaks it (`counted` says how many).
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        let read = self.unread.look(seen, |_| None).map_err(|what| self.broken(what))?;
+        self.keep(seen, read)?;
         self.look(seen)?;
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
+        let logs = self.logs.try_borrow().map_err(|_| self.broken(in_use()))?;
         let mut left = core::mem::take(&mut judged.waiting);
         left.append(&mut judged.passed);
         for read in left {
@@ -126,17 +194,23 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
                 .rebuilt(&read.actor)
                 .map_err(|why| self.broken(format!("{}: the bucket's files do not rebuild: {why}", read.actor)))?
                 .unwrap_or_default();
-            let (log, checkpoints): (Vec<KeptRow>, Vec<KeptRow>) = rows
-                .into_iter()
-                .filter(|(key, _)| key.starts_with(LOG_PREFIX) || key.starts_with(CHECKPOINT_ROWS))
-                .partition(|(key, _)| key.starts_with(LOG_PREFIX));
+            let log: Vec<KeptRow> = rows.into_iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)).collect();
             let commits = commits_of(None, 0, &read.actor, &log);
-            let store = shown(&read, (Rc::new(log), commits), Some(Rc::new(checkpoints)));
-            let shows = match store.map_err(|what| self.broken(what))? {
-                Store::Shows(shows) => vec![shows],
-                Store::Past | Store::Short => vec![],
-            };
-            match self.verdict(seen, &read, &shows)? {
+            let rows: RowsRead = Rc::new(log);
+            let behind = logs
+                .iter()
+                .filter(|((_, actor), _)| *actor == read.actor)
+                .map(|(_, log)| log.behind.as_slice());
+            let none: &[(KeptRow, CommitRecord)] = &[];
+            let mut shows = vec![];
+            for behind in core::iter::once(none).chain(behind) {
+                let store = shown(&read, (&rows, &commits), behind).map_err(|what| self.broken(what))?;
+                if let Store::Shows(one) = store {
+                    shows.push(one);
+                    break;
+                }
+            }
+            match verdict(&shows) {
                 Some(last) => self.hold(&read, last, &mut judged)?,
                 None => judged.waiting.push(read),
             }
@@ -144,7 +218,7 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
         match judged.waiting.first() {
             Some(read) => Err(self.broken(format!(
                 "reads not judged: {}, the first of them of {} {:?} on {} at position {}: no node's log and not the \
-                 bucket's held its actor's log up to that position, from 0 or from a checkpoint at or before it",
+                 bucket's, with the rows the looks kept behind them, held its actor's log from 0 to that position",
                 judged.waiting.len(),
                 read.record.as_str(),
                 read.id,
@@ -184,8 +258,22 @@ impl AReadHoldsItsLogAtItsPosition {
         }
     }
 
+    /// Each log a look read, decoded through what the run's looks decoded of it before, kept as the looks saw it
+    /// (`SeenLog::read`): but an app's index's, which no record read is asked of (S-READ-04 is not judged here).
+    fn keep(&self, seen: &dyn Sees, read: Vec<(u64, String, RowsRead)>) -> Result<(), Broken> {
+        let mut logs = self.logs.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
+        for (node, actor, rows) in read {
+            if is_index_actor(mint_running(&actor).ok().as_ref()) {
+                continue;
+            }
+            let (commits, _) = seen.commits_of(node, &actor, &rows);
+            logs.entry((node, actor)).or_default().read(rows, commits);
+        }
+        Ok(())
+    }
+
     /// One look: each read heard since the last, judged now, at the look after the step it was answered, and each still
-    /// waiting, held to its log where the nodes that serve it that far show it alike.
+    /// waiting, held to its log where the nodes that hold it that far show it alike.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         let heard = seen.heard();
@@ -200,7 +288,7 @@ impl AReadHoldsItsLogAtItsPosition {
         waiting.extend(new);
         for read in waiting {
             let (shows, past) = self.served_to(seen, &read)?;
-            match self.verdict(seen, &read, &shows)? {
+            match verdict(&shows) {
                 Some(last) => self.hold(&read, last, &mut judged)?,
                 None if past => judged.passed.push(read),
                 None => judged.waiting.push(read),
@@ -209,73 +297,27 @@ impl AReadHoldsItsLogAtItsPosition {
         Ok(())
     }
 
-    /// What each node that serves this read's actor's log shows of it up to the read's position (`shown`), each node's
-    /// log decoded through what the run's looks decoded of it before (`Sees::commits_of`), so only its new rows are; and
-    /// whether no node shows it that far back and some node shows it starting past the read's position.
+    /// What each node that serves this read's actor's log now shows of it up to the read's position, with the rows the
+    /// looks kept behind it (`shown`); and whether no node shows it that far back and some node shows it starting past
+    /// the read's position.
     fn served_to(&self, seen: &dyn Sees, read: &AnsweredRead) -> Result<(Vec<Shows>, bool), Broken> {
+        let logs = self.logs.try_borrow().map_err(|_| self.broken(in_use()))?;
         let (mut shows, mut past, mut short) = (vec![], false, false);
         for node in seen.nodes() {
             let Ok(Some(rows)) = seen.log_rows(node, &read.actor) else {
                 continue;
             };
             let commits = seen.commits_of(node, &read.actor, &rows);
-            let checkpoints = seen.checkpoint_rows(node, &read.actor).ok().flatten();
-            match shown(read, (rows, commits), checkpoints).map_err(|what| self.broken(what))? {
+            let behind = logs
+                .get(&(node, read.actor.clone()))
+                .map_or(&[][..], |seen| seen.behind.as_slice());
+            match shown(read, (&rows, &commits), behind).map_err(|what| self.broken(what))? {
                 Store::Shows(one) => shows.push(one),
                 Store::Past => past = true,
                 Store::Short => short = true,
             }
         }
         Ok((shows, past && !short))
-    }
-
-    /// The last write of this read's record at or before its position, as every store in `shows` holds it alike, the
-    /// rows each holds from where the latest of their logs starts to the read's position the same: from the store whose
-    /// log starts earliest, its last commit there that wrote the record, or else, where that log starts past 0, its
-    /// checkpoint's record (`checkpoint_records`, which holds the last write at or before the checkpoint). `None` where
-    /// no store shows it, or the stores differ (a replaced holder's tail not yet dropped), for a later look.
-    fn verdict(&self, seen: &dyn Sees, read: &AnsweredRead, shows: &[Shows]) -> Result<Option<Written>, Broken> {
-        let Some(earliest) = shows.iter().min_by_key(|one| one.first) else {
-            return Ok(None);
-        };
-        let latest = shows.iter().map(|one| one.first).max().unwrap_or(earliest.first);
-        let Some(theirs) = earliest.rows_from(latest) else {
-            return Ok(None);
-        };
-        let alike = |one: &Shows| {
-            one.rows_from(latest) == Some(theirs)
-                && (one.first != earliest.first || one.checkpoint() == earliest.checkpoint())
-        };
-        if !shows.iter().all(alike) {
-            return Ok(None);
-        }
-        let mut in_log = earliest.commits.get(..earliest.upto).unwrap_or_default().iter().rev();
-        let written = in_log.find_map(|commit| {
-            commit
-                .written
-                .iter()
-                .find(|written| written.record == read.record && written.id == read.id)
-                .map(|written| Written::At(commit.position, written.fields.clone()))
-        });
-        if let Some(written) = written {
-            return Ok(Some(written));
-        }
-        let Some(row) = earliest.checkpoint() else {
-            return Ok(Some(Written::Never));
-        };
-        let Some(app) = seen.app_served(&read.actor) else {
-            return Ok(None);
-        };
-        let records = checkpoint_records(app, row).map_err(|why| {
-            self.broken(format!(
-                "{}: its checkpoint at {} does not read: {why:?}",
-                read.actor, earliest.first
-            ))
-        })?;
-        let written = records.get(&(read.record.clone(), read.id.clone()));
-        Ok(Some(written.map_or(Written::Never, |(at, fields)| {
-            Written::At(*at, fields.clone())
-        })))
     }
 
     /// This read's answer, against the last write of its record at or before its position: found, it shows what that
@@ -318,71 +360,77 @@ impl AReadHoldsItsLogAtItsPosition {
     }
 }
 
-/// One store's log of a read's actor, from its first row to the read's position: a node's, or the bucket's at the end.
-struct Shows {
-    /// Its rows, undecoded, from its first: those to `upto` are the log up to the read's position.
-    rows: RowsRead,
-    /// The commits they hold, in order, each at its own position from `first`.
-    commits: Rc<Vec<CommitRecord>>,
-    upto: usize,
-    /// The position its log starts at: 0, or that of the one checkpoint that took the commits before it out.
-    first: u64,
-    /// Its checkpoint rows, and the place among them of the checkpoint at `first`, where `first` is past 0.
-    checkpoint: Option<(RowsRead, usize)>,
-}
-
-/// The last write of a read's record at or before its position, as a store holds it: by the commit at this position,
-/// with the fields it wrote, or none.
+/// The last write of a read's record at or before its position, as a store's log holds it: by the commit at this
+/// position, with the fields it wrote, or none.
+#[derive(Clone, Debug)]
 enum Written {
     At(u64, BTreeMap<Name, Value>),
     Never,
 }
 
-impl Shows {
-    /// Its rows from position `latest`, at or after its first, to the read's position.
-    fn rows_from(&self, latest: u64) -> Option<&[KeptRow]> {
-        let skip = usize::try_from(latest.checked_sub(self.first)?).ok()?;
-        self.rows.get(skip..self.upto)
-    }
-
-    /// Its checkpoint at `first`, where its log starts past 0.
-    fn checkpoint(&self) -> Option<&[u8]> {
-        let (rows, at) = self.checkpoint.as_ref()?;
-        rows.get(*at).map(|(_, row)| row.as_slice())
-    }
+/// What one store's log, from 0 to a read's position, holds for it: its row at the read's position, whose chain head
+/// names every row before it, and the last write of the read's record there.
+struct Shows {
+    row: Vec<u8>,
+    written: Written,
 }
 
-/// What one store shows of a read's actor's log up to the read's position.
+/// What one store shows of a read's actor's log from 0 up to the read's position.
 enum Store {
-    /// Its log up to there, from 0 or from a checkpoint at or before the read's position.
+    /// Its log from 0 to there, the rows kept behind it among them.
     Shows(Shows),
-    /// Its log starts past the read's position: a checkpoint took out the commits the read is held to.
+    /// Its log starts past the read's position, and nothing kept behind it reaches back to 0 and on to it: a checkpoint
+    /// took out the commits the read is held to before a look saw them.
     Past,
-    /// Not that far, or not each row at its own position, or starting past 0 with no checkpoint there to start from.
+    /// Not that far yet, or not each row at its own position, or starting past 0 with nothing kept behind it that links
+    /// to its first row.
     Short,
 }
 
-/// What these rows of a store's log of this read's actor, their commits as `commits_of` decoded them, and its checkpoint
-/// rows show of the log up to the read's position ([`Store`]); a row there that does not decode is `Err`.
+/// The one write of the read's record that the stores which show its log from 0 to its position agree on, all showing
+/// the same row there; `None` where none shows it, or they differ (a replaced holder's tail not yet dropped).
+fn verdict(shows: &[Shows]) -> Option<Written> {
+    let first = shows.first()?;
+    shows.iter().all(|one| one.row == first.row).then(|| first.written.clone())
+}
+
+/// What a store's log now, these rows and their commits as `commits_of` decoded them, with these rows kept behind it,
+/// shows of the read's actor's log from 0 to the read's position ([`Store`]); a row there that does not decode is
+/// `Err`. The rows behind count only from 0, each at its own position, and only where they reach the read's position
+/// or run on to the log's first row, linked to it (`links`).
 fn shown(
     read: &AnsweredRead,
-    (rows, (commits, failed)): (RowsRead, CommitsOf),
-    checkpoints: Option<RowsRead>,
+    (rows, (commits, failed)): (&RowsRead, &CommitsOf),
+    behind: &[(KeptRow, CommitRecord)],
 ) -> Result<Store, String> {
-    let first = match (commits.first(), &failed) {
+    let first = match (commits.first(), failed) {
         (Some(commit), _) => commit.position,
         (None, Some((at, why))) => return Err(format!("{}: row {at} does not decode: {why:?}", read.actor)),
         (None, None) => return Ok(Store::Short),
     };
+    // The rows kept behind count only as a run from 0, each at its own position.
+    let from_0 = || (0_u64..).zip(behind).all(|(at, (_, commit))| commit.position == at) && !behind.is_empty();
     let Some(after) = read.position.checked_sub(first) else {
-        return Ok(Store::Past);
+        // The read's position is behind the log's first row: only rows kept behind it can show it.
+        let upto = usize::try_from(read.position).ok().and_then(|at| at.checked_add(1));
+        let Some(kept) = upto.and_then(|upto| behind.get(..upto)).filter(|_| from_0()) else {
+            return Ok(Store::Past);
+        };
+        let Some((row, _)) = kept.last() else {
+            return Ok(Store::Past);
+        };
+        let written = kept.iter().rev().find_map(|(_, commit)| written_by(read, commit));
+        return Ok(Store::Shows(Shows {
+            row: row.1.clone(),
+            written: written.unwrap_or(Written::Never),
+        }));
     };
-    let Some(upto) = usize::try_from(after).ok().and_then(|at| at.checked_add(1)) else {
+    let Some((at, upto)) = usize::try_from(after).ok().and_then(|at| Some((at, at.checked_add(1)?))) else {
         return Ok(Store::Short);
     };
     if upto > commits.len() {
         return match failed {
-            Some((at, why)) if at < upto => Err(format!("{}: row {at} does not decode: {why:?}", read.actor)),
+            Some((bad, why)) if *bad < upto => Err(format!("{}: row {bad} does not decode: {why:?}", read.actor)),
             Some(_) | None => Ok(Store::Short),
         };
     }
@@ -390,25 +438,39 @@ fn shown(
     if !positions.all(|(at, commit)| commit.position == at) {
         return Ok(Store::Short);
     }
-    let checkpoint = if first == 0 {
-        None
-    } else {
-        let Some(checkpoints) = checkpoints else {
-            return Ok(Store::Short);
-        };
-        let key = checkpoint_key(first);
-        let Some(at) = checkpoints.iter().position(|(at, _)| *at == key) else {
-            return Ok(Store::Short);
-        };
-        Some((checkpoints, at))
+    let (Some(row), Some(live)) = (rows.get(at), commits.get(..upto)) else {
+        return Ok(Store::Short);
+    };
+    let written = live.iter().rev().find_map(|commit| written_by(read, commit));
+    let written = match written {
+        Some(written) => written,
+        None if first == 0 => Written::Never,
+        None => {
+            let joins = from_0()
+                && behind
+                    .last()
+                    .zip(commits.first())
+                    .is_some_and(|((row, commit), next)| links((row, commit), next));
+            if !joins {
+                return Ok(Store::Short);
+            }
+            let kept = behind.iter().rev().find_map(|(_, commit)| written_by(read, commit));
+            kept.unwrap_or(Written::Never)
+        }
     };
     Ok(Store::Shows(Shows {
-        rows,
-        commits,
-        upto,
-        first,
-        checkpoint,
+        row: row.1.clone(),
+        written,
     }))
+}
+
+/// The read's record as this commit wrote it, if it wrote it.
+fn written_by(read: &AnsweredRead, commit: &CommitRecord) -> Option<Written> {
+    let written = commit
+        .written
+        .iter()
+        .find(|written| written.record == read.record && written.id == read.id)?;
+    Some(Written::At(commit.position, written.fields.clone()))
 }
 
 /// The record read this ask made, if it was one and its answer named a position: found, or absent there.
