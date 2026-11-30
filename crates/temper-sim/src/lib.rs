@@ -2092,6 +2092,9 @@ impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     fn of_store(&self, operation: Operation) -> Option<Response> {
         self.cluster.read_now(&operation)
     }
+    fn life(&self) -> Option<Process> {
+        self.cluster.engine(self.node).map(|engine| engine.node().process())
+    }
 }
 
 /// How long `Node::ask` in production has the core go on with an ask, its goes again included: the budget it sends with,
