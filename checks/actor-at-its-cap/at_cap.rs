@@ -3,9 +3,11 @@
 //! (focus, Forum a Forum post: 26 actors on a node at `ACTOR_DATABASE`, every commit kept from position 0, the
 //! free list empty, no checkpoint).
 //!
-//! The machine is the kernel's own `MoveMachine` over the runtime's own store: temperd's `ActorDb`, SQLite with the
-//! page cap the runtime sets from `Config::max_db_bytes` (`PRAGMA max_page_count`), so "database or disk is full" is
-//! SQLite's own, from the cap a node sets. The cap is the small-cap profile's `ACTOR_DATABASE` (production's divided by
+//! The machine is the kernel's own `MoveMachine` over the runtime's own store: temperd's `ActorDb`, with the page cap
+//! the runtime sets from `Config::max_db_bytes`. The store rolls back a transaction that grows past it and says "this
+//! actor's database is at its cap" (`FailureKind::AtItsCap`, the store's `within_its_cap`), before SQLite's own
+//! "database or disk is full" can come: a fill that stops on that, or on anything else, means the cap was not the
+//! store's first word, and fails here. The cap is the small-cap profile's `ACTOR_DATABASE` (production's divided by
 //! `SMALL_CAPS_DIVISOR`), and the machine runs under that profile.
 //!
 //! The log is filled the way release 1 fills it: moves, each through the machine in one transaction of the store, until
@@ -607,7 +609,7 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     let mut next = if reused { store.held()?.commits as u64 } else { 0 };
     let stopped = loop {
         if reused {
-            break String::from("database or disk is full (a store filled before, taken up)");
+            break String::from("this actor's database is at its cap (a store filled before, taken up)");
         }
         if next >= MOST_MOVES {
             return Err(format!(
@@ -640,7 +642,7 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     if !reused {
         copy_files(&dir, &format!("{dir}-start-kept"))?;
     }
-    if !stopped.contains("full") {
+    if !stopped.contains("this actor's database is at its cap") {
         return Err(format!(
             "the fill stopped at {next} for something other than the cap: {stopped}"
         ));
