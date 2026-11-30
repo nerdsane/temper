@@ -46,3 +46,15 @@ one-timer-kind: no call reads `TimerChange::Cancel { timer } => txn.cancel_timer
 one-timer-kind: no call reads `return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());`, so nothing here says how a commit reaches the seam's timers
 one-timer-kind: no call reads `txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;`, so nothing here says how a commit reaches the seam's timers
 ```
+
+### 50-ledger
+Release 2's four S-LOG-10 plants are caught by 49-actor-at-its-cap, whose route is not S-LOG-10's, proven. S-LOG-10's row in promises/held.txt:46 holds it: nothing compacts on a production node yet, so the proven route has no production code to name (hub for Rita, 30 Nov, no route change). Task t-v2-log-10-scenario brings S-LOG-10's scenario on its own route and turns these four lines green. The other three lines (S-CLUSTER-03 and S-WORK-01 twice) are main's own, printed at 938801ef71 too, and none are new.
+```text
+ledger-check: plants/S-CLUSTER-03/a-live-door-tells-a-late-answer-unknown: its check "a_start_waits_for_its_apps_grants" does not cover S-CLUSTER-03 by its route, dst
+ledger-check: plants/S-LOG-10/a-checkpoint-trims-after-its-commit: its check "49-actor-at-its-cap" does not cover S-LOG-10 by its route, proven
+ledger-check: plants/S-LOG-10/a-release-2-that-writes-no-checkpoint: its check "49-actor-at-its-cap" does not cover S-LOG-10 by its route, proven
+ledger-check: plants/S-LOG-10/timer-rows-before-the-trim: its check "49-actor-at-its-cap" does not cover S-LOG-10 by its route, proven
+ledger-check: plants/S-LOG-10/timer-rows-never-written: its check "49-actor-at-its-cap" does not cover S-LOG-10 by its route, proven
+ledger-check: plants/S-WORK-01/a-record-s-arming-leaves-the-old-one: its check "49-one-log-schema" does not cover S-WORK-01 by its route, structure
+ledger-check: plants/S-WORK-01/armings-keyed-by-timer-name-alone: its check "each_record_s_timer_fires_beside_its_siblings" does not cover S-WORK-01 by its route, structure
+```
