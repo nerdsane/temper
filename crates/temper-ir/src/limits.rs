@@ -286,9 +286,7 @@ pub const ACTOR_DATABASE: Limit<Bytes> = Limit::new(
 pub const ACTOR_DATABASE_BACKSTOP: Limit<Bytes> = Limit::new(
     "one actor's database on its node while a statement runs",
     Bytes(536_870_912),
-    Reason::Resource(
-        "one statement can't take more of the disk its node's actors share than one more database at its cap",
-    ),
+    Reason::Resource("one statement can't take more of the node's shared disk than one more database at its cap"),
 );
 
 const _: [(); 1] = [(); if ACTOR_DATABASE.value().0.saturating_mul(2) == ACTOR_DATABASE_BACKSTOP.value().0 {
