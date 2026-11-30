@@ -10,10 +10,12 @@
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
 //! held, and the faults then stop (`Sim::quiet`). The tenant's person makes an app and deploys its first version;
-//! every node but the one holding the app's control actor then goes down and stays down, so the run is one node, as
-//! a production node is, and the person starts `RECORDS` counters, each on that node. It dies and boots under a file table of
-//! `OPEN_FILES` (`Sim::restart_holding_open_files`), which holds `LOADED` actors at once. Each counter's owner record
-//! then names the node's older life at the epoch `before` it reads. Two leases later the person deploys a second
+//! every node but the one holding the app's control actor then pauses, so the run is one node, as a production node is, and the
+//! person starts `RECORDS` counters, each on that node (paused, not crashed: the run's revives boot a crashed node
+//! again while a request is under way, and a counter started there is no older life of the one node). The nodes die
+//! and boot under a file table of `OPEN_FILES` (`Sim::restart_holding_open_files`), which holds `LOADED` actors at
+//! once, and every node but the one pauses again. Each counter's owner record then names that node's older life at
+//! the epoch `before` it reads. Two leases later the person deploys a second
 //! version, and its answer leaves the node asked to settle the older life. Time then passes and the run is judged at
 //! every transition (`Settling`) on the store, as the node itself reads it:
 //!
@@ -146,7 +148,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     };
     // One node from here, as a production node is, before any counter starts: each counter's older life is this node's own.
     for node in every.iter().copied().filter(|node| *node != kept) {
-        run.apply(Step::Crash(node))?;
+        run.apply(Step::Pause(node))?;
     }
     let mut records = Vec::new();
     for at in 0..RECORDS {
@@ -170,6 +172,9 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     }
 
     run.sim.restart_holding_open_files(OPEN_FILES, &mut run.judge)?;
+    for node in every.iter().copied().filter(|node| *node != kept) {
+        run.apply(Step::Pause(node))?;
+    }
     let lease_ms = run.sim.lease_ms();
     let owners: Vec<(String, Option<(Option<u64>, u64)>)> = {
         let world = run.sim.world();
