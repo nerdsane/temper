@@ -114,7 +114,9 @@ fn read_given(given: &[u8]) -> Result<(Loaded, Option<Vec<u8>>), NotLoaded> {
 /// The app the one loader makes of a bundle as it was given, as admission reads it, for anyone who replays what
 /// admission ran on it, such as `checks/vacuity-and-seeds/seed_input.rs`; or why admission's parse step stops on it.
 pub fn admitted_as_given(given: &[u8]) -> Result<Admitted, String> {
-    read_given(given).map(|((admitted, ..), _)| admitted).map_err(|not| not.said())
+    read_given(given)
+        .map(|((admitted, ..), _)| admitted)
+        .map_err(|not| not.said())
 }
 
 enum NotLoaded {
