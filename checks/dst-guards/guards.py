@@ -154,6 +154,7 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 (f"{SUITE}/schedules.rs", "a_wait_settled_before_its_timer"),
                                                 (f"{SUITE}/schedules.rs", "scheduled_on_lives"),
                                                 (f"{SUITE}/schedules.rs", "scheduled"),
+                                                ("scenarios/authorize_turns/mod.rs", "an_authorize_asks_a_record_once"),
                                                 # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 (f"{SUITE}/verdict_end.rs", "run_of"),
