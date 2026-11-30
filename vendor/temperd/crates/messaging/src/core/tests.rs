@@ -2741,7 +2741,11 @@ fn a_wake_with_no_capable_node_ends_and_the_next_scan_tries_again() {
 
 #[test]
 fn the_new_reasons_cross_the_wire_and_a_sender_on_an_older_library_reads_a_wait() {
-    for reason in [RefuseReason::WrongRelease, RefuseReason::CannotRun] {
+    for reason in [
+        RefuseReason::WrongRelease,
+        RefuseReason::CannotRun,
+        RefuseReason::AtItsCap,
+    ] {
         let refusal: Refusal = (&reason).into();
         let bytes = refusal.encode_to_vec();
         assert_eq!(
@@ -2751,7 +2755,7 @@ fn the_new_reasons_cross_the_wire_and_a_sender_on_an_older_library_reads_a_wait(
     }
     // What an older library does with a number it does not know, which this one does with a number from a later one.
     let later = Refusal {
-        reason: 11,
+        reason: 12,
         owner_node: None,
         owner_address: None,
     };
