@@ -254,7 +254,7 @@ impl AReadHoldsItsLogAtItsPosition {
         if !shows.iter().all(alike) {
             return Ok(None);
         }
-        let in_log = earliest.commits.get(..earliest.upto).unwrap_or_default().iter().rev();
+        let mut in_log = earliest.commits.get(..earliest.upto).unwrap_or_default().iter().rev();
         let written = in_log.find_map(|commit| {
             commit
                 .written
