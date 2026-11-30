@@ -745,6 +745,7 @@ impl PointerTurns {
                     claimed: on.read_claimed,
                     older: on.read_older,
                     looking: on.look_from.is_some(),
+                    older_work: u64::try_from(on.older.len()).unwrap_or(u64::MAX),
                 };
                 (app.prefix().to_owned(), look)
             })

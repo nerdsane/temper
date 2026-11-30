@@ -160,6 +160,8 @@ pub struct OlderLife {
     pub older: u64,
     /// A look is part way through what is left.
     pub looking: bool,
+    /// The actors whose work open at the latest swap has yet to end, which the barrier waits for as well.
+    pub older_work: u64,
 }
 
 /// All one node says of itself. It is asked of the node, and nothing stored holds it.

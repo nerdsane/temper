@@ -398,6 +398,7 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
             ("claimed", look.claimed.to_string()),
             ("older", look.older.to_string()),
             ("looking", look.looking.to_string()),
+            ("older_work", look.older_work.to_string()),
         ])
     };
     fields.push(("older_life", or_null(reading.older_life, older_life)));
