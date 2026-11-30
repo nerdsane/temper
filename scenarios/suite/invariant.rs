@@ -254,6 +254,10 @@ pub trait Sees {
     /// [`CHECKPOINT_ROWS`]), read as `log_rows` reads the log: `None` if the node holds no such database now, and how the
     /// read failed if it failed. Added for t-v2-actor-db-cap: a judge of where a record actor's log starts needs them.
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread>;
+    /// The checkpoint rows themselves, each its key and its value, as `checkpoints` reads their keys (the one read both
+    /// make, once a look). Added for t-v2-judge-decodes-only-new-rows: a read whose log a checkpoint started past 0 is
+    /// held to that checkpoint's records (inv_reads.rs).
+    fn checkpoint_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread>;
     /// This node's last copy of this actor is gone for good: its next claim cannot reuse it (`World::let_go_for_good`),
     /// so no read of that copy there is to come.
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
@@ -593,6 +597,8 @@ struct Look<'a> {
     served_apps: RefCell<BTreeMap<String, Option<&'a App>>>,
     /// Each node's read of each actor's log (`Observed::log_read`), by the node and the actor.
     logs: RefCell<BTreeMap<u64, BTreeMap<String, LogRead>>>,
+    /// Each node's read of each actor's checkpoint rows (`Observed::checkpoint_read`), by the node and the actor.
+    checkpoints: RefCell<BTreeMap<u64, BTreeMap<String, LogRead>>>,
 }
 
 /// A node's rows of an actor's log as one read of them gave them, which every ask of that read in a look shares. Each
@@ -868,22 +874,37 @@ impl<'a> Observed<'a> {
     /// The keys of this node's checkpoint rows of this actor (`Sees::checkpoints`), read from its disk's files as its log
     /// is (`NodeView::rows_or_failure`), and a failed read said as `log_rows` says one. Added for t-v2-actor-db-cap.
     pub fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.checkpoint_rows(node, actor).map(|rows| rows.map(|rows| keys_of(&rows)))
+    }
+
+    /// This node's checkpoint rows of this actor, each its key and its value (`Sees::checkpoint_rows`), from the one read
+    /// `checkpoints` makes of them. Added for t-v2-judge-decodes-only-new-rows.
+    pub fn checkpoint_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        self.checkpoint_read(node, actor)
+            .map_err(|failed| checkpoints_unread(node, actor, failed))
+    }
+
+    /// This node's read of this actor's checkpoint rows, made once a look and answered again from what it read, as
+    /// `log_read` reads its log ([`Look`]): `Ok(None)` if no node up is this node.
+    fn checkpoint_read(&self, node: u64, actor: &str) -> LogRead {
+        let kept = self.look.checkpoints.try_borrow().ok();
+        if let Some(read) = kept
+            .as_ref()
+            .and_then(|read| read.get(&node).and_then(|of_node| of_node.get(actor)))
+        {
+            return read.clone();
+        }
+        drop(kept);
         let read = match self.view(node) {
-            Some(view) => view.rows_or_failure(actor, CHECKPOINT_ROWS),
+            Some(view) => view
+                .rows_or_failure(actor, CHECKPOINT_ROWS)
+                .map(|rows| rows.map(Rc::new)),
             None => Ok(None),
         };
-        let keys = |rows: Vec<temper_kernel::Row>| rows.into_iter().map(|(key, _)| key).collect();
-        read.map(|rows| rows.map(keys)).map_err(|failed| match failed {
-            ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
-                "{actor} on node {node}: its checkpoints do not read, its lock poisoned by a panic: {failure}"
-            )),
-            ReadFailure::Storage(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its checkpoints do not read: {failure}"
-            )),
-            ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its checkpoints read back what that node never wrote: {failure}"
-            )),
-        })
+        if let Ok(mut kept) = self.look.checkpoints.try_borrow_mut() {
+            kept.entry(node).or_default().insert(actor.to_owned(), read.clone());
+        }
+        read
     }
 
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
@@ -980,6 +1001,9 @@ impl Sees for Observed<'_> {
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
         Observed::checkpoints(self, node, actor)
     }
+    fn checkpoint_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        Observed::checkpoint_rows(self, node, actor)
+    }
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
         self.world.let_go_for_good(node, actor)
     }
@@ -1053,8 +1077,9 @@ struct NodeSeen {
     /// The logs of each actor it can name as the node would read them on its next claim, as `Observed::reopened_log_rows`
     /// read them: a copy it let go among them.
     reopened: BTreeMap<String, LogRows>,
-    /// The keys of each such actor's checkpoint rows, as `Observed::checkpoints` read them (t-v2-actor-db-cap).
-    checkpoints: BTreeMap<String, CheckpointKeys>,
+    /// Each such actor's checkpoint rows, as `Observed::checkpoint_rows` read them, whose keys `Sees::checkpoints` gives
+    /// (t-v2-actor-db-cap; their values kept for t-v2-judge-decodes-only-new-rows).
+    checkpoints: BTreeMap<String, LogRows>,
 }
 
 /// How a read of this node's log of this actor failed, as an invariant keeps it (`Sees::log_rows`).
@@ -1072,9 +1097,25 @@ fn log_unread(node: u64, actor: &str, failed: ReadFailure) -> LogUnread {
     }
 }
 
-/// How a read of one actor's checkpoint keys came out (`Observed::checkpoints`), named for clippy's type_complexity.
-/// Added for t-v2-actor-db-cap.
-type CheckpointKeys = Result<Option<Vec<Vec<u8>>>, LogUnread>;
+/// How a read of this node's checkpoint rows of this actor failed, as `Sees::checkpoints` says it (t-v2-actor-db-cap).
+fn checkpoints_unread(node: u64, actor: &str, failed: ReadFailure) -> LogUnread {
+    match failed {
+        ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
+            "{actor} on node {node}: its checkpoints do not read, its lock poisoned by a panic: {failure}"
+        )),
+        ReadFailure::Storage(failure) => LogUnread::Failed(format!(
+            "{actor} on node {node}: its checkpoints do not read: {failure}"
+        )),
+        ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
+            "{actor} on node {node}: its checkpoints read back what that node never wrote: {failure}"
+        )),
+    }
+}
+
+/// The keys of these rows, in order.
+fn keys_of(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<Vec<u8>> {
+    rows.iter().map(|(key, _)| key.clone()).collect()
+}
 
 /// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
 /// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
@@ -1242,8 +1283,8 @@ impl Snapshot {
                     .held(id)
                     .into_iter()
                     .map(|name| {
-                        let keys = seen.checkpoints(id, &name);
-                        (name, keys)
+                        let rows = seen.checkpoint_rows(id, &name);
+                        (name, rows)
                     })
                     .collect();
                 // Each log read once, as `served_log` reads it, and decoded as it decodes it.
@@ -1394,6 +1435,9 @@ impl Sees for Snapshot {
             .unwrap_or(Ok(None))
     }
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.checkpoint_rows(node, actor).map(|rows| rows.map(|rows| keys_of(&rows)))
+    }
+    fn checkpoint_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         self.node(node)
             .and_then(|seen| seen.checkpoints.get(actor).cloned())
             .unwrap_or(Ok(None))
