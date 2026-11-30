@@ -2,16 +2,14 @@
 //! `checks/85-suite-verdicts-are-admissions` and for anyone replaying a seed: `seed_input <bundle file> [<verdict file>]`
 //! prints the bundle's hash and the app the one loader made of it, from a spec or a bundle with its modules' sources, as
 //! admission does (`temper_ir::seed_answer::SeedInput`), then each module the verdict admission journaled on it names,
-//! from the `<hash>.artefact` beside that verdict, so a replayed seed runs with its modules. Exit 1 is the loader refusing
-//! it, and exit 2 means this could not run.
+//! from the `<hash>.artefact` beside that verdict, so a replayed seed runs with its modules. It reads the bundle by
+//! admission's own code (`temper_check::gate::admitted_as_given`), the version it replaces given under `parent/` and its
+//! `parent` file and all. Exit 1 is admission's parse step stopping on it, and exit 2 means this could not run.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::gate::{bundle_hash, files_of_bundle};
-use temper_check::loader::load;
-use temper_check::loader_checks::Ceilings;
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_check::gate::{admitted_as_given, bundle_hash};
 use temper_ir::hash::{Hash, bytes_of_hex};
 use temper_ir::seed_answer::{SeedInput, SeedModule};
 use temper_ir::values::Name;
@@ -32,17 +30,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     // A spec alone, or a spec with its modules' sources in the one bundle form, as admission reads either.
-    let Some(files) = files_of_bundle(&text) else {
-        eprintln!("{path} is no bundle");
-        return ExitCode::from(2);
-    };
-    let ceilings = Ceilings {
-        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
-    };
-    let admitted = match load(&files, &ceilings) {
+    let admitted = match admitted_as_given(text.as_bytes()) {
         Ok(admitted) => admitted,
-        Err(refusal) => {
-            eprintln!("the one loader refused {path}: {refusal:?}");
+        Err(why) => {
+            eprintln!("admission's parse step stops on {path}: {why}");
             return ExitCode::from(1);
         }
     };
