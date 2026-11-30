@@ -103,10 +103,43 @@ fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
     Ok((admitted, files, named))
 }
 
+/// A bundle as it was given, read as admission reads it: split from the files of the version it replaces, given under
+/// `parent/`, which come back beside it, then loaded without its `parent` file.
+fn read_given(given: &[u8]) -> Result<(Loaded, Option<Vec<u8>>), NotLoaded> {
+    let temper_ir::bundle::Split { bundle, replaced } = temper_ir::bundle::split(given);
+    let text = core::str::from_utf8(&bundle).map_err(|_| NotLoaded::NotText)?;
+    Ok((load_bundle(text)?, replaced))
+}
+
+/// The app the one loader makes of a bundle as it was given, as admission reads it, for anyone who replays what
+/// admission ran on it, such as `checks/vacuity-and-seeds/seed_input.rs`; or why admission's parse step stops on it.
+pub fn admitted_as_given(given: &[u8]) -> Result<Admitted, String> {
+    read_given(given).map(|((admitted, ..), _)| admitted).map_err(|not| not.said())
+}
+
 enum NotLoaded {
+    NotText,
     NotABundle,
     NoParentHash,
     Refused(LoadRefusal),
+}
+
+impl NotLoaded {
+    /// What admission's parse step says it stopped on.
+    fn said(&self) -> String {
+        match self {
+            Self::NotText => NOT_TEXT.to_string(),
+            Self::NotABundle => NOT_A_BUNDLE.to_string(),
+            Self::NoParentHash => NO_PARENT_HASH.to_string(),
+            Self::Refused(refusal) => {
+                let instead = refusal
+                    .instead()
+                    .map(|instead| format!(": instead, {instead}"))
+                    .unwrap_or_default();
+                format!("{PARSE}: {refusal:?}{instead}")
+            }
+        }
+    }
 }
 
 const UNREAD_PARENT: &str = "the version it replaces was written under the release before and does not parse with this release's library, so nothing of it was compared; this version is admitted over it on its own";
@@ -899,21 +932,9 @@ pub fn judge_with_modules(
     steps: ModuleSteps<'_>,
     last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
-    let temper_ir::bundle::Split { bundle, replaced } = temper_ir::bundle::split(bundle);
-    let Ok(text) = core::str::from_utf8(&bundle) else {
-        return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
-    };
-    match load_bundle(text) {
-        Err(NotLoaded::NotABundle) => Judged::stopped_at(PARSE, NOT_A_BUNDLE.to_string()),
-        Err(NotLoaded::NoParentHash) => Judged::stopped_at(PARSE, NO_PARENT_HASH.to_string()),
-        Err(NotLoaded::Refused(refusal)) => {
-            let instead = refusal
-                .instead()
-                .map(|instead| format!(": instead, {instead}"))
-                .unwrap_or_default();
-            Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
-        }
-        Ok((admitted, sources, named)) => {
+    match read_given(bundle) {
+        Err(not) => Judged::stopped_at(PARSE, not.said()),
+        Ok(((admitted, sources, named), replaced)) => {
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
                 Ok(replaced) => replaced,
                 Err(NotOverStored(why)) => {
