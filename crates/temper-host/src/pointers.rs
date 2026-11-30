@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
+use temper_kernel::status::OlderLife;
 use temper_kernel::{MachineError, NodeRow, Row};
 use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, newest_under, open_work, standing};
 
@@ -350,6 +351,9 @@ struct OnNode {
     pass_of: Option<u64>,
     /// The last actor a look read, while a look at the older life has more to read.
     look_from: Option<String>,
+    /// How many actors the latest look read `Claimed` and `Older`, so far while it goes on, for a status to say.
+    read_claimed: u64,
+    read_older: u64,
     /// What was said of how the last pointer ask left the node behind, and of a listing not taken whole.
     ask_said: Option<String>,
     listing_said: Option<String>,
@@ -419,9 +423,17 @@ impl Pointers {
         let asking = |on: &OnNode| on.wants > on.adopted && (on.asking_since_ms.is_some() || now_ms >= on.ask_again_ms);
         let swaps = self.apps.values().any(asking) || work.iter().any(moves);
         let mut reads = usize::try_from(OLDER_LIFE_READS_PER_TURN.value().0).unwrap_or(usize::MAX);
+        // The reads are shared among the apps looking now, each taking its part of what the apps before it left, so an
+        // app's answer waits on its own size and not on the apps before it (a production node, 30 November: a look at Arni Ops'
+        // 14,500 actors took every turn's reads, and Axia's and Pulse's answers waited on all of them).
+        let mut looking = self.apps.values().filter(|on| !swaps && on.looks_now(now_ms)).count();
         for (app, on) in &mut self.apps {
-            if !swaps {
-                on.look_at_the_older_life(app, facts, &mut reads, &mut self.said, &mut work);
+            if !swaps && on.looks_now(now_ms) {
+                let share = reads.div_ceil(looking.max(1));
+                let mut left = share;
+                on.look_at_the_older_life(app, facts, &mut left, &mut self.said, &mut work);
+                reads = reads.saturating_sub(share.saturating_sub(left));
+                looking = looking.saturating_sub(1);
             }
             on.give_the_answer(app, facts, &mut work);
             on.go_on_with_the_pass(app, facts, &mut self.said, &mut work)?;
@@ -555,9 +567,7 @@ impl OnNode {
         said: &mut Vec<String>,
         work: &mut Vec<NodeWork>,
     ) {
-        let due = self.look_from.is_some() || facts.now_ms() >= self.look_again_ms;
-        let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
-        if !self.answer_asked || settled || !due || *reads == 0 {
+        if !self.looks_now(facts.now_ms()) || *reads == 0 {
             return;
         }
         if self.older_life.is_none() {
@@ -569,6 +579,9 @@ impl OnNode {
             return;
         };
         let from = self.look_from.take();
+        if from.is_none() {
+            (self.read_claimed, self.read_older) = (0, 0);
+        }
         let next: Vec<String> = left
             .range::<String, _>((
                 from.as_ref().map_or(Bound::Unbounded, Bound::Excluded),
@@ -582,8 +595,11 @@ impl OnNode {
         for actor in next {
             match facts.standing(&actor) {
                 Standing::Clean | Standing::Stored => _ = left.remove(&actor),
-                Standing::Claimed => {}
-                Standing::Older => work.push(NodeWork::Load { actor: actor.clone() }),
+                Standing::Claimed => self.read_claimed = self.read_claimed.saturating_add(1),
+                Standing::Older => {
+                    self.read_older = self.read_older.saturating_add(1);
+                    work.push(NodeWork::Load { actor: actor.clone() });
+                }
             }
             self.look_from = Some(actor);
         }
@@ -594,10 +610,23 @@ impl OnNode {
         }
     }
 
+    /// Whether a look at the older life goes on now, or begins: its answer is asked, the older life is not yet settled,
+    /// and a look is part way or due again.
+    fn looks_now(&self, now_ms: u64) -> bool {
+        let due = self.look_from.is_some() || now_ms >= self.look_again_ms;
+        let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
+        self.answer_asked && !settled && due
+    }
+
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
     fn give_the_answer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        self.older
-            .retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
+        // A run with no caller seen not running has ended: one running at a later look is a newer one, such as a
+        // timer's, which no answer waits on, so an actor whose timers keep it busy cannot hold its app's answer.
+        self.older.retain(|actor, older| {
+            let now = facts.open_work(actor);
+            older.no_caller &= now.no_caller;
+            !older.has_ended(&now)
+        });
         let Some(adopted) = self.adopted else {
             return;
         };
@@ -717,6 +746,29 @@ impl PointerTurns {
         if let Some(asked) = self.asking.take() {
             self.replies.push((asked, reply));
         }
+    }
+
+    /// How this life looks at an older life for each app it was asked a deploy's answer of, by the app's key prefix,
+    /// for a status to say (`temper_kernel::status::OlderLife`).
+    #[must_use]
+    pub fn older_lives(&self) -> Vec<(String, OlderLife)> {
+        let asked = self.pointers.apps.iter().filter(|(_, on)| on.answer_asked);
+        asked
+            .map(|(app, on)| {
+                let left = on
+                    .older_life
+                    .as_ref()
+                    .map(|left| u64::try_from(left.len()).unwrap_or(u64::MAX));
+                let look = OlderLife {
+                    left,
+                    claimed: on.read_claimed,
+                    older: on.read_older,
+                    looking: on.look_from.is_some(),
+                    older_work: u64::try_from(on.older.len()).unwrap_or(u64::MAX),
+                };
+                (app.prefix().to_owned(), look)
+            })
+            .collect()
     }
 
     /// What the turns so far had to say, for whoever drives the node to say it.

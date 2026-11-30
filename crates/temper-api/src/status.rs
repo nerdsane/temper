@@ -9,7 +9,8 @@ use temper_kernel::commit::Serving;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
 use temper_kernel::status::{
-    AppReading, AppServed, AppState, Missed, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
+    AppReading, AppServed, AppState, Missed, NodeCommit, NodeReport, OlderLife, cluster_is_durable, holds_any_of,
+    reading_of,
 };
 
 use crate::json::{object, quoted};
@@ -386,6 +387,21 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     ));
     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
+    // How the answering node looks at an older life of it for this app (S-EVOLVE-03): null until it was asked a
+    // deploy's answer, and `left` "not listed" until a listing of the app came back whole.
+    let older_life = |look: OlderLife| {
+        written(&[
+            (
+                "left",
+                look.left.map_or_else(|| quoted("not listed"), |left| left.to_string()),
+            ),
+            ("claimed", look.claimed.to_string()),
+            ("older", look.older.to_string()),
+            ("looking", look.looking.to_string()),
+            ("older_work", look.older_work.to_string()),
+        ])
+    };
+    fields.push(("older_life", or_null(reading.older_life, older_life)));
     fields
 }
 
