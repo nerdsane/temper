@@ -9,13 +9,13 @@
 //! minute that filled the node's load queue, and the set never emptied, so the deploy's answer never came.
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
-//! held, and the faults then stop (`Sim::quiet`). The tenant's person makes an app and deploys its first version;
-//! every node but the one holding the app's control actor then pauses, so the run is one node, as a production node is, and the
-//! person starts `RECORDS` counters, each on that node (paused, not crashed: the run's revives boot a crashed node
-//! again while a request is under way, and a counter started there is no older life of the one node). The nodes die
-//! and boot under a file table of `OPEN_FILES` (`Sim::restart_holding_open_files`), which holds `LOADED` actors at
-//! once, and every node but the one pauses again. Each counter's owner record then names that node's older life at
-//! the epoch `before` it reads. Two leases later the person deploys a second
+//! held, and the faults then stop (`Sim::quiet`). The tenant's person makes an app and deploys its first version, and
+//! starts `RECORDS` counters, each at the front of the node holding the app's control actor alone, asked again there
+//! under its key until it is told an end (`to_an_end` at that node), so every counter is that node's, as on a production node
+//! every actor is its one node's: a node's look at its older life settles only actors its own older life names, and a
+//! counter of another node is no older life of it. The nodes die and boot under a file table of `OPEN_FILES`
+//! (`Sim::restart_holding_open_files`), which holds `LOADED` actors at once. Each counter's owner record then names
+//! that node's older life at the epoch `before` it reads. Two leases later the person deploys a second
 //! version, and its answer leaves the node asked to settle the older life. Time then passes and the run is judged at
 //! every transition (`Settling`) on the store, as the node itself reads it:
 //!
@@ -107,6 +107,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     let person = (made.issuer.clone(), person_of(0, &made.tenant));
     let app = to_an_end(
         run,
+        None,
         &person,
         ("/apps", "older-once-app"),
         r#"{"readable_name":"older-once"}"#,
@@ -133,7 +134,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     let place = Place { tenant, app };
     let bundles = format!("/apps/{app_id}/bundles");
     apps::admit(&run.front.store, &place.actor(""), &first);
-    let deployed = to_an_end(run, &person, (&bundles, "older-once-first"), &first.written)?;
+    let deployed = to_an_end(run, None, &person, (&bundles, "older-once-first"), &first.written)?;
     if !deployed.as_ref().is_some_and(front::done) {
         return Err(failed(
             run,
@@ -146,15 +147,12 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     let Some(kept) = holder.or_else(|| every.first().copied()) else {
         return Err(failed(run, "nothing tested: the run has no node".to_owned()));
     };
-    // One node from here, as a production node is, before any counter starts: each counter's older life is this node's own.
-    for node in every.iter().copied().filter(|node| *node != kept) {
-        run.apply(Step::Pause(node))?;
-    }
     let mut records = Vec::new();
     for at in 0..RECORDS {
         let path = apps::move_path(&app_id, "Counter", &format!("once-{at}"), "start");
         let started = to_an_end(
             run,
+            Some(kept),
             &person,
             (&path, &format!("once-start-{at}")),
             r#"{"from_count":0}"#,
@@ -172,9 +170,6 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     }
 
     run.sim.restart_holding_open_files(OPEN_FILES, &mut run.judge)?;
-    for node in every.iter().copied().filter(|node| *node != kept) {
-        run.apply(Step::Pause(node))?;
-    }
     let lease_ms = run.sim.lease_ms();
     let owners: Vec<(String, Option<(Option<u64>, u64)>)> = {
         let world = run.sim.world();
@@ -202,7 +197,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
 
     apps::admit(&run.front.store, &place.actor(""), &second);
     let key = "older-once-second";
-    let answer = to_an_end(run, &person, (&bundles, key), &second.written)?;
+    let answer = to_an_end(run, None, &person, (&bundles, key), &second.written)?;
     let Some(position) = answer
         .as_ref()
         .filter(|answer| front::done(answer))
@@ -278,7 +273,7 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
             rest_stored_ms = Some(run.sim.world().elapsed_ms());
         }
     }
-    let again = to_an_end(run, &person, (&bundles, key), &second.written)?;
+    let again = to_an_end(run, None, &person, (&bundles, key), &second.written)?;
     if !again
         .as_ref()
         .is_some_and(|again| told(Some(again)).contains(r#""nodes_confirmed":true"#))
@@ -464,9 +459,11 @@ fn told(answer: Option<&ApiAnswer>) -> String {
 }
 
 /// A POST of this body at this path, signed as this person, under this key, asked again a lease later while no try was
-/// told an end, at most `ASKS` times: the first end it was told.
+/// told an end, at most `ASKS` times: the first end it was told. With a node, every try is once at that node's front,
+/// so a counter started there is that node's and no try that went round lands it on another.
 fn to_an_end(
     run: &mut Run,
+    node: Option<u64>,
     (issuer, subject): &(Issuer, String),
     (path, key): (&str, &str),
     body: &str,
@@ -476,13 +473,18 @@ fn to_an_end(
             let (every, lease_ms) = (run.swarm.nodes.clone(), run.sim.lease_ms());
             run.sim.pass(lease_ms, &every, &mut run.judge)?;
         }
-        let (issuer, subject) = (issuer.clone(), subject.clone());
-        let (path, key, body) = (path.to_owned(), key.to_owned(), body.to_owned());
-        let signed = move |now_ms: u64| {
-            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
-            front::post(&path, &key, Some(&credential), &body)
+        let answer = if let Some(node) = node {
+            let credential = issuer.signed(&Claims::of(AUDIENCE, subject, run.sim.world().elapsed_ms()));
+            run.once_at_a_front(node, front::post(path, key, Some(&credential), body))?
+        } else {
+            let (issuer, subject) = (issuer.clone(), subject.clone());
+            let (path, key, body) = (path.to_owned(), key.to_owned(), body.to_owned());
+            let signed = move |now_ms: u64| {
+                let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+                front::post(&path, &key, Some(&credential), &body)
+            };
+            run.at_a_front(To::Any, None, Box::new(signed))?
         };
-        let answer = run.at_a_front(To::Any, None, Box::new(signed))?;
         if let Some(answer) = answer.filter(|answer| !front::unavailable(answer) && !front::under_way(answer)) {
             return Ok(Some(answer));
         }
