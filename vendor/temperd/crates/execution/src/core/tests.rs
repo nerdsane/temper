@@ -1937,7 +1937,7 @@ fn the_wait_starts_over_after_its_longest_with_writes_and_no_failure_at_the_cap(
 }
 
 #[test]
-fn what_goes_through_and_commits_no_write_starts_a_wait_as_long() {
+fn what_goes_through_and_commits_no_write_starts_a_wait_twice_as_long() {
     let ends: [(&str, End); 4] = [
         ("a read", |b, ms, work| b.commits(ms, work, 5)),
         ("a handler's error", |b, ms, work| {
@@ -1958,17 +1958,41 @@ fn what_goes_through_and_commits_no_write_starts_a_wait_as_long() {
     for (what, end) in ends {
         let mut b = Bed::at_its_cap();
         let mut ms = 3_000;
-        for id in [10, 20, 30] {
+        for (id, wait) in [(10, 4_000), (20, 8_000), (30, 16_000)] {
             let work = b.goes_through(ms, id);
             b.refused_at_its_cap(ms + 1, id + 1);
             end(&mut b, ms + 2, work);
             b.refused_at_its_cap(ms + 2, id + 2);
-            b.refused_at_its_cap(ms + 2_001, id + 3);
-            ms += 2_002;
+            b.refused_at_its_cap(ms + 1 + wait, id + 3);
+            ms += 2 + wait;
         }
         let work = b.goes_through(ms, 40);
-        assert_eq!(b.fails_at_its_cap(ms, work, 5), 4_000, "after {what}");
+        assert_eq!(b.fails_at_its_cap(ms, work, 5), 32_000, "after {what}");
     }
+}
+
+#[test]
+fn steady_reads_take_one_slot_a_window_and_the_wait_rises_to_its_longest() {
+    let mut b = Bed::at_its_cap();
+    let mut starts = vec![];
+    for (id, ms) in (10..).step_by(2).zip((1_000..1_200_000).step_by(500)) {
+        let said = b.then(ms, Event::Receive(message(id, "a")));
+        if said == [refused(id, RefuseReason::AtItsCap)] {
+            continue;
+        }
+        let work = b.started(id);
+        b.refused_at_its_cap(ms, id + 1);
+        b.commits(ms, work, 5);
+        starts.push(ms);
+    }
+    assert_eq!(starts.first(), Some(&3_000));
+    let windows: Vec<u64> = starts.windows(2).map(|two| two[1] - two[0]).collect();
+    assert_eq!(
+        windows,
+        [
+            4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000, 300_000
+        ]
+    );
 }
 
 #[test]
@@ -1987,9 +2011,9 @@ fn a_wait_that_starts_again_holds_a_due_timer_and_refuses_a_wake() {
     assert!(said.contains(&Effect::WakeRefused("a".into())));
     assert!(!said.iter().any(|e| matches!(e, Effect::StartTimer { .. })));
     b.release(3_002, &said);
-    assert!(b.then(5_001, Event::Timer).is_empty());
-    assert_eq!(b.e.next_wakeup_ms(at(5_001)), Some(1));
-    b.then(5_002, Event::Timer);
+    assert!(b.then(7_001, Event::Timer).is_empty());
+    assert_eq!(b.e.next_wakeup_ms(at(7_001)), Some(1));
+    b.then(7_002, Event::Timer);
     b.started_timer();
 }
 
@@ -2029,8 +2053,8 @@ fn a_wait_that_starts_again_refuses_a_message_still_queued() {
     let said = b.then(3_200, event);
     assert!(said.contains(&refused(2, RefuseReason::AtItsCap)));
     assert!(!said.iter().any(|e| matches!(e, Effect::Start { .. })));
-    b.refused_at_its_cap(5_199, 3);
-    b.goes_through(5_200, 4);
+    b.refused_at_its_cap(7_199, 3);
+    b.goes_through(7_200, 4);
 }
 
 #[test]
@@ -2063,7 +2087,7 @@ fn a_small_write_lets_messages_through_again_and_keeps_the_waits_length() {
 }
 
 #[test]
-fn a_failed_load_of_an_actor_at_its_cap_starts_a_wait_as_long() {
+fn a_failed_load_of_an_actor_at_its_cap_starts_a_wait_twice_as_long() {
     let fails: [(&str, FailedLoad); 4] = [
         ("a failed hook", |b| {
             let a = under_epoch(2);
@@ -2107,15 +2131,15 @@ fn a_failed_load_of_an_actor_at_its_cap_starts_a_wait_as_long() {
         assert_eq!(first, [claim("a")]);
         let (failed_ms, epoch) = fail(&mut b);
         b.refused_at_its_cap(failed_ms, 3);
-        b.refused_at_its_cap(failed_ms + 1_999, 4);
-        let ms = failed_ms + 2_000;
+        b.refused_at_its_cap(failed_ms + 3_999, 4);
+        let ms = failed_ms + 4_000;
         let next = b.then(ms, Event::Receive(message(5, "a")));
         assert_eq!(next, [claim("a")], "after {what}");
         let a = under_epoch(epoch);
         let work = b.restores(ms, &a);
         b.built(ms, &a, work, None);
         let work = b.started(5);
-        assert_eq!(b.fails_at_its_cap(ms, work, 5), 4_000, "after {what}");
+        assert_eq!(b.fails_at_its_cap(ms, work, 5), 8_000, "after {what}");
     }
 }
 
@@ -2131,9 +2155,9 @@ fn after_a_restore_to_an_earlier_commit_a_write_still_ends_the_waits() {
     let work = b.started(2);
     b.commits(3_000, work, 3);
     b.refused_at_its_cap(3_000, 3);
-    let work = b.goes_through(5_000, 4);
-    b.commits(5_000, work, 4);
-    b.goes_through(5_000, 5);
+    let work = b.goes_through(7_000, 4);
+    b.commits(7_000, work, 4);
+    b.goes_through(7_000, 5);
 }
 
 #[test]
@@ -2151,8 +2175,8 @@ fn a_wakes_load_of_an_actor_at_its_cap_waits_and_is_what_goes_through() {
     };
     let mut nothing_due = load(None);
     nothing_due.refused_at_its_cap(3_500, 2);
-    nothing_due.refused_at_its_cap(5_499, 3);
-    nothing_due.goes_through(5_500, 4);
+    nothing_due.refused_at_its_cap(7_499, 3);
+    nothing_due.goes_through(7_500, 4);
 
     // A due timer runs first. Waiting before it would let the actor unload, and each wake's load find it again.
     let mut due = load(Some(1));
@@ -2165,8 +2189,8 @@ fn a_wakes_load_of_an_actor_at_its_cap_waits_and_is_what_goes_through() {
     };
     due.then(3_600, event);
     due.refused_at_its_cap(3_600, 2);
-    due.refused_at_its_cap(5_599, 3);
-    due.goes_through(5_600, 4);
+    due.refused_at_its_cap(7_599, 3);
+    due.goes_through(7_600, 4);
 }
 
 #[test]
@@ -2217,7 +2241,7 @@ fn timers_and_library_runs_wait_for_the_cap_with_no_asker() {
 }
 
 #[test]
-fn a_cleanup_that_writes_nothing_leaves_the_turn_to_what_waits_behind_it() {
+fn a_cleanup_that_writes_nothing_starts_a_wait_too() {
     let mut b = Bed::at_its_cap();
     let cleanup = Event::CleanupWanted {
         activation: activation("a"),
@@ -2236,7 +2260,10 @@ fn a_cleanup_that_writes_nothing_leaves_the_turn_to_what_waits_behind_it() {
         seq: 5,
         log_frames: 0,
     };
-    b.then(3_000, event);
+    let said = b.then(3_000, event);
+    assert!(!said.iter().any(|e| matches!(e, Effect::StartTimer { .. })));
+    assert!(b.then(6_999, Event::Timer).is_empty());
+    b.then(7_000, Event::Timer);
     b.started_timer();
 }
 

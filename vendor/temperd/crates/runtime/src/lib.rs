@@ -995,7 +995,7 @@ impl<A: Actor> Executor<A> {
                 activation,
                 wait_ms,
             } => said::line(format_args!(
-                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms at a time until a commit writes",
+                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms, and for longer after each thing it lets through, until a commit writes",
                 activation.actor, activation.epoch
             )),
             Output::Owner(_)

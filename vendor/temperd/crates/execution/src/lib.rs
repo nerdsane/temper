@@ -175,9 +175,9 @@ pub struct Config {
     pub log_limit_frames: u64,
     /// How soon a compaction that could not finish is tried again.
     pub compact_retry_ms: u64,
-    /// How long an actor waits after a run that failed at its database's size cap. Each failure after that waits twice
-    /// as long, and whatever goes through in between and commits no write starts a wait as long as the last. A failed
-    /// run costs a rebuild, a full read of a database as large as the cap.
+    /// How long an actor waits after a run that failed at its database's size cap. Then one thing goes through for each
+    /// wait, and each that commits no write, however it ends, starts a wait twice as long. A failed run costs a
+    /// rebuild, a full read of a database as large as the cap.
     pub cap_wait_ms: u64,
     /// The longest that wait gets, so a fix reaches the actor within it, and how long commits must go on writing with
     /// no such failure before the next one starts from the first wait.

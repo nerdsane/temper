@@ -215,8 +215,8 @@ pub enum Effect {
         message: MessageId,
         reason: RefuseReason,
     },
-    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long. A wait that
-    /// starts again at the same length isn't told.
+    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long. A wait
+    /// that follows anything else that went through isn't told.
     AtItsCap {
         activation: Activation,
         wait_ms: u64,
@@ -1595,8 +1595,6 @@ impl Execution {
         s.log_frames = log_frames;
         s.idle_since_ms = now_ms;
         let moving = matches!(run.kind, RunKind::Library(LibraryRun::Reconcile));
-        // A library run holds no instance and reads no more than its own rows, so what waits behind it still goes.
-        let library = matches!(run.kind, RunKind::Library(_));
         let mut retire = run.retire;
         if let RunKind::Library(LibraryRun::Cleanup { entry }) = run.kind {
             retire.push(entry);
@@ -1621,9 +1619,7 @@ impl Execution {
                 });
             }
             self.finish_part(now_ms, work, Part::Disk);
-            if !library {
-                self.wait_again(now_ms, &actor);
-            }
+            self.wait_again(now_ms, &actor);
             self.try_start(now_ms, &actor);
             return;
         }
@@ -1662,9 +1658,7 @@ impl Execution {
             retire,
         });
         self.finish_part(now_ms, work, Part::Disk);
-        if !library {
-            self.wait_again(now_ms, &actor);
-        }
+        self.wait_again(now_ms, &actor);
         self.try_start(now_ms, &actor);
     }
     fn commit_failed(&mut self, now_ms: u64, work: u64, error: String) {
@@ -1816,9 +1810,9 @@ impl Execution {
     }
 
     /// What went through after a wait at the size cap has ended. Unless a commit wrote, this
-    /// actor waits as long again. An actor with no mark goes on as it was.
+    /// actor waits twice as long. An actor with no mark goes on as it was.
     fn wait_again(&mut self, now_ms: u64, actor: &str) {
-        if let Some(until_ms) = self.caps.again(now_ms, actor) {
+        if let Some(until_ms) = self.caps.again(&self.config, now_ms, actor) {
             self.wait_until(actor, until_ms);
         }
     }
