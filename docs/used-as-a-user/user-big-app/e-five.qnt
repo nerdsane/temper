@@ -282,8 +282,8 @@ module spoke_and_chain {
   import job_record as job_record
   import invoice_record as invoice_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "card_gateway", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false, keeps_keys_for: Some(whole_days(1)),
       status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "127.0.0.1", port: 18099, path_prefix: "/charge", streamed: None }),

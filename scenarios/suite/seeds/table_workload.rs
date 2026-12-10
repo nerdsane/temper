@@ -13,7 +13,7 @@ use temper_ir::limits::Bytes;
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitRecord, MoveRequest};
 use temper_sim::clients::Asks;
 use temper_sim::{Request, Schedule};
@@ -37,7 +37,7 @@ const TEXTS: [&str; 6] = ["", "a", "b", "lost", "a longer text", "first"];
 const MILLIS: [i128; 4] = [0, 1, 1_000, 60_000];
 
 /// One record a commit has shown, as far as a client needs: the actor it sits in, and its id. A record of a type with an
-/// actor of its own sits in the actor the door names for its type and id, as a user's request reaches it (DST findings
+/// actor of its own sits in the actor the actor names for its type and id, as a user's request reaches it (DST findings
 /// 171): admission's seed check runs these asks, so a name no user's request gives would be refused there.
 type Place = (String, OpaqueId);
 
@@ -181,7 +181,7 @@ impl TableAsks {
                 self.next_record += 1;
                 let id = format!("{}-{}", action.record.as_str().to_lowercase(), self.next_record);
                 self.roots.entry(action.record.clone()).or_default().push(id.clone());
-                let actor = name_at_the_door(&action.record, &id);
+                let actor = actor_name(&action.record, &id);
                 return (action, (actor, OpaqueId::new(id)));
             }
         }
@@ -214,7 +214,7 @@ impl TableAsks {
         } else {
             known[rng.choose(known.len())].clone()
         };
-        (name_at_the_door(&action.record, &id), OpaqueId::new(id))
+        (actor_name(&action.record, &id), OpaqueId::new(id))
     }
 
     /// A child commits have shown, or one no commit has, in an actor of its parent's type.
@@ -230,7 +230,7 @@ impl TableAsks {
             parents.push(format!("{}-{}", parent.as_str().to_lowercase(), self.next_record));
         }
         let root = parents[rng.choose(parents.len())].clone();
-        let actor = name_at_the_door(parent, &root);
+        let actor = actor_name(parent, &root);
         (actor, OpaqueId::of_child(&OpaqueId::new(root), "no-such-child"))
     }
 
@@ -391,7 +391,7 @@ fn stored_bytes_for(action: &Action) -> Option<Blob> {
         })
 }
 
-/// The same, on this record of this actor, as the door names them.
+/// The same, on this record of this actor, as the actor names them.
 pub fn scripted_on(
     actor: &str,
     record: &str,

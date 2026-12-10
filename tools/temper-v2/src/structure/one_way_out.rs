@@ -10,10 +10,10 @@ use reading::json::Json;
 use reading::source::{scan, std_uses};
 use reading::{Crate, Result, finish, scans, string_literals, workspace};
 
-const DOOR: &str = "temper-egress";
+const EGRESS: &str = "temper-egress";
 const IO: &str = "temper-io";
 const MODULE_HOST: &str = "temper-wasm";
-const DOOR_ROOT: &str = "crates/temper-egress/src/lib.rs";
+const EGRESS_ROOT: &str = "crates/temper-egress/src/lib.rs";
 const IO_ROOT: &str = "crates/temper-io/src/lib.rs";
 const CLIENT: &str = "crates/temper-egress/src/client.rs";
 const BOUNDARY: &str = "crates/temper-io/src/net.rs";
@@ -133,7 +133,7 @@ fn check() -> Result<Vec<String>> {
     if clients.is_empty() {
         broken.push("checks/crates.txt has no http-client group, so nothing says what a second client is".to_string());
     }
-    for name in [DOOR, IO] {
+    for name in [EGRESS, IO] {
         if !kernel.iter().any(|member| member.name == name) {
             broken.push(format!(
                 "{name} is not in the workspace, so the one way out is not there"
@@ -147,7 +147,7 @@ fn check() -> Result<Vec<String>> {
     broken.extend(the_bucket_client(root));
     match resolved_graph(root) {
         Ok(graph) => {
-            broken.extend(no_client_below_the_door(&graph, &clients));
+            broken.extend(no_client_in_egress_dependencies(&graph, &clients));
             broken.extend(what_the_module_host_links(root, &kernel, &graph));
         }
         Err(error) if broken.is_empty() => return Err(error),
@@ -181,11 +181,11 @@ fn one_holder(listed: &str) -> Vec<String> {
         .filter(|words| words.first() == Some(&"crate") && words.iter().skip(3).any(|may| *may == "http"))
         .filter_map(|words| words.get(1).map(|name| name.to_string()))
         .collect();
-    if holders == [DOOR] {
+    if holders == [EGRESS] {
         return Vec::new();
     }
     vec![format!(
-        "checks/crates.txt lets {holders:?} hold an HTTP client; only {DOOR} may"
+        "checks/crates.txt lets {holders:?} hold an HTTP client; only {EGRESS} may"
     )]
 }
 
@@ -215,7 +215,7 @@ fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String>
         found.extend(no_way_to_a_socket(&file, tokens));
         found.extend(no_way_to_the_boundary(member, tokens));
         found.extend(no_unchecked_tls(tokens));
-        if member.name == DOOR {
+        if member.name == EGRESS {
             found.extend(hands_on_nothing(tokens));
             found.extend(one_target_type(&file, tokens));
         }
@@ -305,12 +305,12 @@ fn linked_by(graph: &Json, name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn no_client_below_the_door(graph: &Json, clients: &[String]) -> Vec<String> {
-    let linked = linked_by(graph, DOOR);
+fn no_client_in_egress_dependencies(graph: &Json, clients: &[String]) -> Vec<String> {
+    let linked = linked_by(graph, EGRESS);
     let found = clients.iter().filter(|client| linked.contains(*client));
     found
         .map(|client| {
-            format!("{DOOR} links the HTTP client {client}; {CLIENT} over {BOUNDARY} is the kernel's only one")
+            format!("{EGRESS} links the HTTP client {client}; {CLIENT} over {BOUNDARY} is the kernel's only one")
         })
         .collect()
 }
@@ -436,7 +436,7 @@ fn paths_to_the_client(tokens: &[String]) -> Vec<String> {
     for path in paths_under(tokens, "temper_egress") {
         if path.is_empty() || path == "*" || path == "client" || path.starts_with("client::") {
             found.push(format!(
-                "temper_egress::{path} gives modules the client; they use the door's one call function"
+                "temper_egress::{path} gives modules the client; they use the egress adapter's one call function"
             ));
         }
     }
@@ -448,14 +448,14 @@ fn no_client_for_modules(tokens: &[String]) -> Vec<String> {
     for name in NETWORK_FOR_GUESTS {
         if tokens.iter().any(|token| token == name) {
             found.push(format!(
-                "{name} gives a guest the network; modules use the door's one call function"
+                "{name} gives a guest the network; modules use the egress adapter's one call function"
             ));
         }
     }
     for name in CLIENT_ITSELF {
         if tokens.iter().any(|token| token == name) {
             found.push(format!(
-                "{name} is the client, whatever path it came by; modules use the door's one call function"
+                "{name} is the client, whatever path it came by; modules use the egress adapter's one call function"
             ));
         }
     }
@@ -467,13 +467,13 @@ fn what_the_module_host_links(root: &Path, kernel: &[&Crate], graph: &Json) -> V
     let linked = linked_by(graph, MODULE_HOST);
     if linked.contains(NETWORK_FOR_GUESTS_PACKAGE) {
         found.push(format!(
-            "{MODULE_HOST} links {NETWORK_FOR_GUESTS_PACKAGE}, which gives a guest the network; modules use the door's one call function"
+            "{MODULE_HOST} links {NETWORK_FOR_GUESTS_PACKAGE}, which gives a guest the network; modules use the egress adapter's one call function"
         ));
     }
-    let below_the_door = linked_by(graph, DOOR);
+    let egress_dependencies = linked_by(graph, EGRESS);
     for member in kernel {
         let is_a_wrapper = linked.contains(&member.name) && member.name != MODULE_HOST;
-        if !is_a_wrapper || below_the_door.contains(&member.name) {
+        if !is_a_wrapper || egress_dependencies.contains(&member.name) {
             continue;
         }
         for (file, scanned) in scans(root, &member.dir) {
@@ -618,10 +618,10 @@ fn the_client(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     let client = tokens_of(root, CLIENT, &mut broken);
     let boundary = tokens_of(root, BOUNDARY, &mut broken);
-    let door_root = tokens_of(root, DOOR_ROOT, &mut broken);
+    let egress_root = tokens_of(root, EGRESS_ROOT, &mut broken);
     let io_root = tokens_of(root, IO_ROOT, &mut broken);
-    if !declares_module(&door_root, "client") {
-        broken.push(format!("{DOOR_ROOT} does not build {CLIENT}"));
+    if !declares_module(&egress_root, "client") {
+        broken.push(format!("{EGRESS_ROOT} does not build {CLIENT}"));
     }
     if !declares_module(&io_root, "net") {
         broken.push(format!("{IO_ROOT} does not build {BOUNDARY}"));
@@ -643,7 +643,7 @@ fn the_client(root: &Path) -> Vec<String> {
         broken.push(format!("{CLIENT} does not stand on {BOUNDARY}"));
     }
     broken.extend(
-        one_door_in_the_client(&client)
+        one_send_in_the_client(&client)
             .into_iter()
             .map(|line| format!("{CLIENT}: {line}")),
     );
@@ -796,7 +796,7 @@ fn calls(tokens: &[String], name: &str) -> usize {
     tokens.windows(3).filter(is_call).count()
 }
 
-fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
+fn one_send_in_the_client(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     for dial in ["open", "resolve"] {
         let count = calls(tokens, dial);

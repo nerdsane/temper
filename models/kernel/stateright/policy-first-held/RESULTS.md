@@ -63,7 +63,7 @@ So every plant of the round is caught by a property, with a run. Two witnesses g
 The shortest runs of PF-1's plant and the new ones, in this model's steps (requests shortened to caller, action, input, key):
 
 - `commit-redecides-only-the-policy`, and the same with any action asked: `Ask(Member, Open, ForMember, 1)`, `Try(Member, Open, ForMember, 1)`, which commits, `CommitAsked(0)`, which commits the ask on top of it: a second first move on a record that is there, under the key already used. Each of the three properties fails at that state.
-- `close-commits-on-a-closed-record`: `Try(Member, Open, ForMember, 1)`, `Try(Member, Close, Plain, 2)`, `Try(Member, Close, Plain, 3)`, the last committing a close on a closed record. `who_may_move_hears_why` sees it a step sooner, at the door's answer.
+- `close-commits-on-a-closed-record`: `Try(Member, Open, ForMember, 1)`, `Try(Member, Close, Plain, 2)`, `Try(Member, Close, Plain, 3)`, the last committing a close on a closed record. `who_may_move_hears_why` sees it a step sooner, at the authorizer's answer.
 - `a-commit-writes-the-wrong-owner`: `Try(Member, Open, ForOwner, 1)`: the row says the record is the owner's, the record says the member's.
 
 ## Not run

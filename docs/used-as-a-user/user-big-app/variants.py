@@ -23,7 +23,7 @@ for name, keep in CUTS.items():
             app = re.sub(rf"  import {record} as {record}\n", "", app)
             app = re.sub(rf"    \{{ decide: Permit, who: CallerPerson, what: \w+\(\{{ record: \"{wire}\",.*\n", "", app)
     if "invoice_record" not in keep:
-        app = re.sub(r"  pure val doors: List\[DoorDecl\] = \[.*?\n  \]\n", "", app, flags=re.S)
+        app = re.sub(r"  pure val integrations: List\[IntegrationDecl\] = \[.*?\n  \]\n", "", app, flags=re.S)
     if not ("invoice_record" in keep and "job_record" in keep):
         app = re.sub(r"  // A rule across two record types.*?\n  val money_across_jobs_and_invoices: bool = rule\(.*?\n  \)\n", "", app, flags=re.S)
     open(f"{sys.argv[2]}/{name}.qnt", "w").write(out + app)

@@ -26,7 +26,7 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 // Raised on 23 November 2026 (Approved: Sesh, Rita, hub chat) from 91,537, after the 45 lines of room left made every
 // worker queue and rebase around one another. Main at 0980b9cc counts 91,501, and v2-wake's cuts take 474 off. The
 // planned work is the switchover's (finding 286's caches and fewer bucket trips, Imported times about 216, lost-owner
-// phases 1 and 2, the 281 door and 48-scope about 43) and the Automaton's (K4 messages between apps, K6 file bytes,
+// phases 1 and 2, the 281 authorizer and 48-scope about 43) and the Automaton's (K4 messages between apps, K6 file bytes,
 // K12 and K13). The ceiling leaves room for that work and no more. Each diff is still read for size: room in the
 // budget is not a reason to add lines.
 // Raised again on 25 November 2026 (Approved: Rita, "Yes all 1-7", item 2, standing in for Sesh) from 95,000, for
@@ -38,7 +38,7 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 // Raised on 27 November 2026 from 96,800 (Approved: hub on Rita's behalf 27 Nov 09:54Z overnight authority, to 97,100;
 // then Approved: hub for Rita, 27 Nov 11:53Z, to the exact count rounded up to the next 100) for S-READ-10's
 // simulation, t-v2-sim-anywhere. Main at ef2dfdc173 counted 95,614 (node 53,787, admission 41,827); the branch added
-// 1,684: temper-simulate (the World that runs an app's moves over the one step, door and modules as a node does, the
+// 1,684: temper-simulate (the World that runs an app's moves over the one step, authorizer and modules as a node does, the
 // forecast front, seeded draws), counted among admission's crates, and the seam that carries a request through the node
 // (route, snapshot ask, the program run), net of the 583 lines of temper-sim-app's old engine it replaced. 108 lines
 // were then cut from what the branch adds (dead code, one-use helpers, one copy of the readers both programs share);

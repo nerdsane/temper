@@ -125,7 +125,7 @@ pub enum FollowOn {
     CancelTimer {
         timer: Name,
     },
-    /// A call through the egress door to a declared destination, never an address (S-DOOR-07).
+    /// A call through the egress adapter to a declared destination, never an address (S-DOOR-07).
     OutsideCall {
         destination: Name,
         request: Expr,

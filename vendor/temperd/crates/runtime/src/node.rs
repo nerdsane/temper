@@ -290,15 +290,15 @@ struct Running<A: Actor> {
     waiting: Waiting,
     telling: Telling,
     next: AtomicU64,
-    /// What its actors' code starts with, which a door reads as well.
+    /// What its actors' code starts with, which a request handler reads as well.
     given: Arc<A::Given>,
-    /// The store the runtime holds, which a door's listing asks.
+    /// The store the runtime holds, which an actor listing asks.
     store: Arc<dyn ObjectStore>,
-    /// The node's own pool, where a door's listing runs while the thread that asks waits. A runtime of
+    /// The node's own pool, where an actor listing runs while the thread that asks waits. A runtime of
     /// its own here, on the same client, left a connection it opened with nobody to drive it once the
     /// listing was over, and the node's next store call that took it never heard back.
     listing: Handle,
-    /// The actors this node has seen a file of, by the rule a simulated node's door keeps too, and which its events
+    /// The actors this node has seen a file of, by the rule a simulated node's request handler keeps too, and which its events
     /// thread marks for each commit the node confirms.
     with_files: Arc<Mutex<WithFiles>>,
     /// How the latest wake of each actor it holds went, which its events thread keeps.
@@ -546,7 +546,7 @@ impl<A: Actor> Node<A> {
         held(&self.0.with_files).seen(actor)
     }
 
-    /// Whether the store holds any file of this actor, read-only, for a door to ask before anything claims it, or
+    /// Whether the store holds any file of this actor, read-only, for a request handler to ask before anything claims it, or
     /// nothing if the listing failed, which says nothing of what is there. A page the store failed to answer is asked
     /// again after the listing's wait, on this thread, which waits for it anyway.
     #[must_use]
@@ -570,7 +570,7 @@ impl<A: Actor> Node<A> {
         Some(any)
     }
 
-    /// How the latest wake of this actor went here, if this node holds it, for the one ask a door tells it under: the
+    /// How the latest wake of this actor went here, if this node holds it, for the one ask a request handler tells it under: the
     /// first to end whose time holds its claim (`Woken::told_within`). Telemetry reads it; nothing decides by it.
     #[must_use]
     pub fn woke(

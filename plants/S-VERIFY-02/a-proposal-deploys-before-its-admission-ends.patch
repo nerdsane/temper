@@ -26,7 +26,7 @@ diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/cont
 index 4ba8633b4b..7fd06d3d47 100644
 --- a/crates/temper-kernel/src/control.rs
 +++ b/crates/temper-kernel/src/control.rs
-@@ -1477,7 +1477,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+@@ -1477,7 +1477,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
          let Some(asked) = asked else {
              return refused(ControlRefusal::NoSuchProposal);
          };

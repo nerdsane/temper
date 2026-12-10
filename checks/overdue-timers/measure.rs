@@ -40,7 +40,7 @@ use temper_ir::limits::{
 };
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitCause, CommitRecord, KernelCause, MachineFrom, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::overdue::StatedOverdue;
@@ -214,7 +214,7 @@ fn app() -> App {
         .chain(TIMERS.iter().map(|one| timer(one, DUE_IN_MS, "Tick")))
         .collect(),
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -257,7 +257,7 @@ fn move_of(called: &str, record: &str, key: &str) -> Vec<u8> {
     .expect("a request of this app has a form")
 }
 
-/// One ticket: the name its actor goes under, which is what the door names its record's actor (S-COMMIT-04, DST findings
+/// One ticket: the name its actor goes under, which is what the actor names its record's actor (S-COMMIT-04, DST findings
 /// 171), its record's id, and the move that makes it.
 struct Ticket {
     actor: String,
@@ -270,7 +270,7 @@ fn tickets_of(count: usize, app: &str, made_by: &'static str) -> Vec<Ticket> {
         .map(|at| {
             let record = format!("{}-{at}", made_by.to_lowercase());
             Ticket {
-                actor: format!("{app}{}", name_at_the_door(&name("Ticket"), &record)),
+                actor: format!("{app}{}", actor_name(&name("Ticket"), &record)),
                 record,
                 made_by,
             }

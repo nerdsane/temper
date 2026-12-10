@@ -3,7 +3,7 @@
 // `connect`, `check_address` and `is_same_place`, and the TLS `connect` puts on every `https` connection,
 // `guarded` and `guard_of` (decision 143, item 12).
 //
-// The door's scenarios run these for an app's destinations, and none runs them for an operator's endpoint, so
+// The egress adapter's scenarios run these for an app's destinations, and none runs them for an operator's endpoint, so
 // their words are what holds that. A guard that runs only sometimes, a refusal that refuses less or a host that
 // skips `checked_host` still builds and still reads like a check, so each is held whole, and an operator's
 // endpoint gets all of it, as an app's does (S-DOOR-01). `check_reach` is the one refusal an app's call gets on
@@ -114,7 +114,7 @@ mod target {
             self.port
         }
 
-        /// What a request's first line says, which holds only what the parse let through. The door's policy
+        /// What a request's first line says, which holds only what the parse let through. The egress adapter's policy
         /// check reads the path here, so it checks what the connection sends.
         pub fn path_and_query(&self) -> &str {
             &self.path_and_query

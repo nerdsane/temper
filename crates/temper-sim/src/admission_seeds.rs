@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::door::{Door, Reach};
+use temper_ir::kinds::integration::{Integration, Reach};
 use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::seed_answer::{SeedModule, SeedRun};
@@ -33,11 +33,11 @@ pub const OUTSIDE_STEP_FAILED: &str = "OutsideStepFailed";
 /// nowhere, so a call to it fails as one to a name no resolver knows.
 pub fn outside_of(app: &App, seed: u64) -> Option<OutsideWork> {
     let destinations: Vec<&Reach> = app
-        .doors
+        .integrations
         .iter()
-        .filter_map(|door| match door {
-            Door::Destination(destination) => Some(&destination.reach),
-            Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
+        .filter_map(|authorizer| match authorizer {
+            Integration::Destination(destination) => Some(&destination.reach),
+            Integration::Route(_) | Integration::KeyHandle(_) | Integration::Mark(_) => None,
         })
         .collect();
     if destinations.is_empty() && app.module_contracts.is_empty() {
@@ -57,7 +57,7 @@ pub fn outside_of(app: &App, seed: u64) -> Option<OutsideWork> {
     }
     Some(OutsideWork {
         world,
-        doors: app.doors.clone(),
+        integrations: app.integrations.clone(),
     })
 }
 

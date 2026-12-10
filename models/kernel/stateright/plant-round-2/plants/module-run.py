@@ -89,7 +89,7 @@ PLANTS = [
     Plant("probe-nothing-is-sent-once-the-run-ended", "check --size=cancel", probe("nothing_is_sent_once_its_run_ended", SENT_AFTER_END),
           "no plant: a candidate property that no request leaves after the run's final outcome (S-WORK-17: a cancel 'drops its instance'; S-MODULE-11's erasure)"),
     Plant("probe-nothing-is-sent-to-a-removed-destination", "check --size=removal", probe("nothing_is_sent_to_a_removed_destination", SENT_TO_REMOVED),
-          "no plant: a candidate property that nothing is sent once the destination is removed (S-EVOLVE-10, S-DOOR-10: the door decides each call)"),
+          "no plant: a candidate property that nothing is sent once the destination is removed (S-EVOLVE-10, S-DOOR-10: the authorizer decides each call)"),
 ]
 
 # A step the model needs, to show a dropped reply: a destination answers each request it got once, not as often as asked.

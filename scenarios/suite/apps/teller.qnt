@@ -3,7 +3,7 @@
 // lets a destination declare: `brief` honours keys that its target keeps for ten seconds, which bounds its resends, and
 // declares a deadline of one second; `queried` honours keys and has a status query; `once` is at most once and has a
 // status query too, which at most once beats; `bare` does not honour keys, so its effects may repeat; `brief` again;
-// and `hop`, whose target answers with a redirect to another host, which the door must refuse (S-DOOR-08).
+// and `hop`, whose target answers with a redirect to another host, which the integration must refuse (S-DOOR-08).
 // Each tell is a record of its own, so its six effects go one at a time in its log's order: the first `brief`'s resends
 // run at once, and the second waits behind the others longer than its target keeps keys, so it is first sent late. Its
 // again asks one more of the same record, which waits behind them. How an effect ends is the move it feeds. The storm
@@ -65,28 +65,28 @@ module teller {
   import temper.* from "./temper"
   import tell_record as tell_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "queried", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: Some("/status"), at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "queried.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "once", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: Some("/status"), at_most_once: true,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "once.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "bare", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "bare.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "brief", deadline: seconds(1), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(seconds(10)), status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "brief.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "hop", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "hop.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),

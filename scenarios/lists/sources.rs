@@ -13,7 +13,7 @@
 //! - a pinned ref that names a branch, or an id cut short, and not a whole commit id, is refused `malformed_source`: no
 //!   mutable or ambiguous ref is trusted;
 //! - a pinned ref with no claimed hash beside it is refused `malformed_source`: a ref binds nothing without the hash;
-//! - a whole pinned ref beside its own claim is not refused for its ref: it goes on to the door, which, with no
+//! - a whole pinned ref beside its own claim is not refused for its ref: it goes on to the authorizer, which, with no
 //!   credential, does not let it in.
 //!
 //! Its setup has gone through before the faults begin, a deploy's ask of whether the barrier answered it among it, so

@@ -8,7 +8,7 @@
 //! holder whose commit the store took hears it stored, and its fence at the reply must hold the answer back.
 //!
 //! The cluster is production's: two nodes, its one machine for a transition table (`MachineFrom`) on one record
-//! type whose moves are the model's `a` and `b`, and keyed moves sent to a node's door as a client sends them. Each
+//! type whose moves are the model's `a` and `b`, and keyed moves sent to a node's request handler as a client sends them. Each
 //! model step stands for these cluster steps, the faults among them the model's own:
 //!
 //! | Model step | On the cluster |
@@ -16,7 +16,7 @@
 //! | `acquire_lost_actor(n)` | node n loads the actor with no one asking, as a host does on a wake, and its claim goes through at the model's epoch; if the owner record names another node, that node's lease runs out first, with time passing on the others |
 //! | `steal(n)` (a fault: a stall past a lease) | the holder stands still while one of the run's leases passes on the other nodes, which renew theirs; node n claims; the holder runs again, never told |
 //! | `recover(n)` | node n restores from the bucket and sends its first snapshot |
-//! | `request(n, key, move)` | a client sends the keyed move to node n's door; the node commits and sends the change file, or answers a repeat with its first receipt |
+//! | `request(n, key, move)` | a client sends the keyed move to node n's authorizer; the node commits and sends the change file, or answers a repeat with its first receipt |
 //! | `store_receive(part)` (a fault when late: the part lands after its epoch moved on) | the bucket takes that part's write |
 //! | `recheck(n)` | node n hears its part stored, and its check at the reply lets the answer go |
 //! | `crash(n)` (a fault: crash and restart) | the process dies; it boots again, and its start ends, before the model's next step on it |
@@ -41,7 +41,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitKey, CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, IoId, Options, Scenario, Schedule, Sim, Step, StoreKind, World, node_of};
@@ -459,7 +459,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -487,7 +487,7 @@ fn asked(key: &str, move_name: &str) -> Vec<u8> {
     a_things_move(ID, key, move_name)
 }
 
-/// A client's keyed move on the `Thing` of this id, and the actor the door names it as: any number of records of the
+/// A client's keyed move on the `Thing` of this id, and the actor the actor names it as: any number of records of the
 /// one machine, for a scenario that needs more than the log model's one (scenarios/files).
 pub(crate) fn a_things_move(id: &str, key: &str, move_name: &str) -> Vec<u8> {
     let request = MoveRequest {
@@ -504,9 +504,9 @@ pub(crate) fn a_things_move(id: &str, key: &str, move_name: &str) -> Vec<u8> {
     request.to_bytes().expect("a request of this app has a form")
 }
 
-/// The actor the door names the `Thing` of this id.
+/// The actor the actor names the `Thing` of this id.
 pub(crate) fn a_things_actor(id: &str) -> String {
-    name_at_the_door(&name(RECORD), id)
+    actor_name(&name(RECORD), id)
 }
 
 /// The model's node `n1` is the cluster's node 1.
@@ -544,7 +544,7 @@ struct Part {
 struct Replay {
     sim: Sim<ThingsMachine>,
     hearing: Hearing,
-    /// The one actor, as the door names it, and as the runtime holds it.
+    /// The one actor, as the actor names it, and as the runtime holds it.
     actor: String,
     runtime: String,
     /// The model's parts, by epoch and position.
@@ -670,7 +670,7 @@ impl Replay {
     }
 
     /// A crash folds in the restart (kernel.qnt `crash`): a node the model takes a step on is up again first, with its
-    /// start ended, which asks the cluster's log and then waits `BOOT_ASK_AGAIN` on its clock before its door hands a
+    /// start ended, which asks the cluster's log and then waits `BOOT_ASK_AGAIN` on its clock before its authorizer hands a
     /// request on (temper_host::start), while the replaced holders stand still.
     fn boot_if_down(&mut self, node: u64, before: &State) -> Result<(), String> {
         if !self.up(node) {
@@ -864,11 +864,13 @@ impl Replay {
         self.sim
             .send(node, &actor, &body, &mut self.hearing)
             .map_err(|failure| format!("{SIMULATOR}{}", failure.message))?;
-        // A node's listener hands a request on at once once its start has ended (`boot_if_down`); a wait at the door
+        // A node's listener hands a request on at once once its start has ended (`boot_if_down`); a wait at the authorizer
         // would take the seed's steps, which no model step stands for.
         let took = self.sim.world().transition() - transition;
         if took > 1 {
-            return Err(self.failed(format!("node {node}'s door held the request for {took} transitions")));
+            return Err(self.failed(format!(
+                "node {node}'s authorizer held the request for {took} transitions"
+            )));
         }
         let staged = frame.state.nodes.get(model_name).and_then(|memory| memory.in_flight);
         if staged.is_some() {
@@ -1175,7 +1177,7 @@ fn replay(seed: u64, trace: &str, text: &[u8]) -> Result<String, (String, String
     let mut hearing = Hearing::default();
     let sim = Sim::<ThingsMachine>::start(seed, options, &mut hearing)
         .map_err(|failure| (failure.trace, format!("{SIMULATOR}{}", failure.message)))?;
-    let actor = name_at_the_door(&name(RECORD), ID);
+    let actor = actor_name(&name(RECORD), ID);
     let mut run = Replay {
         sim,
         hearing,

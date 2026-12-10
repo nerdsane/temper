@@ -24,7 +24,7 @@
 //! `values_sealed_at_their_version`, none this. It names S-DOOR-03 again once such a plant is caught by it.
 //!
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
-//! outside-door's), and an app's key made under the right name and root but never used to seal anything.
+//! outside-authorizer's), and an app's key made under the right name and root but never used to seal anything.
 //!
 //! It says how many apps made it judged, for the seed's report (`judged`): none on a run that never reaches its end.
 
@@ -208,7 +208,7 @@ impl Invariant for MadeKeysInTheTable {
 /// - A refusal of a write the policy permits. The install path sends the write again until it goes through, so a run in
 ///   which it never does fails the quiet phase.
 /// - A value that opens to bytes other than those sent: a `Secret` keeps its bytes from the suite (S-DOOR-09).
-/// - A request the door refuses before any log hears it, such as one naming an app of another tenant.
+/// - A request the authorizer refuses before any log hears it, such as one naming an app of another tenant.
 #[derive(Default)]
 pub struct ValuesSealedAtTheirVersion {
     /// How many of the client's finished asks (a) has read.

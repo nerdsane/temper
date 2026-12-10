@@ -16,7 +16,7 @@ use temper_ir::hash::sha256;
 use temper_ir::json::{Json, json_from_text, key_from_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths};
-use temper_ir::kinds::door::{Destination, Door};
+use temper_ir::kinds::integration::{Destination, Integration};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Count, DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_WINDOW,
@@ -33,7 +33,7 @@ use crate::log::{
     Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_follow_on, read_position,
     read_value, write, write_follow_on, write_value,
 };
-use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
+use crate::module_call::{EgressHeard, EgressRequest, ModuleEnded, read_place};
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
 /// declares could have, since a declared name holds no `-`.
@@ -66,7 +66,7 @@ pub enum AttemptEnd {
     Unknown,
     /// Any other answer that is not a 2xx, or a response that does not decode.
     Failed,
-    /// The door refused it, so nothing left on the hop it names.
+    /// The authorizer refused it, so nothing left on the hop it names.
     Refused,
 }
 
@@ -276,7 +276,7 @@ pub enum AttemptHeard {
     Transient,
     Unknown,
     Failed,
-    /// The door refused it, with what its `refused` path's move takes.
+    /// The authorizer refused it, with what its `refused` path's move takes.
     Refused(Vec<(String, Value)>),
 }
 
@@ -333,18 +333,22 @@ pub enum EffectAsk {
         ended: ModuleEnded,
         instructions: Count,
     },
-    /// The run of a calling module keyed so asks for its door call at this place, under this holder's epoch, having run
-    /// this many instructions. It answers with a [`crate::module_call::DoorGoAhead`]: the reply its journal holds there,
+    /// The run of a calling module keyed so asks for its egress call at this place, under this holder's epoch, having run
+    /// this many instructions. It answers with a [`crate::module_call::EgressGoAhead`]: the reply its journal holds there,
     /// the go-ahead for a start it journals now, or a stop (S-MODULE-11).
-    DoorCall {
+    EgressCall {
         key: String,
         place: u32,
-        request: DoorRequest,
+        request: EgressRequest,
         epoch: u64,
         instructions: Count,
     },
-    /// That door call ended. It answers with what the journal holds of it then, which the module is handed.
-    DoorEnded { key: String, place: u32, heard: DoorHeard },
+    /// That egress call ended. It answers with what the journal holds of it then, which the module is handed.
+    EgressEnded {
+        key: String,
+        place: u32,
+        heard: EgressHeard,
+    },
 }
 
 pub(crate) fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -455,7 +459,7 @@ impl EffectAsk {
                 ended.put(&mut out)?;
                 put_number(instructions.0, &mut out);
             }
-            Self::DoorCall {
+            Self::EgressCall {
                 key,
                 place,
                 request,
@@ -469,7 +473,7 @@ impl EffectAsk {
                 put_number(*epoch, &mut out);
                 put_number(instructions.0, &mut out);
             }
-            Self::DoorEnded { key, place, heard } => {
+            Self::EgressEnded { key, place, heard } => {
                 out.push(b'f');
                 put_text(key, &mut out)?;
                 put_number(u64::from(*place), &mut out);
@@ -513,17 +517,17 @@ impl EffectAsk {
                 ended: ModuleEnded::read(&mut reader)?,
                 instructions: Count(reader.number()?),
             },
-            b'd' => Self::DoorCall {
+            b'd' => Self::EgressCall {
                 key: reader.text()?,
                 place: read_place(&mut reader)?,
-                request: DoorRequest::read(&mut reader)?,
+                request: EgressRequest::read(&mut reader)?,
                 epoch: reader.number()?,
                 instructions: Count(reader.number()?),
             },
-            b'f' => Self::DoorEnded {
+            b'f' => Self::EgressEnded {
                 key: reader.text()?,
                 place: read_place(&mut reader)?,
-                heard: DoorHeard::read(&mut reader)?,
+                heard: EgressHeard::read(&mut reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -1135,9 +1139,9 @@ impl EffectsSoFar {
 
 /// The destination this name is, among those the bundle declares.
 pub(crate) fn destination_named<'a>(app: &'a App, name: &Name) -> Option<&'a Destination> {
-    app.doors
+    app.integrations
         .iter()
-        .filter_map(Door::destination)
+        .filter_map(Integration::destination)
         .find(|destination| destination.name == *name)
 }
 

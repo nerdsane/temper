@@ -71,7 +71,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | No credential, and `Bearer nonsense` | 401 each | |
 | `Loan('')/App.lend`, and `GET Loan('')` | 503 each | An empty id reads as an outage. Finding 58 |
 | `Loan('<id>')/App.lend` with ids of 150, 180, 255 and 300 bytes | 200 and 200, then no answer within curl's 120 s for the 255- and 300-byte ids | The node logged `the store gave up on ...: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one. An actor's directory under `--data` is named by its whole name, 73 bytes before the id here, and an OS file system's names stop at 255 bytes, while `RECORD_ID` allows 1024. Finding 59, and the simulated disk takes a name of any length, finding 61 |
-| `GET /status` and `GET /status/<app>` as platform | 503 each | The node logged `the door of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")`. Not wired: `docs/NOT-WIRED.md` says only the simulator's shell answers what a status asks of the node, so `temper-serve` sends the ask to its door as if `reports-of-the-nodes` were an actor |
+| `GET /status` and `GET /status/<app>` as platform | 503 each | The node logged `the authorizer of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")`. Not wired: `docs/NOT-WIRED.md` says only the simulator's shell answers what a status asks of the node, so `temper-serve` sends the ask to its authorizer as if `reports-of-the-nodes` were an actor |
 
 ### A second version, and restarts
 
@@ -115,7 +115,7 @@ A first try at `1fd834e6`, main at `11c17197`, stopped where run 1 did: admissio
 | `renew` of `drill`, on the node still told of the first version | 422 `A loan is renewed at most twice.` |
 | The node killed and started told of the second version's hash | `drill` read as before. One more `renew` 200, at position 3, and the next 422 with `A loan is renewed at most three times.`: the node runs the second version, which the app's owner was refused, and each answer names `"bundle":"445b391d..."`, the first. Finding 75 |
 | The node killed and started again | `hammer`, `saw` and `drill` read as they were, and `give_back` of `hammer` 200 at position 3 |
-| `GET /status` as platform | 503 `unavailable`, and the node's log says `the door of reports-of-the-nodes could not read what it was asked`. Not wired, as in run 2 |
+| `GET /status` as platform | 503 `unavailable`, and the node's log says `the authorizer of reports-of-the-nodes could not read what it was asked`. Not wired, as in run 2 |
 | SIGTERM | the node ended within a second |
 
 ## After the fix for finding 58, at `4405175b`

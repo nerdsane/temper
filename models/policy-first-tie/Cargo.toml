@@ -2,7 +2,7 @@
 name = "policy-first-tie"
 version = "0.1.0"
 edition = "2024"
-description = "Walks the policy-first model and holds the production move machine, under its Cedar door, to it"
+description = "Walks the policy-first model and holds the production move machine, under its Cedar authorizer, to it"
 
 [dependencies]
 small = { path = "../kernel/stateright/small" }

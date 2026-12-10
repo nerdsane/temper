@@ -254,7 +254,7 @@ class Execution:
 
     def refused(self, why, i, x):
         self.note(f"refused {why}")
-        # Turned away at the door. Neither reason changes what the lower models hold, and the limit
+        # Turned away at the authorizer. Neither reason changes what the lower models hold, and the limit
         # this replay gives the mailbox is too high to fill, so they take no step here.
         if why in ("full", "hook"):
             return []

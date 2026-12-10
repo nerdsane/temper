@@ -122,7 +122,7 @@ model leaves out, and it samples: a difference no sample reaches stays unseen.
 - For a liveness rule, the move a path names commits if its status and guard allow it and nothing it evaluates
   stops on a count below zero. A move is refused here only for those, so `ending_action_arrives` shows only
   that it is not refused for them. The Rust kernel can also refuse it for a reached budget or chain bound
-  (S-WORK-09), at the door at fire time (S-AUTH-06), by a run-time rule check or a rule it could not read
+  (S-WORK-09), at the authorizer at fire time (S-AUTH-06), by a run-time rule check or a rule it could not read
   (S-VERIFY-06, `RuleUnreadable`), or because evaluating it passed the step's own limits on an expression's
   depth and a move's work (`StepError::Limit`, which is `Refusal::CouldNotRun` or
   `Refusal::EffectCannotApply`). A fire or an intent refused so writes no record, which is the step `.giveUp` here, and a message or a call refused so takes a
@@ -182,7 +182,7 @@ value, even where it would stop on a count below zero: the Rust rule check would
   - Helper facts and proof steps are lists there, and here each rule has at most one helper per record.
   - Created and updated stamps, and `Field.initial` as a field's own: here a first move's action carries
     the whole row it starts from, so two first moves on one type could differ, which only widens the model.
-- Claims and unique keys, policy and principals, doors and module contracts as anything but any
+- Claims and unique keys, policy and principals, authorizers and module contracts as anything but any
   input, messages to other apps, timer cancel, deletes, deploys and converters. An app that cancels a timer
   can't be written here, so nothing here is about one.
 - S-VERIFY-03's new default, a cross-record rule that holds only when no message between its records

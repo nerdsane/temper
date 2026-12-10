@@ -431,7 +431,7 @@ impl Model for MadeRecords {
                 next.deployed = true;
             }
             // The caller's request names a ticket by the id make 0 is minted under, so its first move would hold that
-            // id before the make arrives, unless the door refuses an id in the minted form.
+            // id before the make arrives, unless the authorizer refuses an id in the minted form.
             Step::CallerAsks => {
                 let MadeId::Minted { step } = self.make(0).id else {
                     return None;

@@ -5,11 +5,11 @@
 //! built-ins, which sit under every app's own (S-POLICY-09) and take no input. So the compiler's dump of every target
 //! of each kernel crate, after name resolution and macro expansion, must show none of them built anywhere else, and no
 //! kernel code may add to what an app's IR holds: a route as an ordinary record, a label or a setting would be one of
-//! those. Reading them, as every door does, is what they are for.
+//! those. Reading them, as every integration does, is what they are for.
 //!
 //! Each of them must be seen built at least once, so one that is renamed can't go on being built unread. What this
 //! can't see: a second type that plays a route and is none. Whatever that serves is outside the IR's
-//! `doors`, which is what S-DOOR-11's serving reads, and SPEC's plant for this entry is a route made of the IR's
+//! `integrations`, which is what S-DOOR-11's serving reads, and SPEC's plant for this entry is a route made of the IR's
 //! own kinds. The script builds this file alone, as a program.
 //!
 //! The compiler's tree names a type only where the code names it, so `Self { .. }`, `Self::Route(r)` and a call to a
@@ -32,10 +32,10 @@ use reading::{Crate, Result, Workspace, finish, scans, workspace};
 
 /// The kinds that hold a power, as they sit in the IR.
 const POWERS: [&str; 8] = [
-    "kinds::door::Route",
-    "kinds::door::KeyHandle",
-    "kinds::door::Destination",
-    "kinds::door::Door::",
+    "kinds::integration::Route",
+    "kinds::integration::KeyHandle",
+    "kinds::integration::Destination",
+    "kinds::integration::Integration::",
     "kinds::policy::Policy",
     "kinds::policy::Statement",
     "kinds::module::ModuleContract",
@@ -51,11 +51,11 @@ const THE_LIBRARYS: (&str, &str) = ("temper-policy", "statements::built_in_state
 /// What the library's built-ins give, as the MIR writes the return type, after `std::vec::` or `alloc::vec::`.
 const THE_LIBRARYS_GIVE: &str = "Vec<temper_ir::kinds::policy::Statement>";
 /// An app's lists that hold a power.
-const HELD_LISTS: [&str; 4] = ["doors", "statements", "module_contracts", "policy"];
+const HELD_LISTS: [&str; 4] = ["integrations", "statements", "module_contracts", "policy"];
 /// What adds to a list or replaces it.
 const WRITES: [&str; 5] = ["push", "extend", "insert", "append", "retain"];
 /// The prefix of a power's variants in the MIR, where a pattern is never written out, so naming one is building it.
-const VARIANTS: &str = "kinds::door::Door::";
+const VARIANTS: &str = "kinds::integration::Integration::";
 /// What `derive` may write that builds a power, each a copy of one or the type's empty value. A derive's impl stands at
 /// the word in the attribute, and no other impl stands at a word.
 const DERIVES: [&str; 2] = ["Clone", "Default"];
@@ -263,7 +263,7 @@ fn is_the_compilers_own(ws: &Workspace, owner: &str) -> bool {
     word.is_some_and(|word| DERIVES.contains(&word))
 }
 
-/// The power this statement builds: `Route { .. }`, or a variant of a door by name, whether called or passed.
+/// The power this statement builds: `Route { .. }`, or a variant of an integration by name, whether called or passed.
 fn builds_a_power(line: &str) -> Option<&'static str> {
     if let Some((_, right)) = line.split_once(" = ") {
         let right = right.strip_prefix("temper_ir::").unwrap_or(right);
@@ -449,7 +449,7 @@ fn is_the_types_own(owner: &str, path: &str) -> bool {
     of_kinds && (derived || declares)
 }
 
-/// The path into the IR this line names, if it names one: `kinds::door::Route`.
+/// The path into the IR this line names, if it names one: `kinds::integration::Route`.
 fn into_the_ir(line: &str) -> Option<&str> {
     let (_, after) = line.split_once(" ~ temper_ir[")?;
     let (_, after) = after.split_once("]::")?;

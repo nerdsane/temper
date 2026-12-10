@@ -1,7 +1,7 @@
 //! The policy holds by its text: what each fixture bundle's policy says of a caller's move, written out by hand as a
 //! table read off that bundle's own text, and every outcome an observer sees held to it.
 //!
-//! `inv_door` asks the one door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
+//! `inv_authz` asks the one authorizer again, so it can't see an authorizer that is itself wrong, nor a kernel that asks the authorizer
 //! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no
 //! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, the
 //! roles it holds or the agent's kind, actions, record type, the state the record is in) -> permit or refuse`, and
@@ -67,7 +67,7 @@
 //!
 //! What it covers, each ID on another hand's plant it catches (run/unit-notes/suite-coverage.md): S-AUTH-07, a
 //! follow-on acts with the principal its cause's commit stored, never as the platform. Its plant, the plant writer's
-//! plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch, asks the door of a message's move as the
+//! plants/S-AUTH-07/a-message-is-authorized-as-the-platform.patch, asks the authorizer of a message's move as the
 //! platform, so a take or an outcome's move the relay permits its sender's person is refused; caught at 50 of seeds
 //! 0-63 (run/logs/dstp-policy-inv/). The storm of every invariant's clean seeds 0 to 3 reach few follow-ons, so its
 //! plants, and plants/S-AUTH-07/a-delivered-move-is-journaled-as-the-platform.patch, were missed or cut short there in
@@ -78,9 +78,9 @@
 //! covers = ["S-AUTH-07"] owner = "dstp-policy"
 //! route = "dst"
 //!
-//! Not yet covered: the-door-is-asked-as-a-person-whoever-calls needs a fixture that permits some kind of caller other
+//! Not yet covered: the-authorizer-is-asked-as-a-person-whoever-calls needs a fixture that permits some kind of caller other
 //! than a person a move no person may make (the ticket, which follows once the storm installs it); triage T3's
-//! the-door-asked-as-a-person, which it catches, is filed against no invariant.
+//! the-authorizer-asked-as-a-person, which it catches, is filed against no invariant.
 //!
 //! Known gaps:
 //! - A refusal a client heard is judged under the states its record stood in from the last look before its ask: a
@@ -135,7 +135,7 @@ enum FromState {
     /// deny has none.
     Any,
     /// No record of its type stands: a statement whose condition reads the record holds nothing of one that isn't
-    /// there (`PolicyDoor::of_nothing`).
+    /// there (`Authorizer::of_nothing`).
     Absent,
     /// The record stands in this status.
     Status(&'static str),
@@ -2084,9 +2084,9 @@ fn noted_waits() -> Result<Loaded, String> {
     const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
     const POKE: &str = "pure def poke_guard";
     const HOOKS: &str = r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle"] })"#;
-    const DOORS: &str = "pure val doors: List[DoorDecl] = [";
+    const INTEGRATIONS: &str = "pure val integrations: List[IntegrationDecl] = [";
     apps::waits_edited(|text| {
-        if ![ROW, ASKS, OPEN, OPENED, POKE, HOOKS, DOORS]
+        if ![ROW, ASKS, OPEN, OPENED, POKE, HOOKS, INTEGRATIONS]
             .iter()
             .all(|line| text.contains(line))
         {
@@ -2098,7 +2098,7 @@ fn noted_waits() -> Result<Loaded, String> {
              or_else(i.tag, \"untagged\") }},\n    follow: [],\n  }}\n  {POKE}"
         );
         let route = format!(
-            "{DOORS}\n    RouteDoor({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
+            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
              key: \"token_key\",\n      header: \"x-hook-token\",\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
              id: FromBody(\"/id\"), inputs: [{{ field: \"label\", part: FromBody(\"/label\") }}, {{ field: \"tag\", \
              part: FromBody(\"/tag\") }}] }}],\n    }}),"
@@ -2126,7 +2126,7 @@ fn noted_waits() -> Result<Loaded, String> {
                 r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle", "note"] })"#,
                 1,
             )
-            .replacen(DOORS, &route, 1),
+            .replacen(INTEGRATIONS, &route, 1),
         )
     })
 }
@@ -3255,7 +3255,7 @@ fn states_since(
 /// comes only from a grant (S-POLICY-03).
 ///
 /// Whose grants those are is SPEC's rule, applied to what the client saw: "an agent acting for a person holds that
-/// person's grants (roles and groups) at the policy door, and none by its own id" (S-AUTH-08 and S-POLICY-03, Sesh's
+/// person's grants (roles and groups) at the authorizer, and none by its own id" (S-AUTH-08 and S-POLICY-03, Sesh's
 /// decision 134, "I think it gets the person's roles."). Any other caller holds the grants that name it. An agent
 /// acting for no one holds none.
 fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal) -> Result<Vec<BTreeSet<String>>, String> {

@@ -212,11 +212,11 @@ pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
 /// A commit of a control actor its client heard answered: the actor, the transition it was heard at, and its position.
 pub type ControlCommit = (String, usize, u64);
 
-/// A handler's run that began on a node, as its `Event::Started` came, or a request its node's door answered itself
-/// (`World::doors_answered`), which begins and ends at once: which life of which node, when on that node's monotonic
+/// A handler's run that began on a node, as its `Event::Started` came, or a request its node's request handler answered itself
+/// (`World::intercepted_requests`), which begins and ends at once: which life of which node, when on that node's monotonic
 /// clock and at which transition, of which actor and request, after how many of the client's moments
 /// (`Heard::sent_at`), whether its node held the actor's app's control actor then, the actor's epoch the run was under
-/// (none at a door), and when on that clock and at which transition it finished, once it has (`Event::Finished`). A run
+/// (none for an intercepted request), and when on that clock and at which transition it finished, once it has (`Event::Finished`). A run
 /// reads its node's clock somewhere between its start and its end, so what it decided under is read over that span.
 #[derive(Clone, Debug)]
 pub struct RunStarted {
@@ -316,7 +316,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_due_armings::DueArmingsEndWithNothingAsking::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
-        Box::new(super::inv_door::DoorHolds::default()),
+        Box::new(super::inv_authz::AuthzHolds::default()),
         Box::new(super::inv_grants::GrantsReachInTime::default()),
         Box::new(super::inv_grants_told::GrantsHeldAsTold::default()),
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
@@ -324,7 +324,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
         Box::new(super::inv_deploy::ADeployAsksOnce::default()),
         Box::new(super::inv_pointer::ADeployFlipsFromItsParent::default()),
-        Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
+        Box::new(super::inv_modules::EgressCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
         Box::new(super::inv_vault::MadeKeysInTheTable::default()),
@@ -705,7 +705,7 @@ impl<'a> Observed<'a> {
         self.views().iter().find(|view| view.id() == node)
     }
 
-    /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
+    /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's record set
     /// gives it (`t<tenant>-a<app>-<Set>-<id>`), as `temper_kernel::scope::mint_running` reads it.
     #[must_use]
     pub const fn actors(&self) -> &[String] {

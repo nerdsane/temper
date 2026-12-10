@@ -8,14 +8,14 @@
 //! what [`values`] makes of the contract's types. This crate decides nothing about what an answer means: the spec does
 //! (S-MODULE-06), and a failed call is only a [`FailedCall`] for its caller to journal.
 //!
-//! A calling module's run (S-MODULE-11) is one instance too, on an engine of its own that can wait: its one door function,
-//! in [`door`]'s form, hands each request to the [`ModuleDoor`] its runner gave it, and the instance waits, kept while that
+//! A calling module's run (S-MODULE-11) is one instance too, on an engine of its own that can wait: its one egress function,
+//! in [`egress`]'s form, hands each request to the [`ModuleEgress`] its runner gave it, and the instance waits, kept while that
 //! call is in flight (S-MODULE-09), for the reply the run's journal holds. A run its runner is told not to go on is dropped
 //! where it waits.
 
 #![forbid(unsafe_code)]
 
-pub mod door;
+pub mod egress;
 pub mod imports;
 pub mod values;
 
@@ -35,25 +35,25 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
-use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{CallLimits, DeclaredInputs, EgressReply, EgressRequest, ModuleEnded, RunStopped};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, Scoped, ScopedMap};
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
 
-use crate::imports::{DEBUG_MESSAGE, DOOR_CALL, ImportRefused};
+use crate::imports::{DEBUG_MESSAGE, EGRESS_CALL, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
 
-/// A door call under way, which owns all it says, and comes to what the module is handed or to the run's stop.
-pub type DoorAsked = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>>;
+/// An egress call under way, which owns all it says, and comes to what the module is handed or to the run's stop.
+pub type EgressAsked = Pin<Box<dyn Future<Output = Result<EgressReply, RunStopped>> + Send>>;
 
-/// What a calling module's run calls the door through, given each call's place, its request and the instructions the run
+/// What a calling module's run calls the egress adapter through, given each call's place, its request and the instructions the run
 /// has run so far, charged if the kernel ends the run there: the node-local runner that asks its actor through the seam to
-/// journal each call's start, takes the rechecked reply as its go-ahead, sends it through the one egress door, and journals
+/// journal each call's start, takes the rechecked reply as its go-ahead, sends it through the single egress adapter, and journals
 /// its end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
-pub type ModuleDoor = Box<dyn FnMut(u32, DoorRequest, Count) -> DoorAsked + Send>;
+pub type ModuleEgress = Box<dyn FnMut(u32, EgressRequest, Count) -> EgressAsked + Send>;
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub enum LoadRefused {
     WrongEngine(String),
     /// It imports what no module may (S-MODULE-01).
     Import(ImportRefused),
-    /// Its imports passed, and this host has no function for one of them, as for a calling module's door.
+    /// Its imports passed, and this host has no function for one of them, as for a calling module's egress.
     NotLinked(String),
 }
 
@@ -169,19 +169,19 @@ impl ResourceLimiter for Held {
 struct CallState {
     held: Held,
     debug: DebugMessages,
-    /// A calling module's run's way to the door, which a pure module's call has none of.
-    door: Option<RunsDoor>,
+    /// A calling module's run's way to the egress adapter, which a pure module's call has none of.
+    egress: Option<RunsEgress>,
 }
 
-/// What a calling module's run calls the door through, and how far it has got.
-struct RunsDoor {
-    /// The runner's door.
-    door: ModuleDoor,
+/// What a calling module's run calls the egress adapter through, and how far it has got.
+struct RunsEgress {
+    /// The runner's egress.
+    egress: ModuleEgress,
     /// The destinations its contract declares, by which its requests name one.
     destinations: Vec<Name>,
     /// The form of reply it was built against, which says how a reply too large to hand over reaches it.
-    reply_form: door::ReplyForm,
-    /// The place of its next door call.
+    reply_form: egress::ReplyForm,
+    /// The place of its next egress call.
     place: u32,
     /// The instructions it started with, from which what it has run so far is told.
     instructions: u64,
@@ -200,39 +200,39 @@ fn debug_message(mut call: StoreContextMut<'_, CallState>, (message,): (WasmList
     Ok((true,))
 }
 
-/// What the door's function comes to for the engine: its reply written, or the error that ends the run where it waits.
-type DoorCallEnded = Result<(), wasmtime::Error>;
+/// What the egress adapter's function comes to for the engine: its reply written, or the error that ends the run where it waits.
+type EgressCallEnded = Result<(), wasmtime::Error>;
 
-/// The door's one call function, a calling module's other import (S-MODULE-01): it hands the request to the run's door and
+/// The egress adapter's one call function, a calling module's other import (S-MODULE-01): it hands the request to the run's egress and
 /// waits for the reply, which is what the run's journal holds of that call. A run told not to go on ends here, and so does
 /// a request its form can't say, which the form checked at load leaves none of. The deadline counts again from each reply,
 /// since it stops what a module computes and not the time a destination takes.
-fn door_call<'a>(
+fn egress_call<'a>(
     mut call: StoreContextMut<'a, CallState>,
     parameters: &'a [Val],
     results: &'a mut [Val],
-) -> Box<dyn Future<Output = DoorCallEnded> + Send + 'a> {
+) -> Box<dyn Future<Output = EgressCallEnded> + Send + 'a> {
     Box::new(async move {
         let left = call.get_fuel().unwrap_or(0);
-        let Some(runs) = call.data_mut().door.as_mut() else {
-            return Err(wasmtime::Error::msg("a pure module has no door"));
+        let Some(runs) = call.data_mut().egress.as_mut() else {
+            return Err(wasmtime::Error::msg("a pure module has no egress"));
         };
         let request = match parameters {
-            [request] => door::request_of(request, &runs.destinations),
+            [request] => egress::request_of(request, &runs.destinations),
             _ => None,
         };
         let (Some(request), [reply]) = (request, results) else {
             runs.stopped = true;
-            return Err(wasmtime::Error::msg("a door call the run can't make"));
+            return Err(wasmtime::Error::msg("an egress call the run can't make"));
         };
         let place = runs.place;
         runs.place = place.saturating_add(1);
         let spent = Count(runs.instructions.saturating_sub(left));
-        let asked = (runs.door)(place, request, spent);
+        let asked = (runs.egress)(place, request, spent);
         match asked.await {
-            Ok(heard) => *reply = door::reply_to_val(&heard, runs.reply_form),
+            Ok(heard) => *reply = egress::reply_to_val(&heard, runs.reply_form),
             Err(RunStopped) => {
-                if let Some(runs) = call.data_mut().door.as_mut() {
+                if let Some(runs) = call.data_mut().egress.as_mut() {
                     runs.stopped = true;
                 }
                 return Err(wasmtime::Error::msg("the run is not to go on"));
@@ -269,8 +269,8 @@ pub fn engine_settings() -> Result<Config, LoadRefused> {
 pub struct ModuleHost {
     engine: Engine,
     linker: Linker<CallState>,
-    /// The engine a calling module's run waits on its door calls under, which shares every setting a compiled module
-    /// depends on with the other, and the linker that holds its door.
+    /// The engine a calling module's run waits on its egress calls under, which shares every setting a compiled module
+    /// depends on with the other, and the linker that holds its egress.
     calling: Engine,
     calling_linker: Linker<CallState>,
 }
@@ -304,7 +304,7 @@ impl ModuleHost {
             .map_err(refused)?;
         calling_linker
             .root()
-            .func_new_async(DOOR_CALL, door_call)
+            .func_new_async(EGRESS_CALL, egress_call)
             .map_err(refused)?;
         Ok(Self {
             engine,
@@ -341,13 +341,13 @@ impl ModuleHost {
             NotLoaded::EngineRefused(why) => LoadRefused::WrongEngine(why),
         })?;
         imports::allowed(engine, &contract.form, &read).map_err(LoadRefused::Import)?;
-        let reply_form = match door::door_import(engine, &contract.form, &read) {
-            door::DoorImport::Of(form) => form,
-            // It makes no door call, so no reply is handed to it in any form.
-            door::DoorImport::None => door::ReplyForm::WithTooLarge,
-            door::DoorImport::NotOfTheForm => {
+        let reply_form = match egress::egress_import(engine, &contract.form, &read) {
+            egress::EgressImport::Of(form) => form,
+            // It makes no egress call, so no reply is handed to it in any form.
+            egress::EgressImport::None => egress::ReplyForm::WithTooLarge,
+            egress::EgressImport::NotOfTheForm => {
                 return Err(LoadRefused::NotLinked(format!(
-                    "its {DOOR_CALL} is not of the door's one form for its contract's destinations"
+                    "{EGRESS_CALL} does not match the declared destinations and reply type"
                 )));
             }
         };
@@ -374,13 +374,13 @@ pub struct LoadedModule {
     answer: Type,
     /// A calling module's destinations, which a pure module has none of.
     destinations: Option<Vec<Name>>,
-    /// The form of the door's reply it was built against.
-    reply_form: door::ReplyForm,
+    /// The form of the egress adapter's reply it was built against.
+    reply_form: egress::ReplyForm,
 }
 
 impl LoadedModule {
-    /// A store for one call or one run, under this module's limits, with the run's door if it has one.
-    fn store(&self, door: Option<RunsDoor>) -> Store<CallState> {
+    /// A store for one call or one run, under this module's limits, with the run's egress if it has one.
+    fn store(&self, egress: Option<RunsEgress>) -> Store<CallState> {
         let state = CallState {
             held: Held {
                 memory_allowed: self.limits.memory,
@@ -389,7 +389,7 @@ impl LoadedModule {
                 over: false,
             },
             debug: DebugMessages::default(),
-            door,
+            egress,
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.held);
@@ -417,12 +417,12 @@ impl LoadedModule {
     }
 
     /// One run of a calling module, in a new store and a new instance, both dropped when it ends, kept while each of its
-    /// door calls is in flight. Its limits count from its first line, a replay's included (S-MODULE-09). A run its door
+    /// egress calls is in flight. Its limits count from its first line, a replay's included (S-MODULE-09). A run its egress
     /// was told not to go on comes to no report: what it came to is what its journal says.
-    pub async fn run_calling(&self, inputs: &DeclaredInputs, door: ModuleDoor) -> Result<CallReport, RunStopped> {
+    pub async fn run_calling(&self, inputs: &DeclaredInputs, egress: ModuleEgress) -> Result<CallReport, RunStopped> {
         let Count(instructions) = self.limits.instructions;
-        let runs = RunsDoor {
-            door,
+        let runs = RunsEgress {
+            egress,
             destinations: self.destinations.clone().unwrap_or_default(),
             reply_form: self.reply_form,
             place: 0,
@@ -435,8 +435,8 @@ impl LoadedModule {
             Err(_) => Err(FailedCall::CouldNotCall),
         };
         let left = store.get_fuel().unwrap_or(0);
-        let CallState { debug, door, .. } = store.into_data();
-        if door.is_none_or(|runs| runs.stopped) {
+        let CallState { debug, egress, .. } = store.into_data();
+        if egress.is_none_or(|runs| runs.stopped) {
             return Err(RunStopped);
         }
         Ok(CallReport {
@@ -583,13 +583,13 @@ impl AppModules {
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
-    /// that can't start from them is refused by name and nothing runs (S-MODULE-04). A calling module's run calls the door
-    /// through `door`, and a pure module's call never does.
+    /// that can't start from them is refused by name and nothing runs (S-MODULE-04). A calling module's run calls the egress adapter
+    /// through `egress`, and a pure module's call never does.
     pub async fn run(
         &self,
         module: &Name,
         stored: &Value,
-        door: ModuleDoor,
+        egress: ModuleEgress,
     ) -> Result<(ModuleEnded, Count), RunStopped> {
         let contract = self.contracts.iter().find(|contract| contract.name == *module);
         let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
@@ -601,7 +601,7 @@ impl AppModules {
         };
         self.calls.fetch_add(1, Ordering::Relaxed);
         let report = if loaded.is_calling() {
-            loaded.run_calling(&inputs, door).await?
+            loaded.run_calling(&inputs, egress).await?
         } else {
             loaded.call(&inputs)
         };
@@ -614,7 +614,7 @@ impl AppModules {
 }
 
 /// A signing module of one app, loaded from what its verdict named, ready to sign its destination's calls at send time
-/// (S-DOOR-10). The egress door alone calls it, and hands it the keys; nothing else here can.
+/// (S-DOOR-10). The egress adapter alone calls it, and hands it the keys; nothing else here can.
 #[derive(Clone)]
 pub struct Signer {
     contract: ModuleContract,
@@ -670,22 +670,22 @@ fn deadline_in_ticks() -> u64 {
 }
 
 /// A call of a module of this actor's own app (S-MODULE-04): the modules of the app the actor is of, its name read by the
-/// one door (`mint_running`, which the caller makes), so a call reaches only its own app's modules, or none, and then fails
-/// as a call that could not be made. A calling module's run calls the door through `door` (S-MODULE-11). A node's program
+/// scope parser (`mint_running`, which the caller makes), so a call reaches only its own app's modules, or none, and then fails
+/// as a call that could not be made. A calling module's run calls the egress adapter through `egress` (S-MODULE-11). A node's program
 /// and the simulator's node each call this.
 pub async fn run_in_its_app(
     held: &ScopedMap<AppModules>,
     actor: Result<RunningScope, InputError>,
     module: &Name,
     stored: &Value,
-    door: ModuleDoor,
+    egress: ModuleEgress,
 ) -> Result<(ModuleEnded, Count), RunStopped> {
     let app = match actor {
         Ok(RunningScope::Actor(running)) => Some(running.app()),
         Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
     };
     match app.and_then(|app| held.get(&app)) {
-        Some(modules) => modules.run(module, stored, door).await,
+        Some(modules) => modules.run(module, stored, egress).await,
         None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
     }
 }

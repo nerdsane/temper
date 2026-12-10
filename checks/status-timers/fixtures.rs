@@ -6,8 +6,8 @@
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule, and anything else that
 //! stops it exits 2.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -30,7 +30,7 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::read_models::CHECKPOINT_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 
 const WAITS: &str = include_str!("waits.qnt");
 /// The storm's waits (scenarios/suite/apps/waits.qnt), which its crate reads with no marked part, as relay.qnt is read,
@@ -161,7 +161,7 @@ impl Actor {
             control_position: 0,
         };
         Self {
-            machine: under_the_door(TransitionTable::new(app.clone()), serving),
+            machine: with_authorizer(TransitionTable::new(app.clone()), serving),
             seam: Seam {
                 now_ms: STARTS_AT_MS,
                 ..Seam::default()

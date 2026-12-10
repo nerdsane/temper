@@ -24,7 +24,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::{NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, REQUESTS_AT_ONCE, BUCKET_CONNECTIONS};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_sim::{Event, Failure, Options, Scenario, Sim, World};
 use temper_step::TransitionTable;
@@ -112,7 +112,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -189,7 +189,7 @@ fn run(records: usize) -> Done<Measured> {
         let mut sent = vec![];
         for at in (0..records).filter(|at| !committed.contains_key(at)) {
             let id = format!("o{at}");
-            let actor = name_at_the_door(&name(RECORD), &id);
+            let actor = actor_name(&name(RECORD), &id);
             let call = sim.send(NODES[at % NODES.len()], &actor, &a_move(&id), &mut calls).map_err(said)?;
             sent.push((at, call));
         }

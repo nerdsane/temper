@@ -23,9 +23,9 @@
 //!
 //! A grant is one row of this log (S-POLICY-03). Who may change the app (propose, deploy, give or take a grant, read its
 //! proposals) is the policy of the version the pointer names, with the library's built-in statements under it, asked
-//! of that version's door under this log's grants (S-POLICY-09). No rule here names an owner. While the app serves no
+//! of that version's authorizer under this log's grants (S-POLICY-09). No rule here names an owner. While the app serves no
 //! bundle it has no policy, and its maker, whom the platform records from the create-app commit, alone brings its first
-//! (B1). An erased person's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and no one
+//! (B1). An erased person's id is the pseudonym the authorizer never gives out again (S-AUTH-01), so its row stays and no one
 //! acts as it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -56,7 +56,7 @@ use crate::log::{
 };
 use crate::platform::field_in;
 use crate::policy::{
-    Authority, ChangeRequest, HeldGrant, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, holds_the_grants_of,
+    Authority, Authorizer, AuthorizerFactory, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, holds_the_grants_of,
 };
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
@@ -251,9 +251,9 @@ impl ControlRequest {
     }
 
     /// Whether what this asks may be decided by the policy of the version the pointer names, which only a control
-    /// actor's holder has the door of: on an actor with no files it goes to the actor, which has one.
+    /// actor's holder has the authorizer of: on an actor with no files it goes to the actor, which has one.
     #[must_use]
-    pub const fn may_ask_the_door(&self) -> bool {
+    pub const fn needs_authorization(&self) -> bool {
         matches!(
             self,
             Self::MayRead { .. }
@@ -1266,8 +1266,8 @@ fn may_change_the_app(principal: &Principal) -> bool {
 }
 
 /// What a control actor asks of the policy of the version its pointer names (S-POLICY-09). Its holder makes that version's
-/// door as it makes any actor's ([`ByDoors`]). On an actor with no files there is none ([`NoDoor`]).
-pub(crate) trait AsksTheDoor {
+/// authorizer as it makes any actor's ([`WithAuthorizers`]). On an actor with no files there is none ([`NoAuthorizer`]).
+pub(crate) trait AuthorizesControl {
     fn part_readable(
         &self,
         bundle: &str,
@@ -1284,10 +1284,10 @@ pub(crate) trait AsksTheDoor {
     ) -> PolicyAnswer;
 }
 
-/// The doors a holder makes, one for the version it is asked of.
-pub(crate) struct ByDoors<'a, D>(pub(crate) &'a D);
+/// The authorizers a holder makes, one for the version it is asked of.
+pub(crate) struct WithAuthorizers<'a, D>(pub(crate) &'a D);
 
-impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
+impl<D: AuthorizerFactory> AuthorizesControl for WithAuthorizers<'_, D> {
     fn part_readable(
         &self,
         bundle: &str,
@@ -1295,7 +1295,9 @@ impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
         serving_in: &ScopeHandle<AppScope>,
         request: &PartRequest,
     ) -> PolicyAnswer {
-        self.0.door_of_bundle(bundle, app, serving_in).part_readable(request)
+        self.0
+            .authorizer_for_bundle(bundle, app, serving_in)
+            .part_readable(request)
     }
 
     fn change_permitted(
@@ -1305,15 +1307,17 @@ impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
         serving_in: &ScopeHandle<AppScope>,
         request: &ChangeRequest,
     ) -> PolicyAnswer {
-        self.0.door_of_bundle(bundle, app, serving_in).change_permitted(request)
+        self.0
+            .authorizer_for_bundle(bundle, app, serving_in)
+            .change_permitted(request)
     }
 }
 
-/// On an actor with no files no door is to hand. What would ask one goes to the actor first
-/// ([`ControlRequest::may_ask_the_door`]), and anything that asks this anyway is never permitted.
-pub(crate) struct NoDoor;
+/// On an actor with no files no authorizer is to hand. What would ask one goes to the actor first
+/// ([`ControlRequest::needs_authorization`]), and anything that asks this anyway is never permitted.
+pub(crate) struct NoAuthorizer;
 
-impl AsksTheDoor for NoDoor {
+impl AuthorizesControl for NoAuthorizer {
     fn part_readable(
         &self,
         _bundle: &str,
@@ -1321,7 +1325,7 @@ impl AsksTheDoor for NoDoor {
         _serving_in: &ScopeHandle<AppScope>,
         _request: &PartRequest,
     ) -> PolicyAnswer {
-        no_door()
+        no_authorizer()
     }
 
     fn change_permitted(
@@ -1331,17 +1335,17 @@ impl AsksTheDoor for NoDoor {
         _serving_in: &ScopeHandle<AppScope>,
         _request: &ChangeRequest,
     ) -> PolicyAnswer {
-        no_door()
+        no_authorizer()
     }
 }
 
-fn no_door() -> PolicyAnswer {
+fn no_authorizer() -> PolicyAnswer {
     PolicyAnswer::EngineError {
-        why: String::from("no door on an actor with no files"),
+        why: String::from("no authorizer on an actor with no files"),
     }
 }
 
-/// What the door said, as a control actor answers it: a refusal by the policy, or no decision at all.
+/// What the authorizer said, as a control actor answers it: a refusal by the policy, or no decision at all.
 fn refusal_of(answer: &PolicyAnswer) -> Option<ControlRefusal> {
     match answer {
         PolicyAnswer::Permit => None,
@@ -1387,7 +1391,7 @@ struct Control<'a, G, A> {
     asks: &'a A,
 }
 
-impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     /// The loaded bundle of this app: its own machine's when it serves that bundle, else what its node finds.
     fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
         match self.own {
@@ -2226,7 +2230,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 pub(crate) fn run_control(
     holds: &NodeHolds,
     (given, own, follows): (&impl FindsTables, Option<&MoveMachine>, bool),
-    asks: &impl AsksTheDoor,
+    asks: &impl AuthorizesControl,
     request: &[u8],
     txn: &mut impl OnNode,
 ) -> Result<Vec<u8>, MachineError> {

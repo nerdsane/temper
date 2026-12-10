@@ -12,12 +12,12 @@ WIDER = SIZES + ["--size=revocation --set REVOCATIONS=4"]
 M = "src/model.rs"
 P = "src/props.rs"
 
-DOOR = "s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role) && as_the_owner_holds"
+EGRESS = "s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role) && as_the_owner_holds"
 
 LAST_PROPERTY = """        Property::always("an_armed_record_is_moved_by_its_fire", an_armed_record_is_moved_by_its_fire),
 """
 
-# S-AUTH-06: what admission proved of a follow-on, "permitted, for the identity it will act as", is what the door at fire meets:
+# S-AUTH-06: what admission proved of a follow-on, "permitted, for the identity it will act as", is what the authorizer at fire meets:
 # a fire whose armer holds, at that moment, a grant the follow-on's statement lets, passes. Read through the model's own step.
 A_FIRE_ITS_ARMER_MAY_MAKE_PASSES = (P, LAST_PROPERTY, LAST_PROPERTY + """        Property::always("a_fire_its_armer_may_make_passes", |m: &M, s: &State| match s.status {
             Status::Armed(who) if PermittedFollowOns::met_at_fire(s, who) => {
@@ -27,8 +27,8 @@ A_FIRE_ITS_ARMER_MAY_MAKE_PASSES = (P, LAST_PROPERTY, LAST_PROPERTY + """       
         }),
 """)
 
-READS_THE_MEMBERS_GRANT = (M, DOOR, "s.bundle.pass.lets(who) && s.member_holds_its_role && as_the_owner_holds")
-KEEPS_A_REFUSAL = (M, DOOR, DOOR + " && !s.given_back")
+READS_THE_MEMBERS_GRANT = (M, EGRESS, "s.bundle.pass.lets(who) && s.member_holds_its_role && as_the_owner_holds")
+KEEPS_A_REFUSAL = (M, EGRESS, EGRESS + " && !s.given_back")
 
 PLANTS = [
     Plant("control", "check", [], "no plant: every property holds, and which witnesses each size reaches", WIDER),
@@ -36,32 +36,32 @@ PLANTS = [
     Plant(
         "fire-acts-as-the-owner",
         "check",
-        [(M, "if self.door_permits(s, who) {", "if self.door_permits(s, Who::Owner) {")],
+        [(M, "if self.policy_permits(s, who) {", "if self.policy_permits(s, Who::Owner) {")],
         "S-AUTH-07 (a follow-on runs with the principal stored when its commit was made; its planted defect re-arms a timer with "
-        "the platform's identity), S-AUTH-06: at fire the door is asked for the owner, not for the stored armer",
+        "the platform's identity), S-AUTH-06: at fire the authorizer is asked for the owner, not for the stored armer",
         SIZES,
     ),
     Plant(
-        "door-reads-the-members-grant-for-every-armer",
+        "authorizer-reads-the-members-grant-for-every-armer",
         "check",
         [READS_THE_MEMBERS_GRANT],
-        "S-AUTH-06, S-AUTH-04 (the door reads the move's principal): at fire the door reads the member's grant whoever armed it, "
+        "S-AUTH-06, S-AUTH-04 (the authorizer reads the move's principal): at fire the authorizer reads the member's grant whoever armed it, "
         "so an owner's fire is refused once the member's role is taken, though the owner holds what the follow-on needs",
         WIDER,
     ),
     Plant(
-        "door-keeps-a-refusal-after-a-grant-is-given-back",
+        "authorizer-keeps-a-refusal-after-a-grant-is-given-back",
         "check",
         [KEEPS_A_REFUSAL],
-        "S-AUTH-06, S-POLICY-04 (a change applies to every move decided after it is answered): the door at fire refuses a grant "
+        "S-AUTH-06, S-POLICY-04 (a change applies to every move decided after it is answered): the authorizer at fire refuses a grant "
         "that was taken back and given back while the timer waited, as a cached denial would",
         WIDER,
     ),
     Plant(
-        "arm-passes-no-door",
+        "arm-passes-no-authorizer",
         "check",
         [(M, "if s.status != Status::Idle || !s.bundle.arm.lets(who) {", "if s.status != Status::Idle {")],
-        "S-AUTH-04 (every state change passes the one door), S-AUTH-06 (after any move by any principal the policy lets arm it): "
+        "S-AUTH-04 (every state change passes the one authorizer), S-AUTH-06 (after any move by any principal the policy lets arm it): "
         "the arming move is not checked against the arming statement",
         SIZES,
     ),
@@ -85,14 +85,14 @@ PLANTS = [
     ),
 
     Plant("reading-a-fire-its-armer-may-make-passes", "check", [A_FIRE_ITS_ARMER_MAY_MAKE_PASSES],
-          "the property proposed for the two door plants above that aren't caught, with no plant: it should hold", WIDER),
+          "the property proposed for the two authorizer plants above that aren't caught, with no plant: it should hold", WIDER),
     Plant("reading-a-fire-its-armer-may-make-passes-with-the-members-grant", "check",
           [A_FIRE_ITS_ARMER_MAY_MAKE_PASSES, READS_THE_MEMBERS_GRANT],
-          "the proposed property beside door-reads-the-members-grant-for-every-armer", WIDER),
+          "the proposed property beside authorizer-reads-the-members-grant-for-every-armer", WIDER),
     Plant("reading-a-fire-its-armer-may-make-passes-with-a-kept-refusal", "check",
           [A_FIRE_ITS_ARMER_MAY_MAKE_PASSES, KEEPS_A_REFUSAL],
-          "the proposed property beside door-keeps-a-refusal-after-a-grant-is-given-back", WIDER),
+          "the proposed property beside authorizer-keeps-a-refusal-after-a-grant-is-given-back", WIDER),
     Plant("reading-a-fire-its-armer-may-make-passes-acting-as-the-owner", "check",
-          [A_FIRE_ITS_ARMER_MAY_MAKE_PASSES, (M, "if self.door_permits(s, who) {", "if self.door_permits(s, Who::Owner) {")],
+          [A_FIRE_ITS_ARMER_MAY_MAKE_PASSES, (M, "if self.policy_permits(s, who) {", "if self.policy_permits(s, Who::Owner) {")],
           "the proposed property beside fire-acts-as-the-owner, at default, where nothing else catches it", SIZES),
 ]

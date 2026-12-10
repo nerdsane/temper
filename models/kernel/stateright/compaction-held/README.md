@@ -48,7 +48,7 @@ A fourth independent round wrote seven plants from this model's property list an
 
 ## A reading, for Sesh
 
-As in `../compaction`, and now in SPEC as decision 157's reading: an entry stays in the log for its whole window, since a history read through the read door can't reach the columnar copy (`an_entry_stays_for_its_window`).
+As in `../compaction`, and now in SPEC as decision 157's reading: an entry stays in the log for its whole window, since a history read through the read authorizer can't reach the columnar copy (`an_entry_stays_for_its_window`).
 
 C-2 reads S-COMMIT-03's "after which a repeat is treated as new and may apply again" as a promise that it is treated as new: answered from the first receipt past the window would break it. If Sesh reads it as only allowed, the property goes and the witness stays.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Cedar evaluates every permission from the IR's one typed policy, and no policy reaches it as text. From the
 # policy data's own tokens: each kind of statement is the closed list here and holds no free text, so nothing
-# can name an action by a string. From the compiler's MIR of the door: it builds policies with Cedar's syntax
+# can name an action by a string. From the compiler's MIR of the authorizer: it builds policies with Cedar's syntax
 # tree, asks Cedar's authorizer, and calls nothing of Cedar's that reads text but one fixed type name. From
 # cargo: no other crate of ours links Cedar. Through the production loader on fixture apps: a statement that names
 # anything the bundle does not declare is refused, for its reason, and a spec's statement on the app's owners and on
-# each part of the app the library names reaches the IR. Through the production door: a permit and a forbid decide by
+# each part of the app the library names reaches the IR. Through the production authorizer: a permit and a forbid decide by
 # the action's one id, a read gives exactly the fields a statement lets through and withholds the rest, the owners and
 # those parts are decided from the grants, and a part of a statement Cedar has no form for ends in an engine error
 # and is never skipped.

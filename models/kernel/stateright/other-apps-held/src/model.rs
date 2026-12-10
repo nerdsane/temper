@@ -1,6 +1,6 @@
 //! A sender app and a receiver app of one tenant, one message, and what the tenant's platform log and the receiver's bundle can do around it. The
 //! sender's holder reads the platform log at a position and refuses a send to an app deleted or with no bundle. The receiver checks it against what
-//! it serves when it lands, refuses an action it doesn't publish whatever its policy says, decides it through its own door, and dedupes it in its own
+//! it serves when it lands, refuses an action it doesn't publish whatever its policy says, decides it through its own authorizer, and dedupes it in its own
 //! commit. Copies can repeat and land late. A message's outcome goes back to the sender, unless the sender is gone.
 
 use small::{Rule, Small};
@@ -37,7 +37,7 @@ pub struct State {
     pub decided: Option<Outcome>,
     pub applications: u8,
     pub why_refused: Option<Why>,
-    /// What the sender's log says: refused at its door, or the answer it heard.
+    /// What the sender's log says: refused at its authorizer, or the answer it heard.
     pub refused_at_the_sender: bool,
     pub sender_position_read: Option<u8>,
     pub outcome_in_the_sender: Option<Outcome>,
@@ -57,10 +57,10 @@ pub struct State {
     pub unpublished_when_decided: bool,
     /// Ghost: a copy left while the tenant's log showed its receiver gone or with no bundle.
     pub sent_to_a_gone_app: bool,
-    /// Ghost: the receiver applied a thing it doesn't publish or can't read, whatever its door said.
+    /// Ghost: the receiver applied a thing it doesn't publish or can't read, whatever its authorizer said.
     pub applied_past_its_schema: bool,
-    /// Ghost: a person's authority reached the receiver past its own door.
-    pub applied_past_its_door: bool,
+    /// Ghost: a person's authority reached the receiver past its own authorizer.
+    pub applied_without_authorization: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,10 +116,10 @@ pub const RULES: &[Rule] = &[
         size: "default",
     },
     Rule {
-        name: "decided_by_its_own_door",
+        name: "authorized_by_the_receiver",
         entry: "S-WORK-06, S-TENANT-07",
-        says: "a message commits in the receiver only through the receiver's own door",
-        breaks: &["what_is_applied_passed_the_receivers_door"],
+        says: "a message commits in the receiver only through the receiver's own authorizer",
+        breaks: &["applied_messages_are_authorized_by_the_receiver"],
         size: "changed-mind",
     },
     Rule {
@@ -197,7 +197,7 @@ impl Model for OtherApps {
             unpublished_when_decided: false,
             sent_to_a_gone_app: false,
             applied_past_its_schema: false,
-            applied_past_its_door: false,
+            applied_without_authorization: false,
         }]
     }
 
@@ -255,7 +255,7 @@ impl Model for OtherApps {
                     Some(Why::NotPublished)
                 } else if !s.receiver_shape_fits && self.has("checked_against_what_it_serves_now") {
                     Some(Why::NotItsShape)
-                } else if !s.receiver_policy_permits && self.has("decided_by_its_own_door") {
+                } else if !s.receiver_policy_permits && self.has("authorized_by_the_receiver") {
                     Some(Why::ItsPolicy)
                 } else {
                     None
@@ -273,7 +273,7 @@ impl Model for OtherApps {
                         next.decided = Some(Outcome::Applied);
                         next.applications += 1;
                         next.applied_past_its_schema |= !s.receiver_publishes || !s.receiver_shape_fits;
-                        next.applied_past_its_door |= !s.receiver_policy_permits;
+                        next.applied_without_authorization |= !s.receiver_policy_permits;
                     }
                 }
                 next.answer_on_the_wire = true;

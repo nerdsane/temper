@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use temper_ir::hash::hex_of;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, HookMove, Part, Reach, Scheme, VerifierKind};
+use temper_ir::kinds::integration::{Destination, HookMove, Integration, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -151,7 +151,7 @@ pub struct ModuleShown {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DoorShown {
+pub struct DestinationShown {
     pub name: String,
     pub reach: String,
     pub may_repeat: bool,
@@ -165,7 +165,7 @@ pub struct FlowShown {
     pub action: Name,
     pub record: Name,
     pub field: Name,
-    pub door: Name,
+    pub destination: Name,
     pub through: Option<Name>,
     pub declared: bool,
 }
@@ -206,7 +206,7 @@ pub struct PolicySheet {
     pub guards: Vec<GuardShown>,
     pub rules: Vec<RuleShown>,
     pub modules: Vec<ModuleShown>,
-    pub doors: Vec<DoorShown>,
+    pub destinations: Vec<DestinationShown>,
     pub flows: Vec<FlowShown>,
     pub secrets: Vec<SecretShown>,
     pub routes: Vec<RouteShown>,
@@ -639,7 +639,7 @@ fn resends_words(destination: &Destination) -> String {
     }
 }
 
-fn door_shown(app: &App, destination: &Destination) -> DoorShown {
+fn destination_shown(app: &App, destination: &Destination) -> DestinationShown {
     let mut reach = reach_words(&destination.reach);
     if let Some(module) = &destination.middleware {
         reach.push_str(&format!(", signed by {}", middleware_words(app, module)));
@@ -652,7 +652,7 @@ fn door_shown(app: &App, destination: &Destination) -> DoorShown {
             reach.push_str(&format!(" with {}", params.join(", ")));
         }
     }
-    DoorShown {
+    DestinationShown {
         name: destination.name.as_str().to_string(),
         reach,
         may_repeat: destination.may_repeat(),
@@ -663,18 +663,19 @@ fn door_shown(app: &App, destination: &Destination) -> DoorShown {
 }
 
 fn destinations_of(app: &App) -> impl Iterator<Item = &Destination> {
-    app.doors.iter().filter_map(Door::destination)
+    app.integrations.iter().filter_map(Integration::destination)
 }
 
 fn flows_shown(app: &App) -> Vec<FlowShown> {
-    let declared = |door: &Name| destinations_of(app).any(|one| one.name == *door && one.may_carry_personal_data);
+    let declared =
+        |destination: &Name| destinations_of(app).any(|one| one.name == *destination && one.may_carry_personal_data);
     personal_flows(app)
         .into_iter()
         .map(|flow| FlowShown {
             action: flow.action.clone(),
             record: flow.record.clone(),
             field: flow.field.clone(),
-            door: flow.destination.clone(),
+            destination: flow.destination.clone(),
             through: flow.through.cloned(),
             declared: declared(flow.destination),
         })
@@ -707,13 +708,15 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
                 middleware_words(app, module)
             ))
         });
-        let routes = app.doors.iter().filter_map(|door| match door {
-            Door::Route(route) if route.verifier.key == *key => Some(format!(
+        let routes = app.integrations.iter().filter_map(|integration| match integration {
+            Integration::Route(route) if route.verifier.key == *key => Some(format!(
                 "route {} from header {}",
                 route.name.as_str(),
                 route.verifier.header
             )),
-            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+            Integration::Route(_) | Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => {
+                None
+            }
         });
         let all: Vec<String> = calls.chain(routes).collect();
         if all.is_empty() {
@@ -722,28 +725,28 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
             all.join(", ")
         }
     };
-    let handle = |door: &Door| match door {
-        Door::KeyHandle(handle) => Some(SecretShown {
+    let handle = |integration: &Integration| match integration {
+        Integration::KeyHandle(handle) => Some(SecretShown {
             handle: handle.name.as_str().to_string(),
             place: reaches(&handle.name),
         }),
-        Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
+        Integration::Route(_) | Integration::Destination(_) | Integration::Mark(_) => None,
     };
-    app.doors.iter().filter_map(handle).collect()
+    app.integrations.iter().filter_map(handle).collect()
 }
 
 fn routes_shown(app: &App) -> Vec<RouteShown> {
-    let route = |door: &Door| match door {
-        Door::Route(route) => Some(RouteShown {
+    let route = |integration: &Integration| match integration {
+        Integration::Route(route) => Some(RouteShown {
             name: route.name.clone(),
             path: route.path.to_string(),
             verifier: route.verifier.kind.clone(),
             key: route.verifier.key.clone(),
             moves: route.moves.iter().map(hook_move_words).collect(),
         }),
-        Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+        Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => None,
     };
-    app.doors.iter().filter_map(route).collect()
+    app.integrations.iter().filter_map(route).collect()
 }
 
 fn part_words(part: &Part) -> String {
@@ -845,7 +848,7 @@ fn basis_shown(record: &VerdictRecord) -> Vec<(&'static str, Vec<String>)> {
 
 pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
     let app = facts.app;
-    let doors: Vec<DoorShown> = destinations_of(app).map(|one| door_shown(app, one)).collect();
+    let destinations: Vec<DestinationShown> = destinations_of(app).map(|one| destination_shown(app, one)).collect();
     let published = app.actions.iter().filter(|action| action.published);
     PolicySheet {
         bundle: facts.record.key.bundle.clone(),
@@ -876,7 +879,7 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
             .iter()
             .map(|contract| module_shown(contract, facts.record))
             .collect(),
-        doors,
+        destinations,
         flows: flows_shown(app),
         secrets: secrets_shown(app),
         routes: routes_shown(app),
@@ -1077,7 +1080,7 @@ impl PolicySheet {
         }
         self.declared_lines(&mut out);
         self.judged_lines(&mut out);
-        self.door_lines(&mut out);
+        self.destination_lines(&mut out);
         self.found_lines(&mut out);
         out
     }
@@ -1197,41 +1200,41 @@ impl PolicySheet {
         );
     }
 
-    fn door_lines(&self, out: &mut Vec<String>) {
-        heading(out, "Outside doors");
-        let doors = self.doors.iter().map(|door| {
+    fn destination_lines(&self, out: &mut Vec<String>) {
+        heading(out, "Outside destinations");
+        let destinations = self.destinations.iter().map(|destination| {
             vec![
-                door.name.clone(),
-                cell(&door.reach),
-                if door.may_repeat {
+                destination.name.clone(),
+                cell(&destination.reach),
+                if destination.may_repeat {
                     "may repeat"
                 } else {
                     "does not repeat"
                 }
                 .to_string(),
-                yes_or_no(door.may_carry_personal_data),
-                cell(&door.resends),
-                door.deadline_ms.to_string(),
+                yes_or_no(destination.may_carry_personal_data),
+                cell(&destination.resends),
+                destination.deadline_ms.to_string(),
             ]
         });
         table(
             out,
             &[
-                "door",
+                "destination",
                 "reaches",
                 "repeats",
                 "may carry personal data",
                 "after an unknown outcome, resends",
                 "deadline in ms",
             ],
-            doors.collect(),
+            destinations.collect(),
         );
-        heading(out, "Personal values flowing into a door");
+        heading(out, "Personal values flowing into a destination");
         let flows = self.flows.iter().map(|flow| {
             vec![
                 flow.action.as_str().to_string(),
                 format!("{} of {}", flow.field.as_str(), flow.record.as_str()),
-                flow.door.as_str().to_string(),
+                flow.destination.as_str().to_string(),
                 flow.through
                     .as_ref()
                     .map(|module| module.as_str().to_string())
@@ -1244,9 +1247,9 @@ impl PolicySheet {
             &[
                 "move",
                 "personal value",
-                "door",
+                "destination",
                 "through the module",
-                "door declared to carry it",
+                "destination declared to carry it",
             ],
             flows.collect(),
         );

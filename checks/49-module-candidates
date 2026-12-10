@@ -3,7 +3,7 @@
 # is taken (S-MODULE-06's words, which decision 191 (g) takes: so a failed run takes the app's own failed move). The fixture's
 # module call names, for its answer, `done` guarded on a result that worked and `failed` guarded on one that did not;
 # through the production generator and the one loader it loads with that list, and on the production machine under the
-# production Cedar door a result that worked takes done and one that did not takes failed. A first candidate whose guard
+# production Cedar authorizer a result that worked takes done and one that did not takes failed. A first candidate whose guard
 # holds and whose move the policy refuses leaves the outcome refused, the second not taken in its place; a result no
 # candidate's guard takes moves nothing, journaled refused; a one-move list reads as one path does; a late answer, after
 # the record has moved on, takes the candidate from the status it is in now; and a candidate the answer can't be the

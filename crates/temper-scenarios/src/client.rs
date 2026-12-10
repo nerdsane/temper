@@ -6,7 +6,7 @@
 //! node's messaging waits between goes, for as long as a node promises its caller of an ask: temperd's `Node::ask`, as
 //! temper-sim states it (`ASK_WITHIN_MS`, which checks/46-ask-limits-are-the-nodes holds to the runtime's). Whether
 //! what a try heard may be asked again is for its driver to say, as its caller hears it. [`send_now`] makes one try at one
-//! node by the request's [`Way`] in: through the node's door, which `Sim::call` runs as production's `at_the_door` runs
+//! node by the request's [`Way`] in: through the node's request handler, which `Sim::call` runs as production's `intercept` runs
 //! before a node's messaging, or by the node's own send, `Sim::send`. What a request asks is the kernel's to say
 //! ([`Asks::of`]), not this module's.
 //!
@@ -27,10 +27,10 @@ const MOST_DELAY_MS: u64 = 2_000;
 /// How a request goes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
-    /// Through a node's door, as a request from outside goes: it lists an unloaded actor's files before anything
+    /// Through a node's request handler, as a request from outside goes: it lists an unloaded actor's files before anything
     /// claims it.
-    Door,
-    /// Straight to its actor, as a node's shell sends once its door has let a request through.
+    Intercept,
+    /// Straight to its actor, as a node's shell sends once its request handler has let a request through.
     Shell,
 }
 
@@ -211,7 +211,7 @@ pub fn send_now<M: MakesMachine>(
     ask: Ask<'_>,
 ) -> Result<u64, Failure> {
     match ask.way {
-        Way::Door => sim.call(node, ask.actor, ask.body, checks),
+        Way::Intercept => sim.call(node, ask.actor, ask.body, checks),
         Way::Shell => sim.send(node, ask.actor, ask.body, checks),
     }
 }

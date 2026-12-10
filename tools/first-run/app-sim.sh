@@ -175,7 +175,7 @@ while read -r subject role; do
     fi
 done <"$base/out/grants"
 call "${first:-subject-ann}" POST "/apps/$app/bundles" "$bundle"
-# A grant reaches the door when the node next asks for the app's grants.
+# A grant reaches the authorizer when the node next asks for the app's grants.
 sleep 11
 
 # ---- each move, in its order ----

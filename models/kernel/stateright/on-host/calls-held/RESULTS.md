@@ -97,4 +97,4 @@ X-4 at `reply-d1` with a steal and a crash: F4's route, where a takeover comes b
 - Every size `../calls`'s RESULTS.md lists as not run or stopped (`reply-d` at CALL_TRIES 3, `reply-two-calls` with a drop and a lapse, `reply-module-d1` + CALL_TRIES=2, `reply-run-and-call` + CALL_TRIES=2, `reply-n3-d1`, `reply-n3-d` + CALL_TRIES=2, `reply-e4-s1`, `reply-e4-n2` + CALL_TRIES=2), the named choices' other values, `reply-t2`, `reply-slice`, `reply-e3`, `reply-target`.
 - `d-hang` at the fence at the store, and MAX_HANGS at any size but `reply-d-hang`.
 - Any plant at `reply-d` with drops and lapses together, at `reply-two-calls` or `reply-module-d`, or at the comparison sizes, as the round.
-- Nothing ran against the door's code or in the simulator.
+- Nothing ran against the egress adapter's code or in the simulator.

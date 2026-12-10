@@ -30,7 +30,7 @@
 //! `"None"` there are only what the held type reads them as. Where no key holds it (an item, a map's key or value, a
 //! payload, an option's own value) nothing can be left out, so it keeps the sum's form.
 //!
-//! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
+//! A field that must keep a text form declares it (`WireHint::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
 //! numbers' digits through `Int::from_decimal`, and it holds no writer of it, which is the API's.
 

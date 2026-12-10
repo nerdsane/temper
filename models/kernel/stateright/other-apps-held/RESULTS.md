@@ -29,7 +29,7 @@ Against `../other-apps`: `default` and `changed-mind` are the same 65; `gone` ha
 | `the_sender_refuses_what_its_platform_log_says_cant_land` | `gone` | `a_send_to_a_gone_app_is_refused_at_the_sender` | 2 | 14 |
 | `only_what_it_publishes` | `default` | `what_is_applied_was_published_and_fits` | 4 | 36 |
 | `checked_against_what_it_serves_now` | `default` | `what_is_applied_was_published_and_fits` | 4 | 37 |
-| `decided_by_its_own_door` | `changed-mind` | `what_is_applied_passed_the_receivers_door` | 3 | 18 |
+| `authorized_by_the_receiver` | `changed-mind` | `applied_messages_are_authorized_by_the_receiver` | 3 | 18 |
 | `deduped_in_its_own_commit` | `default` | `a_message_applies_at_most_once` | 5 | 39 |
 | `a_refusal_commits_too` | `changed-mind` | `a_refused_message_never_applies_after` | 6 | 65 |
 | `an_outcome_with_no_sender_is_counted` | `gone` | `no_outcome_is_lost_uncounted` | 6 | 90 |

@@ -371,7 +371,7 @@ impl Upload {
                 }
                 next.now += 1;
             }
-            // A read by hash, past whatever record names it: the door only serves what a commit names.
+            // A read by hash, past whatever record names it: the authorizer only serves what a commit names.
             Step::ReadByHash(hash) => {
                 let named = s.log.iter().any(|commit| commit.hash == hash);
                 let gave = self.read_finds(s, hash) && (named || !self.has("served_only_when_a_commit_names_them"));

@@ -1,20 +1,19 @@
 check: a_storm_holds_every_invariant
-why: S-COMMIT-02: the door takes a listing of an actor's files that failed as a listing that found none, so a read of a record that exists answers absent, and absent is built from an error.
+why: S-COMMIT-02: the request handler takes a listing of an actor's files that failed as a listing that found none, so a read of a record that exists answers absent, and absent is built from an error.
 line: where a read is told done
 by: plantwriter
 
-diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
-index fd8ed5bb8..a99b38a3d 100644
---- a/crates/temper-host/src/door.rs
-+++ b/crates/temper-host/src/door.rs
-@@ -41,9 +41,8 @@ pub fn at_the_door<M: MakesMachine>(
-     (now_ms, mono_ms): (u64, u64),
- ) -> AtTheDoor {
+diff --git a/crates/temper-host/src/intercept.rs b/crates/temper-host/src/intercept.rs
+--- a/crates/temper-host/src/intercept.rs
++++ b/crates/temper-host/src/intercept.rs
+@@ -60,9 +60,8 @@
+         return Intercept::FailsAtItsStart(why);
+     }
      match has_files {
--        None => AtTheDoor::ListingFailed,
-         Some(true) => AtTheDoor::ToTheActor,
+-        None => Intercept::ListingFailed,
+         Some(true) => Intercept::ToTheActor,
 -        Some(false) => {
 +        None | Some(false) => {
-             let given = &AtItsTime(given, mono_ms);
-             let held = running.as_ref().ok();
-             let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
+             // A control actor says what its own log says, so it waits for no read of it.
+             let waits = |actor: &ScopeHandle<ActorScope>| {
+                 actor.scope().actor().as_str() != CONTROL_ACTOR && given.follows(&actor.app())

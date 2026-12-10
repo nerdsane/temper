@@ -175,7 +175,7 @@ fn parent() -> App {
             fires: name("Expired"),
         }],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy {

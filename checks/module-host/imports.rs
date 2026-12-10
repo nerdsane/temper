@@ -25,7 +25,7 @@ const NOTHING: &str = "(component)";
 /// Each import a v1 module could reach, or a pure module may not have, by what it stands for.
 const REFUSED_OF_EVERY_FORM: [(&str, &str, &str); 8] = [
     (
-        "an outside call around the door",
+        "an outside call around the egress adapter",
         "http-call",
         r#"(component (import "http-call" (func (param "url" string) (result string))))"#,
     ),
@@ -53,7 +53,7 @@ const REFUSED_OF_EVERY_FORM: [(&str, &str, &str); 8] = [
     ),
     ("debug-message as no function", "debug-message", r#"(component (import "debug-message" (instance)))"#),
 ];
-const IMPORTS_THE_DOOR: &str = r#"(component (import "door-call" (func (param "request" (list u8)) (result (list u8)))))"#;
+const IMPORTS_EGRESS_CALL: &str = r#"(component (import "egress-call" (func (param "request" (list u8)) (result (list u8)))))"#;
 const UNUSED_BESIDE_DEBUG: &str = r#"(component
     (import "debug-message" (func (param "message" (list u8)) (result bool)))
     (import "http-call" (func (param "url" string) (result string))))"#;
@@ -71,7 +71,7 @@ fn an_app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy {
@@ -156,16 +156,16 @@ fn run(both: (&ModuleHost, &Compiler), broken: &mut Vec<String>) {
             }
         }
     }
-    refused_for(both, &pure(), "a pure module with the door's function", "door-call", IMPORTS_THE_DOOR, broken);
-    let read = compiler.read(&calling().form, IMPORTS_THE_DOOR.as_bytes());
+    refused_for(both, &pure(), "a pure module with the egress adapter's function", "egress-call", IMPORTS_EGRESS_CALL, broken);
+    let read = compiler.read(&calling().form, IMPORTS_EGRESS_CALL.as_bytes());
     if read != Read::Taken {
-        broken.push(format!("a calling module with the door's function was refused: {read:?}"));
+        broken.push(format!("a calling module with the egress adapter's function was refused: {read:?}"));
     }
-    // Admission's rule lets a calling module name the door, and this host still has no such function to link. The
+    // Admission's rule lets a calling module name the egress adapter, and this host still has no such function to link. The
     // runner that has one is S-MODULE-11's.
-    match loaded(host, compiler, &calling(), IMPORTS_THE_DOOR) {
+    match loaded(host, compiler, &calling(), IMPORTS_EGRESS_CALL) {
         Err(LoadRefused::NotLinked(_)) => {}
-        other => broken.push(format!("a door with no runner: {:?}", other.map(|_| "loaded"))),
+        other => broken.push(format!("an egress adapter with no runner: {:?}", other.map(|_| "loaded"))),
     }
     if let Err(refused) = loaded(host, compiler, &pure(), DEBUG_ONLY) {
         broken.push(format!("the host would not load a module with only debug-message: {refused:?}"));

@@ -7,13 +7,13 @@
 //! the commit kept a traceparent, and else one of its own, drawn from the actor and the position, as its own id always
 //! is, so a commit told twice is the same. It starts at the move's now and ends when the confirmation was heard.
 //!
-//! A step of a node's outside work, a module call's run or a call through its door, is told as a span of the trace of
+//! A step of a node's outside work, a module call's run or a call through its egress, is told as a span of the trace of
 //! the request behind the move that asked it, its parent that request's span, once it has ended (S-OBSERVE-04). A
 //! step whose move kept no traceparent is in no request's trace and is told nothing of, so a run with no traceparent
 //! says what it said before. A call carries the traceparent that names its own step, so what it reaches joins the trace.
 //!
 //! A request is told as a span of its own, under the span its traceparent names, or a root of a trace drawn for it, and
-//! each ask its shell makes of an actor as a span inside it, with the door's stages and a wake it waited on inside that.
+//! each ask its shell makes of an actor as a span inside it, with the egress adapter's stages and a wake it waited on inside that.
 
 use temper_ir::values::{Name, OpaqueId};
 use temper_ir::views::{Shown, SpanId, TraceId, View};
@@ -32,10 +32,10 @@ pub const MOVED: &str = "move";
 pub const MODULE_RAN: &str = "wasm";
 /// What the node's log line of a module run that did not answer is called, as a view.
 pub const MODULE_FAILED: &str = "module failed";
-/// What a call through the node's door is called, as a view.
-pub const DOOR_CALLED: &str = "door";
-/// What the node's log line of a door call that ended with no 2xx answer is called, as a view.
-pub const DOOR_FAILED: &str = "door failed";
+/// What a call through the node's request handler is called, as a view.
+pub const EGRESS_CALLED: &str = "egress";
+/// What the node's log line of an egress call that ended with no 2xx answer is called, as a view.
+pub const EGRESS_FAILED: &str = "egress failed";
 /// The stages of a move's commit, each a span inside the move's, in the order they run: its handler, a timer entry the
 /// bucket had to hold first, the commit to the node's own database, and the ownership check with its files in the bucket.
 pub const COMMIT_STAGES: [&str; 4] = ["handler", "timer.entry", "wal.commit", "bucket.confirm"];
@@ -126,7 +126,7 @@ impl ToldStep {
         }
     }
 
-    /// Tells this ask, from when the door took it to when it ended, as a `read` named by what it reads (a record or a
+    /// Tells this ask, from when the egress adapter took it to when it ended, as a `read` named by what it reads (a record or a
     /// list) or an `actor.ask` of anything else, with each stage of the wake of its actor it set off inside it, however
     /// short: `woke`, its actor's latest here, which its node hands out once, to the ask it began in (`Woken::told_within`),
     /// so an ask that came to an actor already awake, or already waking, tells none of that wake (B-06).

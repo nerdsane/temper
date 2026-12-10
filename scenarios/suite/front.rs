@@ -1,5 +1,5 @@
 //! The HTTP front of each node, as temper-serve runs production's API: production's own shell loop
-//! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
+//! (`temper_api::shell::answer`) on one node, its asks through that node's request handler by the one client, once each, as a
 //! node's shell asks. Each request begins as serve's does, once: held at its node until the node is ready, then past
 //! what the node asks of its grants before a request (`Sim::before_a_request`). Its nonces are serve's derivation
 //! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md).
@@ -165,9 +165,9 @@ impl Front {
         self.next_caller
     }
 
-    /// These callers' asks of this actor go to its node's door one after the other, in this order, once each has made
+    /// These callers' asks of this actor go to its node's request handler one after the other, in this order, once each has made
     /// one: an ask made sooner waits unsent until the rest are made, as a request's thread at serve's shell may be slow
-    /// to reach its door. Only each caller's first ask of it waits, and one over before it made it lets the rest go.
+    /// to reach its request handler. Only each caller's first ask of it waits, and one over before it made it lets the rest go.
     pub fn together(&self, actor: &str, callers: &[u64]) {
         self.book.borrow_mut().together = Some((actor.to_owned(), callers.to_vec()));
     }
@@ -178,7 +178,7 @@ impl Front {
         self.callers.len()
     }
 
-    /// One turn of the fronts: each ask a shell made is sent, once, at its node's door (or its shell's own way in), and
+    /// One turn of the fronts: each ask a shell made is sent, once, at its node's request handler (or its shell's own way in), and
     /// kept among what the client is asking (`Judge::asking`) until its end is heard (`Judge::heard`) or the time a
     /// node promises an ask passes; and each caller that can go on goes on, in an order the seed draws, as far as it can
     /// without the run moving. If any caller is over, this says which, with its last try's answer, and the run has not
@@ -349,14 +349,14 @@ impl Front {
                 body: &ask.body,
             };
             // An ask of the install path's caller enters its node under that caller's mark (decision 207), and one in a
-            // request's trace enters its door in that trace.
+            // request's trace enters its request handler in that trace.
             let call = match (self.pass_of(ask.caller), &ask.step) {
                 (Some(pass), _) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
                 (None, Some(step)) => sim.call_in(ask.node, (&ask.actor, &ask.body), Some(step), judge)?,
                 (None, None) => client::send_now(sim, judge, ask.node, sent)?,
             };
             judge.sent_as(call);
-            // Its time runs from here, once the door has handed it to its actor: `Sim::call` first asks the node's grants
+            // Its time runs from here, once the request handler has handed it to its actor: `Sim::call` first asks the node's grants
             // and lists the actor's files, with the schedule going on, as serve's `Shell::ask` does before `Node::ask`,
             // whose own time begins only then.
             let until_ms = sim
@@ -614,7 +614,7 @@ pub struct Book {
     /// What each ask sent came to, by its id, until its shell takes it.
     ended: BTreeMap<u64, AskEnded>,
     /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's, from when the
-    /// door handed it to its actor.
+    /// request handler handed it to its actor.
     until: BTreeMap<u64, u64>,
     /// The clock of each node, and the run's, as the front last read them.
     clocks: Vec<(u64, u64)>,
@@ -789,7 +789,7 @@ struct Queued {
     /// The shells' moment it was made at, and its node's monotonic clock then (`Heard::made_at`).
     made_at: u64,
     made_mono: Option<u64>,
-    /// The step of its shell's request, for an ask through its node's door in a request's trace.
+    /// The step of its shell's request, for an ask through its node's request handler in a request's trace.
     step: Option<ToldStep>,
 }
 
@@ -845,7 +845,7 @@ struct OnNode {
     /// The life of its node its request began in and the number that life drew, once it has begun (`begun`): what its
     /// nonces are derived under, as serve's shell derives them under its own process's.
     began_in: Cell<(u64, u64)>,
-    /// Its request's step, if its request came in a trace (`in_its_trace`), which each ask through its node's door is in.
+    /// Its request's step, if its request came in a trace (`in_its_trace`), which each ask through its node's request handler is in.
     step: Option<ToldStep>,
 }
 
@@ -901,7 +901,7 @@ impl OnNode {
             to,
             made_at,
             made_mono,
-            step: self.step.clone().filter(|_| way == Way::Door),
+            step: self.step.clone().filter(|_| way == Way::Intercept),
         });
         Awaiting {
             book: Rc::clone(&self.book),
@@ -1088,7 +1088,7 @@ impl ShellsNode for OnNode {
         }
     }
     fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
-        self.once(Way::Door, actor, body)
+        self.once(Way::Intercept, actor, body)
     }
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         self.once(Way::Shell, log, body)

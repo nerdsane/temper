@@ -1,6 +1,6 @@
 //! What S-POLICY-03, 04, 05, 09, 10 and 11 promise, read by walking the log entry by entry: each entry is judged on `fold` of what
-//! came before it, so a property reads what was true where the entry stands, and nothing of the door's order or its switches.
-//! `fold` and `permitted` are shared with the door, so a mistake in what an entry means, or in what a version's statements
+//! came before it, so a property reads what was true where the entry stands, and nothing of the authorizer's order or its switches.
+//! `fold` and `permitted` are shared with the authorizer, so a mistake in what an entry means, or in what a version's statements
 //! say, is on both sides. Their branches are one line each, to be read against SPEC, and `read_back` says the same of the log
 //! in other words, so a mistake in `fold` shows as the two apart.
 //!
@@ -165,9 +165,9 @@ fn from_the_sheet(log: &[Entry], who: Who, change: Change) -> bool {
     !says(false) && says(true)
 }
 
-/// S-POLICY-09: the door reads the version's statements as the sheet writes them, at every point of the log, for every
+/// S-POLICY-09: the authorizer reads the version's statements as the sheet writes them, at every point of the log, for every
 /// caller and change. `permitted` and the properties above share one reading; this holds it to `SHEET`'s.
-fn the_door_reads_the_sheet_as_written(_: &Grants, s: &State) -> bool {
+fn the_authorizer_reads_the_sheet_as_written(_: &Grants, s: &State) -> bool {
     (0..=s.log.len()).all(|end| {
         let held = fold(&s.log[..end]);
         held.content == 0
@@ -335,7 +335,7 @@ fn a_node_holding_its_lease_can_catch_up(m: &Grants, s: &State) -> bool {
     })
 }
 
-/// S-POLICY-04: what decides is "the projection of those committed entries". The door and these properties read it by `fold`,
+/// S-POLICY-04: what decides is "the projection of those committed entries". The authorizer and these properties read it by `fold`,
 /// so this reads it again by `read_back` and says the two agree, at every point of the log.
 fn the_projection_is_what_the_log_says(_: &Grants, s: &State) -> bool {
     (0..=s.log.len()).all(|end| fold(&s.log[..end]) == read_back(&s.log[..end]))
@@ -359,7 +359,7 @@ pub fn all() -> Vec<Property<Grants>> {
         Property::always("no_one_answered_their_own_ask", no_one_answered_their_own_ask),
         Property::always("each_callers_approval_was_one_the_policy_permits", each_callers_approval_was_one_the_policy_permits),
         Property::always("no_approver_answer_reached_the_approver", no_approver_answer_reached_the_approver),
-        Property::always("the_door_reads_the_sheet_as_written", the_door_reads_the_sheet_as_written),
+        Property::always("the_authorizer_reads_the_sheet_as_written", the_authorizer_reads_the_sheet_as_written),
         Property::always("each_approval_took_effect_on_what_it_was_shown", each_approval_took_effect_on_what_it_was_shown),
         Property::always("each_decision_is_answered_once", each_decision_is_answered_once),
         Property::always("the_approver_is_asked_nothing_it_has_answered", the_approver_is_asked_nothing_it_has_answered),

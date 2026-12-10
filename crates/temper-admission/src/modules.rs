@@ -8,12 +8,12 @@
 //! `Answer`, `String`, `Vec` and `debug_message`, and, as opaque, each function of f64's and f32's its source calls
 //! (Sesh, decision 175; [`crate::opaque_std`]) and each function and type of core's and alloc's it calls or uses, by the
 //! stand-in the pinned Verus declares for it (Sesh, decision 197 (a); [`crate::opaque_core`]). It is `Input` and `Answer` that come from the contract. The author of a
-//! calling module sees `door_call(request: DoorRequest) -> DoorReply` too, the door's one call function (S-MODULE-11),
-//! whose request names one of the destinations its contract declares as a `DoorDestination`, and whose reply, answered,
+//! calling module sees `egress_call(request: EgressRequest) -> EgressReply` too, the egress adapter's one call function (S-MODULE-11),
+//! whose request names one of the destinations its contract declares as an `EgressDestination`, and whose reply, answered,
 //! failed, refused or unknown, Verus takes as any value of its type, so every arm is proved (S-MODULE-08).
 //!
 //! A module is built with Rust's standard library for `wasm32-unknown-unknown`, inside the engine, with nothing handed in
-//! but its one import (Sesh, decision 191 (o): "On modules, yes, so let's do it"), and a calling module the door's one call
+//! but its one import (Sesh, decision 191 (o): "On modules, yes, so let's do it"), and a calling module the egress adapter's one call
 //! function besides: that target's standard library reaches no host, so its clock and its randomness stop the call where
 //! they would, and what keeps a module from I/O is that nothing outside it is given, as well as the rules its source is
 //! held to.
@@ -35,7 +35,7 @@ use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
-/// or to reach past the module's one import. The door's function and the stand-ins of f64's and
+/// or to reach past the module's one import. The egress adapter's function and the stand-ins of f64's and
 /// f32's functions, and of core's and alloc's, sit in generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
 const TRUST_ESCAPES: &[&str] = &[
     "assume",
@@ -490,32 +490,32 @@ struct Interface {
     input: Shape,
     answer: Shape,
     declared: Vec<Declared>,
-    /// A calling module imports the door's one call function, whose types `declared` holds.
+    /// A calling module imports the egress adapter's one call function, whose types `declared` holds.
     calls: bool,
 }
 
-/// The door's one call function's types, the kernel's one form for every calling module with only its destinations
-/// taken from its contract, as `temper_wasm::door` reads them. No contract's own type can be named so, since each is
+/// The egress adapter's one call function's types, the kernel's one form for every calling module with only its destinations
+/// taken from its contract, as `temper_wasm::egress` reads them. No contract's own type can be named so, since each is
 /// named from `Input` or `Answer`.
-fn door_types(destinations: &[Name]) -> Vec<Declared> {
+fn egress_types(destinations: &[Name]) -> Vec<Declared> {
     let no_payload = |cases: &[&str]| cases.iter().map(|case| (case.to_string(), None)).collect();
     vec![
         Declared::Sum {
-            name: "DoorDestination".to_string(),
+            name: "EgressDestination".to_string(),
             cases: destinations
                 .iter()
                 .map(|one| (one.as_str().to_string(), None))
                 .collect(),
         },
         Declared::Sum {
-            name: "DoorMethod".to_string(),
+            name: "EgressMethod".to_string(),
             cases: no_payload(&["Get", "Head", "Post", "Put", "Patch", "Delete"]),
         },
         Declared::Record {
-            name: "DoorRequest".to_string(),
+            name: "EgressRequest".to_string(),
             fields: vec![
-                ("destination".to_string(), Shape::Sum("DoorDestination".to_string())),
-                ("method".to_string(), Shape::Sum("DoorMethod".to_string())),
+                ("destination".to_string(), Shape::Sum("EgressDestination".to_string())),
+                ("method".to_string(), Shape::Sum("EgressMethod".to_string())),
                 ("path".to_string(), Shape::Text),
                 (
                     "headers".to_string(),
@@ -525,7 +525,7 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
             ],
         },
         Declared::Record {
-            name: "DoorAnswer".to_string(),
+            name: "EgressAnswer".to_string(),
             fields: vec![
                 ("status".to_string(), Shape::Unsigned),
                 (
@@ -537,24 +537,24 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
         },
         // An answer whose headers and body are longer than a journal holds of one reply: its status and how many bytes.
         Declared::Record {
-            name: "DoorTooLarge".to_string(),
+            name: "EgressTooLarge".to_string(),
             fields: vec![
                 ("status".to_string(), Shape::Unsigned),
                 ("bytes".to_string(), Shape::Unsigned),
             ],
         },
         // The fifth case comes last, so a module built before it was a case keeps its four where they were, and the host
-        // hands it a reply too large as `Failed` (`temper_wasm::door::ReplyForm`).
+        // hands it a reply too large as `Failed` (`temper_wasm::egress::ReplyForm`).
         Declared::Sum {
-            name: "DoorReply".to_string(),
+            name: "EgressReply".to_string(),
             cases: vec![
-                ("Answered".to_string(), Some(Shape::Record("DoorAnswer".to_string()))),
+                ("Answered".to_string(), Some(Shape::Record("EgressAnswer".to_string()))),
                 ("Failed".to_string(), Some(Shape::Unsigned)),
                 ("Refused".to_string(), None),
                 ("Unknown".to_string(), None),
                 (
                     TOO_LARGE_CASE.to_string(),
-                    Some(Shape::Record("DoorTooLarge".to_string())),
+                    Some(Shape::Record("EgressTooLarge".to_string())),
                 ),
             ],
         },
@@ -573,7 +573,7 @@ impl Interface {
                         "a calling module declares no destination to call".to_string(),
                     ));
                 }
-                declared.extend(door_types(destinations));
+                declared.extend(egress_types(destinations));
                 true
             }
         };
@@ -658,7 +658,7 @@ impl Interface {
             }
         }
         if self.calls {
-            text.push_str("  import door-call: func(request: %door-request) -> %door-reply;\n");
+            text.push_str("  import egress-call: func(request: %egress-request) -> %egress-reply;\n");
         }
         text.push_str(&format!(
             "  export call: func(input: {}) -> option<{}>;\n}}\n",
@@ -1030,20 +1030,20 @@ const PROOF_PRELUDE: &str = r#"#[verifier::external_body]
 pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
 "#;
 
-/// What Verus reads around a calling module besides: the door's one call function, the one trusted spec S-MODULE-08 names
+/// What Verus reads around a calling module besides: the egress adapter's one call function, the one trusted spec S-MODULE-08 names
 /// beside the trusted list's. It promises nothing of its reply, so what the module does with it is proved for any reply
 /// of its type, every arm included.
-const DOOR_PRELUDE: &str = r#"#[verifier::external_body]
-pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknown }
+const EGRESS_PRELUDE: &str = r#"#[verifier::external_body]
+pub fn egress_call(request: EgressRequest) -> (reply: EgressReply) { EgressReply::Unknown }
 "#;
 
-/// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
+/// What every built calling module holds besides, outside module source: the egress adapter's one call function, as the canonical
 /// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
 /// crosses as its case's byte, and a list, the path's, the headers' and the body's, as where its items are and how many.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
-    #[link_name = "door-call"]
-    fn the_door_call(
+    #[link_name = "egress-call"]
+    fn the_egress_call(
         destination: i32,
         method: i32,
         path: *const u8,
@@ -1056,19 +1056,19 @@ unsafe extern "C" {
     );
 }
 
-/// The door's one call function: one call of this run through the one door, journaled before it is sent and again when it
+/// The egress-call function: one outbound request, journaled before it is sent and again when it
 /// ends, and its reply as the run's journal holds it.
-pub fn door_call(request: DoorRequest) -> DoorReply {
+pub fn egress_call(request: EgressRequest) -> EgressReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body } = request;
+        let EgressRequest { destination, method, path, headers, body } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
         let items = take_room(8, 4);
         headers.store(items);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
-        let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
-        the_door_call(
+        let reply = take_room(<EgressReply as Crosses>::SIZE, <EgressReply as Crosses>::ALIGN);
+        the_egress_call(
             *case as i32,
             *case.add(1) as i32,
             path.as_ptr(),
@@ -1079,7 +1079,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             body.len(),
             reply,
         );
-        <DoorReply as Crosses>::load(reply)
+        <EgressReply as Crosses>::load(reply)
     }
 }
 "#;
@@ -1128,9 +1128,9 @@ pub fn proof_file_given(
 ) -> Result<String, ModuleStepFailed> {
     let named = opaque_named(source)?;
     let interface = Interface::of(contract)?;
-    let door = if interface.calls { DOOR_PRELUDE } else { "" };
+    let egress = if interface.calls { EGRESS_PRELUDE } else { "" };
     Ok(format!(
-        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{door}{}{}{}{}}}\n",
+        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{egress}{}{}{}{}}}\n",
         interface.rust_types()?,
         proof_text(&named),
         stand_ins_text(given),
@@ -1146,9 +1146,9 @@ pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, Mod
         return Err(why);
     }
     let interface = Interface::of(contract)?;
-    let door = if interface.calls { CALLING_RUNTIME } else { "" };
+    let egress = if interface.calls { CALLING_RUNTIME } else { "" };
     Ok(format!(
-        "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{door}{}",
+        "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{egress}{}",
         interface.rust_types()?,
         module_source_text(source),
         interface.crossings()?,
@@ -1258,19 +1258,20 @@ fn verus_over(
     Ok(Some((refused, all)))
 }
 
-/// The door's reply's case a module built before it was a case has no arm for.
+/// The egress adapter's reply's case a module built before it was a case has no arm for.
 const TOO_LARGE_CASE: &str = "TooLarge";
 
-/// What a refusal says first when a source's match on the door's reply has no arm for its too-large case, so its author
+/// What a refusal says first when a source's match on the egress adapter's reply has no arm for its too-large case, so its author
 /// knows the fix from this alone.
-const TOO_LARGE_NOT_HANDLED: &str = "door-reply case too-large not handled: a match on DoorReply needs an arm \
-     DoorReply::TooLarge(DoorTooLarge { status, bytes }), for a 2xx whose body is longer than a journal holds of one reply";
+const TOO_LARGE_NOT_HANDLED: &str = "egress-reply case too-large not handled: a match on EgressReply needs an arm \
+     EgressReply::TooLarge(EgressTooLarge { status, bytes }), for a 2xx whose body is longer than a journal holds of one reply";
 
-/// Whether the compiler said a match on the door's reply leaves its too-large case out: rustc's non-exhaustive pattern
+/// Whether the compiler said a match on the egress adapter's reply leaves its too-large case out: rustc's non-exhaustive pattern
 /// error, which Verus's front end gives as it does, names each case not covered.
 fn too_large_not_handled(said: &str) -> bool {
-    said.lines()
-        .any(|line| line.contains("non-exhaustive patterns") && line.contains(&format!("DoorReply::{TOO_LARGE_CASE}(")))
+    said.lines().any(|line| {
+        line.contains("non-exhaustive patterns") && line.contains(&format!("EgressReply::{TOO_LARGE_CASE}("))
+    })
 }
 
 /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the

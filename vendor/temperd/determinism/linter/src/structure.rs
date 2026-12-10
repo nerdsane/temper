@@ -141,9 +141,9 @@ const HOST: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
     ListedReach(&[
-        "temper_egress::door::Outcome",
-        "temper_egress::effects::DoorCall",
-        "temper_egress::effects::DoorCalling",
+        "temper_egress::egress::Outcome",
+        "temper_egress::effects::EgressCall",
+        "temper_egress::effects::EgressCalling",
         "temper_egress::effects::attempt_heard",
         "temper_egress::effects::status_heard",
         "temperd_execution::FirePace",
@@ -180,7 +180,7 @@ const SERVE: &[Rule] = &[
         "temper_egress::authorities",
         "temper_egress::client::Client",
         "temper_egress::client::target::ParseRefused",
-        "temper_egress::door",
+        "temper_egress::egress",
         "temper_egress::effects",
         "temper_egress::vault",
         "temperd_runtime::node",
@@ -269,7 +269,7 @@ const SIMULATOR: &[Rule] = &[
         // the real clock's fallback, unlisted.
         "temperd_ownership::Now$",
         // Pure functions of names and keys, constants, and plain data types. `store::Response` is the answer to the
-        // `store::Operation` above, which the simulated bucket hands back: a door's listing reads its `Listed` page.
+        // `store::Operation` above, which the simulated bucket hands back: an actor listing reads its `Listed` page.
         "temperd_ownership::store::Response",
         "temperd_ownership::actor_prefix",
         "temperd_ownership::Lease",
@@ -292,13 +292,13 @@ const SIMULATOR: &[Rule] = &[
         "temperd_storage::db::open_image",
         "temperd_storage::db::image_kv",
         "rusqlite::Connection",
-        // The real door and client, over the network the simulator hands them.
-        "temper_egress::door",
+        // The egress adapter and client, over the network the simulator hands them.
+        "temper_egress::egress",
         "temper_egress::client::Client$",
         "temper_egress::client::Client::over",
-        "temper_egress::effects::DoorCall",
-        "temper_egress::effects::DoorCalling",
-        // The listener a node runs, which the simulator's doorway runs over its own connections and turns (S-DOOR-06,
+        "temper_egress::effects::EgressCall",
+        "temper_egress::effects::EgressCalling",
+        // The listener a node runs, which the simulator's ingress runs over its own connections and turns (S-DOOR-06,
         // DST-FINDINGS 79 and 169; decision 188): the listener's seam, the rule that holds a whole request for its node,
         // and the node's readiness. It reads no clock, randomness, file or network but the `Turns`, `Listener` and
         // `Connection` it is handed. `Ready` is listed item by item, so its one wait on a real clock stays unlisted.
@@ -346,7 +346,7 @@ const SCENARIOS: &[Rule] = &[
         "temper_egress::client::ConnectRefused",
         "temper_egress::client::Method",
         "temper_egress::client::Reply",
-        "temper_egress::door",
+        "temper_egress::egress",
         "temper_io::net::Network",
         "temper_sim",
         "temperd_dst::exec::JobKind",

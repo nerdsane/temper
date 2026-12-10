@@ -12,7 +12,7 @@
 //! (`record_is_valid_by_the_protocol`), and W-SC1 reads G-EPOCH only to say which part the store
 //! would refuse. Some properties cannot fail unless a step is changed, and are kept to catch
 //! such a change: S-1(a) (stage checks valid), LS-1 (stage checks the lease), H-1a (Request
-//! stores the key it sends), D29-3 (SendCall is the only door here), D29-4 (a run's result has
+//! stores the key it sends), D29-3 (SendCall is the only egress here), D29-4 (a run's result has
 //! no move in it) and D29-5 (the module is a function of its replies). The race models under
 //! races/ show what each of those rules stops.
 
@@ -45,8 +45,8 @@ pub fn check_at_this_step(model: &CallsModel, state: &KernelState, next: &mut Ke
     if next.log.len() > state.log.len() {
         check_landed_record(model, state, next);
     }
-    let requests_came_through_the_door = every_new_request_came_through_the_door(state, next);
-    next.ghost.record_check(ONE_DOOR, requests_came_through_the_door);
+    let requests_used_egress = every_new_request_used_egress(state, next);
+    next.ghost.record_check(ONE_EGRESS_PATH, requests_used_egress);
     for event in std::mem::take(&mut next.ghost.events) {
         match event {
             StepEvent::Receipt(key, client_move, position) => check_receipt(next, key, client_move, position),
@@ -60,8 +60,8 @@ pub fn check_at_this_step(model: &CallsModel, state: &KernelState, next: &mut Ke
     }
 }
 
-/// D29-3, part one: a request new on the wire was sent by this step's door.
-fn every_new_request_came_through_the_door(state: &KernelState, next: &KernelState) -> bool {
+/// D29-3, part one: a request new on the wire was sent by this step's egress.
+fn every_new_request_used_egress(state: &KernelState, next: &KernelState) -> bool {
     next.wire.iter().all(|message| {
         let Message::CallReq(destination, key, attempt) = *message else { return true };
         let sent_by_this_step = next.ghost.events.iter().any(|event| {
@@ -101,12 +101,12 @@ fn check_landed_record(model: &CallsModel, state: &KernelState, next: &mut Kerne
             }
         }
     }
-    if let RecordOp::Begin(call_id, 1) | RecordOp::DoorCall(call_id, _) = record.op {
+    if let RecordOp::Begin(call_id, 1) | RecordOp::EgressCall(call_id, _) = record.op {
         ghost.record_check(EFFECTS_START_IN_LOG_ORDER, !an_earlier_effect_has_not_ended(before, call_id));
     }
-    if let RecordOp::DoorCall(call_id, _) = record.op {
+    if let RecordOp::EgressCall(call_id, _) = record.op {
         ghost.record_check(DETERMINISTIC_GIVEN_ITS_JOURNAL, function_asks_for_this_given_its_journal(before, call_id.at_place(0), &record));
-        ghost.record_check(ONE_DOOR, call_id.place <= MOST_CALLS); // the contract's most calls, enforced at run time
+        ghost.record_check(ONE_EGRESS_PATH, call_id.place <= MOST_CALLS); // the contract's most calls, enforced at run time
     }
     if let RecordOp::RunEnd(run, result, picked_move) = record.op {
         ghost.record_check(DETERMINISTIC_GIVEN_ITS_JOURNAL, function_asks_for_this_given_its_journal(before, run, &record));
@@ -170,12 +170,12 @@ fn function_asks_for_this_given_its_journal(before: &FoldedLog, run: RunId, reco
     let mut replies = vec![];
     for place in 1..=MOST_CALLS {
         let Some(call) = before.call(run.at_place(place)) else { break };
-        if paging_module(&replies) != ModuleStep::CallTheDoor(call.request) { return false; }
+        if paging_module(&replies) != ModuleStep::CallEgress(call.request) { return false; }
         let Some(reply) = call.reply_to_the_function() else { return false };
         replies.push(reply);
     }
     match record.op {
-        RecordOp::DoorCall(call_id, request) => call_id.place as usize == replies.len() + 1 && paging_module(&replies) == ModuleStep::CallTheDoor(request),
+        RecordOp::EgressCall(call_id, request) => call_id.place as usize == replies.len() + 1 && paging_module(&replies) == ModuleStep::CallEgress(request),
         RecordOp::RunEnd(_, result, _) => paging_module(&replies) == ModuleStep::Return(result),
         _ => false,
     }
@@ -236,7 +236,7 @@ fn check_send(model: &CallsModel, state: &KernelState, next: &mut KernelState, c
         let began_and_not_yet_sent = contains_sorted(&sender.began, &(call_id, attempt)) && !contains_sorted(&sender.called, &(call_id, attempt));
         next.ghost.record_check(REPLAYED_FROM_THE_RECORD, began_and_not_yet_sent);
         // D29-3, part two: to the destination the move declared
-        next.ghost.record_check(ONE_DOOR, next.declared_destination_of_call(call_id) == Some(destination));
+        next.ghost.record_check(ONE_EGRESS_PATH, next.declared_destination_of_call(call_id) == Some(destination));
         // X-1: after the done answer is journaled, only a start journaled before it may still go out
         let settle_position = next.log.iter().position(|record| record.op == RecordOp::Settle(call_id));
         let start_came_before_the_done = match (start_position, settle_position) {
@@ -277,7 +277,7 @@ fn record_is_valid_by_the_protocol(model: &CallsModel, folded: &FoldedLog, recor
         RecordOp::Begin(call_id, attempt) => {
             idle_call(call_id).is_some_and(|call| attempt == call.tries + 1 && attempt <= model.config.call_tries) && !another_in_flight(call_id)
         }
-        RecordOp::DoorCall(call_id, _) => {
+        RecordOp::EgressCall(call_id, _) => {
             let run = folded.run(call_id.at_place(0));
             run.is_some_and(|run| run.result.is_none()) && folded.call(call_id).is_none() && !another_in_flight(call_id)
                 && (1..call_id.place).all(|place| folded.call(call_id.at_place(place)).is_some_and(|call| !call.is_in_flight()))
@@ -358,16 +358,16 @@ fn every_call_reached_its_destination_when_no_step_is_enabled(model: &CallsModel
 
 fn in_every_run(_: &CallsModel) -> bool { true }
 
-fn when_calls_go_through_the_door(model: &CallsModel) -> bool { model.calls_go_through_the_door() }
+fn when_calls_use_egress(model: &CallsModel) -> bool { model.calls_use_egress() }
 
-fn when_calls_come_from_handlers(model: &CallsModel) -> bool { !model.calls_go_through_the_door() }
+fn when_calls_come_from_handlers(model: &CallsModel) -> bool { !model.calls_use_egress() }
 
 fn when_at_most_once_destination_is_called(model: &CallsModel) -> bool {
-    model.calls_go_through_the_door() && model.workload_calls(|model, destination| model.is_at_most_once(destination))
+    model.calls_use_egress() && model.workload_calls(|model, destination| model.is_at_most_once(destination))
 }
 
 fn when_status_queries_are_used(model: &CallsModel) -> bool {
-    model.calls_go_through_the_door()
+    model.calls_use_egress()
         && model.status_queries_are_on()
         && model.workload_calls(|model, destination| {
             model.destination(destination).has_status_query && !model.is_at_most_once(destination)
@@ -375,7 +375,7 @@ fn when_status_queries_are_used(model: &CallsModel) -> bool {
 }
 
 fn when_a_run_is_in_the_workload(model: &CallsModel) -> bool {
-    model.calls_go_through_the_door() && model.workload_has_a_run()
+    model.calls_use_egress() && model.workload_has_a_run()
 }
 
 pub const SAFETY_PROPERTIES: &[PropertyEntry] = &[
@@ -389,26 +389,26 @@ pub const SAFETY_PROPERTIES: &[PropertyEntry] = &[
     PropertyEntry { id: "S-2c FirstReceipt", holds: no_step_broke_it::<ONE_FIRST_RECEIPT>, witnesses: &["W-SC3"], applies: in_every_run },
     PropertyEntry { id: "S-4 RecoveredBeforeServe", holds: holder_recovered_before_serving, witnesses: &["W-SC1"], applies: in_every_run },
     PropertyEntry { id: "LS-1 DecidedUnderLease", holds: no_step_broke_it::<DECIDED_UNDER_LEASE>, witnesses: &["W-LS1"], applies: in_every_run },
-    PropertyEntry { id: "E-1 CallAfterConfirm", holds: no_step_broke_it::<CALL_AFTER_CONFIRM>, witnesses: &["W-E1"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "E-1 CallAfterConfirm", holds: no_step_broke_it::<CALL_AFTER_CONFIRM>, witnesses: &["W-E1"], applies: when_calls_use_egress },
     PropertyEntry { id: "E-2 StoredKey", holds: no_step_broke_it::<STORED_KEY>, witnesses: &["W-E1"], applies: in_every_run },
-    PropertyEntry { id: "E-3 OneInFlightPerRecord", holds: no_step_broke_it::<ONE_IN_FLIGHT_PER_RECORD>, witnesses: &["W-E3"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "E-3 OneInFlightPerRecord", holds: no_step_broke_it::<ONE_IN_FLIGHT_PER_RECORD>, witnesses: &["W-E3"], applies: when_calls_use_egress },
     PropertyEntry { id: "E-4 AtMostOnceDestination", holds: no_step_broke_it::<AT_MOST_ONCE_DESTINATION>, witnesses: &["W-E4"], applies: when_at_most_once_destination_is_called },
-    PropertyEntry { id: "E-5 CallOutcomeTrue", holds: no_step_broke_it::<CALL_OUTCOME_TRUE>, witnesses: &["W-E5"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "E-5 CallOutcomeTrue", holds: no_step_broke_it::<CALL_OUTCOME_TRUE>, witnesses: &["W-E5"], applies: when_calls_use_egress },
     PropertyEntry { id: "E-6 QueryBeforeResend", holds: no_step_broke_it::<QUERY_BEFORE_RESEND>, witnesses: &["W-E6"], applies: when_status_queries_are_used },
-    PropertyEntry { id: "D29-1 NoEffectBeforeTheCommit", holds: no_step_broke_it::<NO_EFFECT_BEFORE_THE_COMMIT>, witnesses: &["W-E1"], applies: when_calls_go_through_the_door },
-    PropertyEntry { id: "D29-2a JournaledWithItsKey", holds: no_step_broke_it::<JOURNALED_WITH_ITS_KEY>, witnesses: &["W-E1"], applies: when_calls_go_through_the_door },
-    PropertyEntry { id: "D29-2b ReplayedFromTheRecord", holds: no_step_broke_it::<REPLAYED_FROM_THE_RECORD>, witnesses: &["W-E1"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "D29-1 NoEffectBeforeTheCommit", holds: no_step_broke_it::<NO_EFFECT_BEFORE_THE_COMMIT>, witnesses: &["W-E1"], applies: when_calls_use_egress },
+    PropertyEntry { id: "D29-2a JournaledWithItsKey", holds: no_step_broke_it::<JOURNALED_WITH_ITS_KEY>, witnesses: &["W-E1"], applies: when_calls_use_egress },
+    PropertyEntry { id: "D29-2b ReplayedFromTheRecord", holds: no_step_broke_it::<REPLAYED_FROM_THE_RECORD>, witnesses: &["W-E1"], applies: when_calls_use_egress },
     PropertyEntry { id: "D29-2c UnknownPutToTheQuery", holds: no_step_broke_it::<UNKNOWN_PUT_TO_QUERY>, witnesses: &["W-X2"], applies: when_status_queries_are_used },
-    PropertyEntry { id: "D29-3 OneDoor", holds: no_step_broke_it::<ONE_DOOR>, witnesses: &["W-E1"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "D29-3 OneEgressPath", holds: no_step_broke_it::<ONE_EGRESS_PATH>, witnesses: &["W-E1"], applies: when_calls_use_egress },
     PropertyEntry { id: "D29-4 SpecPicksTheMove", holds: no_step_broke_it::<SPEC_PICKS_THE_MOVE>, witnesses: &["W-RUN-PAGES", "W-RUN-FAILS"], applies: when_a_run_is_in_the_workload },
     PropertyEntry { id: "D29-5 DeterministicGivenItsJournal", holds: no_step_broke_it::<DETERMINISTIC_GIVEN_ITS_JOURNAL>, witnesses: &["W-RUN-REPLAY"], applies: when_a_run_is_in_the_workload },
     PropertyEntry { id: "X-1 NoAttemptBegunAfterDone", holds: no_step_broke_it::<NO_ATTEMPT_BEGUN_AFTER_DONE>, witnesses: &["W-X1"], applies: when_status_queries_are_used },
-    PropertyEntry { id: "X-3 EffectsStartInLogOrder", holds: no_step_broke_it::<EFFECTS_START_IN_LOG_ORDER>, witnesses: &["W-E3"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "X-3 EffectsStartInLogOrder", holds: no_step_broke_it::<EFFECTS_START_IN_LOG_ORDER>, witnesses: &["W-E3"], applies: when_calls_use_egress },
     PropertyEntry { id: "H-1a OneDerivedKey", holds: no_step_broke_it::<ONE_DERIVED_KEY>, witnesses: &["W-H1a"], applies: when_calls_come_from_handlers },
 ];
 
 pub const LIVENESS_PROPERTIES: &[PropertyEntry] = &[
-    PropertyEntry { id: "L-5 CallEnds", holds: every_call_has_ended_when_no_step_is_enabled, witnesses: &["W-L5", "W-L5b"], applies: when_calls_go_through_the_door },
+    PropertyEntry { id: "L-5 CallEnds", holds: every_call_has_ended_when_no_step_is_enabled, witnesses: &["W-L5", "W-L5b"], applies: when_calls_use_egress },
     PropertyEntry { id: "H-1b CallReachesDest", holds: every_call_reached_its_destination_when_no_step_is_enabled, witnesses: &["W-H1b"], applies: when_calls_come_from_handlers },
 ];
 
@@ -499,7 +499,7 @@ fn a_run_fed_the_failure_path(_: &CallsModel, state: &KernelState) -> bool {
 /// W-RUN-REPLAY: the function went on under a later epoch from replies an earlier epoch journaled.
 fn a_run_went_on_from_replies_an_earlier_epoch_journaled(_: &CallsModel, state: &KernelState) -> bool {
     state.log.iter().enumerate().any(|(position, later)| {
-        matches!(later.op, RecordOp::DoorCall(..) | RecordOp::RunEnd(..))
+        matches!(later.op, RecordOp::EgressCall(..) | RecordOp::RunEnd(..))
             && state.log[..position].iter().any(|earlier| matches!(earlier.op, RecordOp::End(..)) && earlier.epoch < later.epoch)
     })
 }
@@ -507,7 +507,7 @@ fn a_run_went_on_from_replies_an_earlier_epoch_journaled(_: &CallsModel, state: 
 /// Z-RUN-DONE-UNKNOWN
 fn a_status_done_reached_the_function_as_unknown(_: &CallsModel, state: &KernelState) -> bool {
     state.folded_log().calls.iter().any(|(call_id, call)| {
-        call_id.place >= 1 && call.phase == CallPhase::Answered && call.reply_to_the_function() == Some(DoorReply::Unknown)
+        call_id.place >= 1 && call.phase == CallPhase::Answered && call.reply_to_the_function() == Some(EgressReply::Unknown)
     })
 }
 
@@ -528,7 +528,7 @@ fn a_replaced_holder_can_send_after_the_done_answer(model: &CallsModel, state: &
     a_holder_can_still_send_a_call_where(model, state, |call_id| state.log.iter().any(|record| record.op == RecordOp::Settle(call_id)))
 }
 
-/// Z-LATE-SEND-RUN: the same, for a door call, after its run's final outcome was journaled.
+/// Z-LATE-SEND-RUN: the same, for an egress call, after its run's final outcome was journaled.
 fn a_replaced_holder_can_send_after_its_run_returned(model: &CallsModel, state: &KernelState) -> bool {
     a_holder_can_still_send_a_call_where(model, state, |call_id| {
         state.log.iter().any(|record| matches!(record.op, RecordOp::RunEnd(run, ..) if run.is_of_the_same_move(&call_id)))
@@ -643,7 +643,7 @@ pub const WITNESSES: &[WitnessEntry] = &[
     WitnessEntry { id: "Z-DROP-REQ", text: "a dropped CallReq: the drop is the next step", reached_at: a_call_request_can_be_dropped_next, for_information: true },
     WitnessEntry { id: "Z-LOST-REPLY", text: "a lost reply, from the destination or the store: the loss is the next step", reached_at: a_reply_can_be_lost_next, for_information: true },
     WitnessEntry { id: "Z-LATE-SEND", text: "R-22: a replaced holder can send its journaled attempt after the done answer was journaled: the send is the next step", reached_at: a_replaced_holder_can_send_after_the_done_answer, for_information: true },
-    WitnessEntry { id: "Z-LATE-SEND-RUN", text: "a replaced holder can send its journaled door call after its run's final outcome was journaled: the send is the next step", reached_at: a_replaced_holder_can_send_after_its_run_returned, for_information: true },
+    WitnessEntry { id: "Z-LATE-SEND-RUN", text: "a replaced holder can send its journaled egress call after its run's final outcome was journaled: the send is the next step", reached_at: a_replaced_holder_can_send_after_its_run_returned, for_information: true },
     WitnessEntry { id: "Z-DONE-UNREAD", text: "R-22: a holder goes ahead with the next attempt or Unsettled past a done answer on the wire that it has not read", reached_at: a_holder_went_ahead_past_an_unread_done, for_information: true },
     WitnessEntry { id: "Z-LATE-RESTORED", text: "a record stored after its epoch was replaced, kept in restore(b)", reached_at: a_late_record_was_restored, for_information: true },
     WitnessEntry { id: "Z-LATE-DROPPED", text: "a replaced holder's part lands where no restore reads it", reached_at: a_late_part_lands_where_no_restore_reads, for_information: true },

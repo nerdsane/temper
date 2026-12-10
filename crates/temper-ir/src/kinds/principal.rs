@@ -25,7 +25,7 @@ pub enum CallerKind {
     Platform,
     Anonymous,
     /// An app's inbound route, a provider's webhook its verifier accepted (S-DOOR-05, S-AUTH-07). Its id is the
-    /// route's name. Only the hooks door makes one, and no credential verifies as one.
+    /// route's name. Only the hook verifier makes one, and no credential verifies as one.
     Hook,
 }
 

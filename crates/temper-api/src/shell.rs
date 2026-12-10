@@ -1,6 +1,6 @@
 use core::future::Future;
 
-use temper_ir::kinds::door::VerifierKind;
+use temper_ir::kinds::integration::VerifierKind;
 use temper_ir::values::Name;
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
@@ -29,7 +29,7 @@ pub struct HookCheck {
 
 impl HookCheck {
     /// The vault key this check reads: the route's key handle in this app, the app of the control actor that asked,
-    /// which the caller reads of that actor's name through the door (`mint_running`, which only the door's callers name).
+    /// which the caller reads of that actor's name through the scope parser (`mint_running`, which only the request handler's callers name).
     #[must_use]
     pub fn key(&self, app: &KeyId) -> Option<VaultKey> {
         VaultKey::of_app(app, self.handle.clone())
@@ -84,7 +84,7 @@ pub trait ShellsNode {
     /// so a deploy adopted only where that actor runs moves what the wait reads here too (decision 221).
     fn hold_until(&self, apps: &[String], moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
     /// The reply this life of the node kept to this ask of this actor, from its `NodeClaims` (`temper_kernel::caller`),
-    /// which says what may be answered so, under the node's own window: `claim` if it is the door's first ask
+    /// which says what may be answered so, under the node's own window: `claim` if it is the request handler's first ask
     /// (`Asking::asks_whose_issuer`). A new life keeps nothing.
     fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>>;
     /// This reply was heard to this ask of this actor, sent at `asked_ms` on the node's monotonic clock, for this life of

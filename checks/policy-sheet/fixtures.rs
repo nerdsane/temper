@@ -1,4 +1,4 @@
-//! `checks/49-policy-sheet` (S-POLICY-08): the sheet, read back from the loader, door, install checks and journal.
+//! `checks/49-policy-sheet` (S-POLICY-08): the sheet, read back from the loader, destination, install checks and journal.
 //!
 //! What this can't see: the route that serves the sheet, which waits on `crates/temper-api`, and the checks off the
 //! admission path, of which neither runs yet. Their findings are held only to how the sheet shows them.
@@ -23,7 +23,7 @@ use temper_check::sheet::{
     FromState, MoveCell, OffPathFindings, PolicySheet, ReadOf, SheetFacts, ToState, Transition, policy_sheet,
 };
 use temper_ir::kinds::action::{FollowOn, Sources};
-use temper_ir::kinds::door::Door;
+use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, GroupRef, Grantable, RoleRef, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -32,10 +32,10 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::policy::{
-    ActingFor, Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    ActingFor, Authority, HeldGrant, PolicyAnswer, Authorizer, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
 };
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::interpret::actions_it_sends_to;
 use temper_step::interpret::printed_form::printed;
 
@@ -333,7 +333,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
         format!("a calling module's contract does not say what it leaves: {mailer:?}"),
     );
 
-    // Every outside door, with whether it may repeat and whether it may carry personal data.
+    // Every destination, with whether it may repeat and whether it may carry personal data.
     found.check(
         has_row(&lines, &[
             "crm",
@@ -343,7 +343,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
             "with the same key",
             "5000",
         ]),
-        format!("the door crm is not shown as declared: {:?}", sheet.doors),
+        format!("the destination crm is not shown as declared: {:?}", sheet.destinations),
     );
     found.check(
         has_row(&lines, &[
@@ -354,13 +354,13 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
             "with the same key, after asking /v1/status, while its target keeps keys, 86400000 ms",
             "2000",
         ]),
-        format!("the door ledger is not shown as declared: {:?}", sheet.doors),
+        format!("the destination ledger is not shown as declared: {:?}", sheet.destinations),
     );
 
-    // Every flow of a personal value into a door.
+    // Every flow of a personal value into a destination.
     found.check(
         has_row(&lines, &["push", "email of Contact", "crm", "", "yes"]),
-        format!("the flow straight to a door is not shown: {:?}", sheet.flows),
+        format!("the flow straight to a destination is not shown: {:?}", sheet.flows),
     );
     found.check(
         has_row(&lines, &["mail", "email of Contact", "crm", "mailer", "yes"]),
@@ -399,11 +399,11 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     Ok(())
 }
 
-/// A flow into a door not declared to carry personal data shows as that, and a table's cells stay cells of one line.
+/// A flow into a destination not declared to carry personal data shows as that, and a table's cells stay cells of one line.
 fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(), String> {
     let mut admitted = loaded(CONTACTS)?;
-    for door in &mut admitted.ir.doors {
-        if let Door::Destination(destination) = door {
+    for integration in &mut admitted.ir.integrations {
+        if let Integration::Destination(destination) = integration {
             destination.may_carry_personal_data = false;
         }
     }
@@ -411,7 +411,7 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
     let note = admitted.ir.actions.iter_mut().find(|action| action.name == name("note"));
     let follow_on = note.and_then(|action| action.follow_ons.first_mut());
     let Some(FollowOn::OutsideCall { request, .. }) = follow_on else {
-        return Err("the fixture's move note calls no door".to_owned());
+        return Err("the fixture's move note calls no destination".to_owned());
     };
     *request = Expr::This;
     let rule = admitted.ir.rules.first_mut().ok_or("the fixture has no rule")?;
@@ -422,7 +422,7 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
     let lines = sheet.lines();
     found.check(
         has_row(&lines, &["push", "email of Contact", "crm", "", "no"]),
-        format!("a flow to a door not declared for it does not say so: {:?}", sheet.flows),
+        format!("a flow to a destination not declared for it does not say so: {:?}", sheet.flows),
     );
     for field in ["email", "phone"] {
         found.check(
@@ -542,33 +542,33 @@ fn nothing_declared_is_left_out(path: &str, found: &mut Findings) -> Result<(), 
             format!("the import {} is left out", import.alias.as_str()),
         );
     }
-    for door in &app.doors {
-        match door {
-            Door::Destination(destination) => {
-                let shown = sheet.doors.iter().find(|shown| shown.name == destination.name.as_str());
+    for integration in &app.integrations {
+        match integration {
+            Integration::Destination(destination) => {
+                let shown = sheet.destinations.iter().find(|shown| shown.name == destination.name.as_str());
                 check(
                     shown.is_some_and(|shown| {
                         shown.may_repeat == !destination.honours_keys
                             && shown.may_carry_personal_data == destination.may_carry_personal_data
                     }),
-                    format!("the door {} does not show its marks", destination.name.as_str()),
+                    format!("the destination {} does not show its marks", destination.name.as_str()),
                 );
             }
-            Door::KeyHandle(handle) => check(
+            Integration::KeyHandle(handle) => check(
                 sheet.secrets.iter().any(|shown| shown.handle == handle.name.as_str()),
                 format!("the secret handle {} is left out", handle.name.as_str()),
             ),
-            Door::Route(route) => check(
+            Integration::Route(route) => check(
                 sheet.routes.iter().any(|shown| shown.name == route.name),
                 format!("the route {} is left out", route.name.as_str()),
             ),
-            Door::Mark(_) => {}
+            Integration::Mark(_) => {}
         }
     }
     Ok(())
 }
 
-/// Which callers the door is asked about: one of each kind, and each group, role and owner a statement can name.
+/// Which callers the authorizer is asked about: one of each kind, and each group, role and owner a statement can name.
 fn callers_of(app: &App) -> Vec<RequestPrincipal> {
     let principal = |kind, called: &str| RequestPrincipal {
         kind,
@@ -635,13 +635,13 @@ fn sheet_decides<'a>(rows: impl Iterator<Item = (Option<&'a Who>, Decision, bool
     Some(permitted)
 }
 
-/// Each cell of the tables decides what the one door does: the reason anyone can read the sheet instead of the spec.
-fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Result<(), String> {
+/// Each cell of the tables decides what the one authorizer does: the reason anyone can read the sheet instead of the spec.
+fn the_tables_match_authorization_decisions(path: &str, found: &mut Findings) -> Result<(), String> {
     let admitted = loaded(path)?;
     let app = &admitted.ir;
     let record = record_giving(app, RuleOutcome::Proven);
     let sheet = sheet_of(&admitted, &record, &OffPathFindings::default());
-    let door = CedarDoor::new(app, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(app, POLICY_WORK.value());
     let at_noon = Time(Int::from_i128(1_000));
     for caller in callers_of(app) {
         for action in &app.actions {
@@ -666,11 +666,11 @@ fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Res
                 },
                 input: BTreeMap::new(),
             };
-            let answer = door.decide(&asked);
+            let answer = authorizer.decide(&asked);
             found.check(
                 answer == if said { PolicyAnswer::Permit } else { PolicyAnswer::Refuse },
                 format!(
-                    "{path}: the sheet says {said} of {} on {:?}, and the door says {answer:?}",
+                    "{path}: the sheet says {said} of {} on {:?}, and the authorizer says {answer:?}",
                     action.name.as_str(),
                     caller
                 ),
@@ -709,11 +709,11 @@ fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Res
                     fields: fields.clone(),
                 },
             };
-            let answer = door.readable(&asked);
+            let answer = authorizer.readable(&asked);
             found.check(
                 answer == ReadAnswer::Fields(said.clone()),
                 format!(
-                    "{path}: the sheet lets {caller:?} read {said:?} of {}, and the door says {answer:?}",
+                    "{path}: the sheet lets {caller:?} read {said:?} of {}, and the authorizer says {answer:?}",
                     one.name.as_str()
                 ),
             );
@@ -1065,7 +1065,7 @@ fn run(found: &mut Findings) -> Result<(), String> {
     what_an_author_writes_stays_where_it_goes(found)?;
     for path in SAMPLES {
         nothing_declared_is_left_out(path, found)?;
-        the_tables_decide_what_the_door_does(path, found)?;
+        the_tables_match_authorization_decisions(path, found)?;
     }
     no_sentence_no_admission(found)?;
     the_gate_journals_the_sheet(found)?;
@@ -1085,7 +1085,7 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Ok(()) if found.0.is_empty() => {
-            println!("policy-sheet: every sample's sheet holds what it declares and decides what the door does");
+            println!("policy-sheet: every sample's sheet holds what it declares and decides what the authorizer does");
             ExitCode::SUCCESS
         }
         Ok(()) => {

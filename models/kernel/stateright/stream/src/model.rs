@@ -188,8 +188,8 @@ impl Stream {
         self.without != Some(rule)
     }
 
-    /// What the door says of the caller's read, on what the delivering node has adopted.
-    fn door_allows(&self, s: &State) -> bool {
+    /// What the egress adapter says of the caller's read, on what the delivering node has adopted.
+    fn policy_allows(&self, s: &State) -> bool {
         if self.has("an_item_is_decided_at_delivery") { !s.adopted } else { s.decided_at_open }
     }
 
@@ -285,7 +285,7 @@ impl Model for Stream {
                 }
                 next.fed[actor as usize] += 1;
             }
-            // The holder sends the client its next item of this actor, if the door lets it.
+            // The holder sends the client its next item of this actor, if the egress adapter lets it.
             Step::Deliver(actor) => {
                 if s.client != Client::Open {
                     return None;
@@ -301,7 +301,7 @@ impl Model for Stream {
                     (0..s.fed[i]).rev().find(|p| !s.delivered.contains(&Item { actor, position: *p })).unwrap_or(s.seen[i])
                 };
                 next.seen[i] = s.seen[i] + 1;
-                if self.door_allows(s) {
+                if self.policy_allows(s) {
                     next.delivered.push(Item { actor, position });
                     next.item_after_the_answer |= s.answered;
                     next.unconfirmed_delivered |= position >= s.confirmed[i];
@@ -360,9 +360,9 @@ impl Model for Stream {
                 if s.wait_answer.is_some() || s.confirmed[0] == 0 {
                     return None;
                 }
-                let allowed = self.door_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
+                let allowed = self.policy_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
                 next.wait_answer = Some((s.confirmed[0], allowed));
-                next.wait_decided_elsewhere |= allowed && s.adopted && !self.door_allows(s);
+                next.wait_decided_elsewhere |= allowed && s.adopted && !self.policy_allows(s);
             }
             // The next page of actor 0's history, decided now at the position it reads to. A page is at most one move here.
             Step::NextPage => {
@@ -370,7 +370,7 @@ impl Model for Stream {
                     return None;
                 }
                 let decided_at = s.confirmed[0];
-                let allowed = self.door_allows(s) || !self.has("each_page_is_decided_again");
+                let allowed = self.policy_allows(s) || !self.has("each_page_is_decided_again");
                 if !allowed {
                     return None;
                 }

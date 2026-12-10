@@ -41,4 +41,4 @@ index 35f96e0328..3aae841e59 100644
 +        Ok(Decided::moved(vec![Fact::Binding(Binding { keys, ..held })]))
      }
  
-     /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what a door reads
+     /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what an authenticator reads

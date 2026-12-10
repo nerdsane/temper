@@ -31,7 +31,7 @@
 //! - by a pass bound to `here` acting for that person, which holds the person's grants as an agent for them does:
 //!   refused 403, since a pass taken from a run's sandbox would otherwise make anyone an owner of its app.
 //!
-//! After the binding the run lets the window a node's door may answer a binding from what it last heard pass, under the
+//! After the binding the run lets the window a node's request handler may answer a binding from what it last heard pass, under the
 //! faults while they are on, as keys_follow_the_binding does. Each request is sent again while it is told 503 or nothing,
 //! or, for an ask, while its actor's answer is not known, as there.
 //!
@@ -437,7 +437,7 @@ impl Ends {
     }
 }
 
-/// The window a node's door may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
+/// The window a node's request handler may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
 /// and twice the widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

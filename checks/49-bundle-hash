@@ -7,7 +7,7 @@
 # own are values of their type: only those two build one, and only those two hold a mutable way to one, a list of one
 # or a field of one, so nothing changes or removes one at run time. Through the production loader, admission and load
 # decision: the hash moves with the spec's text, a comment included, with a module's named hash and with a parent; a
-# verdict names it and a node serves no other bundle under that verdict; a route is only what the bundle's `doors`
+# verdict names it and a node serves no other bundle under that verdict; a route is only what the bundle's `integrations`
 # declare; and the verdict that admits a bundle, read back from its text, holds bytes that the IR crate's one decoder
 # reads as exactly what the loader made.
 #

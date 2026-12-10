@@ -19,21 +19,21 @@ PLANTS = [
     Plant("obligation-asks-only-the-member", "check --size=default",
           [(M, "                Allows::Both => &[Who::Owner, Who::Member],", "                Allows::Both => &[Who::Member],")],
           "guard weakened: for a bundle anyone may arm, admission asks of the member alone, the mirror of L2-045 (S-AUTH-06: 'any principal the policy lets arm')"),
-    Plant("door-ignores-a-revocation", "check --size=revocation",
+    Plant("authorizer-ignores-a-revocation", "check --size=revocation",
           [(M, "        s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role)",
             "        s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role || true)")],
-          "guard weakened: at fire the door reads the statement and not what the armer holds now (S-AUTH-06: 'at fire time the follow-on still passes the one door', S-AUTH-04)"),
-    Plant("door-reads-the-grant-as-it-was-at-arming", "check --size=revocation",
+          "guard weakened: at fire the authorizer reads the statement and not what the armer holds now (S-AUTH-06: 'at fire time the follow-on still passes the one authorizer', S-AUTH-04)"),
+    Plant("authorizer-reads-the-grant-as-it-was-at-arming", "check --size=revocation",
           [(M, "    pub refusal_journaled: bool,\n}", "    pub refusal_journaled: bool,\n    pub held_at_arming: bool,\n}"),
            (M, "                            refusal_journaled: false,\n", "                            refusal_journaled: false,\n                            held_at_arming: true,\n"),
            (M, "                next.status = Status::Armed(who);\n", "                next.status = Status::Armed(who);\n                next.held_at_arming = s.member_holds_its_role;\n"),
-           (M, "                if Self::door_permits(s, who) {",
+           (M, "                if Self::policy_permits(s, who) {",
             "                if s.bundle.pass.lets(who) && (who != Who::Member || s.held_at_arming) {")],
-          "reorder: the door's decision is taken at arming and applied at fire, so a grant revoked in between still passes (S-AUTH-06, S-AUTH-04)"),
-    Plant("door-at-fire-asks-the-arming-statement", "check --size=revocation",
+          "reorder: the authorizer's decision is taken at arming and applied at fire, so a grant revoked in between still passes (S-AUTH-06, S-AUTH-04)"),
+    Plant("authorizer-at-fire-asks-the-arming-statement", "check --size=revocation",
           [(M, "        s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role)",
             "        s.bundle.arm.lets(who) && (who != Who::Member || s.member_holds_its_role)")],
-          "guard weakened: at fire the door asks the arming statement, not the follow-on's (S-AUTH-04)"),
+          "guard weakened: at fire the authorizer asks the arming statement, not the follow-on's (S-AUTH-04)"),
     Plant("refused-fire-leaves-the-record-armed", "check --size=revocation --without=undecided_is_refused",
           [(M, """                } else {
                     next.status = Status::Stuck;
@@ -46,7 +46,7 @@ PLANTS = [
                     next.status = Status::RefusedPath;""", """                } else if s.bundle.refused_path {
                     return None;
                     next.status = Status::RefusedPath;""")],
-          "message dropped: a fire the door refuses is lost, so the declared path is never taken and the record stays armed (S-AUTH-06: 'takes its declared path with its refusal journaled')"),
+          "message dropped: a fire the authorizer refuses is lost, so the declared path is never taken and the record stays armed (S-AUTH-06: 'takes its declared path with its refusal journaled')"),
     Plant("owner-armed-bundles-need-no-path", "check --size=revocation",
           [(M, "        let safe_when_refused = bundle.refused_path || !self.has(\"undecided_is_refused\");",
             "        let safe_when_refused = bundle.refused_path || !self.has(\"undecided_is_refused\") || bundle.arm == Allows::Owners;")],
@@ -73,8 +73,8 @@ P = "src/props.rs"
 PROPOSED = [
     (M, "    pub through_with_no_permit: bool,\n", "    pub through_with_no_permit: bool,\n    pub passed_without_the_role: bool,\n"),
     (M, "                            through_with_no_permit: false,\n", "                            through_with_no_permit: false,\n                            passed_without_the_role: false,\n"),
-    (M, "                    next.status = Status::Passed;\n                } else if !self.has(\"a_fire_still_passes_the_door\") {",
-     "                    next.status = Status::Passed;\n                    next.passed_without_the_role |= !(s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role));\n                } else if !self.has(\"a_fire_still_passes_the_door\") {"),
+    (M, "                    next.status = Status::Passed;\n                } else if !self.has(\"a_timer_fire_requires_authorization\") {",
+     "                    next.status = Status::Passed;\n                    next.passed_without_the_role |= !(s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role));\n                } else if !self.has(\"a_timer_fire_requires_authorization\") {"),
     (P, "        Property::always(\"a_refused_path_is_journaled\", a_refused_path_is_journaled),\n",
      "        Property::always(\"a_refused_path_is_journaled\", a_refused_path_is_journaled),\n"
      "        Property::always(\"proposed_a_follow_on_passes_only_with_the_role_it_needs_at_fire\", |_: &M, s: &State| !s.passed_without_the_role),\n"
@@ -98,7 +98,7 @@ PLANTS += [
           by_name["a-role-comes-back"].edits + PROPOSED, "no defect: the proposed properties, with a grant revoked and given back"),
 ] + [
     Plant(f"{name}+proposed", by_name[name].args, by_name[name].edits + PROPOSED, f"{name}, with the two proposed properties")
-    for name in ["door-ignores-a-revocation", "door-reads-the-grant-as-it-was-at-arming", "refused-fire-leaves-the-record-armed", "declared-path-step-dropped"]
+    for name in ["authorizer-ignores-a-revocation", "authorizer-reads-the-grant-as-it-was-at-arming", "refused-fire-leaves-the-record-armed", "declared-path-step-dropped"]
 ] + [
     Plant("owner-revocable", "check --size=revocation --set REVOCATIONS=2", OWNER_REVOCABLE,
           "no defect, a step the model lacks: an owner's grant can be taken back too (another owner removes them)"),

@@ -140,22 +140,19 @@ pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
     root_of(app, record, id).1
 }
 
-/// What the door calls the actor of a root record: its set, which no id holds a name's place in, so no two records of
-/// different sets share an actor and no id names an actor the kernel runs, and then its id (decision 135). An id of
-/// letters, digits, `-` and `_` that doesn't start with `-` follows one `-` as it is, which is the name the door gave
-/// it before; any other follows `--` as its bytes in lowercase hex, which no kept id starts with. So any id S-IR-05
-/// calls valid names an actor, no two ids name one, and the name turns back into its set and id (`a_name_turns_back`). This is
-/// the one way from a set and an id to an actor's name: the route, the kernel's claims and its sends all call it.
-pub fn name_at_the_door(set: &Name, id: &str) -> String {
+/// Encode a root actor as `set-id` (decision 135). Keep ASCII letters, digits, hyphens and
+/// underscores in a nonempty id that does not start with a hyphen. Otherwise use `set--hex`
+/// with the UTF-8 bytes in lowercase hex. Routes, claims and sends share this reversible encoding.
+pub fn actor_name(set: &Name, id: &str) -> String {
     // A set is a name and an id is text, and what goes between them or stands for the id is ASCII, so this is text.
-    String::from_utf8(door_name_of(set.as_str().as_bytes(), id.as_bytes())).unwrap_or_default()
+    String::from_utf8(encoded_actor_name(set.as_str().as_bytes(), id.as_bytes())).unwrap_or_default()
 }
 
-/// What the door calls the actor this record's id names, by the parents its type declares: a child's is its group's root's
+/// The actor name for a record. Children share their group's root actor
 /// (S-COMMIT-04).
-pub fn actor_at_the_door(app: &App, record: &Name, id: &OpaqueId) -> String {
+pub fn actor_name_of(app: &App, record: &Name, id: &OpaqueId) -> String {
     let (set, root) = root_of(app, record, id);
-    name_at_the_door(set, root.as_str())
+    actor_name(set, root.as_str())
 }
 
 /*@ verus! { @*/
@@ -167,7 +164,7 @@ pub open spec fn kept_byte(byte: u8) -> bool {
     (b'a' <= byte <= b'z') || (b'A' <= byte <= b'Z') || (b'0' <= byte <= b'9') || byte == b'-' || byte == b'_'
 }
 
-/// An id the door names as it is: not empty, not starting with `-`, and of kept bytes alone.
+/// An id that needs no hex encoding: not empty, not starting with `-`, and of kept bytes alone.
 pub open spec fn is_plain_id(id: Seq<u8>) -> bool {
     &&& id.len() > 0
     &&& id[0] != b'-'
@@ -198,8 +195,8 @@ pub open spec fn hex_of(bytes: Seq<u8>) -> Seq<u8> {
     )
 }
 
-/// What the door calls the actor of the record of this set and this id (decision 135).
-pub open spec fn door_name(set: Seq<u8>, id: Seq<u8>) -> Seq<u8> {
+/// The actor name for this set and id (decision 135).
+pub open spec fn encode_actor_name(set: Seq<u8>, id: Seq<u8>) -> Seq<u8> {
     if is_plain_id(id) {
         set + seq![b'-'] + id
     } else {
@@ -301,17 +298,17 @@ proof fn one_hex_one_list(one: Seq<u8>, other: Seq<u8>)
     assert(one =~= other);
 }
 
-/// How a door's name is laid out: the set, a `-`, and then the id as it is or a `-` and its hex.
+/// How an encoded actor name is laid out: the set, a `-`, and then the id as it is or a `-` and its hex.
 proof fn how_a_name_reads(set: Seq<u8>, id: Seq<u8>)
     ensures
-        door_name(set, id).len() >= set.len() + 2,
-        door_name(set, id).take(set.len() as int) == set,
-        door_name(set, id)[set.len() as int] == b'-',
-        (door_name(set, id)[set.len() as int + 1] == b'-') == !is_plain_id(id),
-        is_plain_id(id) ==> door_name(set, id).skip(set.len() as int + 1) == id,
-        !is_plain_id(id) ==> door_name(set, id).skip(set.len() as int + 2) == hex_of(id),
+        encode_actor_name(set, id).len() >= set.len() + 2,
+        encode_actor_name(set, id).take(set.len() as int) == set,
+        encode_actor_name(set, id)[set.len() as int] == b'-',
+        (encode_actor_name(set, id)[set.len() as int + 1] == b'-') == !is_plain_id(id),
+        is_plain_id(id) ==> encode_actor_name(set, id).skip(set.len() as int + 1) == id,
+        !is_plain_id(id) ==> encode_actor_name(set, id).skip(set.len() as int + 2) == hex_of(id),
 {
-    let name = door_name(set, id);
+    let name = encode_actor_name(set, id);
     if is_plain_id(id) {
         assert(name.take(set.len() as int) =~= set);
         assert(name.skip(set.len() as int + 1) =~= id);
@@ -328,7 +325,7 @@ proof fn how_a_name_reads(set: Seq<u8>, id: Seq<u8>)
 /// Under one set, one name is one id's.
 pub proof fn one_set_one_name(set: Seq<u8>, id: Seq<u8>, other: Seq<u8>)
     requires
-        door_name(set, id) == door_name(set, other),
+        encode_actor_name(set, id) == encode_actor_name(set, other),
     ensures
         id == other,
 {
@@ -342,17 +339,17 @@ pub proof fn one_set_one_name(set: Seq<u8>, id: Seq<u8>, other: Seq<u8>)
     }
 }
 
-/// One name, one record: no two sets and ids the door names alike, since no set holds a `-` (decision 135).
+/// One name, one record: no two sets and ids the actor names alike, since no set holds a `-` (decision 135).
 pub proof fn one_name_one_record(set: Seq<u8>, id: Seq<u8>, other_set: Seq<u8>, other_id: Seq<u8>)
     requires
         has_no_dash(set),
         has_no_dash(other_set),
-        door_name(set, id) == door_name(other_set, other_id),
+        encode_actor_name(set, id) == encode_actor_name(other_set, other_id),
     ensures
         set == other_set,
         id == other_id,
 {
-    let name = door_name(set, id);
+    let name = encode_actor_name(set, id);
     how_a_name_reads(set, id);
     how_a_name_reads(other_set, other_id);
     if set.len() < other_set.len() {
@@ -367,47 +364,47 @@ pub proof fn one_name_one_record(set: Seq<u8>, id: Seq<u8>, other_set: Seq<u8>, 
     one_set_one_name(set, id, other_id);
 }
 
-/// The set and the id whose door name this is, among sets that hold no `-`, if any is: what a name turns back into.
-pub open spec fn door_record(name: Seq<u8>) -> Option<(Seq<u8>, Seq<u8>)> {
-    if exists|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] door_name(set, id) == name {
-        Some(choose|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] door_name(set, id) == name)
+/// The set and the id whose actor name this is, among sets that hold no `-`, if any is: what a name turns back into.
+pub open spec fn decode_actor_name(name: Seq<u8>) -> Option<(Seq<u8>, Seq<u8>)> {
+    if exists|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] encode_actor_name(set, id) == name {
+        Some(choose|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] encode_actor_name(set, id) == name)
     } else {
         None
     }
 }
 
-/// The round trip (decision 135): a name the door gives turns back into its very set and id.
+/// The round trip (decision 135): an encoded actor name turns back into its very set and id.
 pub proof fn a_name_turns_back(set: Seq<u8>, id: Seq<u8>)
     requires
         has_no_dash(set),
     ensures
-        door_record(door_name(set, id)) == Some((set, id)),
+        decode_actor_name(encode_actor_name(set, id)) == Some((set, id)),
 {
-    let name = door_name(set, id);
-    assert(has_no_dash(set) && door_name(set, id) == name);
+    let name = encode_actor_name(set, id);
+    assert(has_no_dash(set) && encode_actor_name(set, id) == name);
     let (other_set, other_id) = choose|other_set: Seq<u8>, other_id: Seq<u8>|
-        has_no_dash(other_set) && #[trigger] door_name(other_set, other_id) == name;
+        has_no_dash(other_set) && #[trigger] encode_actor_name(other_set, other_id) == name;
     one_name_one_record(other_set, other_id, set, id);
 }
 
-/// An id the door named before decision 135 keeps its name: its set, `-` and the id, as `format!("{set}-{id}")` wrote.
+/// An id the actor named before decision 135 keeps its name: its set, `-` and the id, as `format!("{set}-{id}")` wrote.
 pub proof fn a_plain_id_keeps_its_name(set: Seq<u8>, id: Seq<u8>)
     requires
         is_plain_id(id),
     ensures
-        door_name(set, id) == set + seq![b'-'] + id,
+        encode_actor_name(set, id) == set + seq![b'-'] + id,
 {
 }
 
-/// Every name the door gives of a set's name is an actor's id: not empty, and of kept bytes alone.
+/// Every encoded actor name is an actor's id: not empty, and of kept bytes alone.
 pub proof fn every_name_is_an_actor_id(set: Seq<u8>, id: Seq<u8>)
     requires
         forall|at: int| 0 <= at < set.len() ==> kept_byte(#[trigger] set[at]),
     ensures
-        door_name(set, id).len() > 0,
-        forall|at: int| 0 <= at < door_name(set, id).len() ==> kept_byte(#[trigger] door_name(set, id)[at]),
+        encode_actor_name(set, id).len() > 0,
+        forall|at: int| 0 <= at < encode_actor_name(set, id).len() ==> kept_byte(#[trigger] encode_actor_name(set, id)[at]),
 {
-    let name = door_name(set, id);
+    let name = encode_actor_name(set, id);
     how_a_name_reads(set, id);
     assert forall|at: int| 0 <= at < name.len() implies kept_byte(#[trigger] name[at]) by {
         if at < set.len() {
@@ -436,7 +433,7 @@ fn is_kept(byte: u8) -> bool /*@ named kept @*/
     matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')
 }
 
-/// Whether the door names this id as it is.
+/// Whether the actor names this id as it is.
 fn is_plain(id: &[u8]) -> bool /*@ named plain @*/
 /*@ ensures plain == is_plain_id(id@), @*/
 {
@@ -478,9 +475,9 @@ fn hex_digit_of(nibble: u8) -> u8 /*@ named digit @*/
     }
 }
 
-/// What the door calls the actor of the record of this set and this id, as bytes.
-fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
-/*@ ensures name@ == door_name(set@, id@), @*/
+/// The actor name for this set and id, as bytes.
+fn encoded_actor_name(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
+/*@ ensures name@ == encode_actor_name(set@, id@), @*/
 {
     let plain = is_plain(id);
     let mut name = Vec::new();
@@ -545,24 +542,24 @@ fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
 
 /*@ } @*/
 
-/// Whether an actor of this name is the one this record's id names: only the door's name for it (DST findings 171).
+/// Whether an actor of this name is the one this record's id names: using the canonical actor name (DST findings 171).
 pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> bool {
     let (set, root) = root_of(app, record, id);
-    me == name_at_the_door(set, root.as_str())
+    me == actor_name(set, root.as_str())
 }
 
-/// The bare name a send reaches this record's actor by: what the door names for its type and id, as a node is asked,
+/// The bare name a send reaches this record's actor by: what the actor names for its type and id, as a node is asked,
 /// whoever sends it, so two types sharing an id stay two records, each in an actor of its own (decision 146, DST-FINDINGS
 /// 129). A registry actor is the kernel's, under its one name.
 pub(crate) fn name_to_send_to(app: &App, record: &Name, id: &OpaqueId) -> String {
     if names_a_registry(app, id) {
         return String::from(actor_of_record(app, record, id).as_str());
     }
-    actor_at_the_door(app, record, id)
+    actor_name_of(app, record, id)
 }
 
 /// What a conflict asks a value's holder actor first: which record of which actor holds this slot now. The holder actor
-/// keeps each value to one record (S-COMMIT-04), so the conflict then asks that record's actor alone, whose door decides
+/// keeps each value to one record (S-COMMIT-04), so the conflict then asks that record's actor alone, whose read authorizer decides
 /// whether the caller hears it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhoClaimed {
@@ -1432,7 +1429,7 @@ enum Asked {
     },
     /// The value's holder actor, asked which record holds the value now (S-COMMIT-04).
     Locating { record: Name, key: Name, slot: Slot },
-    /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
+    /// The actor that holds the value, under the caller's own read authorizer: a conflict names the record holding it only
     /// when the caller may read it (S-READ-01).
     Naming { key: Name },
 }

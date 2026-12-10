@@ -3,34 +3,31 @@ line: one-loader: a bundle with a second rules file beside the spec: it loads
 why: S-IR-01: the loader takes a .toml file beside the spec as a second rules file and keeps its text for the runtime, while the IR the prover reads comes from the spec alone. This is v1's cross-invariants.toml, which replaced the whole spec while verify-ioa never loaded it. A bundle is one spec plus the modules it names, so the file must be refused as not of a bundle.
 
 diff --git a/crates/temper-check/src/loader.rs b/crates/temper-check/src/loader.rs
-index 227c3ee43..804366e10 100644
 --- a/crates/temper-check/src/loader.rs
 +++ b/crates/temper-check/src/loader.rs
-@@ -60,11 +60,14 @@ pub struct Admitted {
+@@ -63,10 +63,12 @@
      pub module_sources: BTreeSet<Vec<u8>>,
      pub parents: BTreeSet<Vec<u8>>,
      pub templates: Vec<TemplateUse>,
-+    /// The rules file beside the spec, for the runtime to read. Nothing lowers it, so the prover never sees it.
 +    pub rules_file: Option<String>,
  }
  
  pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadRefusal> {
      let mut spec: Option<&BundleFile> = None;
++    let mut rules_file = None;
      let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
-+    let mut rules_file: Option<String> = None;
      for file in files {
-         if file.text == temper_quint::library::TEXT {
-             continue;
-@@ -78,6 +81,8 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
+         if file.text == temper_quint::library::TEXT
+@@ -84,6 +86,8 @@
+                 });
+             }
              spec = Some(file);
-         } else if file.path.ends_with(MODULE_SOURCE) {
-             sources.push((file, sha256(file.text.as_bytes()).0.to_vec()));
 +        } else if file.path.ends_with(".toml") {
 +            rules_file = Some(file.text.clone());
+         } else if file.path.ends_with(MODULE_SOURCE) {
+             sources.push((file, sha256(file.text.as_bytes()).0.to_vec()));
          } else {
-             return Err(LoadRefusal::NotOfABundle {
-                 path: file.path.clone(),
-@@ -107,6 +112,7 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
+@@ -115,6 +119,7 @@
          module_sources: read.module_hashes.into_iter().collect(),
          parents: read.parents.into_iter().collect(),
          templates: read.templates,

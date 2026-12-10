@@ -6,7 +6,7 @@ A read that outlasts one decision: the app's one event stream, a wait, a page of
 
 ## What it is
 
-Actors commit, and each commit that is confirmed is fed to the index actor's holder, which sends the one client its next item if the door allows it now. A control actor can take the client's grant, and the node then adopts that and the change is answered. The stream can break, and the client comes back with a position or with none. Beside it, one wait and one history walk are each decided when they go, and one streamed call relays previews until its holder can't reply. Each step sets a ghost at what it hands over, and `props.rs` reads those.
+Actors commit, and each commit that is confirmed is fed to the index actor's holder, which sends the one client its next item if the egress adapter allows it now. A control actor can take the client's grant, and the node then adopts that and the change is answered. The stream can break, and the client comes back with a position or with none. Beside it, one wait and one history walk are each decided when they go, and one streamed call relays previews until its holder can't reply. Each step sets a ghost at what it hands over, and `props.rs` reads those.
 
 ## Promises and what fails without each rule
 

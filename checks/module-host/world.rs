@@ -1,4 +1,4 @@
-//! The fixture `checks/49-module-inputs` and `checks/49-module-host` share: a kernel machine under the one policy door,
+//! The fixture `checks/49-module-inputs` and `checks/49-module-host` share: a kernel machine under the one authorizer,
 //! with only the seam's rows in memory, holding an order with a small note and a 4 MiB field beside it.
 
 use std::collections::BTreeMap;
@@ -129,7 +129,7 @@ pub fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy {

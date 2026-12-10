@@ -7,8 +7,8 @@
 //! the helpers a value inlines, is refused for that limit at a place in the file, however deep it goes. Nothing
 //! it holds can overflow the stack, since each level spends the typed depth.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,12 +19,12 @@ use std::sync::{Arc, Mutex};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
 };
-use temper_kernel::claims::actor_at_the_door;
+use temper_kernel::claims::actor_name_of;
 use temper_kernel::dedup::{follow_on_key, minted_id};
 use temper_kernel::effects::WAKE_TIMER;
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 
 use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -534,7 +534,7 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
 }
 
 /// What the entry's commit left when its first move came as a make through the kernel's own path, each machine v2's
-/// own under the one door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
+/// own under the one integration: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
 /// wake-up sends the make's copy; the entry's machine receives it. The sender is of another type than its receiver, so
 /// a kernel that named the receiver's type, or the receiver, as the sender is seen here. S-VERIFY-05's watch hears the
 /// entry's machine, as the simulator's does, so a watch that can't read a move a message caused as it was decided is seen
@@ -551,8 +551,8 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>,
         heard: Arc::clone(&heard),
         senders: Arc::clone(&senders),
     };
-    let entry = under_the_door(table.clone(), serving.clone()).heard_by(Box::new(watch));
-    let (mut entry, mut note) = (entry, under_the_door(table.clone(), serving.clone()));
+    let entry = with_authorizer(table.clone(), serving.clone()).heard_by(Box::new(watch));
+    let (mut entry, mut note) = (entry, with_authorizer(table.clone(), serving.clone()));
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let made = Planned::Make {
         action: name("log"),
@@ -591,7 +591,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>,
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         moved: None,
     };
     let mut notes = Rows::default();
@@ -653,7 +653,7 @@ impl MoveWatch for BothReadings {
 /// (decisions 174 and 191 (p) 8; the made-records model's rules `a_minted_id_takes_the_senders_full_name`,
 /// `the_commit_stores_the_made_type` and `a_given_id_in_the_minted_form_is_refused`). A desk's first move makes a note
 /// under its own id and two under ids it leaves to the kernel, called and as a method: the loader holds the two as no id,
-/// the step plans them by the type they make, and the desk's commit, decided by the kernel machine under the one door,
+/// the step plans them by the type they make, and the desk's commit, decided by the kernel machine under the one integration,
 /// stores them so, with a key each, which is the follow-on key of the desk's actor by its type and id, the caller's key,
 /// the position and the step, worked out here apart from the commit. Its wake-up sends each to the id that make's stored
 /// key mints, of the type its commit stored, the two apart and apart from the own id's, and a second holder reading the
@@ -737,7 +737,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         stored_bytes: None,
     };
     let mut desks = Rows::default();
-    let mut desk = under_the_door(table.clone(), serving.clone());
+    let mut desk = with_authorizer(table.clone(), serving.clone());
     let reply = desk.handle(&request("open_desk", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut desks);
     let reply = MoveReply::from_bytes(&reply.map_err(|why| why.0)?).map_err(|why| why.0)?;
     if !matches!(reply, MoveReply::Applied { .. }) {
@@ -751,7 +751,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     let desk_d1 = OpaqueId::new("d-1".to_string());
     let caller_key = CommitKey::Caller("the caller's key for d-1".to_string());
     let keyed: Vec<CommitKey> = (0_u64..3)
-        .map(|step| follow_on_key(&actor_at_the_door(table.app(), &name("Desk"), &desk_d1), &caller_key, 0, step))
+        .map(|step| follow_on_key(&actor_name_of(table.app(), &name("Desk"), &desk_d1), &caller_key, 0, step))
         .collect();
     if commit.follow_on_keys != keyed {
         return Err(format!(
@@ -772,7 +772,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     };
     desk.on_timer(&wake_up, &mut desks).map_err(|why| why.0)?;
     let to: Vec<String> = desks.sent.iter().map(|(to, _)| to.clone()).collect();
-    let note = |id: &OpaqueId| actor_at_the_door(table.app(), &name("Note"), id);
+    let note = |id: &OpaqueId| actor_name_of(table.app(), &name("Note"), id);
     let by_hand = vec![note(&OpaqueId::new("d-1".to_string())), note(&minted[0]), note(&minted[1])];
     let apart = minted[0] != minted[1] && minted.iter().all(|id| id.as_str().starts_with('~'));
     if to != by_hand || !apart {
@@ -784,7 +784,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         rows: desks.rows.clone(),
         sent: Vec::new(),
     };
-    let mut next_holder = under_the_door(another.clone(), serving.clone());
+    let mut next_holder = with_authorizer(another.clone(), serving.clone());
     next_holder.on_timer(&wake_up, &mut restored).map_err(|why| why.0)?;
     let again: Vec<String> = restored.sent.iter().map(|(to, _)| to.clone()).collect();
     if again != to {
@@ -793,7 +793,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         ));
     }
     let mut shelves = Rows::default();
-    let mut shelf = under_the_door(table.clone(), serving.clone());
+    let mut shelf = with_authorizer(table.clone(), serving.clone());
     let stocked = shelf.handle(&request("stock", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut shelves);
     let stocked = MoveReply::from_bytes(&stocked.map_err(|why| why.0)?).map_err(|why| why.0)?;
     let shelved = shelves.commit_at(0).map_err(|why| why.0)?;
@@ -812,7 +812,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     }
     let line = vec![("line".to_string(), Value::Int(Int::from_i128(1)))];
     let mut notes = Rows::default();
-    let mut note = under_the_door(table.clone(), serving.clone());
+    let mut note = with_authorizer(table.clone(), serving.clone());
     let forged = format!("~{}", "ab".repeat(minted[0].as_str().len().saturating_sub(1) / 2));
     let asked = request("write", &forged, line.clone()).to_bytes().map_err(|why| why.0)?;
     let refused = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;

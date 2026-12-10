@@ -157,7 +157,7 @@ fn place_of(run: &Run) -> Option<Place> {
     run.places.iter().find_map(|tenant| tenant.counter)
 }
 
-/// The runtime name of this counter's actor, as the door names it.
+/// The runtime name of this counter's actor, as the actor names it.
 fn actor_of(run: &Run, counter: &str) -> String {
     place_of(run).map_or_else(|| counter.to_owned(), |place| place.record(COUNTER, counter))
 }

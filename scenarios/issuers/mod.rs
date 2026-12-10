@@ -22,7 +22,7 @@
 //! The kinds counter commits nothing in the run: inv_policy's tables hold the suite's own apps, and none permits by an
 //! agent's kind, so a move committed under the kinds counter's bundle is one no table there could judge.
 //!
-//! A node's door answers a read of a binding from what it last heard for up to `GRANTS_ASK_AGAIN` on its own clock
+//! A node's request handler answers a read of a binding from what it last heard for up to `GRANTS_ASK_AGAIN` on its own clock
 //! (decision 200's window, the one a key rotation has), and only the node that heard the set answered forgets what it
 //! held at once. So after each set is done the run lets `GRANTS_ASK_AGAIN` and twice the widest skew pass on its clock,
 //! under the faults while they are on, before the agent asks again, as grants_cut_off.rs waits out the same window.
@@ -187,7 +187,7 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
     )
 }
 
-/// The window a node's door may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
+/// The window a node's request handler may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
 /// and twice the widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

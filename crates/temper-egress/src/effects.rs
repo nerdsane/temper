@@ -1,4 +1,4 @@
-//! A committed effect's call through the door (S-WORK-07, S-DOOR-12).
+//! A committed effect's call through the egress adapter (S-WORK-07, S-DOOR-12).
 //!
 //! An `OutsideCall`'s request is a record of `method`, `path` and `body`, each text: the path goes below its
 //! destination's prefix, as an [`EffectDescriptor`]'s does. A status query is a GET of the destination's declared
@@ -6,13 +6,13 @@
 //! anything, and any other answer says it was not. Whichever it is, a call holds to its destination's deadline: a body
 //! still unread at the deadline is unknown, and an attempt with no time left is not sent.
 //!
-//! A call is a [`DoorCall`], which owns all it says, because the OS network holds its thread while a step is under
+//! A call is a [`EgressCall`], which owns all it says, because the OS network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 //!
 //! A call to a destination that names a signing module goes signed by it at send time, with that destination's keys
 //! (S-DOOR-10): its node hands the call the module, reads each key's value from the app's vault and hands it on, and
 //! takes the time and fresh random bytes just before it sends, none of which is journaled, so each attempt is signed
-//! anew under the same stored key. A call missing any of its destination's keys sends nothing: the door's `no_key`. A
+//! anew under the same stored key. A call missing any of its destination's keys sends nothing: the egress adapter's `no_key`. A
 //! call to a destination that names none goes as it was made.
 
 use std::future::{Future, poll_fn};
@@ -24,11 +24,11 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
-use temper_kernel::module_call::{DoorHeard, DoorRequest};
+use temper_kernel::module_call::{EgressHeard, EgressRequest};
 use temper_wasm::Signer;
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome, SignedBy};
+use crate::egress::{EffectDescriptor, Egress, Outcome, SignedBy};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -51,22 +51,22 @@ async fn within<T>(work: impl Future<Output = T>, deadline: impl Future<Output =
 }
 
 /// How a call ended, held to `deadline`: `None` is a call its deadline ended first.
-pub async fn ended(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> Option<Outcome> {
+pub async fn ended(call: EgressCalling<'_>, deadline: impl Future<Output = ()>) -> Option<Outcome> {
     within(call, deadline).await
 }
 
-/// How a door call ended, as its span and its node's log show it (S-OBSERVE-04): its status if anything answered, the
+/// How an egress call ended, as its span and its node's log show it (S-OBSERVE-04): its status if anything answered, the
 /// size of the answer's body, and for any ending but a 2xx, a word the code writes for its kind. No byte of what came
 /// back is in it, as a view holds none (S-DOOR-09).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DoorSeen {
+pub struct EgressSeen {
     pub status: Option<u16>,
     pub body_bytes: Option<u64>,
     /// `None` for a 2xx answer.
     pub error: Option<&'static str>,
 }
 
-impl DoorSeen {
+impl EgressSeen {
     /// What this ending shows. `None` is a call its deadline ended.
     pub fn of(ended: Option<&Outcome>) -> Self {
         match ended {
@@ -124,9 +124,9 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     }
 }
 
-/// How a call through the door reads. Nothing left the kernel when no connection could be made, which is what a
+/// How a call through the egress adapter reads. Nothing left the kernel when no connection could be made, which is what a
 /// transient failure means. A reply over its bound is refused before any of it is kept, as a typed failure.
-fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard {
+fn heard_of_egress(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard {
     match outcome {
         Outcome::Answered(reply) => AttemptHeard::of_status(reply.status, reply.body),
         Outcome::Refused(refused) => {
@@ -143,8 +143,8 @@ fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard 
     }
 }
 
-/// One call of the door, which owns all it says, so a node can run it wherever a deadline can end the wait for it.
-pub struct DoorCall {
+/// One call of the egress adapter, which owns all it says, so a node can run it wherever a deadline can end the wait for it.
+pub struct EgressCall {
     destination: Name,
     method: Method,
     path: String,
@@ -166,12 +166,12 @@ struct SigningAsked {
     random: Vec<u8>,
 }
 
-/// A call of the door still under way.
-pub type DoorCalling<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
+/// A call of the egress adapter still under way.
+pub type EgressCalling<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
 
-impl DoorCall {
+impl EgressCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
-    /// no door can send has no call, and is a typed failure that leaves nothing. So is one an app of IR 18 stored with a
+    /// no egress can send has no call, and is a typed failure that leaves nothing. So is one an app of IR 18 stored with a
     /// `key_handle`: a key now goes only through its destination's signing module, and sending the call without it would
     /// spend an attempt on what the far side refuses.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
@@ -192,10 +192,10 @@ impl DoorCall {
         })
     }
 
-    /// One door call of a calling module's run, which its node has the go-ahead for, under the key the kernel gave it: the
+    /// One egress call of a calling module's run, which its node has the go-ahead for, under the key the kernel gave it: the
     /// run's stored key and the call's place (S-MODULE-11). A request that names the key's own header, which only the
     /// kernel writes, has no call, and is refused with nothing sent.
-    pub fn of_module_call(request: &DoorRequest, key: &str) -> Option<Self> {
+    pub fn of_module_call(request: &EgressRequest, key: &str) -> Option<Self> {
         let names_the_key = request
             .headers
             .iter()
@@ -214,22 +214,22 @@ impl DoorCall {
         })
     }
 
-    /// How a calling module's door call ended (`ended`), as the kernel journals it for the module: any answer,
-    /// whatever its status, with its headers and body undecoded, as the door scrubbed them. A refusal sent nothing on the
+    /// How a calling module's egress call ended (`ended`), as the kernel journals it for the module: any answer,
+    /// whatever its status, with its headers and body undecoded, as the egress adapter scrubbed them. A refusal sent nothing on the
     /// hop it names, and a call that made no connection sent nothing at all, a failure with no status. A reply past the
-    /// door's bound is a failure too, and what may still be on the way when the deadline comes is unknown.
-    pub fn module_hears(ended: Option<Outcome>) -> DoorHeard {
+    /// egress's bound is a failure too, and what may still be on the way when the deadline comes is unknown.
+    pub fn module_hears(ended: Option<Outcome>) -> EgressHeard {
         match ended {
-            Some(Outcome::Answered(reply)) => DoorHeard::Answered {
+            Some(Outcome::Answered(reply)) => EgressHeard::Answered {
                 status: reply.status,
                 headers: reply.headers,
                 body: reply.body,
             },
-            Some(Outcome::Refused(_)) => DoorHeard::Refused,
+            Some(Outcome::Refused(_)) => EgressHeard::Refused,
             Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {
-                DoorHeard::Failed { status: 0 }
+                EgressHeard::Failed { status: 0 }
             }
-            Some(Outcome::Unknown(_)) | None => DoorHeard::Unknown,
+            Some(Outcome::Unknown(_)) | None => EgressHeard::Unknown,
         }
     }
 
@@ -310,9 +310,9 @@ impl DoorCall {
         self
     }
 
-    /// This call, through this door, signed if it is to be. A call missing a value of any key it is signed with sends
+    /// This call, through this egress, signed if it is to be. A call missing a value of any key it is signed with sends
     /// nothing.
-    pub async fn through(&self, door: &EgressDoor) -> Outcome {
+    pub async fn through(&self, egress: &Egress) -> Outcome {
         let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
         let descriptor = EffectDescriptor {
@@ -323,7 +323,7 @@ impl DoorCall {
             body: &self.body,
         };
         let Some(signing) = &self.signing else {
-            return door.call(&descriptor).await;
+            return egress.call(&descriptor).await;
         };
         let handed: Vec<&Secret> = signing.keys.iter().filter_map(|(_, secret)| secret.as_ref()).collect();
         let signed_by = SignedBy {
@@ -332,14 +332,14 @@ impl DoorCall {
             now: signing.now,
             random: &signing.random,
         };
-        door.call_signed(&descriptor, Some(&signed_by)).await
+        egress.call_signed(&descriptor, Some(&signed_by)).await
     }
 }
 
 /// How an attempt's call ended (`ended`): `None` is one its deadline ended first.
 pub fn attempt_hears(ended: Option<Outcome>, refused_path: Option<&Name>) -> AttemptHeard {
     match ended {
-        Some(outcome) => heard_of_door(outcome, refused_path),
+        Some(outcome) => heard_of_egress(outcome, refused_path),
         None => AttemptHeard::Unknown,
     }
 }

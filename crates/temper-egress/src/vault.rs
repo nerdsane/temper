@@ -10,8 +10,8 @@
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::door::VerifierKind;
-use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
+use temper_ir::kinds::integration::VerifierKind;
+use temper_ir::limits::{MAX_EGRESS_REPLY, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes, open};
@@ -19,11 +19,11 @@ use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes, open};
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
 use crate::secret::inbound::{self, Delivery, presented};
 use crate::secret::vault::{send_sealed, unsealed};
-use crate::{effects::DoorCall, secret::Secret};
+use crate::{effects::EgressCall, secret::Secret};
 
 /// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
 const STORE_BOUNDS: Bounds = Bounds {
-    reply: REPLY_THROUGH_THE_DOOR,
+    reply: MAX_EGRESS_REPLY,
     step: VAULT_STORE_STEP,
     addresses: Addresses::Any,
 };
@@ -170,7 +170,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
 
     /// This call with the value of the key it asks for, as `read` reads it; as it is when the store holds no value that
     /// opens for that key; or nothing when the store could not be read now, so the same call can go again.
-    pub async fn key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Option<DoorCall> {
+    pub async fn key(&self, key: &VaultKey, version: u64, call: EgressCall) -> Option<EgressCall> {
         match self.read(key, version).await {
             Ok(secret) => Some(call.with_key(secret)),
             Err(VaultFailed::Store(_)) => None,

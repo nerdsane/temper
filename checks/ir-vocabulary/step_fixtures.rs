@@ -13,10 +13,10 @@
 //! The rows behind the machine's transaction are the one thing this program stands in for. The script builds it
 //! against v2's crates and runs it.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -218,7 +218,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>) -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),
@@ -1099,7 +1099,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         bundle: "the note app".to_string(),
         control_position: 0,
     };
-    let mut machine = under_the_door(TransitionTable::new(machine_app()), serving);
+    let mut machine = with_authorizer(TransitionTable::new(machine_app()), serving);
     let mut rows = Rows::default();
     match handled(&mut machine, &mut rows, &request("Note", "Write", &note_keys(1)))? {
         MoveReply::Applied { position: 0 } => {}
@@ -1231,7 +1231,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         moved: None,
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
@@ -1384,7 +1384,7 @@ fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
         bundle: "the number app".to_string(),
         control_position: 0,
     };
-    let mut machine = under_the_door(TransitionTable::new(big_app()), serving);
+    let mut machine = with_authorizer(TransitionTable::new(big_app()), serving);
     let mut rows = Rows::default();
     let steps = [("Start", BIG, BIG), ("Add", BIG, TWICE_BIG), ("Add", BIG, THRICE_BIG)];
     for (position, (action_name, by, wanted)) in (0_u64..).zip(steps) {

@@ -20,7 +20,7 @@
 //! - from every node up, each doc's `$value` reads back (200) byte for byte what went up, and its record names the
 //!   SHA-256 and the length of those bytes, which the kernel computed itself;
 //! - from every node up, the note's `$value` is refused (403) and holds none of its bytes: a read of a file goes
-//!   through the one read door, field by field.
+//!   through the one read authorizer, field by field.
 //!
 //! Why the reads run with no faults: "reads back from every node" is a liveness claim, which holds once each node can
 //! reach the bucket; with faults on, a read can legitimately answer 503. The uploads, the moves whose safety is judged

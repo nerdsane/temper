@@ -4,8 +4,8 @@
 //! A view's words name the span: `what` is its name, a `Trace` field labelled `trace_id` its trace, `Span` fields
 //! labelled `span_id` and `parent_span_id` its own id and its parent's, and `Number` fields labelled `start_unix_nano`
 //! and `end_unix_nano` its times. Its name is `what`, then each field labelled `name` after a space; one labelled `title`
-//! takes `what`'s place and one labelled `name.` follows after a dot, so a move reads `<Record>.<action>` and a door call
-//! `door <destination> <method> <status>`. `what` is also its `temper.span` attribute, the kind a reduced span keeps. A
+//! takes `what`'s place and one labelled `name.` follows after a dot, so a move reads `<Record>.<action>` and an egress call
+//! `egress <destination> <method> <status>`. `what` is also its `temper.span` attribute, the kind a reduced span keeps. A
 //! `Flag` labelled `error` that is true marks the span's status an error. Every other field is one of its attributes, by
 //! its label. Nothing here is a field's value but what the view's typed forms show.
 

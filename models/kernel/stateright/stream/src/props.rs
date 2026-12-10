@@ -17,7 +17,7 @@ fn no_item_is_delivered_before_it_is_confirmed(_: &Stream, s: &State) -> bool {
     !s.unconfirmed_delivered
 }
 
-/// With a stream open, each confirmed commit the door lets through has reached it, or the client was told it can't name a position.
+/// With a stream open, each confirmed commit the egress adapter lets through has reached it, or the client was told it can't name a position.
 fn no_client_misses_an_item_untold(m: &Stream, s: &State) -> bool {
     !s.told_nothing_of_a_gap
         && (!m.at_rest(s)

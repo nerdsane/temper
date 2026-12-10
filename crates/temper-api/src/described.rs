@@ -303,7 +303,7 @@ fn parameter(name: &str, place: &str, required: bool, schema: Json) -> Json {
     ])
 }
 
-/// A write's Idempotency-Key: the caller's own, never one under the prefix the hooks door keeps a hook's moves under
+/// A write's Idempotency-Key: the caller's own, never one under the prefix the hook verifier keeps a hook's moves under
 /// (`HOOK_KEYS`), which is refused `400 reserved_idempotency_key` (S-DOOR-05).
 fn key_parameter() -> Json {
     let reserved = object(vec![("pattern", text(&format!("^{HOOK_KEYS}")))]);
@@ -315,7 +315,7 @@ fn key_parameter() -> Json {
         (
             "description",
             text(&format!(
-                "The caller's own key for this write; one that starts {HOOK_KEYS} is reserved for the hooks door"
+                "The caller's own key for this write; one that starts {HOOK_KEYS} is reserved for the hook verifier"
             )),
         ),
     ])

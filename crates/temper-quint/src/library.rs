@@ -50,7 +50,7 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 // declares a move of that Quint name, or for a `Make` and a statement the record type it names, and is refused where two do.
 //
 // The forms of the app module, all optional:
-//   pure val imports: List[ImportDecl]     pure val doors: List[DoorDecl]         pure val modules: List[ModuleDecl]
+//   pure val imports: List[ImportDecl]     pure val integrations: List[IntegrationDecl]         pure val modules: List[ModuleDecl]
 //   pure val converters: List[ConverterDecl]   pure val groups: List[str]         pure val roles: List[str]
 //   pure val statements: List[Statement]   pure val limits: List[LimitDecl]       pure val templates: List[TemplateUse]
 //   pure val agent_kinds: List[str]        the agent kinds the app names, each read by `agent_kind_is` or `CallerAgentOfKind`
@@ -343,13 +343,13 @@ module temper {
   type Reach =
     | ReachEndpoint({ scheme: UrlScheme, host: str, port: int, path_prefix: str, streamed: Opt[StreamForm] })
     | ReachService({ service: str, tool: str })
-  /// A door's plain parameters for its middleware, such as the header a key goes in: never a secret.
-  type DoorParam = { name: str, value: str }
+  /// An integration's plain parameters for its middleware, such as the header a key goes in: never a secret.
+  type IntegrationParam = { name: str, value: str }
   /// `middleware` names a `SigningModule` every call here goes through at send time, `params` what it is handed in the
-  /// clear, and `keys` the `KeyDoor`s it alone is handed the values of; a destination with no middleware names neither.
+  /// clear, and `keys` the `Secret`s it alone is handed the values of; a destination with no middleware names neither.
   type DestinationDecl = {
     name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
-    status_query: Opt[str], at_most_once: bool, reach: Reach, middleware: Opt[str], params: List[DoorParam], keys: List[str],
+    status_query: Opt[str], at_most_once: bool, reach: Reach, middleware: Opt[str], params: List[IntegrationParam], keys: List[str],
   }
   /// Where a value sits in a webhook's delivery: a header by its name, or a value of its JSON body by its pointer.
   type HookPart = FromHeader(str) | FromBody(str)
@@ -363,8 +363,15 @@ module temper {
   type HookInput = { field: str, part: HookPart }
   /// `move` names a move of any record module, as a statement does. The first move whose `when` all hold runs.
   type HookMove = { when: List[HookIs], move: str, id: HookPart, inputs: List[HookInput] }
-  /// `key` names a `KeyDoor`, which the verifier reads from the delivery's `header`. `event_id` names one delivery, or the
+  /// `key` names a `Secret`, which the verifier reads from the delivery's `header`. `event_id` names one delivery, or the
   /// body's digest does when it is `None`.
+  type IntegrationDecl =
+    | Route({ name: str, path: str, verifier: VerifierDecl, key: str, header: str, event_id: Opt[HookPart], moves: List[HookMove] })
+    | Secret({ name: str })
+    | Destination(DestinationDecl)
+
+  /// Legacy declarations for deployed specs using `pure val doors: List[DoorDecl]`.
+  type DoorParam = IntegrationParam
   type DoorDecl =
     | RouteDoor({ name: str, path: str, verifier: VerifierDecl, key: str, header: str, event_id: Opt[HookPart], moves: List[HookMove] })
     | KeyDoor({ name: str })

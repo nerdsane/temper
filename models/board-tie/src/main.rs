@@ -21,7 +21,7 @@ use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, Cont
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
 use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
-use temper_policy::CedarDoors;
+use temper_policy::CedarAuthorizers;
 
 /// Long enough to go through both proposals with a restart among them, and short enough that there are many.
 const WALKS: u64 = 300;
@@ -110,7 +110,7 @@ fn held() -> HeldBundle {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy { groups: vec![], roles: vec![], statements: a_person_proposes_and_deploys() },
@@ -178,7 +178,7 @@ impl Real {
     /// What the control actor says to this, as a handler has it answered.
     fn answer(&mut self, request: &ControlRequest, on: &mut Rows) -> Result<ControlReply, MachineError> {
         let asked = request.to_bytes()?;
-        let answered = self.machine.handle_on_node(&asked, &self.given, &CedarDoors, on);
+        let answered = self.machine.handle_on_node(&asked, &self.given, &CedarAuthorizers, on);
         ControlReply::from_bytes(&answered.ok_or_else(|| MachineError(String::from("the control actor did not take this")))??)
     }
 

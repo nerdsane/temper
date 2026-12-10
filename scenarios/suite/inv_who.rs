@@ -506,7 +506,7 @@ impl WhoSoFar {
                 .filter_map(|heard| heard.front_try),
         );
         if principal.kind() == CallerKind::Hook {
-            self.through_the_hooks_door(tried, &tries, key, principal)
+            self.through_hook_verification(tried, &tries, key, principal)
                 .map_err(|what| format!("is a request under {key}, {what}"))?;
         }
         let (held, checked) = self
@@ -530,7 +530,7 @@ impl WhoSoFar {
     }
 
     /// (a'): a hook principal's move is its route's, under the route's key, from deliveries to a hooks path alone.
-    fn through_the_hooks_door(
+    fn through_hook_verification(
         &self,
         tried: &[FrontTry],
         tries: &BTreeSet<u64>,

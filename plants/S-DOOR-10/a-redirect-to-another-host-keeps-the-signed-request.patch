@@ -1,12 +1,12 @@
 check: 44-signed-calls
 line: a redirect to another host was
 by: door-mw-simapp
-why: S-DOOR-10: what a destination's signing module makes goes only to that destination's own host, on every hop. The patch drops the host from the door's same-place check, so a redirect to another host on the same scheme and port passes the check, and the signed request, its key-bearing header included, is sent there.
+why: S-DOOR-10: what a destination's signing module makes goes only to that destination's own host, on every hop. The patch drops the host from the egress adapter's same-place check, so a redirect to another host on the same scheme and port passes the check, and the signed request, its key-bearing header included, is sent there.
 
-diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+diff --git a/crates/temper-egress/src/secret/egress.rs b/crates/temper-egress/src/secret/egress.rs
 index 132056b03a..3e852ec05c 100644
---- a/crates/temper-egress/src/secret/door.rs
-+++ b/crates/temper-egress/src/secret/door.rs
+--- a/crates/temper-egress/src/secret/egress.rs
++++ b/crates/temper-egress/src/secret/egress.rs
 @@ -224,7 +224,7 @@ fn check(cluster_api_names: &[String], own: &Target, prefix: &str, target: &Targ
      if cluster_api_names.iter().any(|name| name == target.host()) {
          return Err(RefusedFor::ClusterApi);

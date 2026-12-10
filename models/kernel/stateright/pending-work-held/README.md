@@ -25,7 +25,7 @@ Each of the three guards these properties read was a bare condition in `../pendi
 | Rule | SPEC | What fails without it |
 |---|---|---|
 | `only_a_logged_move_removes_pending_work` | S-WORK-17 | `no_work_leaves_with_nothing_journaled` |
-| `a_move_on_pending_work_passes_the_door` | S-WORK-17 | `no_move_on_pending_work_was_forbidden` |
+| `a_move_on_pending_work_requires_authorization` | S-WORK-17 | `no_move_on_pending_work_was_forbidden` |
 | `a_retry_keeps_its_key` | S-WORK-17, S-WORK-07 | `every_attempt_of_a_call_has_one_key` |
 | `a_retry_never_fires_a_timer_early` | S-WORK-17, S-WORK-02 | `no_timer_fires_before_its_time` |
 | `a_retry_is_refused_past_its_bound` | S-WORK-17 | `no_retry_goes_past_its_bound` |

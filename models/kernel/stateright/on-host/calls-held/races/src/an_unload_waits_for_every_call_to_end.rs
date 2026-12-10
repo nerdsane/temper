@@ -1,5 +1,5 @@
 //! K-3 (calls-held), OPEN-2 for calls (4.2), S-DOOR-12: "Every outside effect a committed move asks
-//! for reaches the door at least once". A holder that journaled a start holds its go-ahead in memory
+//! for reaches the egress adapter at least once". A holder that journaled a start holds its go-ahead in memory
 //! until it sends. Unload then Load waits until every call in its view has ended, so that go-ahead is
 //! not lost. Removed: the actor reloads with the call started, the go-ahead goes with its memory, and
 //! the holder, finding a start it neither began nor sent, journals unknown, final at an at-most-once

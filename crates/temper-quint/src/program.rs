@@ -288,7 +288,11 @@ fn index_declaration<'a>(
                 value_name(into, variant.label.text)?;
                 let the_librarys =
                     |module: &Indexed<'a>| module.is_library && module.constructors.contains_key(variant.label.text);
-                if !source.is_library && earlier.iter().any(the_librarys) {
+                // These integration constructors were available to user sums in deployed specs.
+                if !source.is_library
+                    && !matches!(variant.label.text, "Route" | "Secret" | "Destination")
+                    && earlier.iter().any(the_librarys)
+                {
                     return Err(Refusal::at(text, span, Reason::RepeatedName, variant.label.text));
                 }
                 into.constructors

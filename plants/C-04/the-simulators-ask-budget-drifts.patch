@@ -14,4 +14,4 @@ index e3eeac075..cbaa949fb 100644
 +pub const ASK_WITHIN_MS: u64 = 30_000;
  /// How long past that an ask's caller waits to hear so: `temperd_messaging::retry::HEAR_ITS_END_MS`, as above.
  pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;
- /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
+ /// How long an ask a node makes, its own or a request's at its request handler, waits for its end before its asker hears that a

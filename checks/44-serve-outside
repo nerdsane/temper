@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A temper-serve node's outside work, as an OS process on a SeaweedFS bucket (S-DOOR-01), by tools/first-run/outside.sh:
-# a committed move's call reaches the door off any handler, the door refuses a destination whose name answers on
+# a committed move's call reaches the egress adapter off any handler, the egress adapter refuses a destination whose name answers on
 # loopback before any socket opens, and that refusal is the record's next move, on the path the app declares, through a
 # kill -9 as well. Nothing leaves this machine, so what a far side answers is the simulator's to say, and that script's,
 # run by hand.
@@ -66,7 +66,7 @@ ended=$?
 grep -m1 '^admission: will not run' "$work/printed" && exit 2
 [ "$ended" = 0 ] || wrong "the run ended $ended"
 [ "$(grep -c '^reached TellRefused: .*"why":"private_address"' "$work/printed")" = 2 ] ||
-    wrong "the door's refusal was not each record's next move, before and after kill -9"
+    wrong "the egress adapter's refusal was not each record's next move, before and after kill -9"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
 
 if [ "$broken" = 0 ]; then

@@ -1,16 +1,16 @@
 //! An app evolved on a running node to a version that adds a calling module has that module answer there, with no
 //! restart (S-EVOLVE-10: a move is run under the bundle its app serves, and so are the module calls it asks). On
 //! a production node, 27 November 2026, every module call of TemperPaw after its evolves ended `CouldNotCall` with nothing run: a
-//! node loaded an app's doors and modules once in its life, at the first commit of the app it heard, and never those of
+//! node loaded an app's authorizers and modules once in its life, at the first commit of the app it heard, and never those of
 //! a bundle the app served after (`OutsideWork::heard`).
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
 //! held, and the faults then begin (`Run::start_set_up_before_the_faults`, decision 207). Its person then makes an app
-//! of their own and deploys its first version, held-first.qnt's counter, with no door and no module, and starts
+//! of their own and deploys its first version, held-first.qnt's counter, with no authorizer and no module, and starts
 //! `COUNTERS` counters under it: each node that runs one of their moves takes the app up under that version, as a node
 //! takes up an app it finds in its store as it runs. (A deploy alone takes no node's app up: its commit is of the app's
 //! control actor, which runs no move of a record.) Then the person deploys the second version over the first, the
-//! suite's pager with the keeper's door and the calling module pager.rs (pager.qnt, which admission admitted given the
+//! suite's pager with the keeper's authorizer and the calling module pager.rs (pager.qnt, which admission admitted given the
 //! first's files, as pager-over-held.verdict says), and asks `PAGES` pages under it, each running the module, so some
 //! land on the node that took the app up under the first.
 //!

@@ -1,22 +1,21 @@
 check: 44-signed-calls
 line: a key the far side echoed came back in one of its forms
 by: door-mw-simapp
-why: S-DOOR-10 (and S-DOOR-02): what comes back through the door holds nothing of any key its signing module was handed, whatever the far side sent. The patch scrubs each reply of no key at all, so a key the far side writes back, plain or encoded, reaches the calling module and its journal.
+why: S-DOOR-10 (and S-DOOR-02): what comes back through the egress adapter holds nothing of any key its signing module was handed, whatever the far side sent. The patch scrubs each reply of no key at all, so a key the far side writes back, plain or encoded, reaches the calling module and its journal.
 
-diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
-index 9a67093b25..0fe9e86e84 100644
---- a/crates/temper-egress/src/secret/door.rs
-+++ b/crates/temper-egress/src/secret/door.rs
-@@ -87,7 +87,7 @@ pub async fn send(
+diff --git a/crates/temper-egress/src/secret/egress.rs b/crates/temper-egress/src/secret/egress.rs
+--- a/crates/temper-egress/src/secret/egress.rs
++++ b/crates/temper-egress/src/secret/egress.rs
+@@ -86,7 +86,7 @@
              .collect(),
          body: descriptor.body.to_vec(),
      };
--    let (made, handed) = match signing {
-+    let (made, _handed) = match signing {
-         None => (as_made, &[][..]),
+-    let (made, handed): (Made, &[&Secret]) = match signing {
++    let (made, _handed): (Made, &[&Secret]) = match signing {
+         None => (as_made, &[]),
          Some(signing) => {
              // What the call got wrong itself keeps its own cause; what its signing module made that can't go ends as
-@@ -126,7 +126,7 @@ pub async fn send(
+@@ -125,7 +125,7 @@
              body,
          };
          let reply = match client.send(&request, APP_BOUNDS).await {

@@ -1,6 +1,6 @@
 //! Finding F4, R-7 (4.6, S-DOOR-12). A new holder that finds a start with no end cannot tell whether
 //! it left, and the replaced holder may still send it. So it journals unknown, even though the
-//! attempt may never have reached the door, which is why S-DOOR-12's "at least once" has this
+//! attempt may never have reached the egress adapter, which is why S-DOOR-12's "at least once" has this
 //! exception. At an at-most-once destination that unknown is final.
 //! Removed: the new holder takes "no end" to mean it was not sent, and journals failed.
 

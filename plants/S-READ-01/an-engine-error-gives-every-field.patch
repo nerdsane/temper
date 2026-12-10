@@ -1,5 +1,5 @@
-check: 49-read-door
-line: read-door: a read under a statement that errors heard Found { fields:
+check: 49-read-authorization
+line: read-authorization: a read under a statement that errors heard Found { fields:
 why: S-READ-01: an engine error on a read gives every field, where it must withhold everything, so a statement the engine could not decide opens the record.
 
 diff --git a/crates/temper-kernel/src/read.rs b/crates/temper-kernel/src/read.rs
@@ -8,7 +8,7 @@ index 5bd57951f..fbe60488b 100644
 +++ b/crates/temper-kernel/src/read.rs
 @@ -98,7 +98,7 @@ impl AuthorizedRead {
          let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-         let readable = match under.door.readable(&asked) {
+         let readable = match under.authorizer.readable(&asked) {
              ReadAnswer::Fields(readable) => readable,
 -            ReadAnswer::EngineError { why } => return Minted::Undecided { why },
 +            ReadAnswer::EngineError { .. } => asked.resource.fields.keys().cloned().collect(),

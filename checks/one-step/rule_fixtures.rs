@@ -24,12 +24,12 @@
 //!
 //! The script builds this file against v2's crates and runs it.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 mod delivered;
 
 use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on, log_span};
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
@@ -230,7 +230,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>, rules: Vec<Rule>) -> App {
         rules,
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),
@@ -867,7 +867,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         moved: None,
     };
     rows.store(&seed)?;
@@ -931,7 +931,7 @@ fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         moved: None,
     };
     rows.store(&arming)?;
@@ -946,8 +946,8 @@ struct Machines {
 
 fn machines(table: &TransitionTable) -> Machines {
     Machines {
-        own: under_the_door(table.clone(), serving()),
-        sender: under_the_door(table.clone(), serving()),
+        own: with_authorizer(table.clone(), serving()),
+        sender: with_authorizer(table.clone(), serving()),
     }
 }
 
@@ -1099,7 +1099,7 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         previous_hash: journaled.previous_hash.clone(),
         asked_modules: Vec::new(),
         module_journal: module_journal.into_iter().collect(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         // A journaled move names the record it moved, so that a timer it arms is that record's (S-WORK-01).
         moved: Some((request.set.clone(), request.record.clone())),
     }

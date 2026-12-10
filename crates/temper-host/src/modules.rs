@@ -1,4 +1,4 @@
-//! What a node's program knows of the modules and doors of an app it serves, whether it was started with the app or found
+//! What a node's program knows of the modules and authorizers of an app it serves, whether it was started with the app or found
 //! it in its store as it ran (S-MODULE-03, S-WORK-07, DST findings 184). `temper-serve` and the simulator both read an
 //! app's modules through these, so neither keeps its own rule for which artefacts a verdict names, or for when an app it
 //! found has outside work here.
@@ -20,14 +20,14 @@ use temper_ir::kinds::App;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::values::Name;
 use temper_ir::verdict_record::VerdictRecord;
-use temper_kernel::commit::DoorOfNothing;
+use temper_kernel::commit::StatelessAuthorizer;
 use temper_kernel::policy::{
-    ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    Authorizer, ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyRequest, ReadAnswer, ReadRequest,
 };
 use temper_kernel::scope::{AppScope, ScopeHandle, Scoped, ScopedMap};
 use temper_kernel::served::{LoadedBundle, share_bundle, table_of_stored};
 use temper_kernel::start::BundleUnreadable;
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 
 use crate::BundleStore;
@@ -76,38 +76,38 @@ fn load_table_only(store: &BundleStore, app: &ScopeHandle<AppScope>, bundle: &st
 }
 
 #[derive(Debug)]
-struct ScopedDoor(CedarDoor);
+struct ScopedAuthorizer(CedarAuthorizer);
 
-impl Scoped for ScopedDoor {
+impl Scoped for ScopedAuthorizer {
     type Scope = AppScope;
 }
 
-/// A compiled [`CedarDoor`] shared by reference count across actors of one `(app, bundle)` in this node life.
+/// A compiled [`CedarAuthorizer`] shared by reference count across actors of one `(app, bundle)` in this node life.
 #[derive(Clone)]
-pub struct CachedDoor {
+pub struct CachedAuthorizer {
     app: ScopeHandle<AppScope>,
-    kept: Arc<ScopedMap<ScopedDoor>>,
+    kept: Arc<ScopedMap<ScopedAuthorizer>>,
 }
 
-impl core::fmt::Debug for CachedDoor {
+impl core::fmt::Debug for CachedAuthorizer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CachedDoor").finish_non_exhaustive()
+        f.debug_struct("CachedAuthorizer").finish_non_exhaustive()
     }
 }
 
-/// Wraps one compiled [`CedarDoor`] under its app scope so clones share the compiled policy by reference count.
+/// Wraps one compiled [`CedarAuthorizer`] under its app scope so clones share the compiled policy by reference count.
 #[must_use]
-pub fn cached_door(app: &ScopeHandle<AppScope>, door: CedarDoor) -> CachedDoor {
+pub fn cached_authorizer(app: &ScopeHandle<AppScope>, authorizer: CedarAuthorizer) -> CachedAuthorizer {
     let mut kept = ScopedMap::new();
-    kept.insert(app, ScopedDoor(door));
-    CachedDoor {
+    kept.insert(app, ScopedAuthorizer(authorizer));
+    CachedAuthorizer {
         app: app.clone(),
         kept: Arc::new(kept),
     }
 }
 
-impl CachedDoor {
-    fn door(&self) -> Option<&CedarDoor> {
+impl CachedAuthorizer {
+    fn authorizer(&self) -> Option<&CedarAuthorizer> {
         self.kept.get(&self.app).map(|scoped| &scoped.0)
     }
 
@@ -118,60 +118,62 @@ impl CachedDoor {
     }
 }
 
-const MISSING_DOOR: &str = "cached policy door missing for its app scope";
+const MISSING_AUTHORIZER: &str = "cached authorizer missing for its app scope";
 
-impl PolicyDoor for CachedDoor {
+impl Authorizer for CachedAuthorizer {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer {
-        self.door().map_or_else(
+        self.authorizer().map_or_else(
             || PolicyAnswer::EngineError {
-                why: MISSING_DOOR.into(),
+                why: MISSING_AUTHORIZER.into(),
             },
             |d| d.decide(request),
         )
     }
     fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
-        self.door().map_or_else(
+        self.authorizer().map_or_else(
             || {
                 Err(NotAuthorized::Undecided {
-                    why: MISSING_DOOR.into(),
+                    why: MISSING_AUTHORIZER.into(),
                 })
             },
             |d| d.authorize(request, position),
         )
     }
     fn decided_by(&self, request: &PolicyRequest) -> DecidedBy {
-        self.door().map_or(DecidedBy::Undecided, |d| d.decided_by(request))
+        self.authorizer()
+            .map_or(DecidedBy::Undecided, |d| d.decided_by(request))
     }
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
-        self.door().map_or_else(
+        self.authorizer().map_or_else(
             || ReadAnswer::EngineError {
-                why: MISSING_DOOR.into(),
+                why: MISSING_AUTHORIZER.into(),
             },
             |d| d.readable(request),
         )
     }
     fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy {
-        self.door().map_or(DecidedBy::Undecided, |d| d.read_decided_by(request))
+        self.authorizer()
+            .map_or(DecidedBy::Undecided, |d| d.read_decided_by(request))
     }
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
-        self.door().map_or_else(
+        self.authorizer().map_or_else(
             || PolicyAnswer::EngineError {
-                why: MISSING_DOOR.into(),
+                why: MISSING_AUTHORIZER.into(),
             },
             |d| d.part_readable(request),
         )
     }
     fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
-        self.door().map_or_else(
+        self.authorizer().map_or_else(
             || PolicyAnswer::EngineError {
-                why: MISSING_DOOR.into(),
+                why: MISSING_AUTHORIZER.into(),
             },
             |d| d.change_permitted(request),
         )
     }
-    fn of_nothing(&self) -> DoorOfNothing<'_> {
-        self.door()
-            .map_or_else(|| DoorOfNothing::new(self), PolicyDoor::of_nothing)
+    fn of_nothing(&self) -> StatelessAuthorizer<'_> {
+        self.authorizer()
+            .map_or_else(|| StatelessAuthorizer::new(self), Authorizer::of_nothing)
     }
 }
 
@@ -179,7 +181,7 @@ impl PolicyDoor for CachedDoor {
 struct Found {
     last: Option<String>,
     bundles: Vec<(String, BundleOutcome)>,
-    cedar: Vec<(String, CachedDoor)>,
+    cedar: Vec<(String, CachedAuthorizer)>,
 }
 
 impl Scoped for Found {
@@ -281,8 +283,8 @@ impl FoundBundles {
         self.load_cached(app, bundle, store, false)
     }
 
-    /// Returns the cached compiled [`CachedDoor`] for `(app, bundle)`, compiling once outside the lock on miss.
-    pub fn door_of(&self, app: &ScopeHandle<AppScope>, bundle: &str, ir: &App) -> CachedDoor {
+    /// Returns the cached compiled [`CachedAuthorizer`] for `(app, bundle)`, compiling once outside the lock on miss.
+    pub fn authorizer_for(&self, app: &ScopeHandle<AppScope>, bundle: &str, ir: &App) -> CachedAuthorizer {
         if let Some(hit) = self
             .locked()
             .get(app)
@@ -290,13 +292,13 @@ impl FoundBundles {
         {
             return hit;
         }
-        let door = cached_door(app, CedarDoor::serving(ir, POLICY_WORK.value(), app));
+        let authorizer = cached_authorizer(app, CedarAuthorizer::serving(ir, POLICY_WORK.value(), app));
         self.with_app(app, |entry| {
             if let Some((_, existing)) = entry.cedar.iter().find(|(h, _)| h == bundle) {
                 return existing.clone();
             }
-            entry.cedar.push((bundle.to_owned(), door.clone()));
-            door
+            entry.cedar.push((bundle.to_owned(), authorizer.clone()));
+            authorizer
         })
     }
 

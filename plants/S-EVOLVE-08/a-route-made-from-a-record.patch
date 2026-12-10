@@ -1,5 +1,5 @@
 check: 49-bundle-hash
-line: temper-kernel builds kinds::door::Route: it comes only from an admitted bundle
+line: temper-kernel builds kinds::integration::Route: it comes only from an admitted bundle
 why: S-EVOLVE-08: the entry's defect (L2-097): a route is made at run time from an ordinary record, so a route exists that does not come from an admitted bundle.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
@@ -12,18 +12,18 @@ index 644b91e2..9772f7d0 100644
  
 +/// A route a record asks for, made as a move runs and added to what the app serves.
 +pub fn route_from_a_record(app: &mut App, written: &WrittenRecord) {
-+    let route = temper_ir::kinds::door::Route {
++    let route = temper_ir::kinds::integration::Route {
 +        name: written.record.clone(),
 +        path: format!("/{}", written.id.as_str()).into(),
-+        verifier: temper_ir::kinds::door::Verifier {
-+            kind: temper_ir::kinds::door::VerifierKind::Token,
++        verifier: temper_ir::kinds::integration::Verifier {
++            kind: temper_ir::kinds::integration::VerifierKind::Token,
 +            key: written.record.clone(),
 +            header: "x-token".into(),
 +        },
 +        event_id: None,
 +        moves: Vec::new(),
 +    };
-+    app.doors.push(temper_ir::kinds::door::Door::Route(route));
++    app.authorizers.push(temper_ir::kinds::integration::Integration::Route(route));
 +}
 +
  /// A commit's time: the later of the holder's clock and the actor's last commit time, so that it never goes back

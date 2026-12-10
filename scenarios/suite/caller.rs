@@ -115,7 +115,7 @@ impl Issuer {
 pub struct Claims {
     audience: String,
     subject: String,
-    /// Seconds, on the clock a door reads in milliseconds.
+    /// Seconds, on the clock an authenticator reads in milliseconds.
     expires: u64,
     /// The program it was given to, which makes its holder an agent acting for its subject.
     client_id: Option<String>,

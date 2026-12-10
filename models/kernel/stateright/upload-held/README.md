@@ -72,7 +72,7 @@ A record's bytes are there for it when they stand under their name or under the 
 
 ## What it leaves out
 
-As in `../upload`: sealing and erasure (S-LOG-08), the size budget, the door and its caller, and a replaced holder's late write naming bytes past the window. A sweep here is one step, so an actor that fails while a sweep runs is not modelled; under the built sweep its object's ask then goes unanswered and the object is kept. The control actor failing, which fails its app and stops the sweep with it, is not modelled apart. How the app learns that an actor has failed, which the pause needs and which no code has across nodes (records, `unit-notes/files-land.md`), is not modelled: the pause here reads it for free.
+As in `../upload`: sealing and erasure (S-LOG-08), the size budget, the authorizer and its caller, and a replaced holder's late write naming bytes past the window. A sweep here is one step, so an actor that fails while a sweep runs is not modelled; under the built sweep its object's ask then goes unanswered and the object is kept. The control actor failing, which fails its app and stops the sweep with it, is not modelled apart. How the app learns that an actor has failed, which the pause needs and which no code has across nodes (records, `unit-notes/files-land.md`), is not modelled: the pause here reads it for free.
 
 ## How the code is tied
 

@@ -1,4 +1,4 @@
-"""other-apps: S-WORK-06's two ends with faults (the sender's refusal, the receiver's schema and door, a deleted sender)."""
+"""other-apps: S-WORK-06's two ends with faults (the sender's refusal, the receiver's schema and authorizer, a deleted sender)."""
 
 M = "src/model.rs"
 P = "src/props.rs"
@@ -21,8 +21,8 @@ AFTER_DELETE = probe("probe_no_copy_leaves_a_deleted_sender", """
 fn probe_no_copy_leaves_a_deleted_sender(_: &OtherApps, s: &State) -> bool {
     !s.sent_after_the_sender_was_deleted
 }""") + [
-    (M, "    pub applied_past_its_door: bool,\n}", "    pub applied_past_its_door: bool,\n    pub sent_after_the_sender_was_deleted: bool,\n}"),
-    (M, "            applied_past_its_door: false,\n        }]", "            applied_past_its_door: false,\n            sent_after_the_sender_was_deleted: false,\n        }]"),
+    (M, "    pub applied_without_authorization: bool,\n}", "    pub applied_without_authorization: bool,\n    pub sent_after_the_sender_was_deleted: bool,\n}"),
+    (M, "            applied_without_authorization: false,\n        }]", "            applied_without_authorization: false,\n            sent_after_the_sender_was_deleted: false,\n        }]"),
     (M, "                next.sent_to_a_gone_app |= !s.receiver_has_a_bundle || s.receiver_deleted;",
      "                next.sent_to_a_gone_app |= !s.receiver_has_a_bundle || s.receiver_deleted;\n                next.sent_after_the_sender_was_deleted |= s.sender_deleted;"),
 ]
@@ -35,8 +35,8 @@ NO_POSITION = [(M, """                next.refused_at_the_sender = true;
                 next.sender_position_read = Some(s.tenant_log);""", """                next.refused_at_the_sender = true;""")]
 SENDS_AFTER_DELETE = [(M, SEND_GUARD, "if !may_send || !can_land || s.refused_at_the_sender")]
 SHAPE_AT_SEND = [
-    (M, "    pub applied_past_its_door: bool,\n}", "    pub applied_past_its_door: bool,\n    pub shape_at_send: bool,\n}"),
-    (M, "            applied_past_its_door: false,\n        }]", "            applied_past_its_door: false,\n            shape_at_send: true,\n        }]"),
+    (M, "    pub applied_without_authorization: bool,\n}", "    pub applied_without_authorization: bool,\n    pub shape_at_send: bool,\n}"),
+    (M, "            applied_without_authorization: false,\n        }]", "            applied_without_authorization: false,\n            shape_at_send: true,\n        }]"),
     (M, "                next.sender_position_read = Some(s.tenant_log);\n            }\n            Step::RefuseAtTheSender",
      "                next.sender_position_read = Some(s.tenant_log);\n                next.shape_at_send = s.receiver_shape_fits;\n            }\n            Step::RefuseAtTheSender"),
     (M, "} else if !s.receiver_shape_fits && self.has(\"checked_against_what_it_serves_now\") {",
@@ -74,12 +74,12 @@ PLANTS = [
     Plant("the-receivers-policy-before-what-it-publishes", "check --size=changed-mind",
           [(M, """                let why = if !s.receiver_publishes && self.has("only_what_it_publishes") {
                     Some(Why::NotPublished)
-                } else if""", """                let why = if !s.receiver_policy_permits && self.has("decided_by_its_own_door") {
+                } else if""", """                let why = if !s.receiver_policy_permits && self.has("authorized_by_the_receiver") {
                     Some(Why::ItsPolicy)
                 } else if !s.receiver_publishes && self.has("only_what_it_publishes") {
                     Some(Why::NotPublished)
                 } else if""")],
-          "reorder: the receiver's door decides before the check of what it publishes, so the typed reason names its policy (S-WORK-06: 'refuses an action it does not publish whatever its policy says')"),
+          "reorder: the receiver's authorizer decides before the check of what it publishes, so the typed reason names its policy (S-WORK-06: 'refuses an action it does not publish whatever its policy says')"),
     Plant("an-outcome-heard-twice-is-journaled-twice", "check --size=default",
           [(M, "                } else if s.outcome_in_the_sender.is_none() {\n                    next.outcome_in_the_sender = Some(heard);",
             "                } else {\n                    next.outcome_in_the_sender = Some(heard);")],

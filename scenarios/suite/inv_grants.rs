@@ -4,7 +4,7 @@
 //! monotonic clock, so no answer is more than 10 s stale however long it took; and the control actor's holder decides
 //! under its own latest commit (DST-FINDINGS 179). So the window is judged on the deciding node's own monotonic clock,
 //! with the judge's own 10 s (`WINDOW_MS`): over the span of a run of the move on its node, from its start to its end
-//! (`Sees::runs`; a request a node's door answered itself is a run that begins and ends at once), against when that
+//! (`Sees::runs`; a request a node's request handler answered itself is a run that begins and ends at once), against when that
 //! node's life sent the ask of each answer of the control log it heard (`Sees::grants_heard`), each answer it may have
 //! been decided under held to every change of that log its client heard committed before that ask was sent
 //! (`Sees::control_commits`). There is no margin for skew, since no wall clock is read. On the run's clock the rule is
@@ -13,7 +13,7 @@
 //! clock (decisions 141, 178, 210). The exact boundary, 10 000 ms passing and 10 001 breaking, is production's `<=`
 //! alone: the judge reads a run's clock over its span, and no run pins a decision to the millisecond on another node's
 //! clock. No move answered before a change was asked for is decided under it. This file is the one owner of that
-//! promise, the refused moves' half among it (inv_door's refusal side, which judged those, is retired).
+//! promise, the refused moves' half among it (inv_authz's refusal side, which judged those, is retired).
 //!
 //! What an observer sees of it: each move the one client heard decided by the policy (`Applied`, its first receipt
 //! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is taken up at
@@ -32,16 +32,16 @@
 //!   run's end whose ask was sent no more than 10 s before a moment of the run, on its clock, and the newest it had
 //!   heard while one such answer held the window open in the run ([`window_states`]); a run on a node that held the
 //!   control actor is under the holder's states. A move none of whose runs was within the window of an answer's ask
-//!   breaks this: it was decided past its window. A request a node's door answered itself is a run of that node that
+//!   breaks this: it was decided past its window. A request a node's request handler answered itself is a run of that node that
 //!   begins and ends at once.
 //!
-//! The move holds if the one door, asked as its machine asks it, says what the client heard under some state in that
+//! The move holds if the one authorizer, asked as its machine asks it, says what the client heard under some state in that
 //! range: lets it through for an applied move, its receipt, or a move refused only after the policy let it through (by
 //! its step, or by a child or key another record holds, or claims it needs, which production's `decide` reaches only
 //! once its first ask of the policy permits), and refuses it for one the policy refused. It is asked by production's
-//! own code through inv_door's `Asked`: `move_of` of the request the client sent, `asked_first` before its step on the
+//! own code through inv_authz's `Asked`: `move_of` of the request the client sent, `asked_first` before its step on the
 //! record as its actor's log stood at the position the reply names, and where that lets it through, the step and each
-//! write's `PolicyRequest::for_write` through `through_the_door`, under `grants_in` of the prefix, at the clock with no
+//! write's `PolicyRequest::for_write` through `authorize`, under `grants_in` of the prefix, at the clock with no
 //! skew at the look that first saw its answer. A repeat's receipt (`Replayed`) is judged as its first commit is: that
 //! commit came of some ask under the same key, sent no earlier than the client's first ask under it (quiet.rs asks the
 //! storm's unanswered asks again under their own keys), and decided before this answer, by one of the runs under that
@@ -68,13 +68,13 @@
 //! asked of its record's set, as a node's shell asks one, is judged as the move it asks, `Heard::the_move`), or a
 //! control actor's request sent to an actor that is no app's control actor. One more breaks though it can be right: an
 //! actor's log holding a record other than the move's own, as an entity group's children share their parent's actor (a
-//! guard's read of another record is the kernel's own, as for inv_door); the storm's apps make none, and an app with
+//! guard's read of another record is the kernel's own, as for inv_authz); the storm's apps make none, and an app with
 //! child records joins the storm only with a way to judge them here. The classes it leaves out, and why:
-//! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the door;
+//! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the authorizer;
 //! - a move that stopped before its key was looked up (`BeforeItsKey`: its node hadn't heard its app's grants, held no
 //!   bundle, or couldn't read the log; DST-FINDINGS 185): it decided nothing;
 //! - a read, a page of a record's history, or an ask about a move (`Asks::of` reads it as changing nothing): this file
-//!   judges moves, and a read's decision under the grants is the read door's; no invariant judges that yet, a gap;
+//!   judges moves, and a read's decision under the grants is the read authorizer's; no invariant judges that yet, a gap;
 //! - a request a control actor was asked: a give or a take is decided under the grants at that log's own position
 //!   (S-POLICY-09), which the holder's rule here could judge, and doesn't yet, a gap; the storm's grant step asks
 //!   them (`Run::a_grant`), so this gap is drawn;
@@ -108,7 +108,7 @@
 //! answer while the later ones keep its window open) is caught on no seed there yet, since its nodes rarely hear a
 //! changed grant within one life: that plant is kept in the records, run/logs/storms/plants-7d/, until a storm reaches
 //! it. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's words: a
-//! move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask with no
+//! move decided by its actor's holder, whose grants only requests that come in at its own authorizer refresh; an ask with no
 //! answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and
 //! has confirmed no commit of it in this life, which asks only on 181's 10 s (179's case 6).
@@ -118,7 +118,7 @@
 //! covers = ["S-POLICY-04"] owner = "storm-tenants"
 //! route = "dst"
 //!
-//! Known gaps, beside inv_door's own (its fold of a log, `now` taken at the look): a change whose ask was never
+//! Known gaps, beside inv_authz's own (its fold of a log, `now` taken at the look): a change whose ask was never
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
 //! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
 //! was; and a change written again otherwise after such a loss is judged by what was written later. At the run's end, a
@@ -129,7 +129,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::inv_door::{Asked, heard_committed};
+use super::inv_authz::{Asked, heard_committed};
 use super::inv_no_gap::view_starts_at;
 use super::invariant::{
     Broken, CHECKPOINT_ROWS, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of,
@@ -544,7 +544,7 @@ enum ByThePolicy {
     Refused,
     /// Refused only after the policy let it through: production's `decide` asks the policy first (`policy_first`), and
     /// these come only of the step after it (the record's status, a guard, a record that exists or doesn't, a child, a
-    /// rule, an effect, a step that could not run) or of what follows a step the door let through (a child held by
+    /// rule, an effect, a step that could not run) or of what follows a step the authorizer let through (a child held by
     /// another actor, a key another record holds, claims the move needs).
     LetThrough,
     /// Not known: it may come before the policy decides, or of no decision of it.
@@ -602,7 +602,7 @@ struct Wait {
 
 /// What one look can say of one move.
 enum Verdict {
-    /// The door says what the client heard under one of the states it may have been decided under.
+    /// The authorizer says what the client heard under one of the states it may have been decided under.
     Holds,
     /// What it needs can't be read now, or isn't served as far as it needs: a later look judges it again.
     NotYet(Unread, String),
@@ -1073,9 +1073,9 @@ fn judge(
         return Ok(Verdict::Holds);
     }
     let what = if decided.permitted {
-        "let through by the policy, and the real door refuses it"
+        "let through by the policy, and the real authorizer refuses it"
     } else {
-        "refused by the policy, and the real door lets it through"
+        "refused by the policy, and the real authorizer lets it through"
     };
     let from = match decided.rule {
         Rule::OnTheHolder => "decided on the control actor's holder, so under every change the client heard committed \

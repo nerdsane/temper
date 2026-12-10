@@ -5,7 +5,7 @@
 //! reachable, is decided under grants heard within the window: it is never refused because they were heard more than the
 //! window ago, which is what the staging node did to 5-7% of its cold reads and 20% of the moves on a hot record on 21
 //! November (r2-benchmark-2026-11-21.md, "Cold read 503, reproduced"): its grants were asked again only when a request
-//! found the window over at its own door, so a request that came in through another node's door, or whose handler ran
+//! found the window over at its own request handler, so a request that came in through another node's request handler, or whose handler ran
 //! after the window ended, was refused before its key, told unknown, though nothing was written.
 //!
 //! The app is the guarded counter (apps/guarded.qnt), whose stop takes a role, so its policy reads a grant and a node
@@ -19,8 +19,8 @@
 //! (`inv_grants`), and every answer holds to what its shell heard.
 //!
 //! Then the faults stop (`Sim::quiet`), and the liveness tail: fresh counters are started until one is held by a node
-//! that holds neither the app's control actor nor the door the bumps come in through, so that node's own door is never
-//! asked and only its machines' runs can tell it to ask for the app's grants. It is bumped through that door once a
+//! that holds neither the app's control actor nor the request handler the bumps come in through, so that node's own request handler is never
+//! asked and only its machines' runs can tell it to ask for the app's grants. It is bumped through that request handler once a
 //! second for `STREAM_MS` of the run's clock, several windows. Each bump's every ask of the counter, as its shell heard
 //! it, must be decided: applied, or refused by the app's own rules. One stopped before its key, or failed in its
 //! handler, while the control actor was up and could answer, is the break: its node let the window run out though it
@@ -31,13 +31,13 @@
 //! and no caller asks anything for two whole periods of the index's passes (S-READ-04), which ask the index what it is
 //! behind on and each record it is behind on for its rows, as any caller asks. Each ask a node made of an actor of the
 //! app that node holds, heard in that time, must be answered, and none told before its key: SPEC's "asks that control
-//! actor again before deciding one" holds of what a node asks for itself as of a request at its door. A node that asked
-//! again only before a door's request let each pass's first asks, with no door asked for longer than the window, find
+//! actor again before deciding one" holds of what a node asks for itself as of a request at its request handler. A node that asked
+//! again only before a request handler's request let each pass's first asks, with no request handler asked for longer than the window, find
 //! the grants past it: on the staging node 26 in one life, a bulk app's records and its index, each a page of 1,000 of
 //! the index's listing or 64 records' rows left to the next pass five minutes later (Forum a Forum post, 21
 //! November). If no pass asks the index what it is behind on there, no pass was seen, and the run says "nothing tested"
 //! and fails. An ask handed on to another node, the actor's holder, is decided there under that node's grants, and is
-//! held to the same: a holder no door had asked for longer than the window refused what was handed on to it, though its
+//! held to the same: a holder no request handler had asked for longer than the window refused what was handed on to it, though its
 //! own program could have asked again first (DST-FINDINGS 248).
 //!
 //! Why the tails have no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
@@ -134,14 +134,14 @@ fn kept_current(run: &mut Run) -> Result<(), Failure> {
     }
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
-    // The liveness tail: a counter held by a node no bump's door is, and that holds no control actor.
+    // The liveness tail: a counter held by a node no bump's request handler is, and that holds no control actor.
     let mut why_not = vec![];
     for at in 0..PLACING {
         let id = format!("kept-{at}");
         let through = nodes(run).get(at % nodes(run).len().max(1)).copied();
         match placed(run, place, &id, through)? {
-            Ok((door, node)) => {
-                streamed(run, place, &id, (door, node))?;
+            Ok((entry_node, node)) => {
+                streamed(run, place, &id, (entry_node, node))?;
                 return passes_asked_under_current_grants(run, place);
             }
             Err(why) => why_not.push(format!("{id}: {why}")),
@@ -155,7 +155,7 @@ fn kept_current(run: &mut Run) -> Result<(), Failure> {
         run,
         format!(
             "nothing tested: in {PLACING} fresh counters none was held by a node apart from the control actor's and \
-             a door's ({})",
+             an entry node's ({})",
             why_not.join("; ")
         ),
     ))
@@ -189,8 +189,8 @@ fn bump_of(run: &Run, place: Place, id: &str, at: usize) -> Result<Request, Fail
     .map_err(|why| failed(run, why))
 }
 
-/// A fresh counter started through this node's front (each try another), and where it went: `Ok((door, node))` when a node up that
-/// doesn't hold the control actor holds it and another node, the door the bumps come in through, is up too.
+/// A fresh counter started through this node's front (each try another), and where it went: `Ok((request handler, node))` when a node up that
+/// doesn't hold the control actor holds it and another node, the request handler the bumps come in through, is up too.
 fn placed(run: &mut Run, place: Place, id: &str, through: Option<u64>) -> Result<Result<(u64, u64), String>, Failure> {
     if !started(run, place, id, through.map_or(To::Any, To::Prefer))? {
         return Ok(Err("its start was not told 200".to_owned()));
@@ -205,21 +205,21 @@ fn placed(run: &mut Run, place: Place, id: &str, through: Option<u64>) -> Result
     if node == held_on {
         return Ok(Err(format!("node {node} holds it and the control actor")));
     }
-    // The door: any node up but the counter's, the control actor's first.
-    let doors: Vec<u64> = nodes(run).into_iter().filter(|one| *one != node).collect();
-    let door = if doors.contains(&held_on) {
+    // The request handler: any node up but the counter's, the control actor's first.
+    let entry_nodes: Vec<u64> = nodes(run).into_iter().filter(|one| *one != node).collect();
+    let entry_node = if entry_nodes.contains(&held_on) {
         held_on
     } else {
-        match doors.first() {
-            Some(door) => *door,
+        match entry_nodes.first() {
+            Some(entry_node) => *entry_node,
             None => return Ok(Err(format!("no node but node {node}, its holder, was up"))),
         }
     };
-    Ok(Ok((door, node)))
+    Ok(Ok((entry_node, node)))
 }
 
-/// The bumps of the liveness tail, through `door`, of a counter `node` holds, and what came of every ask of it.
-fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> Result<(), Failure> {
+/// The bumps of the liveness tail, through `request handler`, of a counter `node` holds, and what came of every ask of it.
+fn streamed(run: &mut Run, place: Place, id: &str, (entry_node, node): (u64, u64)) -> Result<(), Failure> {
     let actor = place.record(COUNTER, id);
     let control = place.control();
     let from = run.judge.heard.len();
@@ -227,12 +227,12 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
     let mut at = 0;
     while run.sim.world().elapsed_ms() < until {
         let bump = bump_of(run, place, id, at)?;
-        let asked = run.ask(To::Prefer(door), &bump)?;
+        let asked = run.ask(To::Prefer(entry_node), &bump)?;
         if asked.told.is_none() {
             return Err(failed(
                 run,
                 format!(
-                    "{id}'s bump {at}, through node {door}'s front with the faults over, was told nothing but that \
+                    "{id}'s bump {at}, through node {entry_node}'s front with the faults over, was told nothing but that \
                      the node could not answer"
                 ),
             ));
@@ -268,7 +268,7 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
             run,
             format!(
                 "with the faults over and the control actor up{}, node {node} left {} of the asks of {id} undecided \
-                 over {at} bumps through node {door}'s front, one a second: {}",
+                 over {at} bumps through node {entry_node}'s front, one a second: {}",
                 if still { "" } else { " (placement moved by the end)" },
                 undecided.len(),
                 undecided.join("; ")
@@ -284,13 +284,13 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
         .filter(|heard| heard.actor == actor)
         .count();
     eprintln!(
-        "note: seed {}: {asks} asks of {id} on node {node}, over {at} bumps through node {door}'s front, all decided",
+        "note: seed {}: {asks} asks of {id} on node {node}, over {at} bumps through node {entry_node}'s front, all decided",
         run.swarm.seed
     );
     Ok(())
 }
 
-/// The second tail: a few counters started through the front, and then no caller at any door for two whole periods of
+/// The second tail: a few counters started through the front, and then no caller at any request handler for two whole periods of
 /// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app, heard in that
 /// time, the passes' and their grants' asks among them, must be answered and none told before its key, whether the
 /// asking node holds the actor or hands the ask on to the node that does (DST-FINDINGS 247, 248). Each refusal says
@@ -378,7 +378,7 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
         return Err(failed(
             run,
             format!(
-                "with the faults over and no caller at any door, {} of the {asks} asks of the guarded counter's actors \
+                "with the faults over and no caller at any entry node, {} of the {asks} asks of the guarded counter's actors \
                  over two periods of the passes were not decided: {}",
                 refused.len(),
                 refused.join("; ")

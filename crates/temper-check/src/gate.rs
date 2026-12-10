@@ -180,7 +180,7 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
     let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
     let Some(Ok((admitted, ..))) = loaded else {
         // A version written under the release before (S-EVOLVE-04) is Quint against that release's library, which
-        // today's loader may not parse (door-pieces changed DestinationDoor and KeyDoor). Rita, 27 Nov 2026 ("edit
+        // today's loader may not parse (integration-pieces changed Destination and Secret). Rita, 27 Nov 2026 ("edit
         // freely like v1"): the new version is admitted over it, valid on its own, with nothing compared.
         if hashed(&IR_VERSION) != named {
             return Ok(Some((None, hash)));
@@ -717,7 +717,7 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
     if old.imports != new.imports {
         taken.push("its imports change".to_string());
     }
-    if old.doors != new.doors {
+    if old.integrations != new.integrations {
         taken.push("its outside destinations change".to_string());
     }
     if old.limits != new.limits {

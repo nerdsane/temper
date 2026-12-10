@@ -1,13 +1,13 @@
 # The calls model: results
 
-8 November 2026. Outside calls through the egress door (kernel protocol section 4.6) and calling modules as durable functions (build decisions 28 to 30, SPEC S-MODULE-11), in a small Stateright model of their own. README.md says what is in it and how to run it. The fence at the reply is the main case: FENCE = `RecheckOwnerBeforeReply`, the sizes named `reply-*`. Nothing here is proven: every result is "checked to" the size it names. Every run went through `run.sh`, and its line is in `runs.log`, which stays out of git; the table at the end is built from those lines by `results`. A stopped run is no result, never a pass, and every stopped run is named here. Times come from a machine other checks were sharing, with a load of 30 to 115, so they are upper bounds.
+8 November 2026. Outside calls through the egress adapter (kernel protocol section 4.6) and calling modules as durable functions (build decisions 28 to 30, SPEC S-MODULE-11), in a small Stateright model of their own. README.md says what is in it and how to run it. The fence at the reply is the main case: FENCE = `RecheckOwnerBeforeReply`, the sizes named `reply-*`. Nothing here is proven: every result is "checked to" the size it names. Every run went through `run.sh`, and its line is in `runs.log`, which stays out of git; the table at the end is built from those lines by `results`. A stopped run is no result, never a pass, and every stopped run is named here. Times come from a machine other checks were sharing, with a load of 30 to 115, so they are upper bounds.
 
 ## In short
 
 - **Under the fence at the reply every property holds at every fast size, except X-3.** That is SC-1 to SC-5(b) over `restore(b)`, S-1(a), S-2, S-4, LS-1, E-1 to E-6, L-5 as quiescence and under A-1 to A-3, X-1, and the five rules of decision 29 as D29-1 to D29-5. Largest fast sizes: `reply-d` 9,486,447 states, `reply-module-d` 7,249,247, `reply-two-calls` 6,160,721. Where a property is vacuous at a size, the size cannot reach its witness, and the table says so; each of them is non-vacuous at some size.
-- **The five rules hold, and each can fail.** D29-1 to D29-5 are checked at `reply-module-d` with CALL_TRIES 2 and a crash and a steal, 6,594,992 states, with a run going on under a later epoch from replies an earlier epoch journaled, an unknown door call put to the status query, and both spec moves reached. Each rule also has a race model that fails when the rule is removed.
+- **The five rules hold, and each can fail.** D29-1 to D29-5 are checked at `reply-module-d` with CALL_TRIES 2 and a crash and a steal, 6,594,992 states, with a run going on under a later epoch from replies an earlier epoch journaled, an unknown egress call put to the status query, and both spec moves reached. Each rule also has a race model that fails when the rule is removed.
 - **The protocol's newer text holds as modelled.** The key from the actor and log position (R-13), the last attempt's unknown going to the status query, and `Unsettled(q)` ending a call unknown (R-23): E-6, D29-2c and L-5 hold. R-22's accepted late send is still reached under the fence at the reply.
-- **Three findings are new (F3, F4, F5), and F1 changes.** F3: two effects of one record need not start in log order, against S-WORK-07, shortest run 8 steps. F4: an effect can end unknown with no request ever sent, against S-DOOR-12's first words, shortest run 9 steps. F5: a replaced holder's door call can leave after its run's final outcome, which SPEC does not say, shortest run 18 steps to the point where the send is enabled. F1 now reaches CALL_TRIES 2, since R-23 gives the last attempt a query: 24 steps under the fence at the reply.
+- **Three findings are new (F3, F4, F5), and F1 changes.** F3: two effects of one record need not start in log order, against S-WORK-07, shortest run 8 steps. F4: an effect can end unknown with no request ever sent, against S-DOOR-12's first words, shortest run 9 steps. F5: a replaced holder's egress call can leave after its run's final outcome, which SPEC does not say, shortest run 18 steps to the point where the send is enabled. F1 now reaches CALL_TRIES 2, since R-23 gives the last attempt a query: 24 steps under the fence at the reply.
 - **All 19 race models behave as required.** Each holds with its rule, with its witnesses reached, and fails with its rule removed, in at most 7 steps, in less than a second.
 - **One thing the main model cannot show:** with a new owner's listing and its `Snap` as one store call, removing G-RECHECK's read of the epoch record fails nothing there (345,732 states). That read is shown needed by a race model and by the log model. README, reduction 14, gives the argument for the cut.
 - **The other log designs, at the fence at the store, as a comparison:** the same result under each of PerNodeLogSealed, ZoneFollowers and Raft at every fast size. ZoneFollowers and Raft give equal counts, as before.
@@ -54,14 +54,14 @@ S-WORK-07: "at most one effect per record is in flight, a calling module's whole
 
 | Option | What changes | Cost |
 |---|---|---|
-| **A (recommended, since SPEC wins).** valid's `Begin(q, 1)`, and a run's first door call, also need that no effect earlier in the log has not ended. | one clause of valid | an effect waits behind an earlier one that has not begun. A temporary copy holds X-3 and L-5 as quiescence at `reply-two-calls` (4,883,569 states) and `reply-run-and-call` (778,143 states), complete, with the same properties vacuous as without it. |
+| **A (recommended, since SPEC wins).** valid's `Begin(q, 1)`, and a run's first egress call, also need that no effect earlier in the log has not ended. | one clause of valid | an effect waits behind an earlier one that has not begun. A temporary copy holds X-3 and L-5 as quiescence at `reply-two-calls` (4,883,569 states) and `reply-run-and-call` (778,143 states), complete, with the same properties vacuous as without it. |
 | B. SPEC drops "in log order". | SPEC text | an app sees effects in an order its log does not give. |
 
 Race: `second_effect_waits_in_log_order`.
 
 ### F4. An effect can end unknown with no request ever sent (S-DOOR-12's first words): new
 
-S-DOOR-12 opens: "Every outside effect a committed move asks for reaches the door at least once". A new holder that finds a start with no end never sends that attempt (R-7), and the attempts are bounded, so the journaled starts can all be lost before their sends, and the effect ends with nothing sent. At an at-most-once destination one takeover does it. It needs a checked property that section 5 does not have, so it is run on a temporary copy of the model with one more ghost list and a property X-4; the list would split states, so X-4 is not kept in the model.
+S-DOOR-12 opens: "Every outside effect a committed move asks for reaches the egress adapter at least once". A new holder that finds a start with no end never sends that attempt (R-7), and the attempts are bounded, so the journaled starts can all be lost before their sends, and the effect ends with nothing sent. At an at-most-once destination one takeover does it. It needs a checked property that section 5 does not have, so it is run on a temporary copy of the model with one more ghost list and a property X-4; the list would split states, so X-4 is not kept in the model.
 
 X-4 at `reply-d1` with one steal (BFS, 185 states), 9 steps. This is also one of the host's two routes for a late write, with no failure at all:
 
@@ -75,17 +75,17 @@ X-4 at `reply-d1` with one steal (BFS, 185 states), 9 steps. This is also one of
 
 With a crash in place of the steal: 10 steps. At a destination that retries, every attempt must be lost: `reply-d` at CALL_TRIES 2 with a crash and a steal, 24 steps (200,510 states); 21 steps at the fence at the store. With a crash alone at `reply-d`, X-4 does not fail (5,285 states, exhaustive).
 
-Nothing false is journaled: the outcome is unknown, and the replaced holder may still send. The race `a_start_with_no_end_is_journaled_unknown` shows why a new holder must say unknown, and not failed. Proposed wording: "reaches the door at least once, unless every attempt it may make was journaled by a holder lost before its send, when it ends unknown". The other way is that a new holder resends a found start, which breaks E-4 (the race `a_new_holder_never_sends_an_attempt_it_did_not_begin`). This run also needs a word in S-WORK-07's "delivery is at least once".
+Nothing false is journaled: the outcome is unknown, and the replaced holder may still send. The race `a_start_with_no_end_is_journaled_unknown` shows why a new holder must say unknown, and not failed. Proposed wording: "reaches the egress adapter at least once, unless every attempt it may make was journaled by a holder lost before its send, when it ends unknown". The other way is that a new holder resends a found start, which breaks E-4 (the race `a_new_holder_never_sends_an_attempt_it_did_not_begin`). This run also needs a word in S-WORK-07's "delivery is at least once".
 
-### F5. A replaced holder's door call can leave after its run's final outcome (S-MODULE-11): new
+### F5. A replaced holder's egress call can leave after its run's final outcome (S-MODULE-11): new
 
-R-22's run, for a run. A holder that journaled a door call's start can be replaced before it sends. The new holder journals unknown, the query does not say done, the function gets unknown and returns, and the spec's move commits. The old holder's one send is still enabled, with the journaled key. S-MODULE-11 and S-DOOR-12 say this of a done answer, not of a run's result. No property fails, and none says otherwise; the witness is Z-LATE-SEND-RUN.
+R-22's run, for a run. A holder that journaled an egress call's start can be replaced before it sends. The new holder journals unknown, the query does not say done, the function gets unknown and returns, and the spec's move commits. The old holder's one send is still enabled, with the journaled key. S-MODULE-11 and S-DOOR-12 say this of a done answer, not of a run's result. No property fails, and none says otherwise; the witness is Z-LATE-SEND-RUN.
 
 `reply-module-d` with one steal (BFS, 7,212 states), 18 steps:
 
 ```
  1. Request(n0, k1)              2. StoreReceive Run(d, r)            3. Recheck(n0)
- 4. StartDoorCall(n0, r)         5. StoreReceive DoorCall(r.1)        6. Recheck(n0): (r.1, 1) is in began[n0]; n0 stalls
+ 4. StartEgressCall(n0, r)         5. StoreReceive EgressCall(r.1)        6. Recheck(n0): (r.1, 1) is in began[n0]; n0 stalls
  7. Acquire(n1)                  8. Recover(n1)
  9. EndCall(n1, r.1, 1, unknown) 10. StoreReceive                     11. Recheck(n1)
 12. Query(n1, r.1)              13. QueryTimeout(n1, r.1)
@@ -93,7 +93,7 @@ R-22's run, for a run. A holder that journaled a door call's start can be replac
 17. FinishRun(n1, r)            18. StoreReceive RunEnd(r, incomplete, the failure path): SendCall(n0, r.1, 1) is enabled
 ```
 
-The app has taken its failure path, and then the request reaches the destination. The key keeps a destination that honours keys from performing it twice (the race `a_late_door_call_keeps_its_key`), but here it performs it once, after the app moved on. The same is so of a plain call ended unknown, which is what unknown means. Proposed: S-MODULE-11 says it plainly: "a call a replaced log holder journaled may still be sent once, with the same key, after the run's final outcome".
+The app has taken its failure path, and then the request reaches the destination. The key keeps a destination that honours keys from performing it twice (the race `a_late_egress_call_keeps_its_key`), but here it performs it once, after the app moved on. The same is so of a plain call ended unknown, which is what unknown means. Proposed: S-MODULE-11 says it plainly: "a call a replaced log holder journaled may still be sent once, with the same key, after the run's final outcome".
 
 ## Proposals for the protocol's owner
 
@@ -102,12 +102,12 @@ None of these is made: the protocol's text is unchanged.
 1. **FENCE's values (2.2).** "v2's value first" no longer fits: decisions 9 and 10 make `RecheckOwnerBeforeReply` with `BeforeFirstReply` the runtime's. Swap the order of both rows, and say in 4.9 that LOG_DESIGN does not apply under it: the three designs refine a store that fences, and there is no seal.
 2. **A run in the protocol.** The protocol has no text for a calling module; section 7 still sends "module calls" to S-MODULE-09. The model reads S-MODULE-11 onto 4.6 as follows, for 3.1, 3.2 and 4.6:
    - `Run(x, d)`: a client move, rule as `Call`. It stores the run's key r, as `Call` stores q. Fold: `runs[r] := (d, running)`.
-   - `DoorCall(q, h)`: key `digest(q, 1, begin)`, with q = `digest(r, k)` for place k and h the request's digest. Fold: `calls[q] := (d, q, x, 1, started(1), none)`, with h beside it. Valid: r is running, k is one past the run's journaled calls, each of them has ended, and G-ONE.
+   - `EgressCall(q, h)`: key `digest(q, 1, begin)`, with q = `digest(r, k)` for place k and h the request's digest. Fold: `calls[q] := (d, q, x, 1, started(1), none)`, with h beside it. Valid: r is running, k is one past the run's journaled calls, each of them has ended, and G-ONE.
    - `RunEnd(r, res, move)`: key `digest(r, end)`. Fold: `runs[r] := res`. Valid: r is running and each of its calls has ended.
-   - `StartDoorCall(n, a, r)`, when Serving: replay r's function over `fold(view[n][a])`, handing back each call's reply by place; if it reaches a door call with no journal entry, stage `DoorCall`. `FinishRun(n, a, r)`, when Serving: the same replay; if the function returns, or a request's digest differs from the journal's, stage `RunEnd` with the move the spec's table gives.
-   - `confirmed`: `DoorCall(q, _)` adds (q, 1) to `began[n]`. Then SendCall, EndCall, Query, GotStatus, Settle and Unsettled act on q unchanged.
-   - G-ONE and E-3: a run is in flight from its first `DoorCall` until its `RunEnd`, and counts as one. E-5: one final outcome per run. L-5: every run ends too. OPEN-2: a node unloads no actor with a run that has no final outcome (the race `unload_waits_for_a_runs_final_outcome`). New properties: D29-1 to D29-5.
-3. **X-3 (F3).** Add to valid's `Begin(q, 1)` and `DoorCall`: no effect earlier in the log has not ended. A temporary copy with this rule holds X-3 and L-5 at `reply-two-calls` and `reply-run-and-call` (F3). Or SPEC drops "in log order".
+   - `StartEgressCall(n, a, r)`, when Serving: replay r's function over `fold(view[n][a])`, handing back each call's reply by place; if it reaches an egress call with no journal entry, stage `EgressCall`. `FinishRun(n, a, r)`, when Serving: the same replay; if the function returns, or a request's digest differs from the journal's, stage `RunEnd` with the move the spec's table gives.
+   - `confirmed`: `EgressCall(q, _)` adds (q, 1) to `began[n]`. Then SendCall, EndCall, Query, GotStatus, Settle and Unsettled act on q unchanged.
+   - G-ONE and E-3: a run is in flight from its first `EgressCall` until its `RunEnd`, and counts as one. E-5: one final outcome per run. L-5: every run ends too. OPEN-2: a node unloads no actor with a run that has no final outcome (the race `unload_waits_for_a_runs_final_outcome`). New properties: D29-1 to D29-5.
+3. **X-3 (F3).** Add to valid's `Begin(q, 1)` and `EgressCall`: no effect earlier in the log has not ended. A temporary copy with this rule holds X-3 and L-5 at `reply-two-calls` and `reply-run-and-call` (F3). Or SPEC drops "in log order".
 4. **Recheck and Serving (4.9, 4.6).** State that a holder's slot stays taken until its Recheck, or else exclude a Begin whose Recheck is pending from EndCall's branch "(q, j) is in neither `began[n]` nor `called[n]`". As written, a holder whose own Begin is stored but not rechecked looks to itself like one that found another node's start, and can journal End(q, j, unknown) for an attempt its own go-ahead has not yet reached. No property fails: the attempt is then not sent, and one try is spent. The host's "each handler sees its holder's own earlier writes before they are durable" makes this reachable there, so the model's reading needs words.
 5. **R-22's numbers.** Its runs of 20 and 21 steps were at CALL_TRIES 3 with a final last unknown. With R-23 the run exists at CALL_TRIES 2: 19 steps at the store's fence, 24 at the reply's. RESULTS before this one said it cannot happen at CALL_TRIES 2; that is no longer so. 15 steps with no fault for the done answer left unread (`Z-DONE-UNREAD`), which R-22 states as argued, is now run.
 6. **S-DOOR-12's first words (F4), and S-MODULE-11 (F5):** wording in the findings above, for the SPEC writer.
@@ -205,7 +205,7 @@ Each row is at the fence at the reply.
 | `last_unknown_goes_to_the_status_query` | F2, R-23, E-6, D29-2c | 12, 4 | 1 |
 | `second_effect_waits_in_log_order` | F3, S-WORK-07, X-3 | 5, 9 | 1 |
 | `a_start_with_no_end_is_journaled_unknown` | F4, R-7, S-DOOR-12's at least once | 9, 9 | 4 |
-| `a_late_door_call_keeps_its_key` | F5, G-KEY, E-2, D29-2a | 7, 9 | 2 |
+| `a_late_egress_call_keeps_its_key` | F5, G-KEY, E-2, D29-2a | 7, 9 | 2 |
 | `key_names_the_actor_and_the_position` | R-13, E-4 with a finite WINDOW, D29-2a | 24, 12 | 2 |
 | `the_go_ahead_rechecks_after_the_store` | G-RECHECK on Begin, E-1, D29-1; the new owner's listing and `Snap` apart | 20, 27 | 5 |
 | `a_new_holder_never_sends_an_attempt_it_did_not_begin` | R-7, G-BEGIN, E-4, D29-2b | 7, 11 | 4 |
@@ -213,7 +213,7 @@ Each row is at the fence at the reply.
 | `a_module_runs_after_its_commit` | decision 29's first rule, D29-1 | 15, 21 | 4 |
 | `a_replay_hands_back_the_journal` | decision 29's second rule, D29-2b | 18, 20 | 7 |
 | `unknown_call_goes_to_the_status_query` | decision 29's second rule, D29-2c, E-6 | 8, 11 | 4 |
-| `every_call_goes_through_the_door` | decision 29's third rule, D29-3 | 3, 3 | 1 |
+| `every_call_uses_egress` | decision 29's third rule, D29-3 | 3, 3 | 1 |
 | `the_spec_picks_the_move` | decision 29's fourth rule, D29-4 | 3, 5 | 1 |
 | `a_function_reads_only_its_journal` | decision 29's fifth rule, D29-5 | 3, 3 | 2 |
 | `a_differing_request_ends_the_run_with_nothing_sent` | S-MODULE-11's digest, D29-5 | 3, 3 | 1 |
@@ -221,7 +221,7 @@ Each row is at the fence at the reply.
 | `a_run_counts_as_one_effect` | G-ONE with a run, E-3 | 14, 21 | 3 |
 | `unload_waits_for_a_runs_final_outcome` | OPEN-2 with a run, L-5 | 5, 6 | 2 |
 
-These are statements of a rule at their smallest. A few are close to the rule's own words (`every_call_goes_through_the_door`, `the_spec_picks_the_move`): they record what the rule stops, and they are there because the main model cannot break those rules without changing a step.
+These are statements of a rule at their smallest. A few are close to the rule's own words (`every_call_uses_egress`, `the_spec_picks_the_move`): they record what the rule stops, and they are there because the main model cannot break those rules without changing a step.
 
 ## Self-checks
 
@@ -229,7 +229,7 @@ Small changes of the main model in temporary copies, each through `run.sh`, to s
 
 | Change | Size | Result |
 |---|---|---|
-| The door sends an attempt while its Begin is still being committed (S-WORK-07's planted defect) | `reply-d1` | E-1 and D29-1 fail, 5 steps |
+| The egress sends an attempt while its Begin is still being committed (S-WORK-07's planted defect) | `reply-d1` | E-1 and D29-1 fail, 5 steps |
 | The store's epoch check is off, so a late part lands after a later owner's `Snap` | `reply-d1` | SC-2's replacement fails, 4 steps |
 | The last attempt's unknown is final (the text before R-23) | `reply-d` | D29-2c fails, 17 steps |
 | `Unsettled` with no query | `reply-d` | E-6 fails, 20 steps |
@@ -254,7 +254,7 @@ A change of G-EPOCH must go in `part_epoch_is_current`, which the pruning calls 
 - **Clocks and backoff.** No skew, deadlines or backoff; like the protocol, the model assumes CALL_TRIES backoffs fit inside the dedup window and the destination's key time (4.6).
 - **Liveness under fairness** only where the whole graph fits; above that, L-5 is checked as quiescence.
 - **Two effects at the fast sizes** have one try each and no drop or lapse, and `reply-run-and-call` no crash. Larger ones are in the table where they finished.
-- **CLIENT_RETRY's second value** (a repeat of a Call move may commit a second call) could change what the door does, and no model switches it.
+- **CLIENT_RETRY's second value** (a repeat of a Call move may commit a second call) could change what the egress adapter does, and no model switches it.
 - **Plants by an agent that writes no model** have not been run on this build. The audit's Q3 and B1 are owed reruns; D29-2b now covers what B1 asked.
 - **Out of scope here:** messages, claims, the barrier and the control actor (the other small models), batches of two or more and Adopt's drop of unsent parts, snapshots and compaction, more than one principal, Conflict and Refused answers, decoding answers, and C-11's check of the program's traces.
 - **`--sym`** barely helps at two nodes, since the start gives n0 a role the other lacks; it is sound, since every property is symmetric in nodes.

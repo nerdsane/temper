@@ -48,7 +48,7 @@ use temperd_dst::Schedule;
 
 use crate::Trace;
 
-/// Why a connection was not made, as a scenario reads it from what the door hands back: the scenarios link no I/O crate
+/// Why a connection was not made, as a scenario reads it from what the egress adapter hands back: the scenarios link no I/O crate
 /// of their own.
 pub use temper_io::net::{CertificateRefused, NetError};
 
@@ -138,7 +138,7 @@ pub enum Cut {
     Stalls,
 }
 
-/// One dial: where it was asked to go. Failed dials count, since a dial is already the door's decision.
+/// One dial: where it was asked to go. Failed dials count, since a dial is already the egress adapter's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dial {
     pub address: SocketAddr,

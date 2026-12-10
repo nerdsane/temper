@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Read-only per-actor snapshot of a Temper V2 app through its read door (Unit 4).
+"""Read-only per-actor snapshot of a Temper V2 app through its read authorizer (Unit 4).
 
 Reads declared sets from `GET /apps/{app}/openapi.json`, pages every set via
 `GET /apps/{app}/tdata/{Set}`, attempts `GET /apps/{app}/grants` (or loads
 `--grants <file>`), and writes the app-sim `snapshot` ({actor -> records}) and
 `grants` JSON.
 
-Read-door listings are a per-actor cut, NOT a consistent cut across actors.
+Read-actor listings are a per-actor cut, NOT a consistent cut across actors.
 Credentials are read only from `--token-file` or `--token-env` and never printed.
 """
 
@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 
 CUT_NOTE = (
-    "Per-actor cut, not across actors: read-door listings reflect each actor's "
+    "Per-actor cut, not across actors: read-authorization listings reflect each actor's "
     "own log position when read, not an atomic cross-actor cut."
 )
 DEFAULT_PAGE_SIZE = 1000  # PAGE_ROWS in crates/temper-ir/src/limits.rs
@@ -132,7 +132,7 @@ def fetch_grants(base_url, app_id, token, timeout, grants_file):
     code = body.get("code", "not_found") if isinstance(body, dict) else "not_found"
     note = (
         f"node returned HTTP 404 ({code}) for GET /apps/{app_id}/grants; "
-        "V2 exposes no read-door route for app grants (pass --grants <file> when needed)."
+        "V2 exposes no read-authorization route for app grants (pass --grants <file> when needed)."
     )
     return [], "unavailable", note
 
@@ -232,7 +232,7 @@ def build_snapshot(args):
 
 def parse_args(argv):
     p = argparse.ArgumentParser(
-        description="Read-only per-actor snapshot of a Temper V2 app through its read door."
+        description="Read-only per-actor snapshot of a Temper V2 app through its read authorizer."
     )
     p.add_argument("--url", required=True, help="Base URL of the Temper V2 node")
     p.add_argument("--app", required=True, help="App id (32-hex)")

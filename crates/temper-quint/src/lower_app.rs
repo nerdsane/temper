@@ -8,11 +8,11 @@ use temper_ir::kinds::action::{
     Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
 };
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
-    StatusQuery, StreamDecoder, Verifier, VerifierKind,
-};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::integration::{
+    Destination, Digest, Endpoint, HookMove, Integration, KeyHandle, Part, PartIs, Reach, Route, Scheme, StatusQuery,
+    StreamDecoder, Verifier, VerifierKind, WireHint,
+};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -70,7 +70,7 @@ pub const RECORD_FORMS: [&str; 7] = [
 pub const APP_FORMS: [&str; 12] = [
     "parents",
     "imports",
-    "doors",
+    "integrations",
     "modules",
     "short_lived_replies",
     "converters",
@@ -314,7 +314,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    /// A door's plain parameters: a list of `{ name, value }`, each name once.
+    /// An integration's plain parameters: a list of `{ name, value }`, each name once.
     fn literal_params(&self, module: usize, payload: &'a Expr<'a>) -> Result<SortedMap<Name, Text>, Refusal> {
         let listed = self.literal_field(module, payload, "params")?;
         let Some(items) = list_items(listed) else {
@@ -433,10 +433,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         for index in authored.iter().copied() {
             rules.extend(self.read_rules(index)?);
         }
-        let mut doors = self.read_doors(last)?;
-        let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
-        doors.extend(text_forms);
-        doors.extend(replies);
+        let mut integrations = self.read_integrations(last)?;
+        let replies = self.read_short_lived_replies(last, &integrations, &module_contracts)?;
+        integrations.extend(text_forms);
+        integrations.extend(replies);
         let converters = self.read_converters(last)?;
         let policy = self.read_policy(last)?;
         let limits = self.read_limits(last)?;
@@ -453,7 +453,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 rules,
                 timers,
                 imports,
-                doors,
+                integrations,
                 module_contracts,
                 converters,
                 policy,
@@ -496,7 +496,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 } else {
                     &APP_FORMS
                 };
-                let is_form = forms.contains(&name) || name == WIRE_NAMES;
+                let is_form = match name {
+                    "integrations" | "doors" => {
+                        !self.lowering.records.contains_key(&index) && definition.qualifier == Qualifier::PureVal
+                    }
+                    _ => forms.contains(&name) || name == WIRE_NAMES,
+                };
                 if !is_form
                     && !matches!(definition.qualifier, Qualifier::Val)
                     && !self.lowering.used.contains(&(index, name))
@@ -2830,15 +2835,31 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.declared_ir_type((index, span), index, name, *declared, &[], depth)
     }
 
-    fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
-        let items = self.listed(index, "doors")?;
+    fn read_integrations(&mut self, index: usize) -> Result<Vec<Integration>, Refusal> {
+        // A plain val, even one named integrations, belongs to the rule reader.
+        let pure_val = |key: &str| {
+            self.program()
+                .module(index)?
+                .definitions
+                .get(key)
+                .filter(|definition| definition.qualifier == Qualifier::PureVal)
+        };
+        let key = match (pure_val("integrations"), pure_val("doors")) {
+            (Some(_), Some(legacy)) => {
+                return self.refuse_named(index, legacy.span, Reason::RepeatedName, "integrations");
+            }
+            (Some(_), None) => "integrations",
+            (None, Some(_)) => "doors",
+            (None, None) => return Ok(Vec::new()),
+        };
+        let items = self.listed(index, key)?;
         let mut made = Vec::new();
         for item in items {
             let Some((form, Some(payload))) = constructor_of(item) else {
-                return self.not_literal(index, item.span, "doors");
+                return self.not_literal(index, item.span, key);
             };
             made.push(match form {
-                "RouteDoor" => Door::Route(Route {
+                "Route" | "RouteDoor" => Integration::Route(Route {
                     name: self.literal_name(index, payload, "name")?,
                     path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: Verifier {
@@ -2852,10 +2873,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .transpose()?,
                     moves: self.read_hook_moves(index, payload)?,
                 }),
-                "KeyDoor" => Door::KeyHandle(KeyHandle {
+                "Secret" | "KeyDoor" => Integration::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
                 }),
-                "DestinationDoor" => Door::Destination(self.read_destination(index, payload)?),
+                "Destination" | "DestinationDoor" => Integration::Destination(self.read_destination(index, payload)?),
                 _ => return self.not_literal(index, item.span, form),
             });
         }
@@ -2947,7 +2968,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Door>, Refusal> {
+    fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Integration>, Refusal> {
         let marks = self
             .program()
             .module(index)
@@ -2957,7 +2978,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             if let Some(("KeepsTextForm", Some(payload))) = constructor_of(mark)
                 && let Some(field) = text_of(payload)
             {
-                made.push(Door::Mark(DoorMark::KeepsTextForm {
+                made.push(Integration::Mark(WireHint::KeepsTextForm {
                     record: record.clone(),
                     field: self.lowering.wire(index, field, mark.span)?,
                 }));
@@ -2969,9 +2990,9 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn read_short_lived_replies(
         &self,
         index: usize,
-        doors: &[Door],
+        integrations: &[Integration],
         contracts: &[ModuleContract],
-    ) -> Result<Vec<Door>, Refusal> {
+    ) -> Result<Vec<Integration>, Refusal> {
         let items = self.listed(index, "short_lived_replies")?;
         let mut made = Vec::new();
         for item in items {
@@ -2984,11 +3005,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 expires_after,
             };
             let of = self.literal_name(index, item, "of")?;
-            let is_destination = doors.iter().filter_map(Door::destination).any(|door| door.name == of);
+            let is_destination = integrations
+                .iter()
+                .filter_map(Integration::destination)
+                .any(|integration| integration.name == of);
             if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
                 return self.refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
             }
-            made.push(Door::Mark(DoorMark::ShortLivedReply { of, mark }));
+            made.push(Integration::Mark(WireHint::ShortLivedReply { of, mark }));
         }
         Ok(made)
     }

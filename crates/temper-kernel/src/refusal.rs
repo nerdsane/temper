@@ -811,7 +811,7 @@ fn by_policy(
     }
 }
 
-/// Does a refusal for this reason say something of the state of a record? The door decides whether its caller hears it.
+/// Does a refusal for this reason say something of the state of a record? The authorizer decides whether its caller hears it.
 const fn tells_of_the_record(reason: &RefusedFor) -> bool {
     matches!(
         reason,
@@ -871,7 +871,7 @@ fn who_may_read_its_guard(app: &App, declared: Option<&Action>) -> Vec<LetThroug
     who_it_lets_through(app, |what| tables.iter().any(|table| permits_this_read(what, table)))
 }
 
-/// What the caller of this refused move reads, from what the app declares, what the door said of it if a door was
+/// What the caller of this refused move reads, from what the app declares, what the authorizer said of it if an authorizer was
 /// asked, and what its schema said if that refused it. A policy that could not decide refused nothing (S-AUTH-11). A
 /// caller the policy would not let make the move hears only that, and nothing of the record's state, so nothing here
 /// says what it may not read.

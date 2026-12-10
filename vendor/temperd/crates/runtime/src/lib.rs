@@ -929,7 +929,7 @@ impl<A: Actor> Executor<A> {
                 let store = self.store.clone();
                 let to_core = self.to_core.clone();
                 let on = match id {
-                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Door(_) => {
+                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Listing(_) => {
                         self.control()
                     }
                     IoId::Storage(_) => self.files(),

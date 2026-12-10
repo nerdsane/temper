@@ -1,14 +1,14 @@
 check: 48-scope
-line: a node answers the door's ask of a tenant's log from what it heard past its window
+line: a node answers the authenticator's ask of a tenant's log from what it heard past its window
 by: plantwriter
-why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the door answers a tenant's log's facts from what its node heard of them whatever their age, not only within the 10 s window, so a tenant's keys, marks and bound app, rotated or deleted through another node, are never read again for the rest of that node's life.
+why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the authenticator answers a tenant's log's facts from what its node heard of them whatever their age, not only within the 10 s window, so a tenant's keys, marks and bound app, rotated or deleted through another node, are never read again for the rest of that node's life.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index dce46e1b7..f9541590d 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
 @@ -261,13 +261,13 @@ impl NodeClaims {
-     /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
+     /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the authenticator's first ask
      /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
      /// time its ask was sent is within its window.
 -    pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {

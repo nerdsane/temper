@@ -56,7 +56,7 @@ fn each_call_holds_a_claim_of_its_own(m: &ModuleRun, s: &State) -> bool {
         })
 }
 
-/// Once a run has ended, no new call starts. A call already journaled may still leave, once, which the door's key makes safe.
+/// Once a run has ended, no new call starts. A call already journaled may still leave, once, which the authorizer's key makes safe.
 fn no_call_starts_after_its_run_ended(_: &ModuleRun, s: &State) -> bool {
     let ended = s.journal.iter().position(|entry| matches!(entry, Entry::Ended(_)));
     ended.is_none_or(|at| !s.journal[at..].iter().any(|entry| matches!(entry, Entry::Start { .. })))
@@ -109,8 +109,8 @@ fn nothing_is_sent_once_its_run_ended(_: &ModuleRun, s: &State) -> bool {
     !s.sent_after_its_run_ended
 }
 
-/// MR-4. Once its node has adopted a deploy that removed the destination, no request reaches it: "the door deciding each of its
-/// calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused" (S-EVOLVE-10). The door is
+/// MR-4. Once its node has adopted a deploy that removed the destination, no request reaches it: "the authorizer deciding each of its
+/// calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused" (S-EVOLVE-10). The authorizer is
 /// what sends, so this reads every request received, a call journaled before the removal included.
 fn nothing_is_sent_to_a_removed_destination(_: &ModuleRun, s: &State) -> bool {
     !s.sent_to_a_removed_destination

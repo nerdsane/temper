@@ -18,7 +18,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::claims::actor_at_the_door;
+use temper_kernel::claims::actor_name_of;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
@@ -135,7 +135,7 @@ fn belfry_app() -> App {
             fires: name("Ring"),
         }],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -228,7 +228,7 @@ impl Scenario for Watch {
 pub fn each_record_s_timer_fires_beside_its_siblings(seed: u64) -> Ending {
     let app = belfry_app();
     let mut watch = Watch {
-        tower: actor_at_the_door(&app, &name("Bell"), &bell_id(BELLS[0])),
+        tower: actor_name_of(&app, &name("Bell"), &bell_id(BELLS[0])),
         ..Watch::default()
     };
     let judged = Sim::<BelfryMachine>::start(

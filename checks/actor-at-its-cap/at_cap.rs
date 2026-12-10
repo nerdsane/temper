@@ -26,7 +26,7 @@
 //! every move arms the record's timer, as World records may, the move on the full store must commit as well, and the
 //! store hold the timer row that move armed. And a conversion pass's ask to an actor whose only move was refused, its
 //! log empty, must answer without naming a position (release 2 review findings 1-3). A first move told on nothing, as a
-//! door asks an actor with no files, must go to the actor.
+//! request handler asks an actor with no files, must go to the actor.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -44,7 +44,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{
     KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS,
 };
@@ -56,7 +56,7 @@ use temper_kernel::read_models::CHECKPOINT_PREFIX;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::{CedarDoors, machine_for};
+use temper_policy::{CedarAuthorizers, machine_for};
 use temperd_storage::Config;
 use temperd_storage::db::{ActorDb, LocalDisk, TimerRow};
 
@@ -198,7 +198,7 @@ fn app(timed: Timed) -> App {
             fires: name("Nudged"),
         }],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -395,7 +395,7 @@ impl Store {
 
     /// Starts the item's actor as a node starts it when it holds the app's bundle, over this store.
     fn start(&mut self, timed: Timed) -> Result<PlatformMachine, String> {
-        let actor = name_at_the_door(&name("World"), "world");
+        let actor = actor_name(&name("World"), "world");
         let running = mint_running(&format!("t{TENANT}-a{APP}-{actor}")).map_err(|why| format!("{why:?}"))?;
         let RunningScope::Actor(scope) = &running else {
             return Err(format!("{actor} names no app's actor"));
@@ -409,7 +409,7 @@ impl Store {
         let mut machine = PlatformMachine::default();
         machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
         machine.serves(&given, scope);
-        machine.answers_through(&CedarDoors, &running);
+        machine.answers_through(&CedarAuthorizers, &running);
         self.db.begin().map_err(|why| why.said)?;
         let started = machine.start(self).map_err(|why| why.0).and_then(|()| {
             machine
@@ -513,7 +513,7 @@ fn heads_kept(
 
 /// The row a store holds for this record's timer, read in a transaction of its own.
 fn timer_row(store: &mut Store) -> Result<Option<TimerRow>, String> {
-    let row = format!("{NUDGE}/{}", name_at_the_door(&name("World"), "world"));
+    let row = format!("{NUDGE}/{}", actor_name(&name("World"), "world"));
     store.db.begin().map_err(|why| why.said)?;
     let read = store
         .db
@@ -562,9 +562,9 @@ fn refused_only(root: &str, broken: &mut Vec<String>) -> Result<String, String> 
     ))
 }
 
-/// A first move asked of an actor with no files, as a door asks it before any node takes the actor up (temper-host
-/// door.rs `at_the_door`): it tries to leave a row, so it goes to the actor, whatever its reply on a store that keeps
-/// nothing came to. Its commit has no row there, and no head, so a reply built on it fails, and a door that took that
+/// A first move asked of an actor with no files, as a request handler asks it before any node takes the actor up (temper-host
+/// intercept.rs `intercept`): it tries to leave a row, so it goes to the actor, whatever its reply on a store that keeps
+/// nothing came to. Its commit has no row there, and no head, so a reply built on it fails, and a request handler that took that
 /// failure for the answer would fail the ask on every retry (the storm's 55 misses on a_storm_holds_every_invariant
 /// seed 4, release 2).
 fn first_move_on_nothing(broken: &mut Vec<String>) -> String {

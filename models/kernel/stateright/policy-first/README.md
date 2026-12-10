@@ -2,12 +2,12 @@
 
 What a caller hears, and in what order it is decided, on one record's actor: Sesh's decision 99 on S-POLICY-06 ("policy decides first, so a refused caller hears only what the policy says"), with S-COMMIT-03's repeat, S-READ-03's If-Match, S-COMMIT-04's task that asks and then commits, S-AUTH-05's statements and S-AUTH-11's engine error. It is checked to a stated size and proves nothing for any size.
 
-No other model reads this. `isolation` compares answers across apps and tenants, with the door as one step and no repeats. The kernel models have no policy.
+No other model reads this. `isolation` compares answers across apps and tenants, with the authorizer as one step and no repeats. The kernel models have no policy.
 
 ## What it is
 
-- `src/model.rs`: one record, its log, a grant a control actor can change, and `door`, the order under test. A request has a caller, an action, an input, a key (none, or one of three) and maybe a pin. A task's first ask (`Step::Ask`) writes nothing and commits later, with the grant and the record free to move in between. A pending decision is filed only by a caller's own ask.
-- `src/props.rs`: what a caller may hear, by a reading of the bundle's statements and the record of its own (`policy_says`, `may_read`). Nothing there reads the order `door` goes in, or a rule's switch. Each property asks every request of every caller at every state, so no step has to send it first.
+- `src/model.rs`: one record, its log, a grant a control actor can change, and `authorizer`, the order under test. A request has a caller, an action, an input, a key (none, or one of three) and maybe a pin. A task's first ask (`Step::Ask`) writes nothing and commits later, with the grant and the record free to move in between. A pending decision is filed only by a caller's own ask.
+- `src/props.rs`: what a caller may hear, by a reading of the bundle's statements and the record of its own (`policy_says`, `may_read`). Nothing there reads the order `authorizer` goes in, or a rule's switch. Each property asks every request of every caller at every state, so no step has to send it first.
 - Two sides side by side: `a_refused_caller_hears_the_same_on_every_record` compares a refused caller's answer on each state with its answer on a blank one.
 
 Callers: a member (a grant that can go), an owner (named by the record's owner field, no grant), a stranger, and a caller with no person behind it (an app or anonymous, which a statement must not read as a value). Actions: `Open`, a first move whose statement reads what it would make; `Close`, a statement on the record's owner field; `Reopen`; and an action the bundle doesn't declare.
@@ -45,11 +45,11 @@ The rules are the author's own. No plant agent has tried this model.
 
 ## How the code is tied
 
-The door this model reads is on `main`: `MoveMachine::policy_first`, `refused_first`, `heard_as_a_repeat` and `run_write` in `crates/temper-kernel/src/commit.rs`, `asked_first` with `PolicyDoor::of_nothing`, `says_how_far_its_log_is` with `as_its_caller_hears` in `outcome.rs`, `read_of_nothing` in `read.rs`, and `temper_policy::CedarDoor` with its budget.
+The authorizer this model reads is on `main`: `MoveMachine::policy_first`, `refused_first`, `heard_as_a_repeat` and `run_write` in `crates/temper-kernel/src/commit.rs`, `asked_first` with `Authorizer::of_nothing`, `says_how_far_its_log_is` with `as_its_caller_hears` in `outcome.rs`, `read_of_nothing` in `read.rs`, and `temper_policy::CedarAuthorizer` with its budget.
 
-`models/policy-first-tie` walks this model against that code: the model's own source, compiled beside the machine a node makes for an app's actor, under the code's Cedar door, over rows in memory. On each state a walk reaches, both must agree on what each caller hears of a write, an ask and a read, and on what each step wrote. It holds 11 of the 13 rules to the code, each shown by taking it out of the model, and `checks/models-of-the-rest/walks.txt` names them; its README says what it leaves out (`one_decision_waits_per_caller`, which is the control actor's, and `a_receipt_shows_what_may_be_read_now`, since a receipt on `main` carries no body). `checks/79-models-of-the-rest` runs it.
+`models/policy-first-tie` walks this model against that code: the model's own source, compiled beside the machine a node makes for an app's actor, under the code's Cedar authorizer, over rows in memory. On each state a walk reaches, both must agree on what each caller hears of a write, an ask and a read, and on what each step wrote. It holds 11 of the 13 rules to the code, each shown by taking it out of the model, and `checks/models-of-the-rest/walks.txt` names them; its README says what it leaves out (`one_decision_waits_per_caller`, which is the control actor's, and `a_receipt_shows_what_may_be_read_now`, since a receipt on `main` carries no body). `checks/79-models-of-the-rest` runs it.
 
-The scenarios run the production machine under faults: `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_permit_hears_every_refusal`, `a_statement_of_a_record_not_there_holds_nothing`, `a_nodes_door_asks_policy_first`. `checks/models-of-the-rest/ties.txt` names the scenarios that hold four of these rules.
+The scenarios run the production machine under faults: `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_permit_hears_every_refusal`, `a_statement_of_a_record_not_there_holds_nothing`, `ingress_checks_policy_first`. `checks/models-of-the-rest/ties.txt` names the scenarios that hold four of these rules.
 
 ## Runs
 

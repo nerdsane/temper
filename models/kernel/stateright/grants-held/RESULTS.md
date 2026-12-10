@@ -37,7 +37,7 @@ the sizes with no nodes answer nothing; and the node sizes make only plain chang
 
 | Rule | Size | What fails | Steps | States searched |
 |---|---|---|---:|---:|
-| `the_door_asks_the_served_policy` | `default` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 2 | 667 |
+| `the_authorizer_uses_the_served_policy` | `default` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 2 | 667 |
 | `no_kernel_rule_keys_on_a_role_called_owner` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 4 | 10,920 |
 | `a_forbid_overrides_a_permit` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 4 | 10,854 |
 | `only_a_person_or_their_agent_deploys` | `two-versions` | `only_a_person_or_their_agent_deployed` | 4 | 10,862 |

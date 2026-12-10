@@ -49,7 +49,7 @@ pub mod status;
 
 use alloc::{string::String, vec::Vec};
 
-use crate::policy::MakesDoors;
+use crate::policy::AuthorizerFactory;
 use crate::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use crate::start::{NotRecovered, ReadAnswer, StartFailure, StartRead, StoreSaid};
 
@@ -190,7 +190,7 @@ pub trait ActorMachine {
         &mut self,
         _row: Option<&[u8]>,
         _given: &impl served::FindsTables,
-        _doors: &impl MakesDoors,
+        _authorizers: &impl AuthorizerFactory,
         _running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
         Ok(())
@@ -202,19 +202,19 @@ pub trait ActorMachine {
     fn overdue_pace(&self) -> Option<&overdue::OverduePace> {
         None
     }
-    /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
+    /// Told, before it starts, what makes the authorizer its moves pass through (S-AUTH-04). A machine that runs no app's
     /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.
-    fn answers_through(&mut self, _doors: &impl MakesDoors, _running: &RunningScope) {}
+    fn answers_through(&mut self, _authorizers: &impl AuthorizerFactory, _running: &RunningScope) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
     }
     /// The rest of this holder's start path, once its first snapshot is stored and its ownership rechecked
-    /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read door callers use, and keeps
+    /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read authorizer callers use, and keeps
     /// what that read came to for [`Self::read_at_start`]. `Err` means there is nothing to serve with, and that
     /// stays in this actor, typed (S-TENANT-05), with what stopped a read its store said nothing of by type. A machine
     /// that wraps another hands this, [`Self::read_at_start`] and [`Self::told_on_nothing`] on to it, or its actors
-    /// never load a bundle and every door claims.
+    /// never load a bundle and every node claims.
     fn recovered(&mut self, _running: Option<&RunningScope>, _txn: &mut impl Txn) -> Result<(), NotRecovered> {
         Ok(())
     }
@@ -232,7 +232,7 @@ pub trait ActorMachine {
     }
     /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
     /// `None` if it goes to the actor. A machine that says nothing has every request go there. `running` is the scope
-    /// a door minted of that actor's name, as [`Self::recovered`] is given its own.
+    /// a scope parsed from that actor's name, as [`Self::recovered`] is given its own.
     fn told_on_nothing(
         &mut self,
         _running: Option<&RunningScope>,
@@ -244,13 +244,13 @@ pub trait ActorMachine {
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// What this request comes to if this machine answers it from its node as well as its log, as an app's control actor
-    /// does, deciding by the door of the version its pointer names, made as any actor's is. Every other request of every
+    /// does, deciding by the authorizer of the version its pointer names, made as any actor's is. Every other request of every
     /// other machine is [`Self::handle`]'s.
     fn handle_on_node(
         &mut self,
         _request: &[u8],
         _given: &impl served::FindsTables,
-        _doors: &impl MakesDoors,
+        _authorizers: &impl AuthorizerFactory,
         _txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         None

@@ -36,11 +36,11 @@ use temper_kernel::admitted::serving_verdict;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
-    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_asks,
-    platform_read,
+    ActsIn, Arrival, Authenticator, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk,
+    platform_asks, platform_read,
 };
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
-use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
+use temper_kernel::claims::{ClaimedMove, TaskStep, actor_name_of, created_id};
 use temper_kernel::commit::index::{EventsAsked, INDEX_ACTOR, ListAsked, ListReply, ListedRow};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
@@ -190,9 +190,9 @@ impl Asking {
         Some(checking.asked())
     }
 
-    /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
+    /// Whether this is the authenticator's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
     pub fn asks_whose_issuer(&self) -> bool {
-        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.asks_whose_issuer())
+        matches!(self.at.as_ref(), At::Verifying { verification, .. } if verification.asks_whose_issuer())
     }
 
     pub fn status_apps(&self) -> Vec<String> {
@@ -437,7 +437,7 @@ enum At {
     /// A delivery to an inbound route on its way (S-DOOR-05).
     Hook(Box<hooks::HookAt>),
     Verifying {
-        door: VerifyingAsk,
+        verification: VerifyingAsk,
         job: Job,
         nonce: NonceBytes,
     },
@@ -679,7 +679,7 @@ struct Writing {
     served: MoveServed,
 }
 
-/// A read of a file the door let through: the bytes its record names, and the names they may stand under on the store,
+/// A read of a file the authenticator let through: the bytes its record names, and the names they may stand under on the store,
 /// the one they are moved to first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FileRead {
@@ -1003,7 +1003,7 @@ enum KeyOf {
     Key(String),
     Missing,
     PastItsLimit,
-    /// A key under the hooks door's own prefix, which only a hook's move is kept under.
+    /// A key under the hook verifier's own prefix, which only a hook's move is kept under.
     Reserved,
 }
 
@@ -1023,7 +1023,7 @@ fn key_of(request: &ApiRequest) -> KeyOf {
     if IDEMPOTENCY_KEY.within(length).is_err() {
         return KeyOf::PastItsLimit;
     }
-    // A caller's Idempotency-Key could collide with a key the hooks door reserves; keys under the door's prefix are
+    // A caller's Idempotency-Key could collide with a key the hook verifier reserves; keys under the authenticator's prefix are
     // refused (S-DOOR-05, S-COMMIT-03).
     if key.starts_with(hooks::HOOK_KEYS) {
         return KeyOf::Reserved;
@@ -1567,7 +1567,7 @@ pub trait FindsBundles: Send + Sync {
 }
 
 pub struct Api {
-    door: CallerDoor,
+    authenticator: Authenticator,
     held: BTreeMap<String, LoadedBundle>,
     /// The files admission wrote beside each held bundle's verdict that this node was started with, by bundle and then
     /// name: each module's compiled bytes, in hex, as serving loads them.
@@ -1580,7 +1580,7 @@ pub struct Api {
 impl Api {
     pub const fn new(root_key: KeyMaterial) -> Self {
         Self {
-            door: CallerDoor::new(root_key),
+            authenticator: Authenticator::new(root_key),
             held: BTreeMap::new(),
             held_beside: BTreeMap::new(),
             finds: None,
@@ -1647,7 +1647,7 @@ impl Api {
             app: named_app,
             from_node: None,
         };
-        let first = self.door.begin(&arrival, now_ms);
+        let first = self.authenticator.begin(&arrival, now_ms);
         if let Verifying::Done(Verification::Refused(
             reason @ (CallerRefusal::TwoAuthorizations | CallerRefusal::TenantHeadersDisagree),
         )) = first
@@ -2121,9 +2121,17 @@ impl Api {
 
     fn go_on_from(&self, verifying: Verifying, job: Job, nonce: NonceBytes) -> Turn {
         match verifying {
-            Verifying::Ask(door) => {
-                let (actor, body) = (door.log.clone(), door.body.clone());
-                asking(actor, body, At::Verifying { door, job, nonce })
+            Verifying::Ask(verification) => {
+                let (actor, body) = (verification.log.clone(), verification.body.clone());
+                asking(
+                    actor,
+                    body,
+                    At::Verifying {
+                        verification,
+                        job,
+                        nonce,
+                    },
+                )
             }
             Verifying::Done(Verification::Refused(reason)) => done(of_caller(reason)),
             Verifying::Done(Verification::Unavailable) => done(unavailable()),
@@ -2136,7 +2144,7 @@ impl Api {
             return self.verified(caller, job);
         }
         let key = platform_key(&[&nonce, field::USER.as_bytes()]);
-        let Some(ask) = self.door.identity_ask(&caller, key, &Nonce(nonce)) else {
+        let Some(ask) = self.authenticator.identity_ask(&caller, key, &Nonce(nonce)) else {
             return done(unavailable());
         };
         let caller = Box::new(caller);
@@ -2465,7 +2473,7 @@ impl Api {
                 match holder {
                     HolderNamed::Id(holder) => Self::app_to_change_grant(&caller, app, (gives, holder, grant), key),
                     HolderNamed::Subject(subject) => {
-                        let Some(body) = self.door.ask_of_subject(&caller, &subject) else {
+                        let Some(body) = self.authenticator.ask_of_subject(&caller, &subject) else {
                             return done(unavailable());
                         };
                         let at = At::HolderBySubject {
@@ -2560,7 +2568,11 @@ impl Api {
         let ended = ended.into();
         let reply = ended.reply();
         match *asked.at {
-            At::Verifying { door, job, nonce } => self.go_on_from(self.door.heard(door, reply), job, nonce),
+            At::Verifying {
+                verification,
+                job,
+                nonce,
+            } => self.go_on_from(self.authenticator.heard(verification, reply), job, nonce),
             At::RecordingIdentity { caller, job } => self.heard_identity(platform_reply(reply), *caller, job),
             At::MakingTenant => Self::heard_tenant(platform_reply(reply), platform_head(reply).as_ref()),
             At::Claiming {
@@ -2629,7 +2641,7 @@ impl Api {
                 key,
             } => match platform_reply(reply) {
                 Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-                told => match told.and_then(|told| self.door.id_of_subject(&caller, &subject, &told)) {
+                told => match told.and_then(|told| self.authenticator.id_of_subject(&caller, &subject, &told)) {
                     Some(holder) => Self::app_to_change_grant(&caller, app, (gives, holder, grant), key),
                     None => done(unavailable()),
                 },
@@ -2821,7 +2833,7 @@ impl Api {
 
     /// The platform's own write of an app's key, in the log of the tenant it names as the cluster's log lists it, goes the
     /// way a person's does from there: the app's control actor decides it by its one rule of who writes a vault key and
-    /// the door's built-in statements, and the tenant's log takes it from the platform naming that decision
+    /// the authenticator's built-in statements, and the tenant's log takes it from the platform naming that decision
     /// (S-DOOR-03, S-LOG-11).
     fn heard_tenant_of_key(
         reply: Option<PlatformReply>,
@@ -2895,7 +2907,7 @@ impl Api {
             return done(first);
         }
         let identity_key = platform_key(&[&key.to_be_bytes(), field::USER.as_bytes()]);
-        match self.door.identity_ask(caller, identity_key, &Nonce(nonce)) {
+        match self.authenticator.identity_ask(caller, identity_key, &Nonce(nonce)) {
             Some(ask) => asking(ask.log, ask.body, At::RecordingMaker { first }),
             None => done(first),
         }
@@ -3265,7 +3277,10 @@ impl Api {
         let Some(issuer) = &asked.platform.issuer else {
             return done(refused(Status::Malformed, "malformed_body"));
         };
-        match self.door.ask_of_subject_in(asked.platform.tenant, issuer, subject) {
+        match self
+            .authenticator
+            .ask_of_subject_in(asked.platform.tenant, issuer, subject)
+        {
             Some(body) => asking(log.clone(), body, At::HolderInTenant { asked, log }),
             None => done(unavailable()),
         }
@@ -3286,7 +3301,7 @@ impl Api {
             return done(unavailable());
         };
         match self
-            .door
+            .authenticator
             .id_of_subject_in(asked.platform.tenant, issuer, subject, &told)
         {
             Some(holder) => {
@@ -3335,7 +3350,7 @@ impl Api {
     }
 
     fn actor_serving(held: Option<&LoadedBundle>, set: &Name, record: &str, by_its_path: &ActorId) -> ActorId {
-        held.and_then(|held| ActorId::new(&actor_at_the_door(held.app(), set, &OpaqueId::new(record.to_owned()))).ok())
+        held.and_then(|held| ActorId::new(&actor_name_of(held.app(), set, &OpaqueId::new(record.to_owned()))).ok())
             .unwrap_or_else(|| by_its_path.clone())
     }
 
@@ -3465,7 +3480,7 @@ impl Api {
     }
 
     /// An upload's move, asked of its record's actor first, decided as its commit would be and with nothing written, so
-    /// that no bytes go on the store for a caller the door refuses (S-READ-08).
+    /// that no bytes go on the store for a caller the authenticator refuses (S-READ-08).
     fn decide_upload(writing: Writing, bytes: Vec<u8>, blob: &Blob) -> Turn {
         let asked = AskedMove {
             requests: vec![writing.asked.request.clone()],
@@ -3718,7 +3733,7 @@ impl Api {
                 }
                 let field = app.and_then(|app| file_field(app, &ask.set));
                 let Some(Value::Blob(blob)) = field.and_then(|field| fields.get(&field.name)) else {
-                    // The actor's read let the field through only if the door lets its caller read it (S-READ-01).
+                    // The actor's read let the field through only if the authenticator lets its caller read it (S-READ-01).
                     return done(under_bundle(refused(Status::NotAllowed, "not_allowed"), bundle));
                 };
                 let bare = actor.strip_prefix(ask.actors.as_str()).unwrap_or(actor);
@@ -4023,7 +4038,7 @@ impl Api {
     }
 
     /// One listed row as an answer shows it: its actor, id, the position it reflects there, that actor's chain head at
-    /// it and the fields the door let through, in the form a single read shows them.
+    /// it and the fields the authenticator let through, in the form a single read shows them.
     fn row_form(
         &self,
         (actors, bundle): (&str, &str),
@@ -4327,7 +4342,7 @@ impl Api {
         let named = format!("{}{actor}", simulating.actors);
         // Who each snapshot is read for: the caller, when a move is simulated as another person, so the actor's machine
         // answers it only if the caller may read every record of it whole; otherwise the program alone, whose answer
-        // passes the door (S-READ-10).
+        // passes the authenticator (S-READ-10).
         let reader = simulating.as_another.map(|_| simulating.principal.clone());
         let Ok(ask) = SnapshotAsk { reader }.to_bytes() else {
             return done(unavailable());

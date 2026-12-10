@@ -36,8 +36,8 @@ module members {
   import temper.* from "./temper"
   import member_record as member_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "mailer", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "mailer.example.com", port: 443, path_prefix: "/v1/", streamed: None }),

@@ -305,7 +305,7 @@ impl Asking<'_> {
             previous_hash: Vec::new(),
             asked_modules: Vec::new(),
             module_journal: Vec::new(),
-            door_journal: Vec::new(),
+            egress_journal: Vec::new(),
             moved: None,
         }
     }

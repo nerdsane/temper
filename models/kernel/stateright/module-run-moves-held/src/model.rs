@@ -13,7 +13,7 @@
 use small::{Rule, Small};
 use stateright::{Model, Property};
 
-/// What a door call comes back with. `More` asks for a next call.
+/// What an egress call comes back with. `More` asks for a next call.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Reply {
     More,
@@ -26,7 +26,7 @@ pub enum Reply {
 /// How a run ended.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Ended {
-    /// The module's result. `ok` when its last door call answered, so the result holds what the destination said; not `ok` when
+    /// The module's result. `ok` when its last egress call answered, so the result holds what the destination said; not `ok` when
     /// its last call failed, was refused or ended unknown, so the result says the run failed.
     Result { ok: bool },
     /// With no result: past its most calls, its request not as journaled, its owner erased or its run cancelled.
@@ -127,7 +127,7 @@ pub enum Step {
     Ask,
     /// The asking move's commit is confirmed.
     Confirm,
-    /// The runner gets to its next door call, and asks to claim its budget's use.
+    /// The runner gets to its next egress call, and asks to claim its budget's use.
     Claim(u8),
     /// The runner journals a call's start, its request's digest in it.
     Start(u8),
@@ -236,7 +236,7 @@ pub const RULES: &[Rule] = &[
         size: "cancel",
     },
     Rule {
-        name: "the_door_decides_each_call_under_what_its_node_adopted",
+        name: "egress_checks_each_call_under_the_adopted_bundle",
         entry: "S-EVOLVE-10, S-DOOR-10",
         says: "a destination a deploy removed answers refused, with nothing sent",
         breaks: &["nothing_goes_to_a_removed_destination"],
@@ -278,9 +278,9 @@ pub const RULES: &[Rule] = &[
         size: "cancel",
     },
     Rule {
-        name: "the_door_decides_each_send_under_what_its_node_adopted",
+        name: "egress_checks_each_send_under_the_adopted_bundle",
         entry: "S-EVOLVE-10, S-DOOR-10",
-        says: "the door decides each call when it sends it, so a call journaled before a deploy removed its destination is refused, with nothing sent",
+        says: "egress checks each destination at send time, so a call journaled before a deploy removed its destination is refused, with nothing sent",
         breaks: &["nothing_is_sent_to_a_removed_destination"],
         size: "removal",
     },
@@ -576,7 +576,7 @@ impl ModuleRun {
                 {
                     return None;
                 }
-                if s.destination_removed && self.has("the_door_decides_each_call_under_what_its_node_adopted") {
+                if s.destination_removed && self.has("egress_checks_each_call_under_the_adopted_bundle") {
                     if Self::end_of(s, place).is_some() {
                         return None;
                     }
@@ -612,7 +612,7 @@ impl ModuleRun {
                 if s.sent.contains(&this) {
                     return None;
                 }
-                if s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {
+                if s.destination_removed && self.has("egress_checks_each_send_under_the_adopted_bundle") {
                     if ended {
                         return None;
                     }

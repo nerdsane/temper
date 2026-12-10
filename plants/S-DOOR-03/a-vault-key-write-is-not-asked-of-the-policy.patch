@@ -7,7 +7,7 @@ diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/cont
 index 3bec181aa..1782160ef 100644
 --- a/crates/temper-kernel/src/control.rs
 +++ b/crates/temper-kernel/src/control.rs
-@@ -1634,7 +1634,8 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+@@ -1634,7 +1634,8 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
          let own_key = change == AppChange::WriteVaultKey
              && principal.kind() == CallerKind::Person
              && user.is_some_and(|user| user == principal.id());

@@ -4,7 +4,7 @@
 //! control actor's log. The first tenant the run makes installs it through the front, as the storm's own apps are
 //! installed, with the seed's faults held, and then they begin (decision 207).
 //!
-//! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
+//! A try starts guarded counters through request handlers that don't hold the app's control actor, and restarts the node holding
 //! the most of them of those that don't. From just before the restart, no life of that node opens a connection to the
 //! node holding the control actor (`Sim::cut_connections`, a one-way cut the schedule places, as it places a pause, and
 //! which ends on the run's clock as a partition does): nothing it asks of the control actor can leave it, so it can hear
@@ -22,7 +22,7 @@
 //! as a try's does, and a request to each of its counters, up to `OUT`, is begun at another node's front and left in
 //! flight (`Run::begin`, the front carrying several at once). Once one of them is in flight at its counter's start on
 //! that node, in its hook, its ask out for as long as a caller waits past an ask's budget (`ASK_HEAR_ITS_END_MS`: an
-//! answer sooner is late by no door's measure), with the cut still on, the cut is set to end a wire's turn later, the
+//! answer sooner is late by no request handler's measure), with the cut still on, the cut is set to end a wire's turn later, the
 //! start still in its hook, and the run is handed over to the suite's entry, which runs the quiet phase (quiet.rs): the
 //! faults stop, and the faults' own end waits the cut out as it waits out a partition (`Sim::quiet`), so the cut ends
 //! inside the quiet phase, which draws no fault, with those requests still waiting. A last try that doesn't come to
@@ -39,7 +39,7 @@
 //!   run of it before that answer was on the restarted node before it could have heard them;
 //! - each request is answered after they're heard, or told unavailable (it never ran) or unknown (it may have run,
 //!   stopped before its key was looked up, or nothing was heard of it), and never told failed for a store failure that
-//!   didn't happen: its handler's failure is excused only by a fault the seed drew that hurt the store of its door, of
+//!   didn't happen: its handler's failure is excused only by a fault the seed drew that hurt the store of its request handler, of
 //!   a node that ran it or began a start of its counter, or of the restarted node, while it was out (or one lasting
 //!   from before then, not yet lifted);
 //! - once the faults have stopped and its node can hear its app's grants, a request that waits at a start for them is
@@ -49,7 +49,7 @@
 //!   by its first end (`Watch::judged`, at the run's end). Told it never ran, failed, or nothing at all, is no ready
 //!   actor's answer, since what the faults did is over and grants once heard are no failure of its start's; told unknown
 //!   is allowed only where S-COMMIT-02 puts it, "its holder lost the actor": its node's life ended, or a later start of
-//!   its counter began, before that end. An ask told unknown on its own door, whose life, begun before the cut ended,
+//!   its counter began, before that end. An ask told unknown on its own request handler, whose life, begun before the cut ended,
 //!   ended after that and by that end, is not judged: its caller went with that node, as a roll's drain takes it
 //!   (`Step::Shutdown`, which no `Event::Stopped` tells), so no answer could reach it (hub for Rita, 28 Nov). If none
 //!   is left in flight so, the run's end says "nothing tested" and fails.
@@ -102,12 +102,12 @@ const TRIES: usize = 20;
 /// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
 const OUT: usize = 2;
 
-/// A request a try sent: to which counter, under which key, through which door, and the transition it went at.
+/// A request a try sent: to which counter, under which key, through which request handler, and the transition it went at.
 #[derive(Clone, Debug)]
 struct Sent {
     counter: String,
     key: String,
-    door: u64,
+    entry_node: u64,
     at: usize,
 }
 
@@ -243,9 +243,9 @@ impl Watch {
         }
     }
 
-    /// Its first end was unknown, heard on its door, a node up as the cut ended whose life ended after that and by
+    /// Its first end was unknown, heard on its request handler, a node up as the cut ended whose life ended after that and by
     /// that end: its caller went with that node, so it says nothing of the ready actor's answer. An unknown heard on a
-    /// door that lives is judged.
+    /// request handler that lives is judged.
     fn caller_went(&self, across: &Across) -> bool {
         let (Some(end @ Event::NotAnswered { node, .. }), Some(at)) = (&across.end, across.ended_at) else {
             return false;
@@ -272,7 +272,7 @@ impl Watch {
             return Err(format!(
                 "nothing tested: no ask was in flight at a start in its hook on node {} as its cut ended once the \
                  faults were over (the run handed over at transition {:?}, the cut ended at {:?}; {}; {} told unknown \
-                 as their door's life ended): the liveness clause tested nothing",
+                 as their entry node's life ended): the liveness clause tested nothing",
                 self.node,
                 self.handed_over,
                 self.lifted,
@@ -683,9 +683,12 @@ fn last_try(
         Ok(placed) => placed,
         Err(why) => return Ok(Err(why)),
     };
-    let doors: Vec<u64> = nodes(run).into_iter().filter(|door| *door != node).collect();
-    if doors.is_empty() {
-        return Ok(Err(format!("no node but node {node} was up to be a door")));
+    let entry_nodes: Vec<u64> = nodes(run)
+        .into_iter()
+        .filter(|entry_node| *entry_node != node)
+        .collect();
+    if entry_nodes.is_empty() {
+        return Ok(Err(format!("no node but node {node} was up to be an entry node")));
     }
     let counters: Vec<(String, String)> = counters.into_iter().take(OUT).collect();
     let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
@@ -704,8 +707,8 @@ fn last_try(
         let key = format!("{record}-last-{one}");
         let request = apps::a_move(place, (COUNTER, record), ("bump", input), principal.clone(), &key)
             .map_err(|why| failed(run, why))?;
-        let door = doors[one % doors.len()];
-        run.begin(To::Prefer(door), &request)?;
+        let entry_node = entry_nodes[one % entry_nodes.len()];
+        run.begin(To::Prefer(entry_node), &request)?;
         keys.push(key);
     }
     let mut seen: Vec<String> = vec![];
@@ -730,8 +733,8 @@ fn last_try(
 /// each by its record and its actor.
 type Placed = ((u64, u64), Vec<(String, String)>);
 
-/// Fresh guarded counters, `COUNTERS` of them under this tag, started through doors that don't hold the app's control
-/// actor, from one the seed draws on, a counter a door, each added to `started`: the node up that holds the most of them
+/// Fresh guarded counters, `COUNTERS` of them under this tag, started through request handlers that don't hold the app's control
+/// actor, from one the seed draws on, a counter a request handler, each added to `started`: the node up that holds the most of them
 /// of those that don't hold the control actor, the node that does, and its counters there; or why none was.
 fn placed(
     run: &mut Run,
@@ -740,8 +743,8 @@ fn placed(
     started: &mut Vec<(String, String)>,
 ) -> Result<Result<Placed, String>, Failure> {
     let control = place.control();
-    // Counters started through doors that don't hold the app's control actor, from one the seed draws on, a counter a
-    // door: the node that holds the most of them of those that don't is the one restarted.
+    // Counters started through request handlers that don't hold the app's control actor, from one the seed draws on, a counter a
+    // request handler: the node that holds the most of them of those that don't is the one restarted.
     let holds_control = holder(run, &control);
     let through: Vec<u64> = nodes(run)
         .into_iter()
@@ -756,13 +759,13 @@ fn placed(
     let principal = apps::caller(place.tenant, CallerKind::Person);
     let (mut fresh, mut outcomes) = (vec![], vec![]);
     for one in 0..COUNTERS {
-        let door = through[(first + one) % through.len()];
+        let entry_node = through[(first + one) % through.len()];
         let record = format!("{tag}-{one}");
         let input = vec![("from_count".to_owned(), apps::int(0))];
         let key = format!("{record}-start");
         let start = apps::a_move(place, (COUNTER, &record), ("start", input), principal.clone(), &key)
             .map_err(|why| failed(run, why))?;
-        let asked = run.ask(To::Prefer(door), &start)?;
+        let asked = run.ask(To::Prefer(entry_node), &start)?;
         // The quiet phase asks each actor a caller wrote to to decide a write, this one among them.
         run.wrote(&start.actor, (place, COUNTER, &record));
         let outcome = asked.ended.as_ref().and_then(Event::write_outcome);
@@ -794,7 +797,7 @@ fn placed(
         )));
     };
     if nodes(run).iter().all(|node| *node == restarted) {
-        return Ok(Err(format!("no node but node {restarted} was up to be a door")));
+        return Ok(Err(format!("no node but node {restarted} was up to be an entry node")));
     }
     let Some(control_on) = holds_control else {
         return Ok(Err("no node was seen to hold the control actor".to_owned()));
@@ -831,12 +834,12 @@ fn a_try(
         run.apply(Step::Boot(restarted))?;
     }
     // While the cut holds, one request at a time goes to a counter it holds, each from another caller, through the next
-    // door up but the restarted node, each a single try at that node's front, until one waits at its counter's start
+    // request handler up but the restarted node, each a single try at that node's front, until one waits at its counter's start
     // (`until_one_waits`); each that doesn't goes to its end before the next.
     let (mut sent, mut seen, mut waits): (Vec<Sent>, Vec<String>, bool) = (vec![], vec![], false);
     while !waits && sent.len() < SENDS && run.sim.world().elapsed_ms() < holds {
-        let doors: Vec<u64> = nodes(run).into_iter().filter(|node| *node != restarted).collect();
-        let Some(door) = doors.get((sent.len() + at) % doors.len().max(1)).copied() else {
+        let entry_nodes: Vec<u64> = nodes(run).into_iter().filter(|node| *node != restarted).collect();
+        let Some(entry_node) = entry_nodes.get((sent.len() + at) % entry_nodes.len().max(1)).copied() else {
             break;
         };
         let Some((record, actor)) = counters.get(sent.len() % counters.len()) else {
@@ -849,10 +852,10 @@ fn a_try(
         sent.push(Sent {
             counter: actor.clone(),
             key: key.clone(),
-            door,
+            entry_node,
             at: run.sim.world().transition(),
         });
-        run.begin_once(door, &request)?;
+        run.begin_once(entry_node, &request)?;
         waits = until_one_waits(run, restarted, (&[key], 0), &mut seen)?;
         if !waits {
             run.drain()?;
@@ -915,17 +918,17 @@ fn judged(
                                 "request {one} to {} under key {}, sent through node {} at transition {}, was answered \
                                  {how} at {ended_at}, and every run of it was on node {restarted} before that node \
                                  could have heard its app's grants (at {could_hear} at the earliest): runs {runs:?}",
-                                request.counter, request.key, request.door, request.at
+                                request.counter, request.key, request.entry_node, request.at
                             ),
                         ));
                     }
                     "decided"
                 }
                 Some(Told::HandlerFailed(how)) => {
-                    // Each node that could have failed it for its store: its door, each that ran it, the restarted
+                    // Each node that could have failed it for its store: its request handler, each that ran it, the restarted
                     // node, and each that began a start of its counter while it was out.
                     let mut by: Vec<u64> = runs.iter().map(|(_, node)| *node).collect();
-                    by.extend([request.door, restarted]);
+                    by.extend([request.entry_node, restarted]);
                     by.extend(listened.iter().filter_map(|(at, _, event)| match event {
                         Event::RestoreBegan { node, actor, .. }
                             if *actor == request.counter && *at >= request.at && at <= ended_at =>
@@ -941,7 +944,7 @@ fn judged(
                                 "request {one} to {} under key {}, sent through node {} at transition {}, was told at \
                                  {ended_at} that its handler failed ({how}), a store failure, and no fault the seed \
                                  drew hurt the store of node {by:?} while it was out: runs {runs:?}",
-                                request.counter, request.key, request.door, request.at
+                                request.counter, request.key, request.entry_node, request.at
                             ),
                         ));
                     }

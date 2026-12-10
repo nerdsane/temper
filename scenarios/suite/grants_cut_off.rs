@@ -12,10 +12,10 @@
 //! suite's invariants judging every step as in the storm:
 //! - The platform gives one of the tenant's people, one no try before asked for, the stopper role through a node's front,
 //!   as the storm's grant step gives one (`POST /tenants/<tenant>/apps/<app>/grants`), and is told 200.
-//! - Two fresh guarded counters are started. A fresh actor goes where the runtime places it, not to the door that asked,
+//! - Two fresh guarded counters are started. A fresh actor goes where the runtime places it, not to the request handler that asked,
 //!   so the try goes on only if one node that doesn't hold the app's control actor holds both: the cut-off node.
 //! - That person stops the first through the cut-off node's own front, and it is decided there, applied: so that node
-//!   has heard the give. Its door asks the control actor again once `GRANTS_ASK_AGAIN` has passed since it last asked, so
+//!   has heard the give. Its request handler asks the control actor again once `GRANTS_ASK_AGAIN` has passed since it last asked, so
 //!   a first stop that its policy refuses there is sent again under a key of its own once that wait, and twice the
 //!   widest skew, have passed on the run's clock.
 //! - From then on no life of the cut-off node opens a connection to the node holding the control actor, and the one it
@@ -44,7 +44,7 @@
 //!
 //! Each send at one node's front is one try there, as grants_wait.rs's requests are: the one client's tries go round the
 //! nodes after a 503, and a try at the cut-off node's front waits out its asks of the control actor inside its node's
-//! door. A request is sent there again under its key until something decided it, at most as many times as the run has
+//! request handler. A request is sent there again under its key until something decided it, at most as many times as the run has
 //! nodes, as the client's tries going round them would.
 //!
 //! A second schedule here, `a_grant_revoked_while_its_holders_wall_clock_steps_back`, is the same race with the cut-off
@@ -179,9 +179,9 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
             "no node was seen to hold the control actor after the give".to_owned()
         ));
     };
-    let doors: Vec<u64> = nodes(run).into_iter().filter(|node| *node != held_on).collect();
+    let entry_nodes: Vec<u64> = nodes(run).into_iter().filter(|node| *node != held_on).collect();
     let mut draw = Schedule::stream(run.swarm.seed, &format!("grants cut off {at}"));
-    let Some(door) = doors.get(draw.choose(doors.len().max(1))).copied() else {
+    let Some(entry_node) = entry_nodes.get(draw.choose(entry_nodes.len().max(1))).copied() else {
         return Ok(Err(format!("no node but node {held_on}, the control actor's, was up")));
     };
     let (proof, race) = (format!("{tag}-proof"), format!("{tag}-race"));
@@ -195,7 +195,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
             &format!("{record}-start"),
         )
         .map_err(|why| failed(run, why))?;
-        let asked = run.ask(To::Prefer(door), &start)?;
+        let asked = run.ask(To::Prefer(entry_node), &start)?;
         let told = asked.ended.as_ref().and_then(Event::write_outcome);
         if !matches!(told, Some(WriteOutcome::Committed { .. })) {
             return Ok(Err(format!("{record}'s start was told {told:?}")));
@@ -407,7 +407,7 @@ fn wall_stepped_back(run: &mut Run, node: u64) -> Result<Result<u64, String>, Fa
 }
 
 /// The person stops the first counter through the cut-off node's own front, and it is decided there, applied: so that
-/// node has heard the give. One its policy refused there is sent again under a key of its own once its door is to ask
+/// node has heard the give. One its policy refused there is sent again under a key of its own once its request handler is to ask
 /// again. Why it was not, if it was not.
 fn heard_the_give(
     run: &mut Run,
@@ -442,7 +442,7 @@ fn heard_the_give(
         }
     }
     Ok(Err(format!(
-        "node {node} refused the first stop by its policy before and after its door's wait to ask again: it never \
+        "node {node} refused the first stop by its policy before and after its request handler's wait to ask again: it never \
          heard the give"
     )))
 }

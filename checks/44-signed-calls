@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A destination's keys go only to the signing module it names, at the hash of its source the bundle names, and what that
-# module makes goes only to the destination's own host: run against the production door over a network at the I/O
+# module makes goes only to the destination's own host: run against the production egress over a network at the I/O
 # boundary, with an actual secret and the keyed suite app's own signing module as admission compiled it. A signing
 # module that fails is one cause and says nothing else. Each send signs afresh, in an instance of its own, with the time
 # and random bytes it was handed. What comes back holds nothing of the key, in any common encoding. Route qa is what
-# counts for this ID: this holds the door's part of it for every push.
+# counts for this ID: this holds the egress adapter's part of it for every push.
 # covers = ["S-DOOR-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -38,7 +38,7 @@ rustc --edition 2024 --cap-lints allow "${links[@]}" -o "$built/signed_calls" "$
 "$built/signed_calls" "$root/scenarios/suite/apps"
 exit 0
 # ---- the program ----
-//! `checks/44-signed-calls` (S-DOOR-10, S-DOOR-02), over the production door and the keyed suite app's own signing
+//! `checks/44-signed-calls` (S-DOOR-10, S-DOOR-02), over the production egress and the keyed suite app's own signing
 //! module. The only thing stood in for is the network.
 
 use std::collections::VecDeque;
@@ -56,13 +56,13 @@ use rustls::time_provider::TimeProvider;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_egress::client::{Client, Method, World};
-use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, SignedBy};
+use temper_egress::egress::{EffectDescriptor, Egress, Outcome, RefusedFor, SignedBy};
 use temper_egress::secret::Secret;
 use temper_egress::secret::inbound::presented;
 use temper_io::net::{NetError, Network, Pending, Stream};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::OutcomePaths;
-use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::kinds::integration::{Destination, Integration, Reach};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::VerdictRecord;
@@ -227,7 +227,7 @@ fn ok_with(headers: &[(&str, &str)], body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\n{lines}content-length: {}\r\n\r\n{body}", body.len())
 }
 
-/// What the far side sends back when it echoes the key in every form a door scrubs, each with what of it must not come
+/// What the far side sends back when it echoes the key in every form an egress adapter scrubs, each with what of it must not come
 /// back: the whole of it, or for a key base64 writes inside a longer text, all but the letters that also hold the bytes
 /// around it.
 fn echoes() -> Vec<(String, String)> {
@@ -280,14 +280,14 @@ fn b64(bytes: &[u8], url: bool) -> String {
     out
 }
 
-/// A world to call through: the keyed app's doors and contracts, edited, and its signer.
+/// A world to call through: the keyed app's destinations and contracts, edited, and its signer.
 struct Setup {
-    doors: Vec<Door>,
+    integrations: Vec<Integration>,
     contracts: Vec<temper_ir::kinds::module::ModuleContract>,
     signer: Signer,
 }
 
-/// One call to `api` through the production door, signed by `signer` with these keys if `signed`, what it came to, and
+/// One call to `api` through the production egress, signed by `signer` with these keys if `signed`, what it came to, and
 /// each request as the far side read it.
 fn call(setup: &Setup, signed: bool, keys: &[(&str, &[u8])], answers: &[String]) -> (Outcome, Vec<String>) {
     call_at(setup, signed, keys, answers, (1_764_000_000_000, &[7; 32]))
@@ -303,7 +303,7 @@ fn call_at(
 ) -> (Outcome, Vec<String>) {
     let boundary = Boundary::new();
     boundary.answers.lock().unwrap().extend(answers.iter().cloned());
-    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), (&setup.doors, &setup.contracts), &[]);
+    let egress = Egress::new(Client::over(Box::new(boundary.clone())), (&setup.integrations, &setup.contracts), &[]);
     let destination = name("api");
     let secrets: Vec<Secret> = keys.iter().map(|(handle, value)| presented(name(handle), value.to_vec())).collect();
     let held: Vec<&Secret> = secrets.iter().collect();
@@ -315,7 +315,7 @@ fn call_at(
         body: b"the body",
     };
     let signed_by = SignedBy { signer: &setup.signer, keys: &held, now, random };
-    let outcome = ended(door.call_signed(&descriptor, signed.then_some(&signed_by)));
+    let outcome = ended(egress.call_signed(&descriptor, signed.then_some(&signed_by)));
     let heard = boundary.heard.lock().unwrap();
     (outcome, heard.iter().map(|one| String::from_utf8_lossy(one).into_owned()).collect())
 }
@@ -327,15 +327,15 @@ fn refused(outcome: &Outcome) -> Option<(u32, RefusedFor)> {
     }
 }
 
-/// The api destination of these doors, edited.
-fn with_api(doors: &[Door], edit: impl Fn(&mut Destination)) -> Vec<Door> {
-    doors
+/// The api destination of these destinations, edited.
+fn with_api(integrations: &[Integration], edit: impl Fn(&mut Destination)) -> Vec<Integration> {
+    integrations
         .iter()
         .cloned()
-        .map(|door| match door {
-            Door::Destination(mut destination) if destination.name == name("api") => {
+        .map(|egress| match egress {
+            Integration::Destination(mut destination) if destination.name == name("api") => {
                 edit(&mut destination);
-                Door::Destination(destination)
+                Integration::Destination(destination)
             }
             other => other,
         })
@@ -355,15 +355,15 @@ fn main() -> ExitCode {
         eprintln!("44-signed-calls: the keyed app has no loaded signing module named bearer");
         return ExitCode::from(2);
     };
-    let api_is_signed = app.doors.iter().any(|door| {
-        matches!(door, Door::Destination(d) if d.name == name("api") && d.middleware == Some(name("bearer"))
+    let api_is_signed = app.integrations.iter().any(|egress| {
+        matches!(egress, Integration::Destination(d) if d.name == name("api") && d.middleware == Some(name("bearer"))
             && d.keys == vec![name("api_key")] && matches!(&d.reach, Reach::Endpoint(at) if at.host.as_str() == API_HOST))
     });
     if !api_is_signed {
         eprintln!("44-signed-calls: the keyed app's api is not signed by bearer with api_key at {API_HOST}");
         return ExitCode::from(2);
     }
-    let base = Setup { doors: app.doors.clone(), contracts: app.module_contracts.clone(), signer: signer.clone() };
+    let base = Setup { integrations: app.integrations.clone(), contracts: app.module_contracts.clone(), signer: signer.clone() };
 
     let mut broken: Vec<String> = Vec::new();
     let mut holds = |holds: bool, said: &str| {
@@ -399,7 +399,7 @@ fn main() -> ExitCode {
         );
     }
 
-    // A far side that echoes the key, in every form the door scrubs, in a header and in the body.
+    // A far side that echoes the key, in every form the egress adapter scrubs, in a header and in the body.
     let forms = echoes();
     let echo_headers: Vec<(String, String)> =
         forms.iter().enumerate().map(|(at, (form, _))| (format!("x-echo-{at}"), form.clone())).collect();
@@ -433,7 +433,7 @@ fn main() -> ExitCode {
 
     // A signing module that makes nothing: one cause, nothing sent, and nothing else said.
     let unsigned_params = Setup {
-        doors: with_api(&base.doors, |api| {
+        integrations: with_api(&base.integrations, |api| {
             api.params = Default::default();
         }),
         contracts: base.contracts.clone(),
@@ -460,7 +460,7 @@ fn main() -> ExitCode {
 
     // A signer the bundle does not name at this hash, or none, or one for a destination that names none.
     let other_hash = Setup {
-        doors: base.doors.clone(),
+        integrations: base.integrations.clone(),
         contracts: base
             .contracts
             .iter()
@@ -483,7 +483,7 @@ fn main() -> ExitCode {
     holds(refused(&outcome) == Some((0, RefusedFor::NotItsSigner)), "a call to a signed destination went unsigned");
     holds(heard.is_empty(), "an unsigned call to a signed destination sent something");
     let unsigned_api = Setup {
-        doors: with_api(&base.doors, |api| {
+        integrations: with_api(&base.integrations, |api| {
             api.middleware = None;
             api.params = Default::default();
             api.keys = Vec::new();

@@ -114,7 +114,7 @@ pub const LOCK: &[LockedTool] = &[
     admission(
         "module_compile",
         "0.1.0",
-        "29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f",
+        "2a03ca52544e374056664f16fd7ef745c618b4844aea9c76645bc7455f8a60cd",
     ),
     admission(
         "rustc",

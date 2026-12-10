@@ -6,7 +6,7 @@
 
 ## What it is
 
-As `../module-run`: one actor, one record and one run. The module asks one door call at a time and is a function of its journal (`next_of`). A crash loses the instance and any answer on its way, and a later life runs the module again from its first line. A drifting module, at `--size=drift`, asks something else once it's run again. A deadline can move the record on. `props.rs` reads the journal, what the destination received and three ghosts, and never `next_of`.
+As `../module-run`: one actor, one record and one run. The module asks one egress call at a time and is a function of its journal (`next_of`). A crash loses the instance and any answer on its way, and a later life runs the module again from its first line. A drifting module, at `--size=drift`, asks something else once it's run again. A deadline can move the record on. `props.rs` reads the journal, what the destination received and three ghosts, and never `next_of`.
 
 What changed, each for a finding of the round:
 
@@ -14,14 +14,14 @@ What changed, each for a finding of the round:
 - **MR-1.** `UnknownEnd` for a start of the life still running is refused by a rule now, `unknown_only_when_the_kernel_cannot_yet_tell`, and `an_unknown_end_is_for_an_earlier_lifes_start` reads it.
 - **MR-2.** The spec's take waiting for the run's final outcome is a rule now, `a_result_is_taken_after_its_final_outcome`, and `a_result_is_taken_only_after_the_final_outcome` reads the journal's order: each `Taken` follows an `Ended`.
 - **MR-3.** `Send` is refused once the run's final outcome is journaled (`nothing_is_sent_once_the_run_ended`). `nothing_is_sent_once_its_run_ended` reads every request the destination received.
-- **MR-4.** The door decides at the send (`the_door_decides_each_send_under_what_its_node_adopted`): a call journaled before a deploy removed its destination is journaled refused when it would be sent, and nothing is sent. `nothing_is_sent_to_a_removed_destination` reads every request received. `../module-run`'s decision at the start, `nothing_goes_to_a_removed_destination`, is kept.
+- **MR-4.** The egress adapter decides at the send (`egress_checks_each_send_under_the_adopted_bundle`): a call journaled before a deploy removed its destination is journaled refused when it would be sent, and nothing is sent. `nothing_is_sent_to_a_removed_destination` reads every request received. `../module-run`'s decision at the start, `nothing_goes_to_a_removed_destination`, is kept.
 
 The three ghosts (`sent_after_its_run_ended`, `sent_to_a_removed_destination`, `unknown_while_its_life_may_hear`) are set in one place, `ModuleRun::observe`. `next_state` calls it after every step, and it reads what that step changed: a request the destination received that it hadn't, an unknown end the journal gained. None is set in a rule's branch. So a plant that sends by another path, or journals a refusal and sends anyway, reads the same as the rule taken out. That avoids the round's pattern, a property that reads a ghost only the removed rule's own branch sets.
 
 ## Readings
 
-- **MR-3: a call journaled before a cancel or an erasure, not yet sent.** `../module-run` lets it leave once ("which the door's key makes safe"). This model takes the reading S-WORK-17's words support. A cancel "ends it failed and drops its instance", and only "an outside call already sent ends unknown", so a call not yet sent when the run's final outcome commits is never sent. For an erasure, S-MODULE-11 ends the run failed, and its requests are sealed under the owner's key (S-LOG-08). The round left this for Sesh; the question is in `RESULTS.md`.
-- **MR-4.** S-EVOLVE-10's words settle it: "the door deciding each of its calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused". The door is what sends.
+- **MR-3: a call journaled before a cancel or an erasure, not yet sent.** `../module-run` lets it leave once ("which the egress adapter's key makes safe"). This model takes the reading S-WORK-17's words support. A cancel "ends it failed and drops its instance", and only "an outside call already sent ends unknown", so a call not yet sent when the run's final outcome commits is never sent. For an erasure, S-MODULE-11 ends the run failed, and its requests are sealed under the owner's key (S-LOG-08). The round left this for Sesh; the question is in `RESULTS.md`.
+- **MR-4.** S-EVOLVE-10's words settle it: "the egress adapter deciding each of its calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused". The egress adapter is what sends.
 
 ## Promises and what fails without each rule
 
@@ -37,13 +37,13 @@ The author's twelve rules, as in `../module-run`, and four new ones:
 | `a_claim_per_call`, `a_refused_claim_starts_nothing` | S-POLICY-04 | `each_call_holds_a_claim_of_its_own` |
 | `nothing_starts_after_a_run_ended` | S-WORK-17, S-LOG-08 | `no_call_starts_after_its_run_ended` |
 | `a_run_ends_once` | S-MODULE-11 | `a_run_has_one_final_outcome` |
-| `the_door_decides_each_call_under_what_its_node_adopted` | S-EVOLVE-10, S-DOOR-10 | `nothing_goes_to_a_removed_destination` |
+| `egress_checks_each_call_under_the_adopted_bundle` | S-EVOLVE-10, S-DOOR-10 | `nothing_goes_to_a_removed_destination` |
 | `the_spec_takes_a_result_by_its_guard` | S-MODULE-06 | `a_late_outcome_moved_nothing` |
 | `a_late_outcome_is_journaled` | S-MODULE-06, S-WORK-09 | `every_run_ends_in_what_the_journal_says` |
 | `unknown_only_when_the_kernel_cannot_yet_tell` (new, MR-1) | S-MODULE-11, S-COMMIT-02 | `an_unknown_end_is_for_an_earlier_lifes_start` |
 | `a_result_is_taken_after_its_final_outcome` (new, MR-2) | S-MODULE-11, S-MODULE-06 | `a_result_is_taken_only_after_the_final_outcome` |
 | `nothing_is_sent_once_the_run_ended` (new, MR-3) | S-WORK-17, S-MODULE-11, S-LOG-08 | `nothing_is_sent_once_its_run_ended` |
-| `the_door_decides_each_send_under_what_its_node_adopted` (new, MR-4) | S-EVOLVE-10, S-DOOR-10 | `nothing_is_sent_to_a_removed_destination` |
+| `egress_checks_each_send_under_the_adopted_bundle` (new, MR-4) | S-EVOLVE-10, S-DOOR-10 | `nothing_is_sent_to_a_removed_destination` |
 
 Two witnesses are new, one for each branch the new send rules take: `a_call_journaled_before_a_removal_is_refused_at_its_send` and `a_call_journaled_before_the_run_ended_stays_unsent`.
 
@@ -53,7 +53,7 @@ As `../module-run`: the fence and a replaced holder's late write, which `calls` 
 
 ## How the code is tied
 
-Nothing is tied, since none of these paths exists on `main`. No code runs a calling module: `crates/temper-admission/src/modules.rs`'s `Interface::of` refuses `ModuleForm::Calling` (`docs/NOT-WIRED.md`). No move cancels pending work (S-WORK-17). A second version can't be deployed (`new_version_not_checked_yet`). `docs/NOT-WIRED.md` notes MR-4's latent form: each node builds its egress door once, from the doors it booted with.
+Nothing is tied, since none of these paths exists on `main`. No code runs a calling module: `crates/temper-admission/src/modules.rs`'s `Interface::of` refuses `ModuleForm::Calling` (`docs/NOT-WIRED.md`). No move cancels pending work (S-WORK-17). A second version can't be deployed (`new_version_not_checked_yet`). `docs/NOT-WIRED.md` notes MR-4's latent form: each node builds its egress once, from the destinations it booted with.
 
 ## Runs
 

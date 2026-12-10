@@ -3,34 +3,34 @@
 //!
 //! One chain, across two apps of one tenant, the storm's own pager and relay:
 //! - a person's request asks a page, carrying a traceparent drawn from the seed, as a caller in a trace sends one;
-//! - its move asks the pager's calling module, whose run makes two door calls to the keeper, the pager's destination in
+//! - its move asks the pager's calling module, whose run makes two egress calls to the keeper, the pager's destination in
 //!   the run's outside world;
 //! - the keeper hears each call with a traceparent, and the last one it heard goes on as the far side's request: the
 //!   relay is asked a runner's run under it, as an app the call reached would be through its edge (the cluster's own
-//!   API is no destination a node's door reaches, `Held::api_names`, so the hop from the door to the far app's API is
-//!   the scenario's, carrying the header the door sent, and nothing else of it);
+//!   API is no destination a node's request handler reaches, `Held::api_names`, so the hop from the authorizer to the far app's API is
+//!   the scenario's, carrying the header the authorizer sent, and nothing else of it);
 //! - the runner's move sends a message to a desk, another record of the relay, whose move takes it, and the runner's
 //!   own move lands on how the message ended.
 //!
 //! Then the page is read in the same trace, once every node has started again so the read wakes its actor, and read
 //! again by an agent acting for its person, whom the pager's policy lets read nothing, so that read is refused.
 //!
-//! What it holds the run to, over every span line (a `move`, `wasm`, `door` line or a request's stage that names a trace,
+//! What it holds the run to, over every span line (a `move`, `wasm`, `authorizer` line or a request's stage that names a trace,
 //! and each `request` line) the nodes said of the two apps from the chain's request on:
 //! - each names one trace, the one the request sent: exactly one trace id;
 //! - each names a parent, and every parent is the request's own span (the traceparent's parent id, the root) or the span
 //!   of another of these lines, so every span is reachable from the root and none is an orphan;
-//! - the keeper heard every call in that trace, each naming a door line's span as its parent, and the relay's request's
-//!   parent is the span of the door call whose traceparent the far side's request carried;
-//! - each request's stages are under it (S-OBSERVE-04): the page's move, and an ask of the page's actor with the door's
+//! - the keeper heard every call in that trace, each naming an authorizer line's span as its parent, and the relay's request's
+//!   parent is the span of the egress call whose traceparent the far side's request carried;
+//! - each request's stages are under it (S-OBSERVE-04): the page's move, and an ask of the page's actor with the authorizer's
 //!   listing inside it and the claim and restore of that cold actor's wake; the read, a `read record` with the listing
 //!   inside it, and the claim and restore of a wake it began inside the ask it began in (the record's, or one its
 //!   shell made first, of whatever app), every claim in the trace inside the ask that tells it (B-06); and the refused
 //!   read, told 403;
-//! - a step's span closes with its step: no module run's or door call's span of an app ends after a move of that app
+//! - a step's span closes with its step: no module run's or egress call's span of an app ends after a move of that app
 //!   that started after the span began (the move that asked for the step starts with it, at the same instant), so none
 //!   is left open across the move that takes what it came to;
-//! - at least one line of each: the page's move, the module's run, a door call, the runner's move and the desk's move.
+//! - at least one line of each: the page's move, the module's run, an egress call, the runner's move and the desk's move.
 //!
 //! The chain is asked once the seed's faults have stopped (`Sim::quiet`): a line is told after its commit is confirmed,
 //! and a node that crashes between the two never tells it (exactly once is not held, S-OBSERVE-03), which would read
@@ -63,12 +63,12 @@ const DESK: &str = "Desk";
 const SPANS: [&str; 11] = [
     "move",
     "wasm",
-    "door",
+    "authorizer",
     "request",
     "read",
     "actor.ask",
-    "door.policy",
-    "door.listing",
+    "intercept.policy",
+    "intercept.listing",
     "owner.claim",
     "actor.restore",
     "actor.start",
@@ -192,7 +192,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     under(
         &lines,
         (under_the_move, "the page's move"),
-        &["door.listing", "owner.claim", "actor.restore"],
+        &["intercept.listing", "owner.claim", "actor.restore"],
     )
     .map_err(|why| failed(run, why))?;
     // Every node starts again, so the read finds the page's actor asleep and wakes it.
@@ -221,7 +221,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let request = requests.first().and_then(|line| line.fields.get("span_id").copied());
     let mut reads = staged(&lines, (request.unwrap_or_default(), "read", &page));
     reads.retain(|read| read.fields.get("name").copied() == Some("record"));
-    under(&lines, (reads, "the read"), &["door.listing"]).map_err(|why| failed(run, why))?;
+    under(&lines, (reads, "the read"), &["intercept.listing"]).map_err(|why| failed(run, why))?;
     // The read's request may wait on a wake, of the record's actor or of one its shell asks first, of whatever app. A wake
     // is told once, inside the ask it began in (B-06): if that is one of the read's, its claim and restore are both
     // inside it; one that began before the read is told where it began. Either way, every claim told in the trace lies
@@ -450,7 +450,10 @@ fn judged(
         }
     }
     let nanos = |line: &Line<'_>, label: &str| line.fields.get(label).and_then(|at| at.parse::<u64>().ok());
-    for step in lines.iter().filter(|line| line.what == "wasm" || line.what == "door") {
+    for step in lines
+        .iter()
+        .filter(|line| line.what == "wasm" || line.what == "authorizer")
+    {
         let (Some(began), Some(ended)) = (nanos(step, "start_unix_nano"), nanos(step, "end_unix_nano")) else {
             return Err(format!("a step's span names no start or end: {}", step.whole));
         };
@@ -467,18 +470,18 @@ fn judged(
             ));
         }
     }
-    let doors: BTreeSet<&str> = lines
+    let integrations: BTreeSet<&str> = lines
         .iter()
-        .filter(|line| line.what == "door")
+        .filter(|line| line.what == "authorizer")
         .filter_map(|line| line.fields.get("span_id").copied())
         .collect();
     for one in heard {
         let mut parts = one.split('-');
         let (sent_trace, sent_parent) = (parts.nth(1), parts.next());
-        if sent_trace != Some(trace) || !sent_parent.is_some_and(|parent| doors.contains(parent)) {
+        if sent_trace != Some(trace) || !sent_parent.is_some_and(|parent| integrations.contains(parent)) {
             return Err(format!(
-                "the keeper heard a call with traceparent {one:?}, not in the trace {trace} under a door line's span \
-                 ({doors:?})"
+                "the keeper heard a call with traceparent {one:?}, not in the trace {trace} under an authorizer line's span \
+                 ({integrations:?})"
             ));
         }
     }
@@ -494,7 +497,7 @@ fn judged(
     });
     if !far_moves {
         return Err(format!(
-            "no request of the relay, with a move of the relay under it, is parented on the door call {onward_parent} \
+            "no request of the relay, with a move of the relay under it, is parented on the egress call {onward_parent} \
              its request came under"
         ));
     }
@@ -506,7 +509,7 @@ fn judged(
     let parts = [
         ("the page's move", any("move", Some(PAGE))),
         ("the module's run", any("wasm", None)),
-        ("a door call", any("door", None)),
+        ("an egress call", any("authorizer", None)),
         ("the runner's move", any("move", Some(RUNNER))),
         ("the desk's move", any("move", Some(DESK))),
     ];

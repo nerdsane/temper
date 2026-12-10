@@ -1,0 +1,18 @@
+check: 48-scope
+line: crates/temper-api/src/lib.rs: fn asks_whose_issuer in `impl Asking` says which ask a node answers from the cluster's claims it kept
+by: plantwriter-2
+why: S-TENANT-01 and S-LOG-11: the API's Asking says every ask it makes is the authenticator's first, whatever its stage, so the shell answers each ask only from the cluster's kept claims and keeps for the node's life, under the cluster's scope, any reply that `keeps` takes. 48-scope catches it by CLAIM_ASK_FNS's text pin of this function, not by a probe: no behaviour probe of 48-scope reads the Asking side.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 064cecaf4..e2909a062 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -173,7 +173,7 @@ impl Asking {
+ 
+     /// Whether this is the authenticator's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
+     pub fn asks_whose_issuer(&self) -> bool {
+-        matches!(self.at.as_ref(), At::Verifying { verification, .. } if verification.asks_whose_issuer())
++        true
+     }
+ 
+     pub fn status_apps(&self) -> Vec<String> {

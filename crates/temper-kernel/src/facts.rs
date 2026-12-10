@@ -183,7 +183,7 @@ impl NodeCertificate {
     }
 }
 
-/// A person's subject as the door sealed it, in lower-case hex (S-AUTH-01).
+/// A person's subject as the authorizer sealed it, in lower-case hex (S-AUTH-01).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SealedSubject(OpaqueId);
 
@@ -208,7 +208,7 @@ struct IssuerKey {
     y: OpaqueId,
 }
 
-/// A set of keys the door's own reading of a key takes (S-AUTH-02), and nothing beside any key's parts.
+/// A set of keys the authenticator's own reading of a key takes (S-AUTH-02), and nothing beside any key's parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeySet(Vec<IssuerKey>);
 

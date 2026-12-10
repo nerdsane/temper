@@ -1,4 +1,4 @@
-//! The door's client on this host's OS sockets, under `checks/44-real-socket`. Each far side is a TCP
+//! The egress adapter's client on this host's OS sockets, under `checks/44-real-socket`. Each far side is a TCP
 //! listener on loopback that hears one call and answers it with the bytes named here. A scenario runs the
 //! client over the simulator's network, so only this runs `OsNetwork`, and the replies no scenario's far side
 //! sends. Its TLS far sides are rustls's own server, with certificates the script made with openssl, so the
@@ -22,12 +22,12 @@ use temper_egress::client::{
 use temper_egress::secret::inbound::{matches, presented};
 use temper_io::net::{CertificateRefused, NetError};
 use temper_ir::errors::InputError;
-use temper_ir::limits::{EFFECT_FIRST_RESEND_WAIT, REPLY_THROUGH_THE_DOOR};
+use temper_ir::limits::{EFFECT_FIRST_RESEND_WAIT, MAX_EGRESS_REPLY};
 use temper_ir::values::Name;
 
 /// A loopback call, in the time a silent far side gets.
 const BOUNDS: Bounds = Bounds {
-    reply: REPLY_THROUGH_THE_DOOR,
+    reply: MAX_EGRESS_REPLY,
     step: EFFECT_FIRST_RESEND_WAIT,
     addresses: Addresses::Any,
 };
@@ -331,7 +331,7 @@ fn main() -> ExitCode {
 
     // ---- a key's inbound crossing ----
     // A key goes out only through its destination's signing module, which checks/44-signed-calls runs over the production
-    // door: on this socket what it writes is a header like any other, which the calls above send.
+    // egress adapter: on this socket what it writes is a header like any other, which the calls above send.
     let handle = || Name::parse("the_key").expect("a plain name");
     let key = presented(handle(), b"sekret".to_vec());
     for (what, bytes, wanted) in [

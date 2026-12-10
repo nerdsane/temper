@@ -22,15 +22,15 @@
 # ROLLS_BACK_FROM and ROLLS_BACK_TO each name a commit, for another pair of releases: the one rolled back, this tree
 # unless named, and the one the rollback lands on, the release before unless named. The first line names both.
 # The call has no end until the release before is back, however soon or late the kill comes. Each attempt commits its
-# start, reads its destination's key from the operator's vault store and only then calls the door, and the store these
+# start, reads its destination's key from the operator's vault store and only then calls the egress adapter, and the store these
 # nodes are told of is checks/serve-rolls-back/vault.py, which holds each read of a value until told to answer. A read
 # held past VAULT_STORE_STEP ends that attempt with nothing sent, and a later attempt reads again. The destination is
-# localhost, which the door refuses, so the call never leaves this machine and ends as refused, for that cause.
+# localhost, which the egress adapter refuses, so the call never leaves this machine and ends as refused, for that cause.
 # Only a destination with a signing module has a key, so that app brings one, scenarios/suite/apps/bearer.rs, and the
 # release before admits that one app with the stand-in reviewer handed that source's hash alone (`--stand-in-passes`).
 # That admission says nothing of review, as its verdict says, and this tests what is kept across a rollback, not review.
 # It is proved and built as any module is: given a list without that hash, this release must refuse it at the review.
-# No seed of admission's runs a signing module, which the door alone runs, and it refuses an app none of whose modules a
+# No seed of admission's runs a signing module, which the egress adapter alone runs, and it refuses an app none of whose modules a
 # seed ran. So the app has a second record, which asks docs/first-run/modules/doubles.rs, a sample the stand-in passes
 # by itself: admission's seeds say nothing of the signer either, and that record is in no comparison here. Nor does a
 # signed call go in any seed, since none holds a key, so the seeds say nothing of the signed call. Admission refuses an
@@ -345,11 +345,11 @@ if [ "$rolled" = 1 ]; then
     python3 -I - "$work/before/docs/first-run/outside.qnt" checks/serve-rolls-back/kept.qnt >"$spec" <<'EOS' ||
 import re, sys
 
-door = re.compile(r'    DestinationDoor\(\{\n.*?\n    \}\),\n', re.S)
+destination = re.compile(r'    Destination\(\{\n.*?\n    \}\),\n', re.S)
 kept = [re.compile(part) for part in (r'\n      name: ".*?"', r'host: ".*?"', r'middleware: .*?, params: \[.*?\], keys: \[.*?\],')]
 theirs, ours = (open(path).read() for path in sys.argv[1:])
-found = [one for one in door.findall(theirs) if 'name: "inside"' in one]
-own = door.findall(ours)
+found = [one for one in destination.findall(theirs) if 'name: "inside"' in one]
+own = destination.findall(ours)
 if len(found) != 1 or len(own) != 2 or any(len(part.findall(one)) != 1 for part in kept for one in found + own):
     sys.exit(1)
 
@@ -361,7 +361,7 @@ def as_theirs(one):
     return written
 
 
-sys.stdout.write(door.sub(lambda one: as_theirs(one.group()), ours))
+sys.stdout.write(destination.sub(lambda one: as_theirs(one.group()), ours))
 EOS
         cant "the release before's outside.qnt names no one destination inside, or not its host and what signs it"
     framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt "$spec" >"$work/kept.bundle"

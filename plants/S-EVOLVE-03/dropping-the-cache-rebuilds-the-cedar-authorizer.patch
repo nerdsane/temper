@@ -1,0 +1,18 @@
+check: a_stored_bundle_loads_once_per_life
+line: compiled a fresh Cedar authorizer instead of reusing its cached authorizer
+by: neon-286-p0
+why: S-EVOLVE-03 / DST finding 286 (P0): a node's life must compile each stored bundle's CedarAuthorizer at most once and reuse the shared CachedAuthorizer thereafter. This patch bypasses FoundBundles::authorizer_for inside CachedAuthorizers::authorizer_for_bundle and compiles a fresh CedarAuthorizer on every actor start and authorizer check while leaving bundle and API verdict caching intact; every move, read, and API route still succeeds, while the scenario catches distinct compiled authorizer allocations for the same bundle.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -201,7 +201,5 @@
+     fn authorizer_for_bundle(&self, bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedAuthorizer {
+-        match &self.0.found {
+-            Some(found) if !bundle.is_empty() => found.authorizer_for(serving_in, bundle, app),
+-            _ => self.authorizer_for(app, serving_in),
+-        }
++        let _ = bundle;
++        self.authorizer_for(app, serving_in)
+     }
+ }

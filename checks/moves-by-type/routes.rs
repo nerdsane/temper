@@ -1,7 +1,7 @@
 //! `checks/49-moves-by-type-and-name`, second part (S-IR-05, decision 191 (o)): each URL's move is the move of the type
 //! its set names, and no other type's move of that name.
 //!
-//! The fixture's app runs on the kernel machine under the Cedar door, one machine per actor, the way a node runs
+//! The fixture's app runs on the kernel machine under the Cedar authorizer, one machine per actor, the way a node runs
 //! one actor per entity group. Each request's path goes through temper-api's own `route_of`, which says its set, its
 //! record and its action, and reaches its actor as the claim task sends a move there: the set its path names around
 //! the move. What each move did is read from the commit it left: which type's action it ran and which records it wrote.
@@ -22,12 +22,12 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::claims::actor_at_the_door;
+use temper_kernel::claims::actor_name_of;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::policy::Authority;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::TransitionTable;
 
 const CEILINGS: Ceilings = Ceilings {
@@ -76,13 +76,13 @@ impl Txn for Rows {
     }
 }
 
-/// An actor: its one kernel machine under the one door, and its rows.
+/// An actor: its one kernel machine under the one authorizer, and its rows.
 struct Actor {
     machine: MoveMachine,
     rows: Rows,
 }
 
-/// Every actor this check's requests reach, by what the door calls it, each made the first time a request reaches it.
+/// Every actor this check's requests reach, by its actor name, each made the first time a request reaches it.
 struct Cluster {
     app: App,
     actors: BTreeMap<String, Actor>,
@@ -114,10 +114,10 @@ impl Cluster {
                 bundle: "three-types".to_string(),
                 control_position: 1,
             };
-            let door = CedarDoor::new(app, POLICY_WORK.value());
+            let authorizer = CedarAuthorizer::new(app, POLICY_WORK.value());
             Actor {
                 machine: MoveMachine::new(TransitionTable::new(app.clone()), serving)
-                    .under_policy(Box::new(door), Authority::default()),
+                    .under_policy(Box::new(authorizer), Authority::default()),
                 rows: Rows::default(),
             }
         })
@@ -153,7 +153,7 @@ impl Cluster {
         let body = AskedOfASet { set: set.clone(), asked }
             .to_bytes()
             .map_err(|why| format!("{whole}: {why:?}"))?;
-        let actor = actor_at_the_door(&self.app, &set, &id);
+        let actor = actor_name_of(&self.app, &set, &id);
         let at = self.actor(&actor);
         let before = at.rows.0.keys().filter(|key| key.starts_with(LOG_PREFIX)).count();
         let reply = at

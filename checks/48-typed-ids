@@ -41,7 +41,7 @@ exit 0
 //! and the JSON reader.
 //!
 //! What this can't see: a split on some other separator, of a variable whose name says nothing, in text
-//! it can't tell is an identifier. A parser of text from outside, like the door's URLs, does that on text
+//! it can't tell is an identifier. A parser of text from outside, like the egress adapter's URLs, does that on text
 //! that is no identifier, and this is why it can't refuse every split. The types above are what stop
 //! that for an action's name, and other identifier types land with their own `parse`.
 
@@ -59,7 +59,7 @@ use reading::{Crate, Result, finish, scans, string_literals, workspace};
 
 const IDS_FILE: &str = "crates/temper-ir/src/ids.rs";
 const IR_CRATE: &str = "temper-ir";
-/// Where outside text enters and is no identifier: the door reads a URL's host, split on `.`.
+/// Where outside text enters and is no identifier: the egress adapter reads a URL's host, split on `.`.
 const SPLITS_OUTSIDE_TEXT: [&str; 1] = ["crates/temper-egress/src/client.rs"];
 
 /// What reads text from its end, in any form.
@@ -245,7 +245,7 @@ fn one_identity_where_a_move_looks(failed: &mut bool) {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),

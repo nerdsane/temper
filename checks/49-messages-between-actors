@@ -33,7 +33,7 @@
 # covers = ["S-WORK-05"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/kernel/verus/on-host", "models/kernel/stateright/on-host/messages-held", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt", "checks/messages-between-actors", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-kernel", "crate:temper-policy", "crate:temper-step", "crate:temper-ir", ".cargo"]
+# reads = ["models/kernel/verus/on-host", "models/kernel/stateright/on-host/messages-held", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt", "checks/messages-between-actors", "checks/one-authorizer/with_authorizer.rs", "crate:temper-check", "crate:temper-kernel", "crate:temper-policy", "crate:temper-step", "crate:temper-ir", ".cargo"]
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"

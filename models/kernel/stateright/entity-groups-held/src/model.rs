@@ -1,5 +1,5 @@
 //! A parent set and a child set in its group. Roots are named by callers, a dot in one included, and a parent's move makes a
-//! child in its own log under an id the step writes. A request reaches a record by what the door reads from the id alone, and
+//! child in its own log under an id the step writes. A request reaches a record by what the actor name encoder reads from the id alone, and
 //! another group's message by what a send reads from it. Each commit lands in the log it reached, so a wrong reading shows as a
 //! record in two logs, a record no request can reach, or a message refused beside a record that exists. A child gives a value
 //! of a unique key, and a second child's move under that value hears who holds it.
@@ -100,16 +100,16 @@ pub struct EntityGroups {
 
 pub const RULES: &[Rule] = &[
     Rule {
-        name: "a_childs_id_is_written_as_the_door_reads_it",
+        name: "a_childs_id_matches_its_actor_name",
         entry: "S-COMMIT-04's default",
-        says: "the step writes `<parent>.<own>`, the one form the door and a send read from the right",
+        says: "the step writes `<parent>.<own>`, the one form the actor name encoder and a send read from the right",
         breaks: &["what_the_step_made_is_reached_by_its_id"],
         size: "default",
     },
     Rule {
-        name: "the_door_reads_from_the_right",
+        name: "actor_name_parsing_starts_from_the_right",
         entry: "S-COMMIT-04's default",
-        says: "the door takes as many parts from the right as the type's parents say, so a root's id may hold a dot",
+        says: "the actor name encoder takes as many parts from the right as the type's parents say, so a root's id may hold a dot",
         breaks: &["what_the_step_made_is_reached_by_its_id"],
         size: "default",
     },
@@ -165,21 +165,21 @@ impl EntityGroups {
         if part.contains('.') && self.has("an_own_part_holds_no_dot") {
             return None;
         }
-        Some(if self.has("a_childs_id_is_written_as_the_door_reads_it") {
+        Some(if self.has("a_childs_id_matches_its_actor_name") {
             format!("{parent}.{part}")
         } else {
             format!("{}:{parent}{part}", parent.len())
         })
     }
 
-    /// The root's id a child's id names, by what the door reads.
+    /// The root's id a child's id names, by what the actor name encoder reads.
     fn root_of(&self, id: &str) -> String {
-        let from_the_right = self.has("the_door_reads_from_the_right");
+        let from_the_right = self.has("actor_name_parsing_starts_from_the_right");
         let parts = if from_the_right { id.rsplit_once('.') } else { id.split_once('.') };
         parts.map_or_else(|| id.to_owned(), |(root, _)| root.to_owned())
     }
 
-    /// What the door calls a root's actor.
+    /// The name of a root record's actor.
     fn name_of(&self, root: &str) -> String {
         if !root.contains('.') {
             return format!("Parent-{root}");
@@ -191,8 +191,8 @@ impl EntityGroups {
         }
     }
 
-    /// The actor the door names for this record, by its id alone.
-    pub fn door(&self, (set, id): &Record) -> String {
+    /// The actor the actor names for this record, by its id alone.
+    pub fn actor name encoder(&self, (set, id): &Record) -> String {
         match set {
             Set::Parent => self.name_of(id),
             Set::Child => self.name_of(&self.root_of(id)),
@@ -202,7 +202,7 @@ impl EntityGroups {
     /// The actor a send names for this record.
     fn sent_to(&self, record: &Record) -> String {
         if self.has("a_send_goes_to_the_groups_actor") {
-            self.door(record)
+            self.actor name encoder(record)
         } else {
             format!("{:?}-{}", record.0, record.1)
         }
@@ -345,7 +345,7 @@ impl Model for EntityGroups {
 }
 
 impl EntityGroups {
-    /// One step, as the step, the door and a send take it. `next_state` adds what only the properties read.
+    /// One step, as the step, the actor name encoder and a send take it. `next_state` adds what only the properties read.
     fn step(&self, s: &State, step: Step) -> Option<State> {
         let mut next = s.clone();
         next.turns = s.turns.saturating_add(1);
@@ -357,7 +357,7 @@ impl EntityGroups {
                     next.refused_a_held_id = true;
                     return Some(next);
                 }
-                let actor = self.door(&record);
+                let actor = self.actor name encoder(&record);
                 next.opened.push(record.1.clone());
                 next.opened.sort();
                 next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: None });
@@ -367,7 +367,7 @@ impl EntityGroups {
                 if !Self::exists(s, &parent_record) {
                     return None;
                 }
-                let actor = self.door(&parent_record);
+                let actor = self.actor name encoder(&parent_record);
                 let id = self.child_id(&parent, &part)?;
                 let record = (Set::Child, id.clone());
                 if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
@@ -399,7 +399,7 @@ impl EntityGroups {
                     return None;
                 }
                 // Without the rule, as the code does: the child goes into the spawner's own actor under the id it was given.
-                let spawner = self.door(&(Set::Parent, parent.clone()));
+                let spawner = self.actor name encoder(&(Set::Parent, parent.clone()));
                 let child = (Set::Child, id.clone());
                 let held_here = s.logs.get(&spawner).is_some_and(|log| log.iter().any(|held| held.record == child));
                 if !Self::exists(s, &(Set::Parent, parent.clone())) || held_here || s.registry.contains_key(&value) {
@@ -410,7 +410,7 @@ impl EntityGroups {
                 next.logs.entry(spawner).or_default().push(Held { record: child, moves: 0, value: Some(value) });
             }
             Step::Request(record) => {
-                let actor = self.door(&record);
+                let actor = self.actor name encoder(&record);
                 if !Self::moved(&mut next, &actor, &record) {
                     // One that exists and wasn't where its id led was missed. Any other action on an absent id is refused as not found.
                     if Self::exists(s, &record) {

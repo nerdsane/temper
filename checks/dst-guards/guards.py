@@ -77,9 +77,9 @@ OTHER_DEPENDENCIES = {
     "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
 }
 SEAMS = {
-    "temper_host::node_io::NodeIo": "a node's clocks, waits and asks, and where work that holds a thread goes on; what a node does over them is temper_host's (outside, door), which serve and the simulator both run",
-    "temper_host::node_io::OutsideIo": "what a node's outside work meets beside that: its engine's pin, its actors' running scopes, a call sent out through an egress door over its network, a key read from its vault, its store's listing for an index's pass, a watcher of its module calls",
-    "temper_host::node_io::DoorIo": "what a node's door meets as it takes a caller's ask: the bucket's listing of the actor's files, the node's board, and the ask handed on to the actor",
+    "temper_host::node_io::NodeIo": "a node's clocks, waits and asks, and where work that holds a thread goes on; what a node does over them is temper_host's (outside, intercept), which serve and the simulator both run",
+    "temper_host::node_io::OutsideIo": "what a node's outside work meets beside that: its engine's pin, its actors' running scopes, a call sent out through an egress adapter over its network, a key read from its vault, its store's listing for an index's pass, a watcher of its module calls",
+    "temper_host::node_io::InterceptIo": "what a node's request handler meets as it takes a caller's ask: the bucket's listing of the actor's files, the node's board, and the ask handed on to the actor",
     "temper_io::net::Network": "the network",
     "temper_io::net::Stream": "a connection on the network",
     "temper_egress::client::World": "the network an egress client goes out on",
@@ -88,7 +88,7 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
-    "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
+    "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, intercepted and direct requests, its vault, the verdicts admission wrote",
     "temper_api::FindsBundles": "where a node's store holds the verdict records admission wrote on a bundle, which the API reads a bundle deployed since the node started from; which verdict serves and the app it holds are temper_api's",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }
@@ -216,7 +216,7 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
                                                 # A file read only by whom its app lets, a guard of the
-                                                # read door (task t-v2-blob-bytes, focus's yes via v2-kernel, Forum
+                                                # read authorizer (task t-v2-blob-bytes, focus's yes via v2-kernel, Forum
                                                 # a Forum post, 29 November).
                                                 ("scenarios/files/unpermitted.rs",
                                                  "a_file_is_read_only_by_whom_its_app_lets"),
@@ -224,7 +224,7 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/hotpath/listings.rs",
                                                  "a_record_is_listed_once_by_its_node"),
-                                                # The hooks door's three, delivered under the faults (task t-v2-hooks,
+                                                # The hook verifier's three, delivered under the faults (task t-v2-hooks,
                                                 # focus-temper-v2, Forum a Forum post; Rita, standing in for
                                                 # Sesh, hub chat, 24 November 18:35 ET).
                                                 ("scenarios/hooks/deliveries.rs", "judged"),
@@ -300,7 +300,7 @@ HELD_SETUP = "set_up_before_the_faults"
 # and the written schedules' held start name before their `begin_faults` (HELD_BEGINS), it follows the names of storm.rs's functions and item-level const and static items, to a
 # fixed point, and each function it reaches must be one of BEFORE_ALLOWED (a name stands for every storm.rs function of
 # that name, so a few more are listed: `at_the_end`, `move_of`, `start`, `status_after`). It holds functions, not what
-# they send: `a_caller` and the `at_a_door` chain send the install path's requests and the mix's moves and grants alike,
+# they send: `a_caller` and the `at_ingress` chain send the install path's requests and the mix's moves and grants alike,
 # so it can't tell one from the other; and it reads storm.rs only, so a call out of it by a path it does not know (a
 # `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
@@ -312,7 +312,7 @@ BEFORE_ALLOWED = {
     "made_by", "what_it_is", "app_at", "place_of", "front_of", "person_of", "a_key", "a_kernel_commit", "a_value",
     "signed", "kind", "of",
     # A request at a node's front, by its tries under its key, and what its answers say.
-    "at_a_door", "at_a_door_as", "at_a_door_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
+    "at_ingress", "at_ingress_as", "at_ingress_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
     "ended", "position_told", "a_moment", "actors", "move_of", "status_after",
     # The scheduler's own steps, what is in flight to its end, and the judges' looks, the judge's hearing of each event
     # among them (`Judge::ran`, which reads what is open and what stopped before its key).
@@ -378,12 +378,20 @@ class Disk:
             fail(f"{path}: {e}")
 
 
+# The public history rewrote commit IDs. 2578670b5 identifies this commit as
+# the same baseline and all three original lists regenerate identically there.
+PUBLIC_BASE = "55fc25fd0808a82b4bd4e0842c3bd902c85c3c6a"
+
+
 class AtBase:
     """The tree at BASE, read from git, so a list can be held to what was found there."""
 
     def __init__(self, root):
         self.root = root
-        listed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", BASE], capture_output=True, text=True)
+        self.revision = BASE
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", BASE], capture_output=True).returncode:
+            self.revision = PUBLIC_BASE
+        listed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", self.revision], capture_output=True, text=True)
         if listed.returncode != 0:
             fail(f"git can't read {BASE[:9]}, which the lists are held to: {listed.stderr.strip()}")
         self.paths = listed.stdout.splitlines()
@@ -405,7 +413,7 @@ class AtBase:
     def read(self, path):
         if not self.cache:
             wanted = [p for p in self.paths if p.endswith((".rs", ".toml")) and p.startswith(("crates/", "vendor/temperd/crates/", "scenarios/"))]
-            batch = subprocess.run(["git", "-C", self.root, "cat-file", "--batch"], input="".join(f"{BASE}:{p}\n" for p in wanted).encode(), capture_output=True)
+            batch = subprocess.run(["git", "-C", self.root, "cat-file", "--batch"], input="".join(f"{self.revision}:{p}\n" for p in wanted).encode(), capture_output=True)
             if batch.returncode != 0:
                 fail(f"git can't read the files of {BASE[:9]}")
             data, at = batch.stdout, 0
@@ -1031,8 +1039,8 @@ SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
 # The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
 STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
 # The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
-# door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
-# (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
+# request handler (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
+# (the lead, 11 November, after claims-land's finding that a move sent straight to the request handler skipped the shell's claims).
 SUITE_FRONT = f"{SUITE}/front.rs"
 # mbt.rs replays the model's own kernel steps and sends no caller's request, so it may send to the cluster; it fails on
 # any step answered as only the shell carries on from (NeedsClaims and the like), naming it (the lead, 11 November).
@@ -1661,6 +1669,15 @@ def run_numbers(root):
             broken = 1
         pins[key] = (head[2], parts[1])
     files_then = base.files_at_base()
+    # Keep the original pins and the requirement to pin *every* number in
+    # these files, even though their paths in the historical tree differ.
+    for old, current in [
+        ("crates/temper-sim/src/doorway.rs", "crates/temper-sim/src/ingress.rs"),
+        ("crates/temper-sim/src/door_io.rs", "crates/temper-sim/src/egress_io.rs"),
+    ]:
+        if old in files_then:
+            files_then.add(current)
+            then.update({(current, name): v for (path, name), v in then.items() if path == old})
     for key, value in sorted(now.items()):
         where = " ".join(key)
         pin = pins.get(key)

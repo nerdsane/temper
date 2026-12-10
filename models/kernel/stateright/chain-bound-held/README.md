@@ -6,7 +6,7 @@ S-WORK-16, with S-WORK-09's journaled outcome: the length of a chain of follow-o
 
 ## What it is
 
-As in `../chain-bound`: two actors whose reactions trigger each other, by messages and by a timer armed for now or for later, and each may ask an outside call, which the door sends or refuses before sending. One list holds every commit, each naming the commit that caused it and the count it stored for what follows. A copy of a follow-on can come again, and a holder can restart. `props.rs` walks each commit's causes back and never reads a stored count.
+As in `../chain-bound`: two actors whose reactions trigger each other, by messages and by a timer armed for now or for later, and each may ask an outside call, which the egress sends or refuses before sending. One list holds every commit, each naming the commit that caused it and the count it stored for what follows. A copy of a follow-on can come again, and a holder can restart. `props.rs` walks each commit's causes back and never reads a stored count.
 
 ## What is new here
 
@@ -25,7 +25,7 @@ The two guards CB-1 and CB-3 read were bare conditions in `../chain-bound`, with
 | Rule | Promise it keeps |
 |---|---|
 | `the_count_comes_from_the_commit` | `no_chain_passes_the_bound_between_outside_calls` |
-| `only_a_call_the_door_sent_starts_again` | the same |
+| `only_a_sent_egress_call_restarts` | the same |
 | `past_the_bound_is_refused_and_journaled` | the same |
 | `a_timer_for_now_counts_on` | the same (S-WORK-16's default line) |
 | `nothing_past_the_bound_is_dropped` | `each_follow_on_made_is_on_its_way_or_committed`, and `no_follow_on_ends_with_nothing_journaled` |

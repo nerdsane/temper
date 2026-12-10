@@ -131,8 +131,8 @@ module chain {
   import note_record as note_record
   import ring_record as ring_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "out", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "out.example.com", port: 443, path_prefix: "/", streamed: None }),

@@ -204,7 +204,7 @@ const READS_ITS_OWN_NAME: [(&str, &str); 4] = [
     ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
     // Sesh, decision 164 (y): "Allow the four lines (Recommended)".
     (
-        "name_at_the_door",
+        "actor_name",
         "the mark the kernel writes in front of a digest in an actor's name, which an id standing for itself must not start with",
     ),
 ];
@@ -212,9 +212,9 @@ const READS_ITS_OWN_NAME: [(&str, &str); 4] = [
 /// Whom `READS_ITS_OWN_NAME` lets read its own words: a crate, a function's name, and whether it may. Only that name in
 /// the kernel may: the same name in another crate, and the function beside it, still may not.
 const READS_ITS_OWN_NAME_CASES: [(&str, &str, bool); 3] = [
-    ("temper-kernel", "name_at_the_door", true),
-    ("temper-api", "name_at_the_door", false),
-    ("temper-kernel", "door_name_of", false),
+    ("temper-kernel", "actor_name", true),
+    ("temper-api", "actor_name", false),
+    ("temper-kernel", "encoded_actor_name", false),
 ];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
@@ -442,8 +442,8 @@ fn no_evolution() -> Result<Vec<String>> {
     let mut broken = words_said(&ws, &kernel, &NO_EVOLUTION)?;
     broken.extend(ways_into_the_runtime(&ws, &kernel)?);
     let program = read_mir(&ws, &kernel)?;
-    let doors = read_and_write_doors(&program.mirs);
-    let mut written = locations(&program, &doors.writes);
+    let methods = read_and_write_methods(&program.mirs);
+    let mut written = locations(&program, &methods.writes);
     written.extend(location_of(&program, &Origin::Made(WRITES_WHAT_IT_GIVES.to_string())));
     if written.is_empty() {
         return Err("no kernel crate writes anywhere, so this read nothing".to_string());
@@ -453,10 +453,10 @@ fn no_evolution() -> Result<Vec<String>> {
         for body in &mir.bodies {
             for call in &body.calls {
                 broken.extend(other_way_to_read(&mir.krate, body, call));
-                let Some(door) = doors.reads.iter().find(|door| door.names(call)) else {
+                let Some(method) = methods.reads.iter().find(|method| method.names(call)) else {
                     continue;
                 };
-                let Some(location) = call.args.get(door.argument) else {
+                let Some(location) = call.args.get(method.argument) else {
                     continue;
                 };
                 reads_seen += 1;
@@ -474,25 +474,25 @@ fn no_evolution() -> Result<Vec<String>> {
 
 /// A call that takes a location as one of its arguments, with which.
 #[derive(Clone, PartialEq, Eq)]
-struct Door {
+struct StoreMethod {
     qualifier: Option<&'static str>,
     method: String,
     argument: usize,
 }
 
-impl Door {
+impl StoreMethod {
     fn names(&self, call: &Call) -> bool {
         call.method == self.method && self.qualifier.is_none_or(|qualifier| call.qualifier_is(qualifier))
     }
 }
 
-struct Doors {
-    reads: Vec<Door>,
-    writes: Vec<Door>,
+struct StoreMethods {
+    reads: Vec<StoreMethod>,
+    writes: Vec<StoreMethod>,
 }
 
-fn door(qualifier: &'static str, method: &str) -> Door {
-    Door {
+fn method(qualifier: &'static str, method: &str) -> StoreMethod {
+    StoreMethod {
         qualifier: Some(qualifier),
         method: method.to_string(),
         argument: 1,
@@ -501,22 +501,22 @@ fn door(qualifier: &'static str, method: &str) -> Door {
 
 /// The seam's and the runtime's own reads and writes, and every function that hands its parameter to one,
 /// however many calls away, by its own name. A method of `Txn` is checked where it is called.
-fn read_and_write_doors(mirs: &[Mir]) -> Doors {
-    let mut doors = Doors {
-        reads: vec![door("Txn", "get"), door("Txn", "list")],
-        writes: vec![door("Txn", "put"), door("Txn", "delete"), door("JournalWriter", "at")],
+fn read_and_write_methods(mirs: &[Mir]) -> StoreMethods {
+    let mut methods = StoreMethods {
+        reads: vec![method("Txn", "get"), method("Txn", "list")],
+        writes: vec![method("Txn", "put"), method("Txn", "delete"), method("JournalWriter", "at")],
     };
-    grow(mirs, &mut doors.reads);
-    grow(mirs, &mut doors.writes);
-    doors
+    grow(mirs, &mut methods.reads);
+    grow(mirs, &mut methods.writes);
+    methods
 }
 
-fn grow(mirs: &[Mir], doors: &mut Vec<Door>) {
+fn grow(mirs: &[Mir], methods: &mut Vec<StoreMethod>) {
     loop {
         let mut found = Vec::new();
         for body in mirs.iter().flat_map(|mir| &mir.bodies) {
             for call in &body.calls {
-                let Some(known) = doors.iter().find(|door| door.names(call)) else {
+                let Some(known) = methods.iter().find(|method| method.names(call)) else {
                     continue;
                 };
                 let Some(location) = call.args.get(known.argument) else {
@@ -530,12 +530,12 @@ fn grow(mirs: &[Mir], doors: &mut Vec<Door>) {
                         && !body.is_txn_method
                         && let Some(argument) = local.checked_sub(1)
                     {
-                        let hands_it_on = Door {
+                        let hands_it_on = StoreMethod {
                             qualifier: None,
                             method: body.short.clone(),
                             argument,
                         };
-                        if !doors.contains(&hands_it_on) && !found.contains(&hands_it_on) {
+                        if !methods.contains(&hands_it_on) && !found.contains(&hands_it_on) {
                             found.push(hands_it_on);
                         }
                     }
@@ -545,7 +545,7 @@ fn grow(mirs: &[Mir], doors: &mut Vec<Door>) {
         if found.is_empty() {
             return;
         }
-        doors.extend(found);
+        methods.extend(found);
     }
 }
 
@@ -558,15 +558,15 @@ struct Location {
     texts: BTreeSet<String>,
 }
 
-fn locations(program: &Program, doors: &[Door]) -> Vec<Location> {
+fn locations(program: &Program, methods: &[StoreMethod]) -> Vec<Location> {
     let mut found = Vec::new();
     for mir in &program.mirs {
         for body in &mir.bodies {
             for call in &body.calls {
-                let Some(door) = doors.iter().find(|door| door.names(call)) else {
+                let Some(method) = methods.iter().find(|method| method.names(call)) else {
                     continue;
                 };
-                let Some(location) = call.args.get(door.argument) else {
+                let Some(location) = call.args.get(method.argument) else {
                     continue;
                 };
                 let mut seen = BTreeSet::new();

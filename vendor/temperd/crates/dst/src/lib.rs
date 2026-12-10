@@ -175,7 +175,7 @@ pub enum Step {
         actor: String,
         entry: String,
     },
-    /// This node asks the bucket whether this actor has any files, as a node's door does before anything claims it. Each
+    /// This node asks the bucket whether this actor has any files, as a node's request handler does before anything claims it. Each
     /// page of that listing is in the network like any other request, for the seed to carry, lose or drop.
     ListFiles {
         node: u64,
@@ -630,7 +630,7 @@ struct Flight {
     sent_wall: u64,
     /// What a slow store charges for this trip.
     store_price: u64,
-    /// The run's clock before which this is not yet sent: a door's listing that asks a failed page again waits first.
+    /// The run's clock before which this is not yet sent: an actor listing that asks a failed page again waits first.
     not_before: u64,
 }
 
@@ -754,7 +754,7 @@ pub struct Cluster<A: SimActor = TestActor> {
     pub landed: Vec<Landed>,
     /// Every row each holder held when its database was ready, while outputs are being recorded.
     pub restored_rows: Vec<(Activation, Vec<Row>)>,
-    /// The listings nodes' doors have out, by the request of the page each is on, as a real node's own loop holds one.
+    /// The listings nodes' request handlers have out, by the request of the page each is on, as a real node's own loop holds one.
     listings: BTreeMap<IoId, Listing>,
     /// What came of those that ended, for whatever asked to read.
     listings_ended: BTreeMap<IoId, Option<bool>>,
@@ -919,7 +919,7 @@ impl<A: SimActor> Cluster<A> {
     pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
         self.given_to.insert(node, given);
     }
-    /// What this node's life, once booted, starts its actors' code with, which its door reads too.
+    /// What this node's life, once booted, starts its actors' code with, which its request handler reads too.
     #[must_use]
     pub fn given_of(&self, node: u64) -> Arc<A::Given> {
         self.given_to
@@ -1643,7 +1643,7 @@ impl<A: SimActor> Cluster<A> {
             .map(|(key, _)| key.to_owned())
             .collect()
     }
-    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's request handler
     /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
     #[must_use]
     pub fn first_page(&self, prefix: &str) -> Response {
@@ -2094,7 +2094,7 @@ impl<A: SimActor> Cluster<A> {
                 if h.paused {
                     return Err("node paused".into());
                 }
-                let id = IoId::Door(temperd_ownership::RequestId {
+                let id = IoId::Listing(temperd_ownership::RequestId {
                     process: h.node.process(),
                     sequence,
                 });
@@ -3161,7 +3161,7 @@ impl<A: SimActor> Cluster<A> {
                     self.coverage.insert("a lookup failed");
                 }
             }
-            IoId::Door(_) => {
+            IoId::Listing(_) => {
                 let Some(mut listing) = self.listings.remove(&id) else {
                     return Ok(());
                 };
@@ -3171,7 +3171,7 @@ impl<A: SimActor> Cluster<A> {
                         self.listings.insert(id, listing);
                         self.process(process.node, vec![Output::Send(id, next)])
                     }
-                    // The node waits this long and asks the same page again, as a real node's door does.
+                    // The node waits this long and asks the same page again, as a real node's request handler does.
                     Listed::AskAgainAfter(ms) => {
                         let next = listing.next_ask();
                         self.listings.insert(id, listing);

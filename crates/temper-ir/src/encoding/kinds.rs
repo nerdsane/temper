@@ -13,11 +13,11 @@ use crate::kinds::action::{
     Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
 };
 use crate::kinds::converter::Converter;
-use crate::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
-    StatusQuery, StreamDecoder, Verifier, VerifierKind,
-};
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
+use crate::kinds::integration::{
+    Destination, Digest, Endpoint, HookMove, Integration, KeyHandle, Part, PartIs, Reach, Route, Scheme, StatusQuery,
+    StreamDecoder, Verifier, VerifierKind, WireHint,
+};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use crate::kinds::policy::{
@@ -1683,11 +1683,11 @@ fn role_ref_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<RoleRef>
 }
 
 impl Canonical for App {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.records, self.actions, self.rules, self.timers, self.imports) + fields5(self.doors, self.module_contracts, self.converters, self.policy, self.limits) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.records, self.actions, self.rules, self.timers, self.imports) + fields5(self.integrations, self.module_contracts, self.converters, self.policy, self.limits) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.records.is_value((levels - 2) as nat) && self.actions.is_value((levels - 2) as nat) && self.rules.is_value((levels - 2) as nat) && self.timers.is_value((levels - 2) as nat) && self.imports.is_value((levels - 2) as nat) && self.doors.is_value((levels - 2) as nat) && self.module_contracts.is_value((levels - 2) as nat) && self.converters.is_value((levels - 2) as nat) && self.policy.is_value((levels - 2) as nat) && self.limits.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.records.is_value((levels - 2) as nat) && self.actions.is_value((levels - 2) as nat) && self.rules.is_value((levels - 2) as nat) && self.timers.is_value((levels - 2) as nat) && self.imports.is_value((levels - 2) as nat) && self.integrations.is_value((levels - 2) as nat) && self.module_contracts.is_value((levels - 2) as nat) && self.converters.is_value((levels - 2) as nat) && self.policy.is_value((levels - 2) as nat) && self.limits.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.records.same_as(&other.records) && self.actions.same_as(&other.actions) && self.rules.same_as(&other.rules) && self.timers.same_as(&other.timers) && self.imports.same_as(&other.imports) && self.doors.same_as(&other.doors) && self.module_contracts.same_as(&other.module_contracts) && self.converters.same_as(&other.converters) && self.policy.same_as(&other.policy) && self.limits.same_as(&other.limits) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.records.same_as(&other.records) && self.actions.same_as(&other.actions) && self.rules.same_as(&other.rules) && self.timers.same_as(&other.timers) && self.imports.same_as(&other.imports) && self.integrations.same_as(&other.integrations) && self.module_contracts.same_as(&other.module_contracts) && self.converters.same_as(&other.converters) && self.policy.same_as(&other.policy) && self.limits.same_as(&other.limits) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1701,7 +1701,7 @@ impl Canonical for App {
             below.child(),
         )?;
         write5(
-            &self.doors,
+            &self.integrations,
             &self.module_contracts,
             &self.converters,
             &self.policy,
@@ -1718,8 +1718,8 @@ impl Canonical for App {
         let below = spent(depth.deeper())?;
         let ((got_records, got_actions, got_rules, got_timers, got_imports), n1) =
             read5::<Vec<Record>, Vec<Action>, Vec<Rule>, Vec<Timer>, Vec<Import>>(input, at, below.child())?;
-        let ((got_doors, got_module_contracts, got_converters, got_policy, got_limits), next) =
-            read5::<Vec<Door>, Vec<ModuleContract>, Vec<Converter>, Policy, Vec<BundleLimit>>(
+        let ((got_integrations, got_module_contracts, got_converters, got_policy, got_limits), next) =
+            read5::<Vec<Integration>, Vec<ModuleContract>, Vec<Converter>, Policy, Vec<BundleLimit>>(
                 input,
                 n1,
                 below.child(),
@@ -1732,7 +1732,7 @@ impl Canonical for App {
                 rules: got_rules,
                 timers: got_timers,
                 imports: got_imports,
-                doors: got_doors,
+                integrations: got_integrations,
                 module_contracts: got_module_contracts,
                 converters: got_converters,
                 policy: got_policy,
@@ -2766,23 +2766,23 @@ impl Canonical for TimerWhen {
     }
 }
 
-impl Canonical for DoorMark {
+impl Canonical for WireHint {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
-    //@         DoorMark::KeepsTextForm { record, field } => seq![0u8] + fields2(record, field),
-    //@         DoorMark::ShortLivedReply { of, mark } => seq![1u8] + fields2(of, mark),
+    //@         WireHint::KeepsTextForm { record, field } => seq![0u8] + fields2(record, field),
+    //@         WireHint::ShortLivedReply { of, mark } => seq![1u8] + fields2(of, mark),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
-    //@         DoorMark::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
-    //@         DoorMark::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat),
+    //@         WireHint::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
+    //@         WireHint::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (DoorMark::KeepsTextForm { record, field }, DoorMark::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b),
-    //@         (DoorMark::ShortLivedReply { of, mark }, DoorMark::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b),
+    //@         (WireHint::KeepsTextForm { record, field }, WireHint::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b),
+    //@         (WireHint::ShortLivedReply { of, mark }, WireHint::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2790,11 +2790,11 @@ impl Canonical for DoorMark {
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
         match self {
-            DoorMark::KeepsTextForm { record, field } => {
+            WireHint::KeepsTextForm { record, field } => {
                 out.push(b'\x00');
                 write2(record, field, out, below.child())?;
             }
-            DoorMark::ShortLivedReply { of, mark } => {
+            WireHint::ShortLivedReply { of, mark } => {
                 out.push(b'\x01');
                 write2(of, mark, out, below.child())?;
             }
@@ -2813,7 +2813,7 @@ impl Canonical for DoorMark {
                 let ((got_record, got_field), next) = read2::<Name, Name>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
-                    DoorMark::KeepsTextForm {
+                    WireHint::KeepsTextForm {
                         record: got_record,
                         field: got_field,
                     },
@@ -2824,7 +2824,7 @@ impl Canonical for DoorMark {
                 let ((got_of, got_mark), next) = read2::<Name, ShortLived>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
-                    DoorMark::ShortLivedReply {
+                    WireHint::ShortLivedReply {
                         of: got_of,
                         mark: got_mark,
                     },
@@ -2832,35 +2832,35 @@ impl Canonical for DoorMark {
                 ))
             }
             _ => Err(InputError::Malformed {
-                reading: "a door's mark",
+                reading: "an integration's mark",
             }),
         }
     }
 }
 
-impl Canonical for Door {
+impl Canonical for Integration {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
-    //@         Door::Route(p0) => seq![0u8] + fields1(p0),
-    //@         Door::KeyHandle(p0) => seq![1u8] + fields1(p0),
-    //@         Door::Destination(p0) => seq![2u8] + fields1(p0),
-    //@         Door::Mark(p0) => seq![3u8] + fields1(p0),
+    //@         Integration::Route(p0) => seq![0u8] + fields1(p0),
+    //@         Integration::KeyHandle(p0) => seq![1u8] + fields1(p0),
+    //@         Integration::Destination(p0) => seq![2u8] + fields1(p0),
+    //@         Integration::Mark(p0) => seq![3u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
-    //@         Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
-    //@         Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
-    //@         Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
-    //@         Door::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Integration::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Integration::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Integration::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Integration::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
-    //@         (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b),
-    //@         (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b),
-    //@         (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b),
-    //@         (Door::Mark(p0), Door::Mark(p0_b)) => p0.same_as(&p0_b),
+    //@         (Integration::Route(p0), Integration::Route(p0_b)) => p0.same_as(&p0_b),
+    //@         (Integration::KeyHandle(p0), Integration::KeyHandle(p0_b)) => p0.same_as(&p0_b),
+    //@         (Integration::Destination(p0), Integration::Destination(p0_b)) => p0.same_as(&p0_b),
+    //@         (Integration::Mark(p0), Integration::Mark(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2868,22 +2868,22 @@ impl Canonical for Door {
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
         match self {
-            Door::Route(p0) => {
+            Integration::Route(p0) => {
                 out.push(b'\x00');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
-            Door::KeyHandle(p0) => {
+            Integration::KeyHandle(p0) => {
                 out.push(b'\x01');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
-            Door::Destination(p0) => {
+            Integration::Destination(p0) => {
                 out.push(b'\x02');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
-            Door::Mark(p0) => {
+            Integration::Mark(p0) => {
                 out.push(b'\x03');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
@@ -2909,7 +2909,7 @@ impl Canonical for Door {
                 //@ }
                 let (got_p0, next) = Route::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((Door::Route(got_p0), next))
+                Ok((Integration::Route(got_p0), next))
             }
             b'\x01' => {
                 //@ proof {
@@ -2921,7 +2921,7 @@ impl Canonical for Door {
                 //@ }
                 let (got_p0, next) = KeyHandle::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((Door::KeyHandle(got_p0), next))
+                Ok((Integration::KeyHandle(got_p0), next))
             }
             b'\x02' => {
                 //@ proof {
@@ -2933,7 +2933,7 @@ impl Canonical for Door {
                 //@ }
                 let (got_p0, next) = Destination::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((Door::Destination(got_p0), next))
+                Ok((Integration::Destination(got_p0), next))
             }
             b'\x03' => {
                 //@ proof {
@@ -2943,11 +2943,13 @@ impl Canonical for Door {
                 //@         lemma_fields1(value->Mark_0);
                 //@     }
                 //@ }
-                let (got_p0, next) = DoorMark::decode(input, n0, below.child())?;
+                let (got_p0, next) = WireHint::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((Door::Mark(got_p0), next))
+                Ok((Integration::Mark(got_p0), next))
             }
-            _ => Err(InputError::Malformed { reading: "a door" }),
+            _ => Err(InputError::Malformed {
+                reading: "an integration",
+            }),
         }
     }
 }

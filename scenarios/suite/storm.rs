@@ -187,8 +187,8 @@ const TELLER_DESTINATIONS: [(&str, [u8; 4]); 5] = [
     ("hop.teller.example", [93, 184, 216, 74]),
 ];
 /// A host no app declares, which the outside world names so that a connection there can be made, and where `hop`'s
-/// target redirects each tell: written as SPEC's S-DOOR-08 writes it, so that a door reading the host after the `@` as
-/// the destination's would send the hop there. The door must refuse that hop, as another host than `hop` fixes.
+/// target redirects each tell: written as SPEC's S-DOOR-08 writes it, so that a request handler reading the host after the `@` as
+/// the destination's would send the hop there. The request handler must refuse that hop, as another host than `hop` fixes.
 const TELL_ELSEWHERE: (&str, [u8; 4]) = ("elsewhere.example", [93, 184, 216, 75]);
 /// Where `hop`'s target redirects a tell: `TELL_ELSEWHERE`'s host, with `hop`'s own host written before an `@`.
 const TELL_HOP_LOCATION: &str = "https://elsewhere.example/@hop.teller.example/v1/tell";
@@ -219,7 +219,7 @@ fn tell_turns(destination: usize) -> Vec<Turn> {
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// A caller's request, by the one client, at a node's door.
+    /// A caller's request, by the one client, at a node's request handler.
     Request,
     /// One step of the seed's own schedule, the faults it draws among them.
     Schedule,
@@ -795,7 +795,7 @@ impl Judge {
     }
 
     /// What an observer keeps of each run of an actor a caller asked of: when it began on its node's monotonic clock,
-    /// and when it finished; each request a node's door answered itself, as a run that began and finished at once; and
+    /// and when it finished; each request a node's request handler answered itself, as a run that began and finished at once; and
     /// each commit of a control actor its client heard answered, with the transition it was heard at (inv_grants).
     fn ran(&mut self, event: &Event, world: &World<'_>) {
         let on = |node: u64| world.nodes().into_iter().find(|view| view.id() == node);
@@ -850,11 +850,11 @@ impl Judge {
                 body,
                 reply,
             } => {
-                let door = world.doors_answered().iter().find(|one| one.call_id == *call);
-                if let Some(door) = door.filter(|_| self.actors.contains(actor))
-                    && let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms)
+                let intercepted = world.intercepted_requests().iter().find(|one| one.call_id == *call);
+                if let Some(intercepted) = intercepted.filter(|_| self.actors.contains(actor))
+                    && let Some(mut run) = started(self, (*node, actor, body, None), intercepted.mono_ms)
                 {
-                    run.ended = Some((door.mono_ms, door.transition));
+                    run.ended = Some((intercepted.mono_ms, intercepted.transition));
                     self.runs.push(run);
                 }
                 if let Ok(ControlReply::Committed { position }) = ControlReply::from_bytes(reply) {
@@ -1250,7 +1250,7 @@ const STORE: &str = "http://store.cluster.example/vault";
 /// The cluster's name, one segment, which every key's object on the store is under (serve's `--bucket`): a name.
 const CLUSTER: &str = "suite-cluster";
 /// The cluster's own API, as its operator names it to each node (serve's `--api-name`), and the address the run's one
-/// outside world gives that name: each node's egress door refuses an app's call to it, on every hop (S-DOOR-07, A1-18,
+/// outside world gives that name: each node's egress refuses an app's call to it, on every hop (S-DOOR-07, A1-18,
 /// DST-FINDINGS 190). Names, not bounds.
 const API_HOST: &str = "api.cluster.example";
 const API_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 62));
@@ -1455,7 +1455,7 @@ pub struct Run {
     /// tenant's making by the made number it gives. The install path holds one of each, so one that goes through again
     /// as the same, under a key of its own, was queued twice.
     gone_through_as: BTreeSet<String>,
-    /// Each actor one of the storm's callers asked of at a node's door.
+    /// Each actor one of the storm's callers asked of at a node's request handler.
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
     install_requests: usize,
@@ -1643,7 +1643,7 @@ impl Run {
             read: apps::stored,
         };
         // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
-        // finds in its store reaches its own declared doors in it, as outside work does in production, and the operator's
+        // finds in its store reaches its own declared request handlers in it, as outside work does in production, and the operator's
         // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
         // its key table and its vault read.
         let world = Outside::new(seed);
@@ -1676,7 +1676,7 @@ impl Run {
             preloaded,
             outside: Some(OutsideWork {
                 world: world.clone(),
-                doors: vec![],
+                integrations: vec![],
             }),
             root_key: Some(root),
             api_names: vec![API_HOST.to_owned()],
@@ -1902,7 +1902,7 @@ impl Run {
         Ok(())
     }
 
-    /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
+    /// One request of the install path, by its tries at a node's front under its key (`at_ingress`), and what it made if
     /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
     fn install(&mut self, at: usize) -> Result<bool, Failure> {
         let Some(Pending { is, key, after, .. }) = self.pending.get(at).cloned() else {
@@ -2065,7 +2065,7 @@ impl Run {
         // fronts take a caller only with one, and a node an ask only under one (decision 207, `temper_sim::HeldPass`).
         let pass = HeldPass::of_the_install_path();
         let heard = if refused {
-            self.at_a_door_refused_only_as(
+            self.at_ingress_refused_only_as(
                 (method, &path),
                 (&key, &headers),
                 &signer,
@@ -2073,7 +2073,7 @@ impl Run {
                 (&[NOT_PERMITTED], pass),
             )?
         } else {
-            self.at_a_door((method, &path), (&key, &headers), &signer, &body, pass)?
+            self.at_ingress((method, &path), (&key, &headers), &signer, &body, pass)?
         };
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
@@ -2280,7 +2280,7 @@ impl Run {
     /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
     /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
     /// when no node took work in all that time.
-    fn at_a_door(
+    fn at_ingress(
         &mut self,
         (method, path): (&str, &str),
         (key, headers): (&str, &[(String, String)]),
@@ -2288,12 +2288,12 @@ impl Run {
         body: &str,
         pass: HeldPass,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        self.at_a_door_refused_only_as((method, path), (key, headers), signer, body, (&[], pass))
+        self.at_ingress_refused_only_as((method, path), (key, headers), signer, body, (&[], pass))
     }
 
     /// The same, where a refusal with one of these codes is an answer the request may get, and any other still ends the
     /// run.
-    fn at_a_door_refused_only_as(
+    fn at_ingress_refused_only_as(
         &mut self,
         (method, path): (&str, &str),
         (key, headers): (&str, &[(String, String)]),
@@ -2301,12 +2301,12 @@ impl Run {
         body: &str,
         (refusals, pass): (&[&str], HeldPass),
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        self.at_a_door_as((method, path), (key, headers), signer, body, (refusals, Some(pass)))
+        self.at_ingress_as((method, path), (key, headers), signer, body, (refusals, Some(pass)))
             .map(|(_, heard)| heard)
     }
 
     /// The same, with the number of the caller that asked it, which names its shell's asks (`Heard::front_request`).
-    fn at_a_door_as(
+    fn at_ingress_as(
         &mut self,
         (method, path): (&str, &str),
         (key, headers): (&str, &[(String, String)]),
@@ -2564,7 +2564,7 @@ impl Run {
 
     /// What a caller's request is at a node's front: its path, its key, who signs it, and its body. A caller's move goes
     /// in at a node's front, as its own HTTP request, and production's shell asks its record's actor through that node's
-    /// door: nothing of the suite's calls the kernel past the shell.
+    /// request handler: nothing of the suite's calls the kernel past the shell.
     fn at_its_front(&mut self, request: &Request) -> Result<(String, String, Option<Signer>, String), Failure> {
         if !self.judge.actors.contains(&request.actor) {
             self.judge.actors.push(request.actor.clone());
@@ -2576,7 +2576,7 @@ impl Run {
             return Err(self.failed(format!("the storm's request of {} is no move", request.actor)));
         };
         // A move asked again under its key, as the quiet phase asks one from what the kernel heard (whose principal is
-        // the door's, not the storm's), is asked by whoever first asked it under that key, or it would be another request
+        // the request handler's, not the storm's), is asked by whoever first asked it under that key, or it would be another request
         // under the same key.
         let person = *self
             .asked_as
@@ -2608,7 +2608,7 @@ impl Run {
         let Some(body) = apps::json_of(&asked.input) else {
             return Err(self.failed(format!("{}'s move has an input no request's body holds", request.actor)));
         };
-        // Who asks, as the door will verify them: a person by a credential its tenant's issuer signs, an agent for one by
+        // Who asks, as the request handler will verify them: a person by a credential its tenant's issuer signs, an agent for one by
         // the same given to a program, and no one by none.
         let subject = person_of(person, &made.tenant);
         let signer = Signer {
@@ -2759,7 +2759,7 @@ impl Run {
     }
 
     /// A written schedule's request at exactly this node's front, once: production's shell asks its record's actor
-    /// through that node's door and answers when its own bound runs out, and the schedule's race happens in that
+    /// through that node's request handler and answers when its own bound runs out, and the schedule's race happens in that
     /// window, as a user's client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
     /// schedule that means to hear its end asks it again under its key.
     pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
@@ -2830,7 +2830,7 @@ impl Run {
         self.sim.run_for(steps.saturating_sub(taken), &mut self.judge)
     }
 
-    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped
+    /// Each keyed ask a caller made at a node's request handler whose last try ended with no answer, or with one that stopped
     /// before its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm
     /// move's ask whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front
     /// is its caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that
@@ -2951,7 +2951,7 @@ impl Run {
         apps::a_move(place, (set.as_str(), record.as_str()), (action, input), principal, &key).ok()
     }
 
-    /// Each actor one of the storm's callers has asked of at a node's door, each of which decides a write once the
+    /// Each actor one of the storm's callers has asked of at a node's request handler, each of which decides a write once the
     /// faults stop (quiet.rs). A node's shell's asks for a request at its front are its caller's request's, which goes
     /// through once the faults stop (`install_the_first`).
     #[must_use]
@@ -3626,7 +3626,7 @@ impl Run {
             12 => {
                 let job = format!("j{}", self.asked);
                 // The far side writes the key it was sent back in its answer, as a careless provider might: what comes
-                // back through the door must hold none of it (S-DOOR-02), which inv_keys.rs's look at the logs judges.
+                // back through the request handler must hold none of it (S-DOOR-02), which inv_keys.rs's look at the logs judges.
                 let (_, [a, b, c, d]) = KEYED_DESTINATION;
                 self.outside.answer(
                     IpAddr::V4(Ipv4Addr::new(a, b, c, d)),
@@ -3782,7 +3782,7 @@ impl Run {
         let key = self.a_key();
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let refusals = ["bad_grant", "no_such_grant", "no_change"];
-        let (caller, heard) = self.at_a_door_as(("POST", &path), (&key, &[]), &platform, &body, (&refusals, None))?;
+        let (caller, heard) = self.at_ingress_as(("POST", &path), (&key, &[]), &platform, &body, (&refusals, None))?;
         // What the front told the platform is what the control actor answered its shell, as production answers it
         // (`temper_api::refusal::of_control`): a 200 for a commit, a refusal's own answer for a refusal, and for an ask
         // with no answer a 503 or nothing. What that actor's answers are, grant by grant, `grants_held_as_told` holds.

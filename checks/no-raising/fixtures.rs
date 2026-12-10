@@ -1,4 +1,4 @@
-//! `checks/49-no-raising` (S-POLICY-03): the install checks, the one loader and the Cedar door, with no mock.
+//! `checks/49-no-raising` (S-POLICY-03): the install checks, the one loader and the Cedar authorizer, with no mock.
 //!
 //! The script builds this file against v2's crates and runs it.
 
@@ -17,8 +17,8 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, GroupRef, ReadFie
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::policy::{ActingFor, PolicyAnswer, PolicyDoor, PolicyRequest, RequestPrincipal, RequestResource};
-use temper_policy::CedarDoor;
+use temper_kernel::policy::{ActingFor, PolicyAnswer, Authorizer, PolicyRequest, RequestPrincipal, RequestResource};
+use temper_policy::CedarAuthorizer;
 
 const RECORD: &str = "Club";
 const POST: &str = "post";
@@ -423,7 +423,7 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
     }
 }
 
-// ---- every policy of a small vocabulary, on the one door ----
+// ---- every policy of a small vocabulary, on the one authorizer ----
 
 /// A person holding these groups, and an owner if said.
 fn asker(groups: &[&str], owner: bool) -> RequestPrincipal {
@@ -437,7 +437,7 @@ fn asker(groups: &[&str], owner: bool) -> RequestPrincipal {
     }
 }
 
-fn may(door: &CedarDoor, who: &RequestPrincipal, action: &str) -> bool {
+fn may(authorizer: &CedarAuthorizer, who: &RequestPrincipal, action: &str) -> bool {
     let asked = PolicyRequest {
         principal: who.clone(),
         acting_for: ActingFor::Person(who.id.clone()),
@@ -452,12 +452,12 @@ fn may(door: &CedarDoor, who: &RequestPrincipal, action: &str) -> bool {
         },
         input: BTreeMap::new(),
     };
-    door.decide(&asked) == PolicyAnswer::Permit
+    authorizer.decide(&asked) == PolicyAnswer::Permit
 }
 
-/// Does a move the door permits give someone a thing the door refused them until then and refuses its giver? A holder
+/// Does a move the authorizer permits give someone a thing the authorizer refused them until then and refuses its giver? A holder
 /// passing on what it holds raises no one, even where a forbid on another of its groups stops it using that itself.
-fn a_move_raises(door: &CedarDoor) -> bool {
+fn a_move_raises(authorizer: &CedarAuthorizer) -> bool {
     let everyone: [&[&str]; 4] = [&[], &[LOW], &[HIGH], &[LOW, HIGH]];
     let moves = [POST, GIVE_LOW, GIVE_HIGH];
     let gives_to_a_fresh_holder = [(GIVE_LOW, LOW), (GIVE_HIGH, HIGH)];
@@ -466,10 +466,10 @@ fn a_move_raises(door: &CedarDoor) -> bool {
         gives_to_a_fresh_holder.iter().any(|(giving, grant)| {
             let (before, after) = (asker(&[], false), asker(&[grant], false));
             !held.contains(grant)
-                && may(door, &giver, giving)
+                && may(authorizer, &giver, giving)
                 && moves
                     .iter()
-                    .any(|one| !may(door, &before, one) && may(door, &after, one) && !may(door, &giver, one))
+                    .any(|one| !may(authorizer, &before, one) && may(authorizer, &after, one) && !may(authorizer, &giver, one))
         })
     })
 }
@@ -507,16 +507,16 @@ fn every_small_policy(broken: &mut Vec<String>) {
             .collect();
         let mut app = base.clone();
         app.policy.statements = statements;
-        let door = CedarDoor::new(&app, POLICY_WORK.value());
-        let raises = a_move_raises(&door);
+        let authorizer = CedarAuthorizer::new(&app, POLICY_WORK.value());
+        let raises = a_move_raises(&authorizer);
         let said = a_move_that_raises(&app);
         if raises && said.is_none() {
-            broken.push(format!("a move raises on the door, and the proof passed: {:?}", app.policy.statements));
+            broken.push(format!("a move raises on the authorizer, and the proof passed: {:?}", app.policy.statements));
         }
         // With no person's permit and no forbid, the statements are all a principal holds: the proof refuses no more
-        // than the door shows.
+        // than the authorizer shows.
         if chosen >> plain == 0 && !raises && said.is_some() {
-            broken.push(format!("nothing raises on the door, and the proof said {said:?}: {:?}", app.policy.statements));
+            broken.push(format!("nothing raises on the authorizer, and the proof said {said:?}: {:?}", app.policy.statements));
         }
         if said.is_some() {
             refused += 1;
@@ -531,7 +531,7 @@ fn every_small_policy(broken: &mut Vec<String>) {
         broken.push(format!("the small policies must hold both: {refused} refused, {passed} passed"));
     }
     println!(
-        "no-raising: {} small policies on the one door: {refused} refused, {passed} passed, {undecided_kept} refused where the door shows none",
+        "no-raising: {} small policies on the one authorizer: {refused} refused, {passed} passed, {undecided_kept} refused where the authorizer shows none",
         refused + passed
     );
 }

@@ -63,7 +63,7 @@ pub open spec fn start() -> State {
     State {
         actors: Map::empty().insert(actor_a(), start_actor(wc())).insert(actor_b(), start_actor(wc())).insert(registry(), start_actor(wc())).insert(control(), start_actor(wc())),
         wire: Set::empty(),
-        door: Set::empty(),
+        egress: Set::empty(),
         performed: Set::empty(),
         attempts_sent: Seq::empty(),
         true_time: 0,
@@ -374,9 +374,9 @@ pub proof fn listing_step(c: Consts, run: Seq<State>, s: State, a: Scope, from: 
 pub open spec fn after_perform(s: State, request: Sent, performs: bool, answer: Option<CallResult>) -> State {
     State {
         performed: if performs { s.performed.insert((request.item->CallRequest_dest, request.item->CallRequest_call)) } else { s.performed },
-        door: match answer {
-            Some(result) => s.door.insert(DoorAnswer::Call { request, result }),
-            None => s.door,
+        egress: match answer {
+            Some(result) => s.egress.insert(EgressAnswer::Call { request, result }),
+            None => s.egress,
         },
         ..s
     }
@@ -409,9 +409,9 @@ pub proof fn status_step(c: Consts, run: Seq<State>, s: State, request: Sent, do
         done ==> s.performed.contains((request.item->StatusRequest_dest, request.item->StatusRequest_call)),
     ensures
         is_run(c, longer),
-        longer.last() == (State { door: s.door.insert(DoorAnswer::Status { request, done }), ..s }),
+        longer.last() == (State { egress: s.egress.insert(EgressAnswer::Status { request, done }), ..s }),
 {
-    let s2 = State { door: s.door.insert(DoorAnswer::Status { request, done }), ..s };
+    let s2 = State { egress: s.egress.insert(EgressAnswer::Status { request, done }), ..s };
     let step = Step::DestinationAnswersStatus { request, done };
     assert(next_step(c, s, s2, step));
     lemma_extend(c, run, s, step, s2)
@@ -1268,9 +1268,9 @@ pub proof fn run_calls() {
     let s14 = run14.last();
     let run15 = perform_step(c, run14, s14, sent4, true, Some(CallResult::Answer));
     let s15 = run15.last();
-    let door1 = DoorAnswer::Call { request: sent4, result: CallResult::Answer };
-    let r6 = kernel_commit(Op::End { call: WorkId { actor: actor_a(), position: 0 }, attempt: 2, result: CallResult::Answer }, 0, 0, Cause::Door(door1));
-    let run16 = commit_step(c, run15, s15, actor_a(), Input::DoorAnswered(door1), moment(0, 0, 0), history5, st5, 5, r6, None);
+    let egress1 = EgressAnswer::Call { request: sent4, result: CallResult::Answer };
+    let r6 = kernel_commit(Op::End { call: WorkId { actor: actor_a(), position: 0 }, attempt: 2, result: CallResult::Answer }, 0, 0, Cause::Egress(egress1));
+    let run16 = commit_step(c, run15, s15, actor_a(), Input::EgressAnswered(egress1), moment(0, 0, 0), history5, st5, 5, r6, None);
     let s16 = run16.last();
     let history6 = history5.push(r6);
     let st6 = fold_commit(c, actor_a(), st5, 5, r6);
@@ -1313,9 +1313,9 @@ pub proof fn run_calls() {
     let s26 = run26.last();
     let run27 = status_step(c, run26, s26, sent7, true);
     let s27 = run27.last();
-    let door2 = DoorAnswer::Status { request: sent7, done: true };
-    let r10 = kernel_commit(Op::Settle { call: WorkId { actor: actor_a(), position: 6 } }, 0, 0, Cause::Door(door2));
-    let run28 = commit_step(c, run27, s27, actor_a(), Input::DoorAnswered(door2), moment(0, 0, 0), history9, st9, 9, r10, None);
+    let egress2 = EgressAnswer::Status { request: sent7, done: true };
+    let r10 = kernel_commit(Op::Settle { call: WorkId { actor: actor_a(), position: 6 } }, 0, 0, Cause::Egress(egress2));
+    let run28 = commit_step(c, run27, s27, actor_a(), Input::EgressAnswered(egress2), moment(0, 0, 0), history9, st9, 9, r10, None);
     let s28 = run28.last();
     let history10 = history9.push(r10);
     let st10 = fold_commit(c, actor_a(), st9, 9, r10);
@@ -1383,9 +1383,9 @@ pub proof fn run_calls() {
     let s44 = run44.last();
     let run45 = status_step(c, run44, s44, sent12, false);
     let s45 = run45.last();
-    let door3 = DoorAnswer::Status { request: sent12, done: false };
-    let r17 = kernel_commit(Op::Queried { call: WorkId { actor: actor_a(), position: 10 }, attempt: 2 }, 0, 0, Cause::Door(door3));
-    let run46 = commit_step(c, run45, s45, actor_a(), Input::DoorAnswered(door3), moment(0, 0, 0), history16, st16, 16, r17, None);
+    let egress3 = EgressAnswer::Status { request: sent12, done: false };
+    let r17 = kernel_commit(Op::Queried { call: WorkId { actor: actor_a(), position: 10 }, attempt: 2 }, 0, 0, Cause::Egress(egress3));
+    let run46 = commit_step(c, run45, s45, actor_a(), Input::EgressAnswered(egress3), moment(0, 0, 0), history16, st16, 16, r17, None);
     let s46 = run46.last();
     let history17 = history16.push(r17);
     let st17 = fold_commit(c, actor_a(), st16, 16, r17);
@@ -1416,9 +1416,9 @@ pub proof fn run_calls() {
     let s51 = run51.last();
     let run52 = perform_step(c, run51, s51, sent14, false, Some(CallResult::Transient));
     let s52 = run52.last();
-    let door4 = DoorAnswer::Call { request: sent14, result: CallResult::Transient };
-    let r21 = kernel_commit(Op::End { call: WorkId { actor: actor_a(), position: 18 }, attempt: 1, result: CallResult::Transient }, 0, 0, Cause::Door(door4));
-    let run53 = commit_step(c, run52, s52, actor_a(), Input::DoorAnswered(door4), moment(0, 0, 0), history20, st20, 20, r21, None);
+    let egress4 = EgressAnswer::Call { request: sent14, result: CallResult::Transient };
+    let r21 = kernel_commit(Op::End { call: WorkId { actor: actor_a(), position: 18 }, attempt: 1, result: CallResult::Transient }, 0, 0, Cause::Egress(egress4));
+    let run53 = commit_step(c, run52, s52, actor_a(), Input::EgressAnswered(egress4), moment(0, 0, 0), history20, st20, 20, r21, None);
     let s53 = run53.last();
     let history21 = history20.push(r21);
     let st21 = fold_commit(c, actor_a(), st20, 20, r21);

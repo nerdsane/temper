@@ -13,8 +13,8 @@
 
 pub mod action;
 pub mod converter;
-pub mod door;
 pub mod expr;
+pub mod integration;
 pub mod message;
 pub mod module;
 pub mod policy;
@@ -29,7 +29,7 @@ use crate::limits::{Bytes, Count};
 use crate::values::{Name, Text};
 use action::{Action, Sources};
 use converter::Converter;
-use door::{Door, DoorMark};
+use integration::{Integration, WireHint};
 use message::Import;
 use module::ModuleContract;
 use policy::Policy;
@@ -48,7 +48,7 @@ pub enum Kind {
     Rule,
     Timer,
     Message,
-    Door,
+    Integration,
     ModuleContract,
     Converter,
     Policy,
@@ -64,7 +64,7 @@ pub const KINDS: [Kind; 10] = [
     Kind::Rule,
     Kind::Timer,
     Kind::Message,
-    Kind::Door,
+    Kind::Integration,
     Kind::ModuleContract,
     Kind::Converter,
     Kind::Policy,
@@ -88,10 +88,10 @@ pub enum ProofMethod {
     ExploreThenCheckedProof,
     /// A separate later move of the obligations (S-WORK-12), a cron's next time being a pure function.
     SeparateLaterMove,
-    /// A separate later move treated as a Door: applied, refused and unknown are inputs of the
+    /// A separate later move treated as an Integration: applied, refused and unknown are inputs of the
     /// obligations, with a stand-in for seeds, and an inbound message is any caller of kind app that
     /// policy permits.
-    SeparateLaterMoveAsDoor,
+    SeparateLaterMoveAsIntegration,
     /// The loader's mark checks, with every outcome (answered, failed, unknown, refused) an input of
     /// the obligations.
     LoaderMarkChecksWithOutcomesAsInputs,
@@ -117,8 +117,8 @@ impl Kind {
             Kind::Action => ProofMethod::StepObligationsVacuityWitnessAndTemplate,
             Kind::Rule => ProofMethod::ExploreThenCheckedProof,
             Kind::Timer => ProofMethod::SeparateLaterMove,
-            Kind::Message => ProofMethod::SeparateLaterMoveAsDoor,
-            Kind::Door => ProofMethod::LoaderMarkChecksWithOutcomesAsInputs,
+            Kind::Message => ProofMethod::SeparateLaterMoveAsIntegration,
+            Kind::Integration => ProofMethod::LoaderMarkChecksWithOutcomesAsInputs,
             Kind::ModuleContract => ProofMethod::VerusAgainstGeneratedSpecification,
             Kind::Converter => ProofMethod::ObligationOverOldAndNewIrAndStepRun,
             Kind::Policy => ProofMethod::CedarDifferentialAndRaisingProof,
@@ -166,7 +166,7 @@ pub struct App {
     pub timers: Vec<Timer>,
     /// Message to another app: the imports. Each send is a follow-on of its action.
     pub imports: Vec<Import>,
-    pub doors: Vec<Door>,
+    pub integrations: Vec<Integration>,
     pub module_contracts: Vec<ModuleContract>,
     pub converters: Vec<Converter>,
     pub policy: Policy,
@@ -377,33 +377,35 @@ impl App {
         self.imports.iter().find(|import| import.alias == *alias)
     }
 
-    pub fn door(&self, name: &Name) -> Option<&Door> {
-        self.doors.iter().find(|door| door.name() == Some(name))
+    pub fn integration(&self, name: &Name) -> Option<&Integration> {
+        self.integrations
+            .iter()
+            .find(|integration| integration.name() == Some(name))
     }
 
-    fn door_marks(&self) -> impl Iterator<Item = &DoorMark> {
-        self.doors.iter().filter_map(|door| match door {
-            Door::Mark(mark) => Some(mark),
-            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
+    fn wire_hints(&self) -> impl Iterator<Item = &WireHint> {
+        self.integrations.iter().filter_map(|integration| match integration {
+            Integration::Mark(mark) => Some(mark),
+            Integration::Route(_) | Integration::KeyHandle(_) | Integration::Destination(_) => None,
         })
     }
 
     /// Does this field keep a text form (`crate::json`)?
     pub fn keeps_text_form(&self, record: &Name, field: &Name) -> bool {
-        self.door_marks().any(|mark| match mark {
-            DoorMark::KeepsTextForm {
+        self.wire_hints().any(|mark| match mark {
+            WireHint::KeepsTextForm {
                 record: marked_record,
                 field: marked_field,
             } => marked_record == record && marked_field == field,
-            DoorMark::ShortLivedReply { .. } => false,
+            WireHint::ShortLivedReply { .. } => false,
         })
     }
 
     /// What makes this destination's replies or this module's answers short-lived, if anything does.
     pub fn reply_short_lived(&self, of: &Name) -> Option<&ShortLived> {
-        self.door_marks().find_map(|door_mark| match door_mark {
-            DoorMark::ShortLivedReply { of: marked, mark } if marked == of => Some(mark),
-            DoorMark::ShortLivedReply { .. } | DoorMark::KeepsTextForm { .. } => None,
+        self.wire_hints().find_map(|wire_hint| match wire_hint {
+            WireHint::ShortLivedReply { of: marked, mark } if marked == of => Some(mark),
+            WireHint::ShortLivedReply { .. } | WireHint::KeepsTextForm { .. } => None,
         })
     }
 

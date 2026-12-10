@@ -44,11 +44,11 @@ pub trait ProgramSeam: Send + Sync {
     fn now_ms(&self) -> u64;
     /// The node's monotonic clock, in milliseconds, which no wall clock's step moves.
     fn mono_ms(&self) -> u64;
-    /// The cluster's log, as the node's one door reads its name (`mint_running`, which only the door's callers make).
+    /// The cluster's log, as the node's scope parser reads its name (`mint_running`, which only the authorizer's callers make).
     fn cluster_log(&self) -> Result<RunningScope, InputError>;
     /// Ends this many milliseconds from now, on the node's clock.
     fn wait(&self, ms: u64) -> Self::Waiting<'_>;
-    /// Whether the bucket holds any file of this actor, read-only, as the node's door lists it.
+    /// Whether the bucket holds any file of this actor, read-only, as the node's request handler lists it.
     fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a>;
     /// Asks this actor this, through the node, as the node asks for its own work.
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a>;
@@ -127,7 +127,7 @@ pub fn asks_on_a_commit<'a>(
 }
 
 /// A cluster's first start, driven over a node's seam: what the node asks its log when it boots, which records the issuer
-/// the operator named if none is recorded (S-CLUSTER-02), each ask through the log's door. Every decision is
+/// the operator named if none is recorded (S-CLUSTER-02), each ask through the log's authorizer. Every decision is
 /// [`Starting`]'s, and this only does what it says, on the seam's listings, asks and waits, as serve's
 /// `ProgramSeam::first_start` drives it on its own node's calls.
 pub async fn asks_of_the_cluster_log<S: ProgramSeam>(seam: &S, config: &OperatorConfig) -> Vec<StartReport> {

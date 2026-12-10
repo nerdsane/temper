@@ -11,21 +11,21 @@ Status: Rita approved it all on 26 Nov 2026, 3:34 PM ET (R1, S-READ-10, front.rs
 - `tools/temper-sim-app` is a CLI outside the node. `run <request.json>` reads a verdict directory from disk (the
   bundle admission wrote, `serving_verdict` for this release), loads its modules through temper-wasm, and runs a list of
   moves on a virtual clock through the kernel's and the step's own functions: `move_of`, `asked_first` (Cedar before the
-  step), `step` / `step_on_message`, `through_the_door` (Cedar on what the move wrote), and what a commit leaves (intents,
+  step), `step` / `step_on_message`, `authorize` (Cedar on what the move wrote), and what a commit leaves (intents,
   messages and their answers, makes, timers, module calls with `guard_holds` picking the module's answer move). It commits
-  nothing. A module's door call goes to an "oracle" the request names, at a URL with a key file the caller supplies, and
+  nothing. A module's egress call goes to an "oracle" the request names, at a URL with a key file the caller supplies, and
   each reply is journaled so `replay` gives the same `trace_hash` and calls nothing. `checks/44-app-sim` holds its
   records and refusals to a real node's for the same verdict and moves; `checks/44-app-sim-replay` holds replay.
 - What it does not do (its own head says so): it never loads `snapshot`. The field is only hashed into the trace; every
-  run starts from empty actors. It does not run the read door's check of what a guard reads of other records
+  run starts from empty actors. It does not run the read authorizer's check of what a guard reads of other records
   (`guard_may_read`), minted ids, outside calls, or read anything from a node.
 - The only "snapshot" route is `tools/app-sim-snapshot/snapshot.py` (57ca59ebc4): it pages `GET /apps/{app}/tdata/{Set}`
-  through the read door for its caller and writes a JSON file. The caller then hands that file, the verdict directory and
+  through the read authorizer for its caller and writes a JSON file. The caller then hands that file, the verdict directory and
   the grants to the CLI. This is the hand-feeding Rita wants gone: three files, a per-set cut with no positions, the
   grants typed by hand (V2 has no grants read route), and data read under one caller's authority but run under grants
   the caller made up.
 - The node's read side: each read asks one actor for one record (`ReadRequest`), and the record leaves only as an
-  `AuthorizedRead` the one door mints for that caller at a named position (S-READ-01, `crates/temper-kernel/src/read.rs`).
+  `AuthorizedRead` the one authorizer mints for that caller at a named position (S-READ-01, `crates/temper-kernel/src/read.rs`).
   A list is the index's rows, one moment per actor and saying so (S-READ-02). `POST /api/authorize` already asks an
   actor whether its own check allows a move now, for the caller about itself only, writing nothing (`AskedMove`,
   S-READ-03): a one-step what-if, run inside the actor's handler.
@@ -57,7 +57,7 @@ as a child process. The caller sends moves; the node reads everything else itsel
   caller runs only as itself).
 - `run_for_ms`: how far the virtual clock runs after the last move, so due timers fire.
 - `bundle` (optional): an admitted bundle other than the one the app serves, such as a check-only proposal.
-- `replies` (optional): what each destination answers a door call, in order: the caller's counterfactual of the
+- `replies` (optional): what each destination answers an egress call, in order: the caller's counterfactual of the
   outside world. A call with no stated reply hears `refused`.
 
 ### Who may call it (the Cedar decision)
@@ -66,10 +66,10 @@ Every decision is the app's own policy's, made by the kernel, and none is new vo
 
 1. **Moves are the caller's own.** Each simulated move is decided by the app's Cedar policy for the caller (or the
    caller's own agent), under the grants the app's control log holds for them, exactly as the node decides it:
-   `asked_first`, the guard's read check, the step, `through_the_door`. This is S-READ-03's rule for `POST /api/authorize`
+   `asked_first`, the guard's read check, the step, `authorize`. This is S-READ-03's rule for `POST /api/authorize`
    ("asks only about itself"), carried over time. A move as any other person is refused before anything runs
    (`not_your_move`).
-2. **What the caller sees is the read door's.** The answer's records are minted by the one door for the caller, from the
+2. **What the caller sees is the read authorizer's.** The answer's records are minted by the one authorizer for the caller, from the
    simulated end state, field by field, as a read of each record after those moves would give them. A follow-on's
    outcome is shown only on a record the caller may read at the end. Refusals carry the codes a node's caller hears,
    which reveal nothing of a record (S-READ-01).
@@ -99,15 +99,15 @@ The node reads it; the caller sends no records, grants or verdicts.
 - **The records**: for each actor the run touches, every record of that actor as its log holds it at its current
   position, read by the actor's own machine through a new read-only ask (`SnapshotAsk`), which appends nothing and
   stores no decision (S-READ-02). Each actor's position is named in the answer (`as_of`). Actors are read as the run
-  reaches them: first those the moves name (`actor_at_the_door`), then any a follow-on sends to. The program answers
+  reaches them: first those the moves name (`actor_name_of`), then any a follow-on sends to. The program answers
   `needs: [actor, ...]` when a message or a make reaches an actor it was not given; the route reads those and runs the
   whole simulation again from the start with them (the run is a pure function of its inputs, so a re-run is the same
   run with more of the world). Each pass reads at least one new actor, so passes are bounded by actors read.
 
-An actor's snapshot is record data that does not pass the door minted for the caller. It passes as an opaque value only
+An actor's snapshot is record data that does not pass the authorizer minted for the caller. It passes as an opaque value only
 the machine makes (`ActorSnapshot`, no constructor elsewhere, no JSON form), which the route hands to the program and
 never to an answer, as the operator's export is a surface that carries record data and is not a read surface
-(S-READ-01). The program's answer is built only from what the door mints over its end state. This is the one change to
+(S-READ-01). The program's answer is built only from what the authorizer mints over its end state. This is the one change to
 S-READ-01's list and is a protected change: it waits on Rita's yes (row R1 below).
 
 A snapshot is one moment per actor, not one moment of the app, as every read over several actors is (S-READ-02): each
@@ -116,13 +116,13 @@ actor has its own log and no order runs across them (S-LOG-01).
 ### What it runs
 
 The program's existing world, unchanged in what it decides: each move through `move_of`, `asked_first`, the guard's
-read check (`guard_may_read`, added: the CLI skipped it), `step` or `step_on_message`, `through_the_door`; then what the
+read check (`guard_may_read`, added: the CLI skipped it), `step` or `step_on_message`, `authorize`; then what the
 commit left, as the node delivers it (`crates/temper-kernel/src/commit/delivery.rs`): intents before messages, a
 message's end back on its sender, makes, timers by due time on the virtual clock, module calls through temper-wasm's
 `AppModules::run` with the node's fuel and limits, and the module answer's first move whose guard holds.
 
 What cannot run is named in `pending`, never guessed: a grant, a move to another app, a give-up, a minted id. A module's
-door call and an outside call never leave the node: they hear the request's stated reply for that destination, in
+egress call and an outside call never leave the node: they hear the request's stated reply for that destination, in
 order, or `refused`. The CLI's live oracles (a caller's own key and URL) stay a CLI-only mode and are not reachable
 through the route.
 
@@ -180,7 +180,7 @@ store outside the app's prefix (S-LOG-04). A node with no spare core answers `bu
 | Steps of one run | the same core time, counted so the answer is deterministic, not a race with the clock | the request's `steps`, at most what one run's time holds at the measured step cost |
 | A module call | an author's module holding a core | the node's own `CallLimits` and fuel, unchanged |
 | Policy work | a request built to hold a node in policy evaluation | `POLICY_WORK`, unchanged |
-| No outside effect | a simulation is no one's act in the world: a real call would be an unjournaled effect (S-DOOR-12) and would spend a vault key no move authorized | door and outside calls hear only stated replies |
+| No outside effect | a simulation is no one's act in the world: a real call would be an unjournaled effect (S-DOOR-12) and would spend a vault key no move authorized | egress and outside calls hear only stated replies |
 | Answer size | the reply framing's cap | the existing cap; past it, `too_much: answer` |
 
 No count is invented: each value is the existing limit it names or is measured on the reference machine in the build
@@ -194,8 +194,8 @@ and recorded with its reason.
    may read), runs the opponent's timer-driven auto-pass, and answers the player's own hand and the pile at the end. The
    other hands are in the snapshot and never in the answer; the outcomes are the codes the player would hear playing for
    real. A caller-view design would have had to drop the opponent's hand and forecast the auto-pass wrong.
-2. **A clinical schedule with a scoring module and a lab door.** "What if the dose moves to day 3": timers run 30
-   virtual days in one call, the dosing module runs with its fuel, and the lab's door call hears the reply the request
+2. **A clinical schedule with a scoring module and a lab authorizer.** "What if the dose moves to day 3": timers run 30
+   virtual days in one call, the dosing module runs with its fuel, and the lab's egress call hears the reply the request
    states (`replies`), so no lab is called and no vault key is spent. Each record's end is the minted one; the run's
    `as_of` names the actor's position it started from, so the team can say which data the forecast stood on.
 3. **An agent that evolves its own app.** It proposes a bundle check-only, gets an admitting verdict, and asks the
@@ -205,7 +205,7 @@ and recorded with its reason.
    decides each move as a node would.
 
 Each case needs nothing named for it: no per-app template, mode or list. The rule is the same in all three: the node
-reads what the moves reach, runs the same decisions, and answers what the door lets the caller read.
+reads what the moves reach, runs the same decisions, and answers what the authorizer lets the caller read.
 
 ## 4. Open questions for Rita
 
@@ -213,16 +213,16 @@ reads what the moves reach, runs the same decisions, and answers what the door l
   itself and its own agents. A next step that keeps the same guarantee: a caller whom the policy lets read the app's
   grants (`AppGrants`) and its whole sheet (the approver) may also simulate moves as people the grants name, since what
   their moves would do follows from facts that caller may already read. Not built until she says yes.
-- **Row R1**, the node-side snapshot that carries record data outside the minted door, as the export does.
+- **Row R1**, the node-side snapshot that carries record data outside the minted authorizer, as the export does.
 
 ## 5. SPEC rows (drafts, pending Rita's yes)
 
-- **S-READ-10 A simulation of a caller's own moves runs off the serving path and answers only what the door lets it
+- **S-READ-10 A simulation of a caller's own moves runs off the serving path and answers only what the authorizer lets it
   read.** `POST /apps/{app}/simulations` runs the caller's own moves (and its own agents') on a snapshot the node reads
   itself (the bundle its pointer names or an admitted one the policy lets it read, the grants its control log holds,
   and each actor the run reaches at its current position, named in the answer), through the same decisions a node makes
   and the delivery it runs, in a process apart from serving; it appends nothing to any log and stores no decision; no
-  door or outside call leaves; and its answer holds only what the read door mints for the caller over the run's end
+  egress or outside call leaves; and its answer holds only what the read authorizer mints for the caller over the run's end
   state, the outcomes a node's caller would hear, and what could not run. Route: dst (and a qa use as a user once
   wired). Planted defect: answer a record of the end state with no minted read (the hidden hand reaches the answer);
   variant: run one move without `guard_may_read`, so a move the node refuses is forecast applied.
@@ -245,7 +245,7 @@ Each unit ends in a check before the next. Protected paths are named; each waits
 2. **Kernel** (`temper-kernel`): `SnapshotAsk` / `ActorSnapshot` on the move machine, read-only; the guard read check
    reachable by the program (`guard_may_read` made public through the read module, not copied).
 3. **Program** (`tools/temper-sim-app` becomes a library and a thin binary): load the snapshot into its actors, run the
-   guard read check, mint the answer through the door, `replies` in place of oracles on the route path, `needs`.
+   guard read check, mint the answer through the authorizer, `replies` in place of oracles on the route path, `needs`.
 4. **API** (`temper-api`): the route in `KERNEL_ROUTES`, `Job::Simulate`, the pointer, grants and snapshot asks,
    `Turn::Simulate` and its re-run on `needs`; `promises/routes.txt` regenerated.
 5. **Serve** (`temper-serve`): the shell runs the program as a child with the bounds above.
@@ -297,7 +297,7 @@ Caller: any signed-in caller of the app's tenant (person, or agent for a person)
 - `steps` (integer ≥ 1, optional): most steps per run. Defaults to, and is capped at, the node's measured per-run budget.
 - Seeds, mutually exclusive: `seeds` (array of integers ≥ 0, distinct) or `seed_start` + `count`. Neither means one run with seed 0.
 - `bundle` (string, optional): another admitted bundle of this app. Needs the policy to let the caller read the app's proposals (AppReadProposals).
-- `replies` (object, optional): per destination, the replies a door or outside call hears, in order. A call past the list, or to an unlisted destination, hears `refused`. Nothing ever leaves the node. An `answered` reply's `headers` may be left out, and its body is `body`, the text as it is, or `body_base64`, bytes in base64: one of the two.
+- `replies` (object, optional): per destination, the replies an egress adapter or outside call hears, in order. A call past the list, or to an unlisted destination, hears `refused`. Nothing ever leaves the node. An `answered` reply's `headers` may be left out, and its body is `body`, the text as it is, or `body_base64`, bytes in base64: one of the two.
 
 Scope: there is no scope field because none is needed. A run reads only the actors its moves name and its follow-ons reach, each whole at its position, so a World's run reads that World's actors and nothing else of the app.
 
@@ -380,7 +380,7 @@ Three pieces, joined by two byte formats. Nothing else crosses between them.
   "principal": {"kind": "person", "id": "...", "acting_for": null, "agent_kind": "..."},
   "grants": "<hex of the control actor's ControlReply::Grants bytes, as it answered ControlRequest::Grants>",
   "now_ms": 0,
-  "actors": {"<actor name as the door gives it>": "<hex ActorSnapshot bytes>"}
+  "actors": {"<actor name as the authorizer gives it>": "<hex ActorSnapshot bytes>"}
 }
 ```
 
@@ -391,7 +391,7 @@ The answer is JSON, one of:
 - `{"needs": ["<actor name>", ...]}`: the run reached actors the request did not carry. The route asks each for its snapshot and asks again with them added. The first ask carries no actors, so the program, not the route, decides which actors a request reaches (from its moves and their follow-ons).
 - `{"status": 200, "body": {"code": "forecast", ...}}`, or any status and body of section 7's table: the route answers it as is.
 
-Simulating as someone else has one gate, the route's, before any snapshot is asked: a move runs as another when `temper_api::runs_as` says so (a person runs as itself and its own agents; an agent only as itself, so its own person is another to it). Such a request needs the route's Cedar answer to "may this caller read the app's grants" (`MayRead { part: AppPart::Grants }`), or it is refused `not_your_move`, and each snapshot is then asked with the caller as its reader, answered `Withheld` (and so `not_your_move`) unless the caller may read every record of it whole. The program sends each record of its answer through the read door for the caller. Another bundle (`asked.bundle`) is resolved by the route: it needs `MayRead`/AppReadProposals, then sends that bundle's verdict and artefacts.
+Simulating as someone else has one gate, the route's, before any snapshot is asked: a move runs as another when `temper_api::runs_as` says so (a person runs as itself and its own agents; an agent only as itself, so its own person is another to it). Such a request needs the route's Cedar answer to "may this caller read the app's grants" (`MayRead { part: AppPart::Grants }`), or it is refused `not_your_move`, and each snapshot is then asked with the caller as its reader, answered `Withheld` (and so `not_your_move`) unless the caller may read every record of it whole. The program sends each record of its answer through the read authorizer for the caller. Another bundle (`asked.bundle`) is resolved by the route: it needs `MayRead`/AppReadProposals, then sends that bundle's verdict and artefacts.
 
 **The route (temper-api, `POST /apps/{app}/simulations`).** A `Job::Simulate` whose turns are: the pointer (which bundle serves), the grants from the control log, the policy answers above, then `Turn::Simulate(request bytes)`, which the shell runs by `ShellsNode::simulate`; on `needs`, one `Turn::Ask` per named actor with `SnapshotAsk`, then `Turn::Simulate` again. The rounds end when the program answers anything but `needs`; an actor count past the run's memory bound ends them `413 too_much` (`what: actors`). `None` from the shell is `503 unavailable` or `busy`, as the shell says.
 

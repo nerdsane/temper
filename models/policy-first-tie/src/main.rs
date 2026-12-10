@@ -1,6 +1,6 @@
 //! `policy-first-tie walk [rule ...]`: seeded walks of the policy-first model, each step asked of the production machine a node
 //! makes for an app's actor too (`MachineFrom`, so `PlatformMachine` over `ServedMachine` over `MoveMachine`), under its Cedar
-//! door (`temper_policy::CedarDoor`), over rows in memory. At each step the two must agree on what each caller hears of a write,
+//! authorizer (`temper_policy::CedarAuthorizer`), over rows in memory. At each step the two must agree on what each caller hears of a write,
 //! an ask and a read, and on what was written. Then each rule named is taken out of the model in turn, and the walks must find
 //! the two apart, so a rule named is one these walks hold the code to. `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/policy-first/src/model.rs"]
@@ -25,10 +25,10 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::commit::{Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome};
-use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
+use temper_kernel::policy::{Authority, HeldGrant, Authorizer};
 use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::TransitionTable;
 
 const WALKS: u64 = 40;
@@ -187,7 +187,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy {
@@ -248,8 +248,8 @@ impl MoveTable for Held {
     fn serving() -> Serving {
         serving()
     }
-    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        Some((Box::new(CedarDoor::new(&app(), Count(BUDGET))), authority(true)))
+    fn policy() -> Option<(Box<dyn Authorizer>, Authority)> {
+        Some((Box::new(CedarAuthorizer::new(&app(), Count(BUDGET))), authority(true)))
     }
 }
 
@@ -260,8 +260,8 @@ impl MoveTable for Gone {
     fn serving() -> Serving {
         serving()
     }
-    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        Some((Box::new(CedarDoor::new(&app(), Count(BUDGET))), authority(false)))
+    fn policy() -> Option<(Box<dyn Authorizer>, Authority)> {
+        Some((Box::new(CedarAuthorizer::new(&app(), Count(BUDGET))), authority(false)))
     }
 }
 
@@ -481,7 +481,7 @@ impl Reached {
 
 /// One request asked of both on this state: what the caller hears.
 fn probe(m: &PolicyFirst, s: &State, r: &Request, real: &mut Real, reached: &mut Reached) -> Result<(), String> {
-    let answer = m.door(s, r);
+    let answer = m.authorizer(s, r);
     let got = real.try_write(r)?;
     reached.heard(answer);
     hears(s, r, answer, got.clone()).map_err(|why| format!("{r:?}: the model says {answer:?} and the machine {got:?}{why}"))
@@ -490,7 +490,7 @@ fn probe(m: &PolicyFirst, s: &State, r: &Request, real: &mut Real, reached: &mut
 /// Each caller's read of the record on this state.
 fn reads_agree(m: &PolicyFirst, s: &State, real: &mut Real, reached: &mut Reached) -> Result<(), String> {
     for caller in CALLERS {
-        let wanted = m.door_read(s, caller);
+        let wanted = m.authorized_read(s, caller);
         let got = real.read(caller)?;
         reached.reads += 1;
         let same = match (wanted, &got) {
@@ -509,7 +509,7 @@ fn reads_agree(m: &PolicyFirst, s: &State, real: &mut Real, reached: &mut Reache
 /// An ask, as a task asks before it commits. What only a write is asked, its key and its pin, the ask isn't, so an answer
 /// about those says nothing here.
 fn ask_agrees(m: &PolicyFirst, s: &State, r: &Request, real: &mut Real) -> Result<(), String> {
-    let answer = m.door(s, r);
+    let answer = m.authorizer(s, r);
     if matches!(answer, Answer::NoKey | Answer::KeyConflict { .. } | Answer::FirstReceipt { .. } | Answer::IfMatch { .. }) {
         return Ok(());
     }
@@ -532,7 +532,7 @@ fn step_both(m: &PolicyFirst, s: &State, step: Step, real: &mut Real, reached: &
     let landed = |heard: &(MoveReply, Option<u64>)| matches!(heard.0, MoveReply::Applied { .. });
     match step {
         Step::Try(r) => {
-            let answer = m.door(s, &r);
+            let answer = m.authorizer(s, &r);
             // The model's bound, not a refusal: nothing is sent.
             if matches!(answer, Answer::Committed { .. }) && next.is_none() {
                 return Ok(next);

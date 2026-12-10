@@ -9,7 +9,7 @@
 //! after the quiet phase (`Snapshot`), which reads as a look does.
 //!
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
-//! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
+//! actor has left it, or a handler has its database open) stays on it, as inv_authz keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end,
 //! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node's next claim cannot
 //! reuse, by production's own rule (`Storage::reuses`), so that claim restores from the bucket over it and no caller

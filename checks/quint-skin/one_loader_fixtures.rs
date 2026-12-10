@@ -274,7 +274,7 @@ fn whole_bundle(admitted: &Admitted, spec: &str, broken: &mut Vec<String>) {
         ("rules", ir.rules.is_empty()),
         ("timers", ir.timers.is_empty()),
         ("imports", ir.imports.is_empty()),
-        ("doors", ir.doors.is_empty()),
+        ("integrations", ir.integrations.is_empty()),
         ("module contracts", ir.module_contracts.is_empty()),
         ("converters", ir.converters.is_empty()),
         ("policy statements", ir.policy.statements.is_empty()),

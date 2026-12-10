@@ -172,7 +172,7 @@ fn the_app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: MODULES
             .iter()
             .map(|module| ModuleContract {

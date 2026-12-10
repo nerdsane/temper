@@ -1,6 +1,6 @@
 //! The scope handle: the only way to the state the kernel keeps for a tenant or an app (S-TENANT-01).
 //!
-//! The kernel mints a handle itself, at the one door [`mint_running`], from the name the runtime holds
+//! The kernel mints a handle itself, at the one scope parser [`mint_running`], from the name the runtime holds
 //! the running actor under. A value from a request or a record can't become one, since nothing else
 //! makes a handle, but for a tenant or an app the kernel has just created and so has no actor of yet:
 //! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew; and
@@ -20,7 +20,7 @@
 //! handle comes from `mint_cluster`, which takes nothing, so no request or record picks it, and which only a node's
 //! keeping of what that log said of claimed pairs calls (`caller::NodeClaims`). That keeping also keys what a claimed
 //! tenant's log answered under that tenant's handle, from `mint_claimed_tenant`: the one mint whose scope a record
-//! picks, the cluster log's own committed claim, which the door already asks that tenant's log by (the lead's reading
+//! picks, the cluster log's own committed claim, which the authenticator already asks that tenant's log by (the lead's reading
 //! of decision 200), and which only `NodeClaims` calls, its handle going no further.
 //!
 //! Tenant and app ids are written at one width, so one tenant's or app's prefix never starts another's.
@@ -101,7 +101,7 @@ pub enum RunningScope {
     PlatformLog(ScopeHandle<TenantScope>),
 }
 
-/// The one door: the handle of the actor the runtime holds under this name. The runtime's name for its
+/// The one scope parser: the handle of the actor the runtime holds under this name. The runtime's name for its
 /// own actor is the only thing it takes, so no request or record picks a scope, and a name not written
 /// by [`ScopeHandle::runtime_name`] or [`ScopeHandle::platform_log_name`] is refused.
 pub fn mint_running(runtime_name: &str) -> Result<RunningScope, InputError> {
@@ -154,7 +154,7 @@ pub(crate) fn mint_cluster() -> ScopeHandle<ClusterScope> {
 }
 
 /// The handle of a tenant the cluster's log has claimed a pair for, from that claim as a node kept it: the kernel's own
-/// committed fact, which the door already asks that tenant's log by. It stays private to this crate, and
+/// committed fact, which the authenticator already asks that tenant's log by. It stays private to this crate, and
 /// `checks/48-scope` lists it whole and holds its one call to `caller::NodeClaims`, which keys only what that tenant's
 /// log answered under it (the lead's reading of decision 200).
 pub(crate) fn mint_claimed_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {

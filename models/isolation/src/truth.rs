@@ -1,4 +1,4 @@
-//! What SPEC says should be so, written apart from `model.rs`. It shares none of its door, only the two small sorters
+//! What SPEC says should be so, written apart from `model.rs`. It shares none of its authorizer, only the two small sorters
 //! of ops on `Op`, so a mistake in those is on both sides.
 //!
 //! Each app is one `AppState` and each tenant an array of them, so there is no key here to get wrong. The function
@@ -39,7 +39,7 @@ impl AppState {
         self.grants[person as usize].is_some_and(|g| !g.revoked && g.level >= need)
     }
 
-    /// The door. It reads this app's state and, for a send or a deploy only, its own tenant's registry.
+    /// The authorizer. It reads this app's state and, for a send or a deploy only, its own tenant's registry.
     fn answer(&self, me: App, registry: [Status; 3], who: Who, op: Op) -> Answer {
         use Answer::*;
         if !self.data_key {
@@ -156,11 +156,11 @@ impl Truth {
                 s.orders[at(id)] = Some(Order::new(app, code, who));
                 s.holders[code as usize] = Some(id);
             }
-            Op::Update { id } => s.orders[at(id)].as_mut().expect("the door found it").last_by = who,
+            Op::Update { id } => s.orders[at(id)].as_mut().expect("the authorizer found it").last_by = who,
             Op::Arm { id } => s.timers[at(id)] = Some(who),
             Op::Send { id, published, to } => {
-                let order = s.orders[at(id)].as_mut().expect("the door found it");
-                let behind = who.person().expect("the door holds a person");
+                let order = s.orders[at(id)].as_mut().expect("the authorizer found it");
+                let behind = who.person().expect("the authorizer holds a person");
                 let message = Message {
                     from: app,
                     id,
@@ -173,7 +173,7 @@ impl Truth {
                 self.wire.insert(message);
             }
             Op::Grant { person, level } => s.grants[person as usize] = Some(Grant { level, revoked: false }),
-            Op::Revoke { person } => s.grants[person as usize].as_mut().expect("the door found it").revoked = true,
+            Op::Revoke { person } => s.grants[person as usize].as_mut().expect("the authorizer found it").revoked = true,
             Op::Deploy { target } => {
                 s.alias = target;
                 s.status = Status::Served;

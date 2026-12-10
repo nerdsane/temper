@@ -1,6 +1,6 @@
 //! The app's index actor (S-READ-04): one kernel-run actor per app, named [`INDEX_ACTOR`], that holds a copy of each
 //! record as its own actor last confirmed it, and answers lists, their totals and the changes since a position from
-//! those copies, through the one read door.
+//! those copies, through the one read authorizer.
 //!
 //! How it is fed. Each node's task off its handlers hears every commit an actor it holds confirms (section 0) and, a
 //! batch at a time, asks each actor it heard of for its records as they stand ([`rows_ask`]), once however many moves
@@ -28,8 +28,8 @@
 //! keeps that fold between runs, folding each new commit onto it.
 //!
 //! How it answers. A list, a total and a page of changes are decided from the copies at the index's position, each
-//! copy handed to the read door as the fold gives it (`LogSoFar::stored`), for the caller, so a row holds what a
-//! single read of that record at that position would, and a filter is held to what the door let through
+//! copy handed to the read authorizer as the fold gives it (`LogSoFar::stored`), for the caller, so a row holds what a
+//! single read of that record at that position would, and a filter is held to what the authorizer let through
 //! (S-READ-01, S-READ-02). Nothing here loads a record's actor.
 //!
 //! What it does not do yet, said in `docs/NOT-WIRED.md`: the index has one part, however many records it holds.
@@ -66,7 +66,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 
 /// The bare name of an app's index actor. No record's actor has it: a record's actor is named for its set and id,
-/// with a dash between (`claims::name_at_the_door`).
+/// with a dash between (`claims::actor_name`).
 pub const INDEX_ACTOR: &str = "index";
 
 /// The field a copy in the index keeps its source under: the actor, its position and its chain head there. It is the
@@ -414,7 +414,7 @@ pub struct EventsAsked {
     pub top: u64,
 }
 
-/// One row of a list or a page of changes: a record as the door let this caller read it, at its actor's position.
+/// One row of a list or a page of changes: a record as the authorizer let this caller read it, at its actor's position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedRow {
     pub actor: String,
@@ -730,7 +730,7 @@ impl Filter {
     }
 
     /// Whether a row with these fields and this id meets it. A field the row doesn't hold meets no comparison but
-    /// `eq null`, so a field the door withheld never matches as anything.
+    /// `eq null`, so a field the authorizer withheld never matches as anything.
     fn holds(&self, id: &str, fields: &BTreeMap<Name, Value>) -> bool {
         match self {
             Self::Every(all) => all.iter().all(|one| one.holds(id, fields)),
@@ -963,7 +963,7 @@ fn copy_of(record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Resul
     held.insert(Name::parse(word::ROW)?, Value::Record(fields.into()));
     Ok(WrittenRecord {
         record: kernel_set()?,
-        id: OpaqueId::parse(&crate::claims::name_at_the_door(record, id.as_str()))?,
+        id: OpaqueId::parse(&crate::claims::actor_name(record, id.as_str()))?,
         fields: held,
     })
 }
@@ -1014,7 +1014,7 @@ impl Source {
         Ok(Value::Record(fields.into()))
     }
 
-    /// What a copy's fields say of its source, which comes out of them, so the door and the caller see the record's own.
+    /// What a copy's fields say of its source, which comes out of them, so the authorizer and the caller see the record's own.
     /// A copy written before the index kept the position that moved it reads as moved at the start of the index's log.
     fn taken_from(fields: &mut BTreeMap<Name, Value>) -> Option<Self> {
         let Value::Record(source) = fields.remove(&Self::field().ok()?)? else {
@@ -1222,7 +1222,7 @@ impl IndexView {
         )
     }
 
-    /// One copy as the fold holds it, its source taken out of its fields, for the door.
+    /// One copy as the fold holds it, its source taken out of its fields, for the authorizer.
     fn stored(&self, record: &Name, id: &str) -> Option<(crate::read::StoredRecord, Source)> {
         let mut stored = self.log.stored(record, &OpaqueId::parse(id).ok()?)?;
         let source = Source::taken_from(&mut stored.fields)?;
@@ -1535,9 +1535,9 @@ impl MoveMachine {
         let mut next = None;
         let mut count = 0_u64;
         let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
-        // Where no read statement of this type has a condition, what the door lets this caller read of one record it
+        // Where no read statement of this type has a condition, what the authorizer lets this caller read of one record it
         // lets through of every one, so a row the page does not hold is counted on what the first decision let through,
-        // and no other is asked of the door (S-READ-04's total within the walk).
+        // and no other is asked of the authorizer (S-READ-04's total within the walk).
         let uniform = reads_are_uniform(record, &app);
         let mut let_through: Option<Option<BTreeSet<Name>>> = None;
         for candidate in candidates {
@@ -1569,8 +1569,7 @@ impl MoveMachine {
                 .index_view
                 .as_ref()
                 .and_then(|view| view.stored(&record.name, &candidate.id));
-            let row =
-                stored.and_then(|(stored, source)| self.read_through_the_door(stored, &source, &asked.principal, at));
+            let row = stored.and_then(|(stored, source)| self.authorized_read(stored, &source, &asked.principal, at));
             if uniform && let_through.is_none() {
                 let_through = Some(row.as_ref().map(|row| row.fields.keys().cloned().collect()));
             }
@@ -1663,7 +1662,7 @@ impl MoveMachine {
         let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
         let mut rows = Vec::new();
         for (stored, source) in found {
-            let Some(row) = self.read_through_the_door(stored, &source, &asked.principal, at) else {
+            let Some(row) = self.authorized_read(stored, &source, &asked.principal, at) else {
                 continue;
             };
             if asked
@@ -1684,8 +1683,8 @@ impl MoveMachine {
         .to_bytes()?)
     }
 
-    /// A copy handed to the door for this caller: the row it reads, or none if it may read nothing of it.
-    fn read_through_the_door(
+    /// A copy handed to the authorizer for this caller: the row it reads, or none if it may read nothing of it.
+    fn authorized_read(
         &self,
         stored: crate::read::StoredRecord,
         source: &Source,
@@ -1693,7 +1692,7 @@ impl MoveMachine {
         at: ReadAt<'_>,
     ) -> Option<ListedRow> {
         let id = stored.id.as_str().to_string();
-        match AuthorizedRead::mint(stored, caller, at, self.door.as_ref()) {
+        match AuthorizedRead::mint(stored, caller, at, self.authorizer.as_ref()) {
             Minted::Read(read) => Some(ListedRow {
                 actor: source.actor.clone(),
                 id,
@@ -1740,8 +1739,8 @@ fn searches<'a>(filter: &'a Filter, into: &mut Vec<&'a str>) {
 }
 
 /// Every copy of this record type the index holds that its filter may match, as the fold holds it, with the values a
-/// list orders it by. The filter is tried on the copy's own fields first, which hold all the door could let through, so
-/// what the door lets through can only match less.
+/// list orders it by. The filter is tried on the copy's own fields first, which hold all the authorizer could let through, so
+/// what the authorizer lets through can only match less.
 fn candidates_of(
     view: &IndexView,
     record: &Record,
@@ -1834,7 +1833,7 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
     Ok(fed)
 }
 
-/// Whether an actor's name, as an app's actors are named at the door (`<Set>-<id>`), names one of the app's record
+/// Whether an actor's name, as encoded by actor_name (`<Set>-<id>`), names one of the app's record
 /// types, so its index keeps copies of what it holds; the app's control, registry and index actors are named otherwise.
 fn of_a_record_type(app: &temper_ir::kinds::App, actor: &str) -> bool {
     actor
@@ -1843,7 +1842,7 @@ fn of_a_record_type(app: &temper_ir::kinds::App, actor: &str) -> bool {
         .is_some_and(|set| app.record(&set).is_some())
 }
 
-/// Whether no read statement of this record type has a condition, so the door's answer on one of its records is its
+/// Whether no read statement of this record type has a condition, so the authorizer's answer on one of its records is its
 /// answer on every one, for the same caller at the same time.
 fn reads_are_uniform(record: &Record, app: &temper_ir::kinds::App) -> bool {
     app.policy.statements.iter().all(|statement| match &statement.what {

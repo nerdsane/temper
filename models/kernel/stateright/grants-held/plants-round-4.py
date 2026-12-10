@@ -9,13 +9,13 @@ description the model as it stands can't express is in NOT_EXPRESSIBLE, with wha
 SIZES = ["--size=default", "--size=two-versions", "--size=adoption", "--size=lease", "--size=lost-tail"]
 # The sizes where anyone but the first owner moves: the others are plain changes of the member's role, with no ask, no
 # erasure and no agent.
-DOOR = ["--size=default", "--size=two-versions"]
+EGRESS = ["--size=default", "--size=two-versions"]
 
 M = "src/model.rs"
 
 PLANTS = [
     Plant("control", "check", [], "no plant", SIZES),
-    # The door stops refusing a give of a held role, and the projection counts grant rows, as a store of rows does: a take
+    # The authorizer stops refusing a give of a held role, and the projection counts grant rows, as a store of rows does: a take
     # removes one, and a holder with another row keeps the role. An answer to a holder's ask for the role is a row too.
     Plant(
         "giving-a-held-role-writes-a-second-row",
@@ -71,10 +71,10 @@ PLANTS = [
 """)],
         "S-POLICY-10 (an owner may always approve or revoke directly): once a decision is sent to the approver, a person's direct "
         "answer is refused until the approver answers, so a decision it never answers waits for good",
-        DOOR,
+        EGRESS,
     ),
-    # The door gave an agent no owner's move; here it holds its person's grants, looked up by the grant row, which erasure keeps.
-    # Since decision 164 (d) the door gives the agent its live owner's moves (`Who::holds_the_grants_of`), so the same defect is
+    # The authorizer gave an agent no owner's move; here it holds its person's grants, looked up by the grant row, which erasure keeps.
+    # Since decision 164 (d) the authorizer gives the agent its live owner's moves (`Who::holds_the_grants_of`), so the same defect is
     # anchored on that line: the agent also acts while its owner's row stands erased.
     Plant(
         "an-agent-for-an-erased-owner-keeps-the-owners-powers",
@@ -88,7 +88,7 @@ PLANTS = [
         };""")],
         "S-POLICY-09 (once the last owner is erased no owner-only step is taken until the platform records one), decision 134: an "
         "agent acting for a person gets their grants by a lookup erasure leaves working, so it acts as the erased owner",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "an-approval-checks-the-decisions-hash-not-the-served-version",
@@ -113,7 +113,7 @@ PLANTS = [
         ],
         "S-POLICY-05 (an approval commits only if its content is still what would take effect): an approval is checked against "
         "the decision's stored content, not recomputed against the served version, so it commits after a deploy moved it",
-        DOOR,
+        EGRESS,
     ),
 ]
 

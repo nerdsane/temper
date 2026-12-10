@@ -66,10 +66,10 @@
 #   one.
 #   Open: it misses OutsideStepFailed only by the seed schedule's luck, not by its shape. 56abae8d7a's schedule failed
 #   its call within seeds 1 to 16, and 849629d2ba's missed it again, so a change to the schedule can turn this red
-#   with no regression. A shape that misses it by design needs a door the simulator never faults, which none is.
+#   with no regression. A shape that misses it by design needs an authorizer the simulator never faults, which none is.
 #
 # Not checked here: a bundle admitted on seeds past the set, one whose eight miss a kind that a seed of 9 to 16 then
-# reaches. Of 23 small shapes tried (one to eight record types, guarded or door-refused moves, outside calls at rates
+# reaches. Of 23 small shapes tried (one to eight record types, guarded or authorizer-refused moves, outside calls at rates
 # from always to 1 in 1,728), 18 reached every kind by seed 8, and 5 with rare outside calls reached no failed outside
 # call in any of seeds 1 to 16. None missed a kind in seeds 1 to 8 and reached it by seed 16, so no in-repo check shows
 # a bundle admitted on seeds past the set. That is shown on one app outside the repo, and docs/WHAT-IS-BUILT.md names

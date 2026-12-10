@@ -1,7 +1,7 @@
 //! A record's history, a page at a time (S-READ-05): read from its actor's log, within the one window it shares with
 //! dedup (S-LOG-10), oldest move first.
 //!
-//! A page is decided at one position of the log, through the read door, and holds only moves up to there. The next
+//! A page is decided at one position of the log, through the read authorizer, and holds only moves up to there. The next
 //! page is decided again, whatever cursor it comes with, so a reader who lost access through a later transfer is
 //! refused and sees none of the moves after it. A page never holds a move's inputs. A page the store can't serve is
 //! [`HistoryOutcome::Unavailable`], which a caller may retry, never an empty page. A page at the window's edge holds
@@ -42,7 +42,7 @@ pub struct HistoryCursor {
 pub struct HistoryRequest {
     pub record: Name,
     pub id: OpaqueId,
-    /// Who it reads as, from the credential the door verified.
+    /// Who it reads as, from the credential the authenticator verified.
     pub principal: Principal,
     /// Where the last page left off, or none for the first page.
     pub after: Option<HistoryCursor>,

@@ -9,7 +9,7 @@
 //!   redelivery of a move already made would be if a repeat were not its first receipt; once the faults end each is
 //!   delivered again and answered recorded or replayed, and each wait is there. Then, on a wait opened then: a shared
 //!   token's route pokes it once per event, so deliveries of three events, one of them twice, poke it three times, even
-//!   where a person's own move of the wait was asked under a key the hooks door reserves, which is no caller's to
+//!   where a person's own move of the wait was asked under a key the hook verifier reserves, which is no caller's to
 //!   name; a delivery signed over its time and body settles it, and one signed a second later over the same
 //!   body is that event again, answered `replayed`: a route that names no event id dedupes by its body's digest,
 //!   deliberately (S-DOOR-05's default), so it can't tell two deliveries of one body apart.
@@ -247,7 +247,7 @@ fn said(answer: Option<&ApiAnswer>) -> String {
     )
 }
 
-/// What a 200 says a delivery came to: a move's `mark` (recorded or replayed), or the door's `outcome` (ignored).
+/// What a 200 says a delivery came to: a move's `mark` (recorded or replayed), or the authorizer's `outcome` (ignored).
 fn outcome(answer: &ApiAnswer) -> Option<String> {
     front::done(answer)
         .then(|| front::said(answer, "mark").or_else(|| front::said(answer, "outcome")))
@@ -338,7 +338,7 @@ fn moves_once_per_event(run: &mut Run, waits: &Waits, written: &[&'static str], 
     answered(run, "the first delivery to opened", first.as_ref(), &["recorded"])?;
     let again = delivered(run, waits, opened("opened", &delivery, &opening, "signing_key"))?;
     answered(run, "the same delivery to opened again", again.as_ref(), &["replayed"])?;
-    // A person's own move of the wait, under a key the hooks door reserves: whatever it is told, each event's move stays
+    // A person's own move of the wait, under a key the hook verifier reserves: whatever it is told, each event's move stays
     // the hook's.
     moved(run, waits, (&id, "poke"), &reserved_key("poked", "p3"))?;
     // Asked once the faults have ended, each event's first delivery is its move, and only a redelivery replays one.
@@ -383,7 +383,7 @@ fn moves_once_per_event(run: &mut Run, waits: &Waits, written: &[&'static str], 
     }
 }
 
-/// The deliveries the door must refuse, made afresh for each round: what each is, and the delivery.
+/// The deliveries the authorizer must refuse, made afresh for each round: what each is, and the delivery.
 fn refusals(run: &Run, id: &str, other: &str, seed: u64) -> Vec<(&'static str, Delivery)> {
     let poking = format!("{{\"id\":\"{id}\",\"event\":\"p1\"}}");
     let opening = format!("{{\"wait\":{{\"id\":\"{other}\"}}}}");

@@ -8,8 +8,8 @@
 //! The script builds this file against the crates and runs it. Exit 1 is a broken promise, and anything else that stops
 //! it exits 2.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -25,7 +25,7 @@ use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, S
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 
 const CHAIN: &str = include_str!("chain.qnt");
 /// The timer the machine sets to run its pending work, an intent among it.
@@ -93,7 +93,7 @@ impl Txn for Seam {
     }
 }
 
-/// The record `c1`'s actor: the production machine serving the app, under the door, and the seam it runs on.
+/// The record `c1`'s actor: the production machine serving the app, under the authorizer, and the seam it runs on.
 struct Actor {
     machine: MoveMachine,
     seam: Seam,
@@ -194,14 +194,14 @@ fn applied(commits: &[CommitRecord], action: &str) -> Option<Vec<String>> {
     Some(intents.collect())
 }
 
-/// The production machine for one actor of the app, under the door, at the seam's start.
+/// The production machine for one actor of the app, under the authorizer, at the seam's start.
 fn actor_of(app: &App) -> Actor {
     let serving = Serving {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
     Actor {
-        machine: under_the_door(TransitionTable::new(app.clone()), serving),
+        machine: with_authorizer(TransitionTable::new(app.clone()), serving),
         seam: Seam {
             now_ms: 10_000,
             ..Seam::default()

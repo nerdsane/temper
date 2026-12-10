@@ -482,7 +482,7 @@ fn run_shortest_failure(model: CallsModel, options: &SearchOptions) -> RunOutcom
 /// L-5, or H-1b under FromHandlerCode, under A-1, A-2 and A-3: see fairness.rs.
 fn run_fair_cycle_check(model: CallsModel, _options: &SearchOptions) -> RunOutcome {
     let started = Instant::now();
-    let (id, goal, witness): (&str, fn(&CallsModel, &KernelState) -> bool, &str) = if model.calls_go_through_the_door() {
+    let (id, goal, witness): (&str, fn(&CallsModel, &KernelState) -> bool, &str) = if model.calls_use_egress() {
         ("L-5", properties::every_call_has_ended, "W-L5")
     } else {
         ("H-1b", |_, state| properties::every_committed_call_reached_its_destination(state), "W-H1b")
@@ -498,7 +498,7 @@ fn run_fair_cycle_check(model: CallsModel, _options: &SearchOptions) -> RunOutco
     };
     println!("graph: {} states, {} transitions; built in {:.1} s (one thread, exhaustive)", graph.state_count(), graph.transitions, started.elapsed().as_secs_f64());
     let mut witnesses = vec![(witness, graph.goal_reached_after_a_fault(), "a state after a crash or a steal, with a committed call, where the goal holds")];
-    if model.calls_go_through_the_door() {
+    if model.calls_use_egress() {
         witnesses.push(("W-L5b", graph.goal_reached_after_a_retry(), "a state with a call answered after a retry, where the goal holds"));
     }
     let not_reached: Vec<&str> = witnesses.iter().filter(|witness| !witness.1).map(|witness| witness.0).collect();

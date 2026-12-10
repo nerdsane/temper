@@ -6,7 +6,7 @@
 //! `commits` failing.
 //!
 //! An observer sees three things here, and judges each by the tenant of the actor it belongs to, which is the tenant
-//! the runtime holds that actor under (S-TENANT-01's one door, `mint_running`, read as the runtime's name says):
+//! the runtime holds that actor under (S-TENANT-01's scope parser, `mint_running`, read as the runtime's name says):
 //!
 //! - an answer the one client heard from an actor of tenant T names no other tenant that neither its own request nor
 //!   one the client sent that actor before it named: a request's text the actor holds may come back in a later

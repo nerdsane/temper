@@ -39,8 +39,8 @@ DROP_LAST = (M, "                next.journal.push(Entry::End { place, reply });
 # What module-run does where this model changed it.
 SENDS_AFTER_THE_END = (M, '                if Self::final_of(s).is_some() && self.has("nothing_is_sent_once_the_run_ended") {\n                    return None;\n                }\n',
                        "")
-SENDS_TO_THE_REMOVED = (M, '                if s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {',
-                        '                if false && s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {')
+SENDS_TO_THE_REMOVED = (M, '                if s.destination_removed && self.has("egress_checks_each_send_under_the_adopted_bundle") {',
+                        '                if false && s.destination_removed && self.has("egress_checks_each_send_under_the_adopted_bundle") {')
 # The whole of this model's answer-once step out, so no count of answers grows without bound.
 ANSWERS_AGAIN = (M, """                let received = s.sent.iter().filter(|(p, _, _)| *p == place).count();
                 if s.answered.iter().filter(|p| **p == place).count() >= received {
@@ -106,7 +106,7 @@ PLANTS = [
     Plant("sends-after-the-run-ended-as-in-module-run", "check --size=cancel", [SENDS_AFTER_THE_END],
           "MR-3 as module-run has it: a call journaled before a cancel or an erasure is sent after the run ended (S-WORK-17, S-MODULE-11)"),
     Plant("sends-to-a-removed-destination-as-in-module-run", "check --size=removal", [SENDS_TO_THE_REMOVED],
-          "MR-4 as module-run has it: the door decides only at the start, so a call journaled before the removal is sent after it (S-EVOLVE-10, S-DOOR-10)"),
+          "MR-4 as module-run has it: the authorizer decides only at the start, so a call journaled before the removal is sent after it (S-EVOLVE-10, S-DOOR-10)"),
     Plant("a-reply-is-dropped-by-the-runner-answered-again-as-in-module-run", "check --size=default", [ANSWERS_AGAIN, DROP_LAST],
           "MR-5 as module-run has it: the destination answers as often as asked, so a second answer makes good the dropped reply"),
     # Plants of this round's own, on the new guards.
@@ -114,10 +114,10 @@ PLANTS = [
           [(M, '                if Self::final_of(s).is_some() && self.has("nothing_is_sent_once_the_run_ended") {',
             '                if s.journal.contains(&Entry::Cancelled) && self.has("nothing_is_sent_once_the_run_ended") {')],
           "guard weakened: a send is stopped by a cancel, not by an owner's erasure (S-MODULE-11: 'an owner's erasure ending the run failed'; S-LOG-08)"),
-    Plant("the-door-journals-refused-and-sends-anyway", "check --size=removal",
+    Plant("the-authorizer-journals-refused-and-sends-anyway", "check --size=removal",
           [(M, "                    next.journal.push(Entry::End { place, reply: Reply::Refused });\n                    return Some(next);\n                }\n                next.sent.push(this);",
             "                    next.journal.push(Entry::End { place, reply: Reply::Refused });\n                    next.sent.push(this);\n                    next.sent.sort();\n                    return Some(next);\n                }\n                next.sent.push(this);")],
-          "the door journals the removed destination's refusal and sends the call anyway, so the journal says refused and the destination got it: the ghost reads what reached the destination, not the branch (S-EVOLVE-10)"),
+          "the authorizer journals the removed destination's refusal and sends the call anyway, so the journal says refused and the destination got it: the ghost reads what reached the destination, not the branch (S-EVOLVE-10)"),
 ]
 
 if __name__ == "__main__":

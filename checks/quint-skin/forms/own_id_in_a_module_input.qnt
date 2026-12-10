@@ -37,8 +37,8 @@ module own_id_in_a_module_input {
   type TellIn = { entry: EntryId, note: str }
   type TellOut = bool
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "site", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "site.example.com", port: 443, path_prefix: "/v1/", streamed: None }),

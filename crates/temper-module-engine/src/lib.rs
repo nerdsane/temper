@@ -21,7 +21,7 @@ pub fn engine_settings() -> Result<Config, EngineRefused> {
 }
 
 pub const DEBUG_MESSAGE: &str = "debug-message";
-pub const DOOR_CALL: &str = "door-call";
+pub const EGRESS_CALL: &str = "egress-call";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportRefused {
@@ -45,7 +45,7 @@ pub fn allowed(engine: &Engine, form: Form, component: &Component) -> Result<(),
     for (import, item) in component.component_type().imports(engine) {
         let as_it_may_be = match &item {
             ComponentItem::ComponentFunc(function) if import == DEBUG_MESSAGE => is_debug_message(function),
-            ComponentItem::ComponentFunc(_) if import == DOOR_CALL => form == Form::Calling,
+            ComponentItem::ComponentFunc(_) if import == EGRESS_CALL => form == Form::Calling,
             ComponentItem::ComponentFunc(_)
             | ComponentItem::CoreFunc(_)
             | ComponentItem::Module(_)

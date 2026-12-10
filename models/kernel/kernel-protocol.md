@@ -282,7 +282,7 @@ For the node as a whole:
 - `ClaimReq(ck, a, h, s, t)`, `ClaimAns(ck, res)`, `Check(ck, a)`, `CheckAns(ck, bound | abandoned)`: the claim steps of 4.4. h is the holder actor, reg for a value and c for a grant use, s the slot, and t the claiming attempt's number, which a `taken(a2, t)` answer repeats.
 - `AdoptAck(n, w, H)`: node n has adopted change w, for the (actor, epoch) pairs H it holds.
 - `RenewReq(n, L, w)`: node n asks to set its lease to L, if the lease record's version is still w.
-- `CallReq(dest, key, j)`, `CallAns(key, j, res)`, `StatusReq(dest, key, j)`, `StatusAns(key, j, res)`: the egress door, each tagged with the attempt j it is about.
+- `CallReq(dest, key, j)`, `CallAns(key, j, res)`, `StatusReq(dest, key, j)`, `StatusAns(key, j, res)`: the egress adapter, each tagged with the attempt j it is about.
 
 Store replies are not messages, as in D64. Client requests are not in the state either: Request can deliver any request to any node at any time, any number of times.
 
@@ -301,7 +301,7 @@ Each destination d has its declarations: whether its target honours keys, whethe
 - `answers`: every answer a node gave a client, each with its seq: `Receipt(a, k, f, p)`, `Conflict(a, k, f, why)` where why is `different`, `exists x` or `held by a2`, `Refused(a, k, f, op, L, t, v)` with the clock t and the version v it was decided under, `Read(a, n, w, L, d)` with d the seq of the step that decided the read, and `ChangeAnswered(v)`.
 - `answeredSeq[v]`: the seq of the first answer that names change v's record, its Receipt or `ChangeAnswered(v)`. Set once, never overwritten.
 - `decided[a][m]`: the positions at which actor a decided message m.
-- `sends[d][key]`: every request the egress door sent to d, with the node, the attempt and its seq, and every status query sent for key, with its attempt and seq.
+- `sends[d][key]`: every request the egress adapter sent to d, with the node, the attempt and its seq, and every status query sent for key, with its attempt and seq.
 - Each record's `by` and `leased` fields, and the ghost state of 3.10.
 - Counters for the check bounds.
 
@@ -639,7 +639,7 @@ Why this is enough, in short. An ack names the (actor, epoch) pairs it covers, a
 
 The read half does rest on clocks. A cut-off node can still decide and answer reads, since no fence stops a read. It decides a read only while its own clock is before its lease (G-LEASE in ReadDecide), and answers it only if a clock read taken after the decision is still before its lease (G-LEASE in ReadAnswer). So it decides reads only while true time is before lease + SKEW. Its lease record is never earlier than its lease, since StoreRenew keeps the later time (G-LATER). The barrier counts it lost only when the barrier's own clock is at least the record's time + 2 * SKEW, so only once true time has passed lease + SKEW. Counting it lost raises its lease record's version (G-REVOKE), so a renewal it sent before, and that lands after, is refused. After a lapse or a revoke the node renews only once it has adopted every change committed so far (G-CATCHUP). So every read decided after the answer is decided under the change (BR-2). A read decided before the answer may still be answered after it, under the version it was decided under: SPEC asks only about reads decided after the answer (S-POLICY-04).
 
-### 4.6 Outside calls through the egress door
+### 4.6 Outside calls through the egress adapter
 
 A `Call(x, d)` move stores the call q in its commit, with its key. Every attempt is journaled when it starts and when it ends.
 
@@ -653,7 +653,7 @@ Begin(n, a, q):                               -- journal the start of the next a
   else:
     stage(n, a, record(digest(q, j, begin), none, Begin(q, j)))            -- valid: G-ONE and j <= CALL_TRIES
 
-SendCall(n, a, q, j):                         -- the door sends an attempt this node itself began
+SendCall(n, a, q, j):                         -- the authorizer sends an attempt this node itself began
   when Holder(n, a) and (q, j) in began[n]
   when fold(view[n][a]).calls[q].state = started(j)                         -- G-BEGIN: its Begin is confirmed
   add CallReq(d, key, j) to wire, with the key its commit stored             -- G-KEY
@@ -1043,7 +1043,7 @@ These stay out of the kernel model. Each item names the route that checks it.
 - Rules across actors: proven at admission (S-VERIFY-03, S-WORK-12), on top of the delivery rules this model proves.
 - Reads beyond what a `Read` answer names, views over many actors and query views: S-LOG-03, S-READ-02 and S-READ-04 (dst), and B-06.
 - Waits and streams: S-WORK-04 and S-READ-06 (dst).
-- Authorization, the door and policy: S-AUTH-04 (structure), S-AUTH-02 and S-READ-02 (dst). The model keeps only `allowed(S, op, v)` and the version it ran under.
+- Authorization, the authorizer and policy: S-AUTH-04 (structure), S-AUTH-02 and S-READ-02 (dst). The model keeps only `allowed(S, op, v)` and the version it ran under.
 - Converters, Quarantine and version compatibility: admission's evolution proof (S-EVOLVE-02) and S-EVOLVE-15 (dst). To the model a deploy is one change.
 - Workflows: S-WORK-08 (structure). Here a workflow is only moves, timers and messages.
 - Failover timing and planned handoff: B-11. Lease timing enters the model only as A-1 and as the barrier's read half.
@@ -1148,7 +1148,7 @@ Two reviews checked this file on 30 October. "1.N" is item N of the first review
 - 1.26: G-LEASE's plant is now ReadAnswer without the lease check (BR-2); stage's check is caught by LS-1.
 - 1.27: the MSG slice includes c with CHANGES = 1.
 - 1.28, 2.20 (in part): S1 and S2 as a whole are for the inductive check and simulation; exhaustive checks run slices at their own sizes, with two sound cuts and the rule for long cases (4.10).
-- 1.29, 2.17: AnswerStatus and QueryTimeout added; a failed query lets the resend go ahead. Door messages carry the attempt, `queried` names the attempt, and E-6 added.
+- 1.29, 2.17: AnswerStatus and QueryTimeout added; a failed query lets the resend go ahead. Authorizer messages carry the attempt, `queried` names the attempt, and E-6 added.
 - 1.30: CALL_UNKNOWN's second value turns off G-QUERY and Query, and changes L-5's endings too.
 - 1.31: section 1 and R-7 say "the holder that journaled the attempt's start".
 - 1.32: section 1 names three properties that rest on clocks.
@@ -1158,7 +1158,7 @@ Two reviews checked this file on 30 October. "1.N" is item N of the first review
 - 1.37: the phrases that repeated the differences list are reworded.
 - 1.38, 2.30: WAKE_INDEX's second value writes the wake object with the append, defers the receipt for both, and defines `store.wake` and `wakeDue`.
 - 1.39: section 3.10 added; G-RECHECK added to 4.10.
-- 1.40, 2.36: the call id is q, the registry actor reg, the egress step SendCall, and the version in an ack w. Receive's actor parameter is a, as in every other step (see below).
+- 1.40, 2.36: the call id is q, the registry actor reg, the egress adapter step SendCall, and the version in an ack w. Receive's actor parameter is a, as in every other step (see below).
 - 1.41: A-3 covers ReceiveReply, EndUnknown, GrantClaim, SettleClaim, EndCall and GotStatus.
 - 1.42: S1 allows `Send(B, Arm(B, T))`, an intent to the sender's own actor.
 - 1.43, 2.33 (in part): `allowed` has `GiveUp`, `Touch` and `Ping`; `Spend(x, s)` needs x open; `Spawn(T)` names its due time; CANCELS bounds Cancel; Request picks the actor with `actorOf`; `Close` carries no `GiveUp` under `NotEnforced`.
@@ -1170,7 +1170,7 @@ Two reviews checked this file on 30 October. "1.N" is item N of the first review
 - 2.12: MAX_REQS counts only the first Request of each request.
 - 2.14: a ghost `seq` orders steps. BR-1, BR-2, U-3, E-1 and E-6 use it.
 - 2.15: a witness table added to section 6, with vacuous labels.
-- 2.16 (in part): EndCall ends an attempt unknown only after it was sent with no answer, or when another node or an earlier life began it; door messages carry the attempt.
+- 2.16 (in part): EndCall ends an attempt unknown only after it was sent with no answer, or when another node or an earlier life began it; authorizer messages carry the attempt.
 - 2.18: views load from the store's snapshot, so a lossy snapshot breaks the property that rests on the lost fact.
 - 2.21: bounded liveness is checked as quiescence.
 - 2.22: Skew counts toward MAX_SKEWS; Ack runs once per adopted position and holding set; resend steps run only after their message was dropped; the Ack cut for unanswered changes is a named check cut.
@@ -1192,7 +1192,7 @@ Two reviews checked this file on 30 October. "1.N" is item N of the first review
 - 2.7 (M-7 UnknownOnlyIfUnavailable): not taken. It is not a state property, and it would fail on R-8's lost-reply run. R-8 puts that case to Sesh, and the constraint and witness check the rest.
 - 1.23 (Adopt runs each removed part's check again itself): taken in 2.8's simpler form. Adopt drops the unsent part, and its step runs again under the change.
 - 2.10 (a key for `FireDone`, and a fire under `AtLeastOnce` keyed by position): not needed, since `FireDone` is removed (1.14).
-- 2.16 (L-5b CallAnswered): not taken. Under weak fairness a timeout may always come before a slow answer, so it would fail by scheduling. The new guard on EndCall makes a door that never sends fail L-5, and a witness checks that a call can end answered.
+- 2.16 (L-5b CallAnswered): not taken. Under weak fairness a timeout may always come before a slow answer, so it would fail by scheduling. The new guard on EndCall makes an authorizer that never sends fail L-5, and a witness checks that a call can end answered.
 - 2.20 (each case's shortest run length in 2.3): not done here. The rule for moving long cases is written, and the model writer counts the lengths.
 - 2.15 (a second Call on B in S1's workload): S1 has two keys per actor, and a second Call needs a third. E-3 is labelled vacuous at S1 unless the CALL slice runs three keys.
 - 2.22 (Ack enabled only while a change is unanswered): not taken as a protocol guard, since that is ghost state. It is kept as a named check cut.

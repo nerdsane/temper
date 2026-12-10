@@ -26,7 +26,7 @@ use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
+use temper_ir::kinds::integration::{Destination, Integration, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -706,7 +706,7 @@ fn ir_app(acts: &[Act]) -> App {
         rules: Vec::new(),
         timers,
         imports: Vec::new(),
-        doors: vec![Door::Destination(Destination {
+        integrations: vec![Integration::Destination(Destination {
             name: name("outside"),
             deadline: Milliseconds(1),
             honours_keys: true,

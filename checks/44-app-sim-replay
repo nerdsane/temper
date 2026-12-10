@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The app runner's oracles and its replay (tools/temper-sim-app, docs/app-sim/README.md). scenarios/suite's pager, an
-# admitted app whose one move runs a calling module that makes two door calls to its destination `keeper`, runs on the
+# admitted app whose one move runs a calling module that makes two egress calls to its destination `keeper`, runs on the
 # runner with `keeper` named an oracle at a stand-in that answers on this machine and counts what it hears: the module's
-# door calls reach it, within the oracle's budget, and their answer is the module's, so the page is answered with the
+# egress calls reach it, within the oracle's budget, and their answer is the module's, so the page is answered with the
 # stand-in's status. Then `replay` with that run's journal gives the same trace_hash and the stand-in hears nothing more,
 # and a replay whose journal has lost an oracle's answer refuses, since it would have to call the oracle again. A
 # destination no oracle names is still refused, and two runs whose one move differs only in its input give different
@@ -63,14 +63,14 @@ for _ in $(seq 1 50); do [ -s "$work/port" ] && break; sleep 0.1; done
 python3 -I - "$work" "$bundle" "$(cat "$work/port")" <<'EOF' || exit 2
 import json, sys
 work, bundle, port = sys.argv[1], sys.argv[2], sys.argv[3]
-moves = [{"action": "ask", "record": "Page('first')", "input": {"path": "door"},
+moves = [{"action": "ask", "record": "Page('first')", "input": {"path": "egress"},
           "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}]
 base = {"bundle_hash": bundle, "bundle": work + "/verdicts", "snapshot": {}, "grants": [],
         "clock_start_ms": 1764000000000, "seed": 1, "moves": moves, "limits": {"steps": 100}}
 json.dump(dict(base, oracles={"keeper": {"budget": 2, "url": "http://127.0.0.1:%s/v1/" % port}}),
           open(work + "/oracle.json", "w"))
 json.dump(dict(base, oracles={}), open(work + "/none.json", "w"))
-# The same run with its one move's input changed: the page's path, which no door call reaches with no oracle named.
+# The same run with its one move's input changed: the page's path, which no egress call reaches with no oracle named.
 json.dump(dict(base, oracles={}, moves=[dict(moves[0], input={"path": "gate"})]), open(work + "/other.json", "w"))
 EOF
 
@@ -79,7 +79,7 @@ wrong() { echo "app-sim-replay: $1"; failed=1; }
 "$built/temper-sim-app" run "$work/oracle.json" >"$work/ran.json" 2>"$work/ran.said" ||
     { echo "app-sim-replay: the run gave no answer: $(tail -c 300 "$work/ran.said")"; exit 1; }
 heard=$(wc -l <"$work/heard")
-[ "$heard" = 2 ] || wrong "the oracle heard $heard door calls of the pager's run, not its two"
+[ "$heard" = 2 ] || wrong "the oracle heard $heard egress calls of the pager's run, not its two"
 python3 -I - "$work/ran.json" "$work/journal.jsonl" "$work/lost.jsonl" <<'EOF' || failed=1
 import json, sys
 said = json.load(open(sys.argv[1]))
@@ -91,7 +91,7 @@ journal = said.get("journal", [])
 open(sys.argv[2], "w").write("".join(line + "\n" for line in journal))
 asked = [line for line in journal if '"oracle"' in line]
 if len(asked) != 2:
-    print("app-sim-replay: the journal holds %d oracle answers, not the two door calls'" % len(asked))
+    print("app-sim-replay: the journal holds %d oracle answers, not the two egress calls'" % len(asked))
     sys.exit(1)
 # A journal that has lost the last oracle answer.
 lost = [line for line in journal if line != asked[-1]]
@@ -118,7 +118,7 @@ EOF
     [ "$(wc -l <"$work/heard")" = "$heard" ] || wrong "a replay whose journal lost an oracle's answer called the oracle"
 fi
 
-# With no oracle named, nothing leaves: the module's door calls are refused and the stand-in hears none.
+# With no oracle named, nothing leaves: the module's egress calls are refused and the stand-in hears none.
 before=$(wc -l <"$work/heard")
 "$built/temper-sim-app" run "$work/none.json" >"$work/none.out" 2>"$work/none.said" || wrong "a run with no oracle gave no answer"
 [ "$(wc -l <"$work/heard")" = "$before" ] || wrong "a run that names no oracle reached the stand-in"
@@ -136,6 +136,6 @@ if one is None or one == other:
 EOF
 
 if [ "$failed" = 0 ]; then
-    echo "app-sim-replay: the oracle answered the pager's 2 door calls, the replay gave the same trace_hash with no call, a lost answer was refused, and another input gives another trace_hash"
+    echo "app-sim-replay: the oracle answered the pager's 2 egress calls, the replay gave the same trace_hash with no call, a lost answer was refused, and another input gives another trace_hash"
 fi
 exit "$failed"

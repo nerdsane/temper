@@ -28,7 +28,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, StoreKind, World};
@@ -156,7 +156,7 @@ fn alarm_app() -> App {
             fires: name("Fire"),
         }],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -199,7 +199,7 @@ fn arm_move(record: &str, key: &str) -> Vec<u8> {
 }
 
 fn alarm_actor(record: &str) -> String {
-    name_at_the_door(&name("Alarm"), record)
+    actor_name(&name("Alarm"), record)
 }
 
 #[derive(Default)]

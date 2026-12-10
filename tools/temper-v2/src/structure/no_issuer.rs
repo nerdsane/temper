@@ -274,7 +274,7 @@ const MINTING: [&str; 9] = [
     "forging",
 ];
 const SIGNATURES: [&str; 2] = ["signature", "signatures"];
-const DOOR_SIGNING: [&str; 8] = [
+const EGRESS_SIGNING: [&str; 8] = [
     "private",
     "sign",
     "signature",
@@ -284,15 +284,15 @@ const DOOR_SIGNING: [&str; 8] = [
     "signing",
     "signs",
 ];
-const DOOR_SIGNS_WITH: [&str; 3] = ["auth", "key", "keys"];
-/// The items that carry the door's sealed signing module, by file and name (Rita, decision 224; S-AUTH-09's reading). A
-/// destination may name a signing module, an app's admitted artefact that runs sealed, and the door signs what it sends
+const EGRESS_SIGNS_WITH: [&str; 3] = ["auth", "key", "keys"];
+/// The items that carry the authorizer's sealed signing module, by file and name (Rita, decision 224; S-AUTH-09's reading). A
+/// destination may name a signing module, an app's admitted artefact that runs sealed, and the authorizer signs what it sends
 /// by handing that module the request, the destination's keys and the random bytes the host drew for it, and sending what
-/// it answers. That is the one door out signing what it sends, through code the app brought, so the kernel issues no
+/// it answers. That is the one authorizer out signing what it sends, through code the app brought, so the kernel issues no
 /// credential of its own. Only these names in these files may say so: a signer anywhere else, or any other name here,
 /// still breaks the rule.
-const DOOR_SIGNER_ITEMS: [(&str, &str); 12] = [
-    ("crates/temper-egress/src/secret/door.rs", "signed"),
+const EGRESS_SIGNER_ITEMS: [(&str, &str); 12] = [
+    ("crates/temper-egress/src/secret/egress.rs", "signed"),
     ("crates/temper-host/src/node_task.rs", "Signer"),
     ("crates/temper-host/src/node_task.rs", "signer"),
     ("crates/temper-host/src/node_task.rs", "signing"),
@@ -379,7 +379,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
 
     let mut broken = Vec::new();
     let mut kernel_dirs = BTreeMap::new();
-    let mut door_dirs = BTreeSet::new();
+    let mut egress_dirs = BTreeSet::new();
     let mut kernel = Vec::new();
     for id in members {
         let member = packages.get(id).ok_or(format!("cargo metadata has no package {id}"))?;
@@ -413,8 +413,8 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
                     broken.push(format!("{} builds {source}, outside its directory", linked.name));
                 }
                 kernel_dirs.insert(linked.dir.clone(), linked.name.clone());
-                if classes.get(&linked.name).is_some_and(|listed| listed.is_the_door) {
-                    door_dirs.insert(linked.dir.clone());
+                if classes.get(&linked.name).is_some_and(|listed| listed.is_egress_crate) {
+                    egress_dirs.insert(linked.dir.clone());
                 }
             }
         }
@@ -446,7 +446,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
                 shown,
                 place,
                 package: package.clone(),
-                in_door: door_dirs.contains(dir),
+                in_egress: egress_dirs.contains(dir),
                 tokens,
                 functions,
             });
@@ -470,7 +470,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
     broken.extend(walks.real_calls_that_issue(&graph));
     for (at, file) in code_files.iter().enumerate() {
         for (name, why) in names_that_issue(file, at, &walks) {
-            if DOOR_SIGNER_ITEMS.contains(&(file.shown.as_str(), name.as_str())) {
+            if EGRESS_SIGNER_ITEMS.contains(&(file.shown.as_str(), name.as_str())) {
                 continue;
             }
             broken.push(format!("{}: {name} {why}", file.shown));
@@ -483,7 +483,7 @@ struct CodeFile {
     shown: String,
     place: String,
     package: String,
-    in_door: bool,
+    in_egress: bool,
     tokens: Vec<String>,
     functions: Vec<Function>,
 }
@@ -744,7 +744,7 @@ fn cargo_metadata() -> Result<Json> {
 
 struct Listed {
     class: String,
-    is_the_door: bool,
+    is_egress_crate: bool,
 }
 
 fn classes(root: &Path) -> Result<HashMap<String, Listed>> {
@@ -756,7 +756,7 @@ fn classes(root: &Path) -> Result<HashMap<String, Listed>> {
             name.to_string(),
             Listed {
                 class: class.to_string(),
-                is_the_door: may.contains(&"http"),
+                is_egress_crate: may.contains(&"http"),
             },
         )),
         _ => None,
@@ -967,7 +967,7 @@ fn signs_with_hmac(words: &[String]) -> bool {
 
 fn signs_a_call(words: &[String]) -> bool {
     let is_made_of_one =
-        |word: &String| LIKE_CREDENTIALS.contains(&word.as_str()) && !DOOR_SIGNS_WITH.contains(&word.as_str());
+        |word: &String| LIKE_CREDENTIALS.contains(&word.as_str()) && !EGRESS_SIGNS_WITH.contains(&word.as_str());
     let names_what_is_issued = says_a_credential(words)
         || any_of(words, &TOKENS)
         || any_of(words, &ISSUER_WORDS)
@@ -978,7 +978,7 @@ fn signs_a_call(words: &[String]) -> bool {
         || any_of(words, &WHO_SIGNS_IN)
         || says_it_signs_in(words)
         || words.iter().any(is_made_of_one);
-    (any_of(words, &DOOR_SIGNING) || says_hmac(words)) && !names_what_is_issued
+    (any_of(words, &EGRESS_SIGNING) || says_hmac(words)) && !names_what_is_issued
 }
 
 fn reads(word: &str) -> bool {
@@ -1398,8 +1398,8 @@ fn sources_of(
 }
 
 fn names_that_issue(file: &CodeFile, at_file: usize, walks: &Walks) -> BTreeMap<String, String> {
-    let (tokens, place, in_door) = (&file.tokens, file.place.as_str(), file.in_door);
-    let may_sign = |said: &[String]| in_door && signs_a_call(said);
+    let (tokens, place, in_egress) = (&file.tokens, file.place.as_str(), file.in_egress);
+    let may_sign = |said: &[String]| in_egress && signs_a_call(said);
     let mut found: BTreeMap<String, String> = BTreeMap::new();
     if says_its_own_issuer(&words(place)) {
         found.insert("its file".to_string(), "is named as an issuer".to_string());
@@ -1643,7 +1643,7 @@ impl Function {
         if !(only_reads && !hands_back_text) && (says_hmac(&name) || self.body.iter().any(names_hmac)) {
             return Some(
                 "signs with an HMAC, and the kernel can only verify: a digest that is no credential, as a \
-                 principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash, and the one door \
+                 principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash, and the one authorizer \
                  says it signs what it sends",
             );
         }

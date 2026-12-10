@@ -34,7 +34,7 @@ pub enum Shown<'a> {
 
 /// A trace's id: the 16 bytes W3C Trace Context gives one, as one number. Its number is private, so one is made only
 /// from a traceparent's own hex, which is the caller's to send, or drawn as a hash, and a secret, which no crate below
-/// the door can name, is neither.
+/// the authorizer can name, is neither.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceId(u128);
 

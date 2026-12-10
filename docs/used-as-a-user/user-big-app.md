@@ -121,7 +121,7 @@ Each run: a tenant and an issuer made by the operator, an app made by its owner,
 
 ### The fix for finding 65, and again as a user
 
-`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_through_the_door_claims_its_value_once`, which sends each ask through the door as a production node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 and again at b92cda18, with the same traces (`scenarios/kernel/unique-key-claims/RED.md`). `two_creates_of_one_value_make_one_record` passed seeds 0 and 1 at b92cda18 with the traces it had before the fix.
+`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_at_ingress_claims_its_value_once`, which sends each ask through the request handler as a production node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 and again at b92cda18, with the same traces (`scenarios/kernel/unique-key-claims/RED.md`). `two_creates_of_one_value_make_one_record` passed seeds 0 and 1 at b92cda18 with the traces it had before the fix.
 
 ### Again as a user at b92cda18: main with findings 62 and 65 fixed (`runs/r7.txt`, `runs/admit7-b92cda18.txt`)
 

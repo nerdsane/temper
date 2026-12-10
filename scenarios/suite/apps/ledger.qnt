@@ -1,5 +1,5 @@
 // A ledger, written for scenarios/suite's inv_policy: real Quint through the one loader, on the real machine. Its policy
-// turns on a grant and on a record's state, so a door asked under the wrong grants, or of the wrong record, decides one of
+// turns on a grant and on a record's state, so an integration asked under the wrong grants, or of the wrong record, decides one of
 // its moves wrongly. A person opens an entry and amends it while it is a draft; only a holder of the clerk role, which a
 // grant gives, posts it; and a posted entry settles by a timer its post arms, which fires as whoever posted it, so a
 // fire that runs as anyone else (the platform, after a restart) is refused what its arming permits.

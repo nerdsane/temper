@@ -5,7 +5,7 @@
 //!
 //! The cluster's log is the actor [`CLUSTER_LOG`]; a tenant's is the actor its create-tenant move names, and
 //! the host tells the machine which it is from the name the runtime holds it under. A request says who asks,
-//! from the credential the door verified, never from its input. A reply names every log position its decision
+//! from the credential the authenticator verified, never from its input. A reply names every log position its decision
 //! read.
 //!
 //! [`PlatformMachine`] holds no fact between runs. Each run folds its log's rows, so a decision is never made
@@ -15,9 +15,9 @@
 //! decision reads what the fold holds and runs nothing, so all it can come to is a move, a fact or a refusal.
 //!
 //! What this can't do from inside one transaction: a tenant's log can't read the cluster's, since a move reads
-//! its own actor alone (S-LOG-01). So a binding names the claim's position as the door that claimed it says,
-//! and a tenant's log takes its own existence from whoever may ask it, the platform, as the door routes it.
-//! A binding's uniqueness is the claim it names (S-COMMIT-04): the door claims the pair in the cluster's log, the
+//! its own actor alone (S-LOG-01). So a binding names the claim's position as the request handler that claimed it says,
+//! and a tenant's log takes its own existence from whoever may ask it, the platform, as the request handler routes it.
+//! A binding's uniqueness is the claim it names (S-COMMIT-04): the request handler claims the pair in the cluster's log, the
 //! one log every claim on a pair is in, and binds it here naming that claim's position. What a claim does not do
 //! yet is in `docs/NOT-WIRED.md`: it holds no attempt, and nothing releases it.
 //! The key table has no shell yet (see `keys.rs`), so a key's making and destroying is its journaled commit.
@@ -56,7 +56,7 @@ use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_option, put_text, read_value, write_value};
 use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
-use crate::policy::MakesDoors;
+use crate::policy::AuthorizerFactory;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{FindsTables, ServedMachine};
@@ -65,7 +65,7 @@ use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
-/// What the read a log's start makes through its own door is told from any caller's by. It commits nothing.
+/// What the read a log's start makes through its own authorizer is told from any caller's by. It commits nothing.
 const START_READ: &str = "a log's start";
 
 /// The names a request's input and a reply's facts use.
@@ -113,7 +113,7 @@ pub mod field {
     pub const GENERATION: &str = "generation";
     /// The subject, only as sealed under that person's key, with the nonce it took (S-AUTH-01).
     pub const SEALED_SUBJECT: &str = "sealed_subject";
-    /// That an identity record of this id is held, so the door that verifies its person makes none.
+    /// That an identity record of this id is held, so the authenticator that verifies its person makes none.
     pub const RECORDED: &str = "recorded";
     pub const HANDLE: &str = "handle";
     /// A vault key's version as its writer last read it, which a write compares against: 0 when it read none
@@ -264,7 +264,7 @@ impl PlatformAction {
     }
 
     /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
-    /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
+    /// authenticator's reads all go under one key, and a start's read under the key of the record it may go on to make.
     pub(crate) const fn only_reads(self) -> bool {
         matches!(
             self,
@@ -300,7 +300,7 @@ pub struct PlatformRequest {
     pub action: PlatformAction,
     /// The caller's keys as sent.
     pub input: Vec<(String, Value)>,
-    /// Who it runs as, from the credential the door verified.
+    /// Who it runs as, from the credential the authenticator verified.
     pub principal: Principal,
     /// The pair that credential verified against. The platform issuer's has none.
     pub verified_under: Option<IssuerAudience>,
@@ -1278,7 +1278,7 @@ impl Asked<'_> {
         })]))
     }
 
-    /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what a door reads
+    /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what an authenticator reads
     /// of an agent's kind from then on (S-AUTH-08).
     fn set_agent_kinds(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience, kinds] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::AGENT_KINDS])?;
@@ -1297,7 +1297,7 @@ impl Asked<'_> {
     }
 
     /// A person's identity record and user key, made with their first write (S-AUTH-01). Past the id and the
-    /// issuer it holds their subject only as the door sealed it, and where their count of erasures is kept.
+    /// issuer it holds their subject only as the authenticator sealed it, and where their count of erasures is kept.
     fn record_identity(&self) -> Result<Decided, PlatformRefusal> {
         let ([user, issuer], [sealed, first, generation]) = taken_and_maybe(
             self.request,
@@ -1348,8 +1348,8 @@ impl Asked<'_> {
         })]))
     }
 
-    /// What the door reads of an id on the way to who a caller is: the count held under it, if it is a first id,
-    /// whether it was erased or revoked, and whether its identity record is held, so the door asks for one only
+    /// What the authenticator reads of an id on the way to who a caller is: the count held under it, if it is a first id,
+    /// whether it was erased or revoked, and whether its identity record is held, so the authenticator asks for one only
     /// when it isn't (S-AUTH-01). It holds no subject, and an id no one has written with reads as clean.
     fn read_standing(&self) -> Result<Decided, PlatformRefusal> {
         let [user] = taken(self.request, [field::USER])?;
@@ -1569,7 +1569,7 @@ impl Asked<'_> {
 
     /// A person erases themselves, or the platform does at the tenant's request, by destroying that user's key.
     /// It adds one to the count under their first id, so no one is given this id again (S-AUTH-01). An id erased
-    /// before any record of it has no first id to name, so its own count stands for it and the door passes it.
+    /// before any record of it has no first id to name, so its own count stands for it and the authenticator passes it.
     fn erase_user(&self) -> Result<Decided, PlatformRefusal> {
         let [user] = taken(self.request, [field::USER])?;
         let id = a_user(user)?;
@@ -1693,7 +1693,7 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 #[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
-    /// What this holder's start read through its door came to.
+    /// What this holder's start read through its authorizer came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
     /// What that start read through its transaction, which its node reports.
     read_by_start: StartRead,
@@ -1766,7 +1766,7 @@ impl PlatformMachine {
 
 /// What a node's start is told by a platform log with no files, with no claim, as the log's own reply to it
 /// (S-CLUSTER-02): what the one read a start asks finds on no rows, and `None` for any other ask, which goes to the log
-/// as ever. A door would run the log's whole decision on no rows, and that holds every move of the log, which a start
+/// as ever. A request handler would run the log's whole decision on no rows, and that holds every move of the log, which a start
 /// must not even reach.
 pub fn a_start_told_on_nothing(
     running: Result<RunningScope, InputError>,
@@ -1889,11 +1889,11 @@ impl ActorMachine for PlatformMachine {
         &mut self,
         row: Option<&[u8]>,
         given: &impl FindsTables,
-        doors: &impl MakesDoors,
+        authorizers: &impl AuthorizerFactory,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
         match self.of_an_app() {
-            Some(app) => app.follow_the_pointer(row, given, doors, running),
+            Some(app) => app.follow_the_pointer(row, given, authorizers, running),
             None => Ok(()),
         }
     }
@@ -1903,10 +1903,10 @@ impl ActorMachine for PlatformMachine {
         &mut self,
         request: &[u8],
         given: &impl FindsTables,
-        doors: &impl MakesDoors,
+        authorizers: &impl AuthorizerFactory,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
-        self.of_an_app()?.handle_on_node(request, given, doors, txn)
+        self.of_an_app()?.handle_on_node(request, given, authorizers, txn)
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -1919,9 +1919,9 @@ impl ActorMachine for PlatformMachine {
         self.apps.overdue_pace()
     }
 
-    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, authorizers: &impl AuthorizerFactory, running: &RunningScope) {
         if let Some(app) = self.of_an_app() {
-            app.answers_through(doors, running);
+            app.answers_through(authorizers, running);
         }
     }
 

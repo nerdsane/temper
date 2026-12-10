@@ -42,7 +42,7 @@
 //!   `step_takes_only_data.rs` holds the type of `step` itself and of all it takes, and a function pointer is
 //!   plain data to it, so this is what refuses one.
 //! - The trait objects are `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator, and the policy
-//!   door, `dyn PolicyDoor`, only in `commit.rs` and `read.rs` (decision 99). The watch is held to one method,
+//!   authorizer, `dyn Authorizer`, only in `commit.rs` and `read.rs` (decision 99). The watch is held to one method,
 //!   which returns nothing, so no answer comes back into a move. The one function pointer is `BundleOf`, which
 //!   loads the bundle of an actor's app, only in `commit.rs` (decision 99).
 //! - `Txn` holds what section 0 says a transaction is and nothing else, so a machine in a move has nothing
@@ -104,8 +104,8 @@ const LOG_VALUE: &str = "CommitRecord::to_row";
 const WATCH: &str = "commit::MoveWatch";
 const WATCH_HEARS: &str = "commit::MoveWatch::decided";
 /// What asks the app's policy, as it sits in `temper-kernel`, and the two files that may hold one (decision 99).
-const DOOR: &str = "policy::PolicyDoor";
-const DOOR_FILES: [&str; 2] = ["crates/temper-kernel/src/commit.rs:", "crates/temper-kernel/src/read.rs:"];
+const AUTHORIZER: &str = "policy::Authorizer";
+const AUTHORIZER_FILES: [&str; 2] = ["crates/temper-kernel/src/commit.rs:", "crates/temper-kernel/src/read.rs:"];
 /// The one pointer a machine holds, which loads the bundle of the app an actor runs in, and its one file (decision 99).
 const BUNDLE_OF: &str = "commit::BundleOf";
 const BUNDLE_OF_FILE: &str = "crates/temper-kernel/src/commit.rs:";
@@ -720,8 +720,8 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
             if in_an_object && names_a_trait {
                 in_an_object = false;
                 let named = into_crate(place.line, "temper_kernel");
-                let the_door = is_kernel && named == Some(DOOR) && DOOR_FILES.iter().any(|file| place.span.starts_with(file));
-                if named != Some(WATCH) && !the_door {
+                let is_authorizer = is_kernel && named == Some(AUTHORIZER) && AUTHORIZER_FILES.iter().any(|file| place.span.starts_with(file));
+                if named != Some(WATCH) && !is_authorizer {
                     found.push("a trait object: a handle to the outside can be carried in by one");
                 }
             }

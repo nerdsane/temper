@@ -102,7 +102,7 @@ fn input<const N: usize>(fields: [(&str, Value); N]) -> Vec<(String, Value)> {
     fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
 }
 
-/// Who asks, as the door verified it.
+/// Who asks, as the authorizer verified it.
 struct Caller {
     principal: Principal,
     under: Option<IssuerAudience>,

@@ -1,5 +1,5 @@
 //! What a module call and a calling module's run keep, as an observer reads them (S-MODULE-11, S-COMMIT-05, S-WORK-09):
-//! each door call a run makes is journaled once before it is sent and ends at most once, a replay of the run never starts
+//! each egress call a run makes is journaled once before it is sent and ends at most once, a replay of the run never starts
 //! a call its log has already ended, each module call comes to at most one outcome, and the outside world hears each
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
 //! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md).
@@ -12,21 +12,21 @@
 //! later look, and at the run's end every log still kept must read. Whether a request the outside world heard has a
 //! journaled start is judged at a look that leaves no log kept, as it needs every log; the starts seen so far are kept
 //! between looks, since a journaled start stays in its log. A row that does not decode breaks the run. A resend under
-//! the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at most once; once it is,
+//! the same key is not built for a module's egress call (docs/NOT-WIRED.md), so a call is heard at most once; once it is,
 //! this counts the starts journaled per key instead.
 //!
 //! A record actor's log starts at its checkpoint P past 0 once that checkpoint takes the commits before P out (S-LOG-10,
 //! inv_no_gap's `view_starts_at`). Then the journal judges read it after the commits below P that the run's earlier
 //! looks of that node's log saw (`History`), so the same rules hold over the log's history: an end needs its ask, and a
-//! door call's end its start, at a lower position in the kept log or in that history, and a call ended in that history
+//! egress call's end its start, at a lower position in the kept log or in that history, and a call ended in that history
 //! that ends again in the kept log ends twice. Any other log is judged as it stands. A commit no look read before a
 //! checkpoint took it out leaves its ask unseen, and an end of it then breaks, the safe way: a handler holding the
 //! actor's database open between commits can take a commit out before any look reads it (3ba602afed's case, where the
 //! seeds' watcher judges such commits from the rows their node committed). Changed for t-v2-actor-db-cap: a record
 //! actor's checkpoint takes out the commit that asked a call still waiting, and 62-storm-reach broke on its end.
 //!
-//! Each says how much it judged, for the seed's report (`judged`): the door calls whose journal it read, by actor, run
-//! and place; the module calls whose outcome it read, by actor and call; and the door calls the outside world heard at
+//! Each says how much it judged, for the seed's report (`judged`): the egress calls whose journal it read, by actor, run
+//! and place; the module calls whose outcome it read, by actor and call; and the egress calls the outside world heard at
 //! a calling module's destination, by key, at the last look.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,18 +36,18 @@ use super::inv_no_gap::view_starts_at;
 use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_egress::effects::KEY_HEADER;
-use temper_ir::kinds::door::{Door, Reach};
+use temper_ir::kinds::integration::{Integration, Reach};
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
 use temper_kernel::commit::CommitRecord;
-use temper_kernel::module_call::{DoorEntry, door_call_key};
+use temper_kernel::module_call::{EgressEntry, egress_call_key};
 
-/// Each door call a run makes is journaled as started at most once and ended at most once, its end after its start, and
+/// Each egress call a run makes is journaled as started at most once and ended at most once, its end after its start, and
 /// no start comes after its end: a run replayed from its journal is handed what the journal holds, and never sends again.
 #[derive(Debug, Default)]
-pub struct DoorCallsJournaledOnce {
+pub struct EgressCallsJournaledOnce {
     unread: Unread,
-    /// Each door call whose journal a look read, by its actor, its run's key and its place.
+    /// Each egress call whose journal a look read, by its actor, its run's key and its place.
     calls: RefCell<BTreeSet<(String, String, u32)>>,
     /// What the looks saw of each log below where it now starts. Added for t-v2-actor-db-cap (S-LOG-10).
     history: History,
@@ -63,16 +63,16 @@ pub struct EachCallEndsOnce {
     history: History,
 }
 
-/// The outside world hears each door call of a calling module's run at most once, by the key it goes out under
-/// (`temper_kernel::module_call::door_call_key`), and only a call some log journaled as started: a destination that does
+/// The outside world hears each egress call of a calling module's run at most once, by the key it goes out under
+/// (`temper_kernel::module_call::egress_call_key`), and only a call some log journaled as started: a destination that does
 /// not honour keys would see a second request as a second effect. It reads only requests to a destination a calling
 /// module of a held actor's app declares, as that app's bundle names its host.
 #[derive(Debug, Default)]
 pub struct SendsOnceAJournaledStart {
     unread: Unread,
-    /// Each door call's key a look has seen journaled as started.
+    /// Each egress call's key a look has seen journaled as started.
     started: RefCell<BTreeSet<String>>,
-    /// How many door calls' keys the outside world had heard at a calling module's destination, at the last look.
+    /// How many egress calls' keys the outside world had heard at a calling module's destination, at the last look.
     heard: Cell<u64>,
     /// The hosts of the destinations a calling module of each actor a look read declares, kept from look to look.
     hosts: RefCell<BTreeSet<String>>,
@@ -80,7 +80,7 @@ pub struct SendsOnceAJournaledStart {
     counted: RefCell<Counted>,
 }
 
-/// How many times the outside world heard each door call's key at one of `hosts`, counted over its first `upto`
+/// How many times the outside world heard each egress call's key at one of `hosts`, counted over its first `upto`
 /// requests, with `hosts` as many as `of_hosts`, and whether every log had been read at the look that counted them,
 /// which then passed: what the outside world heard only grows, and so do `hosts` and `started`, so a look counts only
 /// the requests past `upto`, unless `hosts` grew, when it counts them all again.
@@ -92,9 +92,9 @@ struct Counted {
     all_read: bool,
 }
 
-impl Invariant for DoorCallsJournaledOnce {
+impl Invariant for EgressCallsJournaledOnce {
     fn name(&self) -> &'static str {
-        "door_calls_journaled_once"
+        "egress_calls_journaled_once"
     }
     fn covers(&self) -> &'static [SpecId] {
         &[]
@@ -113,11 +113,11 @@ impl Invariant for DoorCallsJournaledOnce {
         let Ok(calls) = self.calls.try_borrow() else {
             return vec![];
         };
-        vec![("door calls journaled", len_of(calls.len()))]
+        vec![("egress calls journaled", len_of(calls.len()))]
     }
 }
 
-impl DoorCallsJournaledOnce {
+impl EgressCallsJournaledOnce {
     /// One look: each log a commit or a restore of this transition changed (`new`), or at the run's end each log every
     /// node serves, and each kept from an earlier look, judged.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
@@ -131,7 +131,7 @@ impl DoorCallsJournaledOnce {
             else {
                 continue;
             };
-            door_calls_once(earlier(&below).chain(commits.iter()), |key, place| {
+            egress_calls_once(earlier(&below).chain(commits.iter()), |key, place| {
                 calls.insert((actor.clone(), key.to_owned(), place));
             })
             .map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
@@ -206,7 +206,7 @@ impl Invariant for SendsOnceAJournaledStart {
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
-        vec![("door calls the outside world heard", self.heard.get())]
+        vec![("egress calls the outside world heard", self.heard.get())]
     }
 }
 
@@ -224,9 +224,9 @@ impl SendsOnceAJournaledStart {
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));
             for commit in commits.iter() {
-                for entry in &commit.door_journal {
-                    if let DoorEntry::Started { key, place, .. } = entry {
-                        let sent = door_call_key(key, *place)
+                for entry in &commit.egress_journal {
+                    if let EgressEntry::Started { key, place, .. } = entry {
+                        let sent = egress_call_key(key, *place)
                             .map_err(|why| broken(self.name(), format!("{actor}: run {key} names no key: {why:?}")))?;
                         started.insert(sent);
                     }
@@ -270,13 +270,13 @@ impl SendsOnceAJournaledStart {
             if *times > 1 {
                 return Err(broken(
                     self.name(),
-                    format!("the outside world heard door call {key} {times} times"),
+                    format!("the outside world heard egress call {key} {times} times"),
                 ));
             }
             if all_read && !started.contains(key) {
                 return Err(broken(
                     self.name(),
-                    format!("the outside world heard door call {key}, which no log journals as started"),
+                    format!("the outside world heard egress call {key}, which no log journals as started"),
                 ));
             }
         }
@@ -299,13 +299,15 @@ fn calling_hosts(seen: &dyn Sees, actor: &str) -> Vec<String> {
         })
         .flatten()
         .collect();
-    app.doors
+    app.integrations
         .iter()
-        .filter_map(|door| match door {
-            Door::Destination(destination) if named.contains(destination.name.as_str()) => match &destination.reach {
-                Reach::Endpoint(endpoint) => Some(endpoint.host.as_str().to_owned()),
-                Reach::ConnectionService { .. } => None,
-            },
+        .filter_map(|integration| match integration {
+            Integration::Destination(destination) if named.contains(destination.name.as_str()) => {
+                match &destination.reach {
+                    Reach::Endpoint(endpoint) => Some(endpoint.host.as_str().to_owned()),
+                    Reach::ConnectionService { .. } => None,
+                }
+            }
             _ => None,
         })
         .collect()
@@ -425,27 +427,27 @@ fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Ve
     Ok(logs)
 }
 
-/// Where one door call stands in a log read so far: the position of its start and of its end, if journaled.
+/// Where one egress call stands in a log read so far: the position of its start and of its end, if journaled.
 #[derive(Default)]
 struct Journaled {
     started: Option<u64>,
     ended: Option<u64>,
 }
 
-/// One door call a log journals twice, or ends before it starts, or starts after it ended; each call whose journal is
+/// One egress call a log journals twice, or ends before it starts, or starts after it ended; each call whose journal is
 /// read is handed to `judged` by its run's key and its place. The log is its history and then what it keeps, for one
 /// that starts at its checkpoint (`History`; changed for t-v2-actor-db-cap).
-fn door_calls_once<'a>(
+fn egress_calls_once<'a>(
     log: impl IntoIterator<Item = &'a CommitRecord>,
     mut judged: impl FnMut(&str, u32),
 ) -> Result<(), String> {
     let mut calls: BTreeMap<(&str, u32), Journaled> = BTreeMap::new();
     for commit in log {
-        for entry in &commit.door_journal {
-            let (DoorEntry::Started { key, place, .. } | DoorEntry::Ended { key, place, .. }) = entry;
+        for entry in &commit.egress_journal {
+            let (EgressEntry::Started { key, place, .. } | EgressEntry::Ended { key, place, .. }) = entry;
             judged(key, *place);
             match entry {
-                DoorEntry::Started { key, place, .. } => {
+                EgressEntry::Started { key, place, .. } => {
                     let call = calls.entry((key.as_str(), *place)).or_default();
                     if let Some(ended) = call.ended {
                         return Err(format!(
@@ -462,7 +464,7 @@ fn door_calls_once<'a>(
                     }
                     call.started = Some(commit.position);
                 }
-                DoorEntry::Ended { key, place, .. } => {
+                EgressEntry::Ended { key, place, .. } => {
                     let call = calls.entry((key.as_str(), *place)).or_default();
                     if let Some(ended) = call.ended {
                         return Err(format!(

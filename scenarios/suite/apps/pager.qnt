@@ -1,5 +1,5 @@
 // A pager, written for scenarios/suite (S-MODULE-11, DST findings 184): real Quint through the one loader and real
-// admission, whose one move asks a calling module's run. The module, pager.rs beside this file, makes two door calls to
+// admission, whose one move asks a calling module's run. The module, pager.rs beside this file, makes two egress calls to
 // the one destination, which does not honour keys, so a second request of one call would be a second effect; its
 // answer is the last reply's status. The storm installs it through the front, after its nodes boot, so a node finds it
 // in its store as it runs.
@@ -54,8 +54,8 @@ module pager {
   type PageIn = { path: str, again: str, body: str }
   type PageOut = int
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "keeper", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "keeper.declared.example", port: 443, path_prefix: "/v1/", streamed: None }),
@@ -63,7 +63,7 @@ module pager {
   ]
   pure val modules: List[ModuleDecl] = [
     {
-      name: "pager", source_hash: "3ee6163d6a86c4e95d07119f4b6863e1f8f51473a301eb2af0142cfc0875ab98", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
+      name: "pager", source_hash: "2272487458ae5514c44eb0a1dc0312da28bdae9d0df68ace48922b8304fd2194", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
       constraints: [],
     },
   ]

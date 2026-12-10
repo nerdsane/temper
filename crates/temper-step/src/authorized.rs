@@ -112,12 +112,12 @@ impl AuthorizedMove {
     }
 }
 
-pub fn through_the_door<Side: PolicySide>(
+pub fn authorize<Side: PolicySide>(
     moved: Moved,
     before: &ActorRecords,
     one: &Move,
     position: u64,
-    door: &Side,
+    authorizer: &Side,
 ) -> Result<AuthorizedMove, NotAuthorized> {
     let mut each = Vec::new();
     for (record, id) in moved.written() {
@@ -132,7 +132,7 @@ pub fn through_the_door<Side: PolicySide>(
                 why: String::from("a move wrote a record and left none"),
             });
         };
-        let value = door.authorize(&WriteAsked {
+        let value = authorizer.authorize(&WriteAsked {
             one,
             record,
             id,
@@ -141,7 +141,7 @@ pub fn through_the_door<Side: PolicySide>(
         })?;
         if value.record() != record || value.id() != id || value.position() != position {
             return Err(NotAuthorized::Undecided {
-                why: String::from("the door answered for another write"),
+                why: String::from("the authorizer answered for another write"),
             });
         }
         each.push(value);

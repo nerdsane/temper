@@ -200,7 +200,7 @@ fn every_text_field() -> [(String, &'static str); 2] {
     [WORD, DIGIT].map(|text| (format!("contains(*, '{text}') and status eq 'Settled'"), text))
 }
 
-/// The search of the indexed field that is no text, which the door refuses.
+/// The search of the indexed field that is no text, which the authorizer refuses.
 fn of_the_number() -> String {
     format!("contains({NUMBER}, '{DIGIT}') and status eq 'Settled'")
 }

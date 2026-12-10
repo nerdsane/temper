@@ -1,5 +1,5 @@
 //! Two actors whose reactions trigger each other, by messages, and by a timer that may be armed for now or for later. A
-//! reaction may instead ask an outside call, whose door sends it or refuses it before sending. Every commit carries its
+//! reaction may instead ask an outside call, whose egress sends it or refuses it before sending. Every commit carries its
 //! chain's count, read from the commit that caused it, since a receiver reads only its own log. A copy of a message can come
 //! twice, and a holder can restart, so the count must come from what is stored.
 //!
@@ -21,17 +21,17 @@ pub enum Why {
     TimerNow(u8),
     /// A timer armed by that commit, due later than its move's now by at least the stated minimum.
     TimerLater(u8),
-    /// The outcome of an outside call that commit asked, and the door sent, and the app's budget paid for.
+    /// The outcome of an outside call that commit asked, and the egress adapter sent, and the app's budget paid for.
     Sent(u8),
-    /// The outcome of an outside call that commit asked, which the door refused before sending.
-    RefusedByTheDoor(u8),
+    /// The outcome of an outside call that commit asked, which the egress adapter refused before sending.
+    RefusedByEgress(u8),
 }
 
 impl Why {
     pub fn parent(self) -> Option<u8> {
         match self {
             Self::Root => None,
-            Self::Message(i) | Self::TimerNow(i) | Self::TimerLater(i) | Self::Sent(i) | Self::RefusedByTheDoor(i) => Some(i),
+            Self::Message(i) | Self::TimerNow(i) | Self::TimerLater(i) | Self::Sent(i) | Self::RefusedByEgress(i) => Some(i),
         }
     }
 
@@ -78,7 +78,7 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     Make { parent: u8, next: Next },
-    Door { parent: u8, sends: bool },
+    Egress { parent: u8, sends: bool },
     Decide(usize),
     Copy(usize),
     Restart,
@@ -109,7 +109,7 @@ pub const RULES: &[Rule] = &[
         size: "small",
     },
     Rule {
-        name: "only_a_call_the_door_sent_starts_again",
+        name: "only_a_sent_egress_call_restarts",
         entry: "S-WORK-16",
         says: "a refusal or failure the kernel gave before sending leaves the count as it was",
         breaks: &["no_chain_passes_the_bound_between_outside_calls"],
@@ -180,7 +180,7 @@ impl ChainBound {
     fn decide(&self, s: &State, why: Why) -> Option<Commit> {
         let parent = why.parent().map(|i| s.history[i as usize]);
         let starts_again = match why {
-            Why::RefusedByTheDoor(_) => !self.has("only_a_call_the_door_sent_starts_again"),
+            Why::RefusedByEgress(_) => !self.has("only_a_sent_egress_call_restarts"),
             Why::TimerNow(_) => !self.has("a_timer_for_now_counts_on"),
             other => other.starts_again(),
         };
@@ -224,8 +224,8 @@ impl Model for ChainBound {
                     for next in [Next::Message, Next::TimerNow, Next::TimerLater] {
                         steps.push(Step::Make { parent, next });
                     }
-                    steps.push(Step::Door { parent, sends: true });
-                    steps.push(Step::Door { parent, sends: false });
+                    steps.push(Step::Egress { parent, sends: true });
+                    steps.push(Step::Egress { parent, sends: false });
                 }
             }
         }
@@ -254,14 +254,14 @@ impl Model for ChainBound {
                 });
                 next.on_their_way.sort();
             }
-            // Whether the door sends a call or refuses it first is the app's and the world's.
-            Step::Door { parent, sends } => {
+            // Whether the egress sends a call or refuses it first is the app's and the world's.
+            Step::Egress { parent, sends } => {
                 if !self.may_make(s, parent, Next::Call) {
                     return None;
                 }
                 next.made.push((parent, Next::Call));
                 next.made.sort();
-                next.on_their_way.push(if sends { Why::Sent(parent) } else { Why::RefusedByTheDoor(parent) });
+                next.on_their_way.push(if sends { Why::Sent(parent) } else { Why::RefusedByEgress(parent) });
                 next.on_their_way.sort();
             }
             Step::Decide(i) => {

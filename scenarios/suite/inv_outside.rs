@@ -9,11 +9,11 @@
 //! destinations, one whose target keeps keys for ten seconds (first, and again fifth, so that one is first sent after
 //! the others before it), one with a status query, one at most once, one that honours no keys and one whose target
 //! redirects it to another host, each of whose targets
-//! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
+//! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's egress calls are inv_modules.rs's: their resend and status query are not built
 //! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
 //! than one only its calling modules run through, are not read here, but one that carries a plain effect's key is. A
 //! destination both a calling module and an outside call name is read from the start, as the two are told apart by
-//! host: a module's door call there is read as a plain effect's request, and a plain effect there is broken where its
+//! host: a module's egress call there is read as a plain effect's request, and a plain effect there is broken where its
 //! commit is read.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
@@ -21,7 +21,7 @@
 //!   gated reply to the start as its go-ahead ... only the node that journaled a start sends that attempt, once": when
 //!   the outside world hears the m-th attempt under an effect's key, the bucket holds the commit that asks it and m
 //!   starts of it, at that very step.
-//! - "through the egress door, with ... a key that is ... stored in the commit and kept on every attempt": every request
+//! - "through the egress adapter, with ... a key that is ... stored in the commit and kept on every attempt": every request
 //!   at a plain effect's destination carries one key, the one a commit stored, and goes to its destination's host, as
 //!   that effect's attempt (its method, under the destination's prefix) or its status query (a GET of the declared
 //!   path, under the prefix). Each key is one effect's, at one position and step of one actor's log, and each effect a
@@ -34,7 +34,7 @@
 //!   declares its target keeps keys" (S-DOOR-12: keeps-keys "bounds resends"): on the simulator's own clock, which no
 //!   node's skew moves (`Sees::wall_ms`), never on a commit's time, a resend begins within the shorter of the dedup
 //!   window and what its target keeps keys for after the first look that saw its asking commit in the bucket, as
-//!   production counts both from that commit; a first attempt is bound by neither, as every effect reaches its door at
+//!   production counts both from that commit; a first attempt is bound by neither, as every effect reaches its egress at
 //!   least once (decision 164 (j)). Whether keeps-keys counts from the first attempt instead waits for Sesh. The time is
 //!   read from the bucket, never a node's log: only a confirmed commit is there once its holder's epoch has its first
 //!   file (before that, a deposed holder's upload may show there until the new holder's first file lands, and a match
@@ -66,9 +66,9 @@
 //!   declares for that outcome, caused by the effect's answer, and nothing of that effect journaled after it.
 //!
 //! [`EffectsThatMayRepeatSaySo`] holds S-DOOR-12's:
-//! - "every outside effect a committed move asks for reaches the door at least once ... unless every attempt it may make
+//! - "every outside effect a committed move asks for reaches the egress adapter at least once ... unless every attempt it may make
 //!   was journaled by a holder lost before its send": an effect's final outcome comes after at least one attempt of it
-//!   began; one that ends with none begun reached no door.
+//!   began; one that ends with none begun reached no egress.
 //! - "every effect to a destination that does not honour the key is labelled 'may repeat'": each stored effect's label
 //!   is its destination's mark read from the bundle, and an effect the outside world heard attempted twice at a
 //!   destination that honours no keys carries it.
@@ -87,7 +87,7 @@
 //! app has one yet.
 //!
 //! What neither judges:
-//! - that an effect that never ends reaches the door at least once, and that an effect is resent after a crash or an
+//! - that an effect that never ends reaches the egress adapter at least once, and that an effect is resent after a crash or an
 //!   unknown and ends (liveness: the quiet phase has no bound for an effect's resends, which may last days); an effect
 //!   that ends with no attempt begun is judged;
 //! - the status query as the kernel calls it, rather than as the journal holds it: which attempt a query the outside
@@ -132,7 +132,7 @@
 //!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22412 ("... to queried starts
 //!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
 //! - plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch, an effect labelled "may repeat" only when sent with
-//!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 22087 ("... to bare is
+//!   no key, which the egress adapter never does: effects_that_may_repeat_say_so broke first, at transition 22087 ("... to bare is
 //!   labelled may repeat false, where its destination honours no keys").
 //!
 //! Its S-WORK-07 claim is partial: it rests on SPEC's at-most-once variant and its retry bound, planted as resends past
@@ -158,7 +158,7 @@
 //! every check on each redirect hop", for a hop that leaves its destination's host: every request under an effect's key
 //! goes to its destination's host (`shape_of`), and the teller's `hop` target redirects each tell to
 //! `https://elsewhere.example/@hop.teller.example/...`, a host no app declares that the outside world names (storm.rs,
-//! `TELL_HOP_LOCATION`), so a door that checks a hand-parsed host and follows that hop is heard there under the tell's
+//! `TELL_HOP_LOCATION`), so an egress adapter that checks a hand-parsed host and follows that hop is heard there under the tell's
 //! key. It doesn't judge a hop to an undeclared address under a declared name (it reads the far side's TLS name), nor a
 //! request that carries no effect's key.
 //!
@@ -178,7 +178,7 @@ use std::rc::Rc;
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::OutcomePaths;
-use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::kinds::integration::{Destination, Integration, Reach};
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, Value};
@@ -327,7 +327,7 @@ impl Effect {
     }
 }
 
-/// A path supplied below a destination's prefix, joined with one slash between, as S-DOOR-07's door joins it.
+/// A path supplied below a destination's prefix, joined with one slash between, as S-DOOR-07's egress joins it.
 fn under(prefix: &str, path: &str) -> String {
     if path.is_empty() || path.starts_with('?') {
         return format!("{prefix}{path}");
@@ -363,8 +363,8 @@ fn text_field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
 
 /// The destination its bundle declares by this name, and its endpoint's host and prefix.
 fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<String>, String)> {
-    app.doors.iter().find_map(|door| match door {
-        Door::Destination(destination) if destination.name == *name => {
+    app.integrations.iter().find_map(|integration| match integration {
+        Integration::Destination(destination) if destination.name == *name => {
             let (host, prefix) = match &destination.reach {
                 Reach::Endpoint(endpoint) => (
                     Some(endpoint.host.as_str().to_owned()),
@@ -378,7 +378,7 @@ fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<St
     })
 }
 
-/// The destinations a calling module of this app runs through, whose door calls `inv_modules` judges.
+/// The destinations a calling module of this app runs through, whose egress calls `inv_modules` judges.
 fn of_a_module(app: &App) -> BTreeSet<&Name> {
     app.module_contracts
         .iter()
@@ -401,10 +401,10 @@ fn effect_hosts(app: &App) -> Vec<String> {
     }
     let (named, modules) = (outside_destinations(app), of_a_module(app));
     let read = |name: &Name| named.contains(name) || !modules.contains(name);
-    app.doors
+    app.integrations
         .iter()
-        .filter_map(|door| match door {
-            Door::Destination(destination) if read(&destination.name) => {
+        .filter_map(|integration| match integration {
+            Integration::Destination(destination) if read(&destination.name) => {
                 declared(app, &destination.name).and_then(|(_, host, _)| host)
             }
             _ => None,
@@ -471,7 +471,7 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
         if of_a_module(app).contains(destination) {
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
-                 this judge tells a plain effect's requests from a module's door calls by their host, so it can't \
+                 this judge tells a plain effect's requests from a module's egress calls by their host, so it can't \
                  tell them apart at such a destination",
                 commit.position,
                 one.key,
@@ -660,7 +660,7 @@ impl Folded {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Clause {
     Work07,
-    Door12,
+    Egress12,
 }
 
 /// What [`fold`] made of each node's log at the last look that folded it, by its node and actor: the commits it folded,
@@ -706,11 +706,11 @@ fn fold(log: &Log, app: &App, clause: Clause) -> Result<Folded, String> {
         let asked = match (asked, clause) {
             (Ok(asked), _) => asked,
             (Err(why), Clause::Work07) => return Err(why),
-            (Err(_), Clause::Door12) => vec![],
+            (Err(_), Clause::Egress12) => vec![],
         };
         for effect in asked {
             // The label is the destination's mark, read from the bundle: one that does not honour the key may repeat.
-            if clause == Clause::Door12 && effect.labelled == effect.destination.honours_keys {
+            if clause == Clause::Egress12 && effect.labelled == effect.destination.honours_keys {
                 return Err(format!(
                     "{named} at position {at}: effect {} to {} is labelled may repeat {}, where its destination {} \
                      keys",
@@ -759,7 +759,7 @@ fn journal(
             Clause::Work07 => Err(format!(
                 "{named} at position {at}: journals effect {key}, which no commit at or before it asks"
             )),
-            Clause::Door12 => Ok(()),
+            Clause::Egress12 => Ok(()),
         };
     };
     // The first effect its record asked before it that has no outcome yet, if one has none.
@@ -782,11 +782,11 @@ fn journal(
             (Clause::Work07, _) => Err(format!(
                 "{named} at position {at}: journals {entry:?} of effect {key} after its final outcome"
             )),
-            (Clause::Door12, EffectEntry::Started { attempt, .. }) if done => Err(format!(
+            (Clause::Egress12, EffectEntry::Started { attempt, .. }) if done => Err(format!(
                 "{named} at position {at}: effect {key} starts attempt {attempt} after its destination's done answer \
                  was journaled as its outcome"
             )),
-            (Clause::Door12, _) => Ok(()),
+            (Clause::Egress12, _) => Ok(()),
         };
     }
     match (entry, clause) {
@@ -817,7 +817,7 @@ fn journal(
                 ));
             }
         }
-        (EffectEntry::Started { attempt, .. }, Clause::Door12) => {
+        (EffectEntry::Started { attempt, .. }, Clause::Egress12) => {
             let last = attempt.saturating_sub(1);
             if journaled.queried.get(&last) == Some(&true) {
                 return Err(format!(
@@ -847,7 +847,7 @@ fn journal(
                 ));
             }
         }
-        (EffectEntry::Queried { attempt, .. }, Clause::Door12) => {
+        (EffectEntry::Queried { attempt, .. }, Clause::Egress12) => {
             if !queries {
                 return Err(format!(
                     "{named} at position {at}: journals a status query of effect {key}, whose destination {} {}",
@@ -905,11 +905,11 @@ fn journal(
                 ));
             }
         }
-        (EffectEntry::Outcome { outcome, .. }, Clause::Door12) => {
+        (EffectEntry::Outcome { outcome, .. }, Clause::Egress12) => {
             if journaled.started == 0 {
                 return Err(format!(
                     "{named} at position {at}: effect {key} to {} comes to {outcome:?} with no attempt begun: every \
-                     outside effect a committed move asks for reaches the door at least once, unless every attempt it \
+                     outside effect a committed move asks for reaches the egress adapter at least once, unless every attempt it \
                      may make was journaled by a holder lost before its send",
                     effect.to
                 ));
@@ -1020,8 +1020,8 @@ fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Fo
 /// SPEC's bound, and by how much: a resend (S-WORK-07: "retried ... up to a stated bound that ends inside the dedup
 /// window ... and inside the time the destination declares its target keeps keys") begins within the shorter of the
 /// dedup window and what its target keeps keys for of its asking commit, which no look saw in the bucket before
-/// `asked`, as production counts both. A first attempt is bound by neither: S-DOOR-12 has every effect reach the door
-/// at least once, and its keeps-keys time "bounds resends" (decision 164 (j): an effect reaches its door at least once).
+/// `asked`, as production counts both. A first attempt is bound by neither: S-DOOR-12 has every effect reach the egress adapter
+/// at least once, and its keeps-keys time "bounds resends" (decision 164 (j): an effect reaches its egress at least once).
 /// Whether keeps-keys counts from the first attempt instead waits for Sesh (run/held-for-sesh.md).
 fn resend_past(effect: &Effect, (attempt, began): (u32, u64), asked: Option<u64>) -> Option<String> {
     let asked = asked?;
@@ -1578,9 +1578,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         for (log, app) in &logs {
             let folded = self
                 .folds
-                .of(log, app, Clause::Door12)
+                .of(log, app, Clause::Egress12)
                 .map_err(|what| broken(name, what))?;
-            keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Egress12).map_err(|what| broken(name, what))?;
         }
         so_far.counts.effects = so_far.effects.len();
         let heard = seen.outside_heard();
@@ -1619,7 +1619,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let mut folds = vec![];
         for (log, app) in &logs {
-            folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
+            folds.push(fold(log, app, Clause::Egress12).map_err(|what| broken(name, what))?);
         }
         for actor in seen.actors() {
             let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
@@ -1635,10 +1635,10 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                 })?
                 .unwrap_or_default();
             let log = bucket_log(actor, &rows).map_err(|what| broken(name, what))?;
-            folds.push(fold(&log, app, Clause::Door12).map_err(|what| broken(name, what))?);
+            folds.push(fold(&log, app, Clause::Egress12).map_err(|what| broken(name, what))?);
         }
         for folded in &folds {
-            keep_effects(&mut so_far.effects, folded, Clause::Door12).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, folded, Clause::Egress12).map_err(|what| broken(name, what))?;
         }
         for waiting in std::mem::take(&mut so_far.waiting) {
             if let Some(waiting) = judge_heard(&mut so_far, waiting).map_err(|what| broken(name, what))? {

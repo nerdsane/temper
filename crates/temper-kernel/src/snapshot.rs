@@ -1,12 +1,12 @@
 //! What a simulation reads of one actor (S-READ-10, docs/design/sim-anywhere.md section 8): its records whole, at the
 //! position its log stands at, as its own machine folds them. [`SnapshotAsk`] asks for it and writes nothing: no log
 //! append, no stored decision, no dedup entry and no timer change. The answer, an [`ActorSnapshot`], is record data that
-//! does not pass the read door, as the operator's export is not a read surface (S-READ-01): a route carries its bytes
+//! does not pass the read authorizer, as the operator's export is not a read surface (S-READ-01): a route carries its bytes
 //! as they are, to the simulation program and never to a caller, and only the program reads inside them.
 //!
 //! A simulation of moves as another person reads that person's view of records its caller may not see, so the policy
 //! must let the caller read every record the run reads, whole (S-READ-10). An ask that names a reader is answered the
-//! snapshot only when the door lets that reader read every record of the actor, every field; otherwise it is answered
+//! snapshot only when the authorizer lets that reader read every record of the actor, every field; otherwise it is answered
 //! [`SnapshotReply::Withheld`], which carries no record, no id and no count, so the snapshot never holds a record its
 //! reader may not read.
 
@@ -49,7 +49,7 @@ impl SnapshotAsk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnapshotReply {
     Whole(ActorSnapshot),
-    /// The door kept some field of some record of this actor from the ask's reader.
+    /// The authorizer kept some field of some record of this actor from the ask's reader.
     Withheld,
 }
 

@@ -2,7 +2,7 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
-pub mod door;
+pub mod intercept;
 pub mod node;
 pub mod scope;
 
@@ -16,7 +16,7 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{Caps, GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
 use temper_ir::views::{SpanId, TraceId};
-use temper_kernel::policy::MakesDoors;
+use temper_kernel::policy::AuthorizerFactory;
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
@@ -29,11 +29,11 @@ use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, LoadedBundle, NodeBundles, share_bundle, table_of_stored};
 use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid, said_at_start};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
-use crate::modules::{CachedDoor, FoundBundles, cached_door};
+use crate::modules::{CachedAuthorizer, FoundBundles, cached_authorizer};
 use crate::pointers::{board_key, told_key};
 use crate::scope::{name_under, running_scope};
 
@@ -185,27 +185,30 @@ fn loaded_in(
     Some(table_of_stored(&stored).map(|table| share_bundle(table, None)))
 }
 
-/// Makes doors for one node life, reusing one compiled [`CachedDoor`] per `(app, bundle)` when `FoundBundles` is present.
-pub struct CachedDoors<'a>(pub &'a Given);
+/// Makes authorizers for one node life, reusing one compiled [`CachedAuthorizer`] per `(app, bundle)` when `FoundBundles` is present.
+pub struct CachedAuthorizers<'a>(pub &'a Given);
 
-impl MakesDoors for CachedDoors<'_> {
-    type Door = CachedDoor;
+impl AuthorizerFactory for CachedAuthorizers<'_> {
+    type Authorizer = CachedAuthorizer;
 
-    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
-        cached_door(serving_in, CedarDoor::serving(app, POLICY_WORK.value(), serving_in))
+    fn authorizer_for(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedAuthorizer {
+        cached_authorizer(
+            serving_in,
+            CedarAuthorizer::serving(app, POLICY_WORK.value(), serving_in),
+        )
     }
 
-    fn door_of_bundle(&self, bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
+    fn authorizer_for_bundle(&self, bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedAuthorizer {
         match &self.0.found {
-            Some(found) if !bundle.is_empty() => found.door_of(serving_in, bundle, app),
-            _ => self.door_of(app, serving_in),
+            Some(found) if !bundle.is_empty() => found.authorizer_for(serving_in, bundle, app),
+            _ => self.authorizer_for(app, serving_in),
         }
     }
 }
 
 /// What a node's program started its actors' code with, at one reading of its node's monotonic clock, which the window
 /// of its apps' grants counts on (DST-FINDINGS 209): a machine's run reads the clock as its transaction begins, and a
-/// door that runs no machine has its node hand its reading in.
+/// request handler that runs no machine has its node hand its reading in.
 pub(crate) struct AtItsTime<'a>(pub(crate) &'a Given, pub(crate) u64);
 
 impl FindsTables for AtItsTime<'_> {
@@ -256,7 +259,7 @@ pub fn mono_ms() -> u64 {
 /// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
 /// the runtime holds the actor under and from nothing the move carries (S-TENANT-01, the model's
 /// `mint_scope_handle`). The runtime's context is that actor's one database, so nothing reads or writes but
-/// inside what the handle names, and an activation stops at a name the door refused unless its machine says it
+/// inside what the handle names, and an activation stops at a name the request handler refused unless its machine says it
 /// runs in no scope, so a name no handle wrote reaches nothing.
 struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
@@ -427,14 +430,14 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
 
 /// What a start hook waits on next, once it follows the pointer: its machine has what it decides under of its app's
 /// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
-/// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
+/// another node's request handler waits for them as one that came in here does. The row that names it to its node stands only while
 /// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
 /// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
 /// its app's place. Its waker is kept here, in the host, where its node keeps the app's grants, by the runtime's name for
 /// its actor: the machine only says, by what `given` holds at each look, whether it waits.
 ///
 /// A caller's request waits the same way when its run would find the grants its node holds asked for more than their
-/// window ago (DST-FINDINGS 248): a holder no door had asked for that long refused what another node handed on to it,
+/// window ago (DST-FINDINGS 248): a holder no request handler had asked for that long refused what another node handed on to it,
 /// though its node's program could have asked again first. It waits one window at most, each look at its node's clock
 /// then, and is decided after as it would have been: refused before its key if they were not heard again in time. An
 /// ask's end wakes it whatever it came to, so the window is looked at again without a timer of its own.
@@ -554,7 +557,7 @@ fn following_the_pointer(
     txn: &HandlerTxn<'_>,
 ) -> Result<(), MachineError> {
     let row = txn.on_node(NodeRow::Pointer);
-    machine.follow_the_pointer(row.as_deref(), given, &CachedDoors(given.0), txn.running())
+    machine.follow_the_pointer(row.as_deref(), given, &CachedAuthorizers(given.0), txn.running())
 }
 
 /// The transaction a start runs in: it reads what a move's does, counts what it read, and writes nothing, which a start
@@ -608,8 +611,8 @@ impl Txn for StartTxn<'_, '_> {
     }
 }
 
-/// Tells a machine what its node holds of its app, before it decides anything. A start and a door each do this, so what
-/// a door says of an actor is what that actor's own machine would.
+/// Tells a machine what its node holds of its app, before it decides anything. A start and a request handler each do this, so what
+/// a request handler says of an actor is what that actor's own machine would.
 pub(crate) fn told_what_it_serves(
     machine: &mut impl ActorMachine,
     given: &AtItsTime<'_>,
@@ -648,7 +651,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
         .await;
         if let Ok(running) = &txn.scope {
-            machine.answers_through(&CachedDoors(given.0), running);
+            machine.answers_through(&CachedAuthorizers(given.0), running);
         }
         let running = txn.scope.clone().ok();
         let mut starting = StartTxn {
@@ -676,7 +679,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             at_once: pace.stated().at_once().0,
         })
     }
-    /// What this start's read through the read door came to, which is what its node reports it by.
+    /// What this start's read through the read authorizer came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
         match self.0.read_at_start() {
             Ok(read) => said_at_start(read, self.0.read_by_start()),
@@ -715,7 +718,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         }
         let given = &AtItsTime(given, txn.now.mono_ms);
-        let on_node = self.0.handle_on_node(&message, given, &CachedDoors(given.0), &mut txn);
+        let on_node = self
+            .0
+            .handle_on_node(&message, given, &CachedAuthorizers(given.0), &mut txn);
         let replied = match on_node {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),
