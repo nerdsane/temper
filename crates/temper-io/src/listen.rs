@@ -68,9 +68,50 @@ pub enum Reading<R> {
     Answer(Vec<u8>),
 }
 
+/// Framing outcome for a listener that also accepts streamed requests whose body is read on demand after head checks.
+pub enum StreamReading<R, S> {
+    More,
+    Whole(R),
+    Stream(S),
+    Answer(Vec<u8>),
+}
+
 /// What a listener makes of the bytes a connection has given so far, told whether its node is ready, so a probe of that
 /// can be answered at once.
 pub type Reads<R> = fn(&[u8], bool) -> Reading<R>;
+
+/// As [`Reads`], also returning [`StreamReading::Stream`] for routes whose body streams off the socket on demand.
+pub type StreamReads<R, S> = fn(&[u8], bool) -> StreamReading<R, S>;
+
+/// Handle to a connection's unread body bytes, handed to a streaming request handler after its HTTP head was parsed.
+pub struct BodyConn<'a> {
+    connection: &'a mut dyn Connection,
+    turns: &'a dyn Turns,
+    leftover: Vec<u8>,
+}
+
+impl<'a> BodyConn<'a> {
+    /// Writes an interim response (such as `HTTP/1.1 100 Continue\r\n\r\n`) before reading the request body.
+    pub fn send_interim(&mut self, bytes: &[u8]) -> Result<(), Ended> {
+        on_this_thread(self.connection.send(bytes, REQUEST_ANSWER_WITHIN.value()))
+    }
+
+    /// Takes any body bytes that arrived in the same TCP read as the HTTP head.
+    pub fn take_leftover(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.leftover)
+    }
+
+    /// Reads the next chunk of wire bytes from the client connection within `within`.
+    pub fn receive(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
+        on_this_thread(self.connection.receive(within))
+    }
+
+    /// Monotonic listener clock in milliseconds, for enforcing per-read and total upload deadlines.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        self.turns.now_ms()
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Ready(Arc<(Mutex<bool>, Condvar)>);
@@ -238,6 +279,139 @@ pub fn listen_from_now<R: Send + 'static>(
         .spawn(move || take_on(&listener, (busy, not_ready), reading, answering, ready))
         .map_err(failed("starting the listener's thread"))?;
     Ok(Listening(taking))
+}
+
+/// One request handed to [`listen_streaming_from_now`]'s answering callback: either a buffered whole request or a
+/// streaming upload head paired with its live [`BodyConn`].
+pub enum IncomingRequest<'a, R, S> {
+    Whole(R),
+    Stream(S, BodyConn<'a>),
+}
+
+/// As [`listen_from_now`], also supporting routes whose body streams off the socket on demand after head checks
+/// (S-READ-08). `answering` returns `(response_bytes, drain_remaining)` where `drain_remaining` is true when a
+/// streaming request was refused before reading the body to EOF, so the listener half-closes writing and drains unread
+/// bytes cleanly so the caller receives the refusal status instead of a reset.
+pub fn listen_streaming_from_now<R: Send + 'static, S: Send + 'static>(
+    address: &str,
+    (busy, not_ready): (Vec<u8>, Vec<u8>),
+    reading: StreamReads<R, (S, usize)>,
+    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool) + Send + Sync + 'static,
+    ready: Ready,
+) -> Result<Listening, IoFailure> {
+    let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
+    let taking = thread::Builder::new()
+        .name("listener".to_owned())
+        .spawn(move || take_streaming_on(&listener, (busy, not_ready), reading, answering, ready))
+        .map_err(failed("starting the listener's thread"))?;
+    Ok(Listening(taking))
+}
+
+async fn one_streaming_request<R, S>(
+    connection: &mut dyn Connection,
+    turns: &dyn Turns,
+    reading: StreamReads<R, (S, usize)>,
+    answering: &impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool),
+    (ready, not_ready): (&Ready, &[u8]),
+) {
+    let read_until = deadline_from(turns.now_ms());
+    let mut held = Vec::new();
+    let (answer, drain_after) = loop {
+        match reading(&held, ready.is_open()) {
+            StreamReading::More => {}
+            StreamReading::Whole(request) => {
+                if held_for_its_node(turns, ready, read_until).await == Held::NeverRuns {
+                    let _sent = connection.send(not_ready, REQUEST_ANSWER_WITHIN.value()).await;
+                    connection.finish_writing();
+                    let _taken = connection.take_what_came();
+                    return;
+                }
+                break answering(IncomingRequest::Whole(request));
+            }
+            StreamReading::Stream((request, body_at)) => {
+                if held_for_its_node(turns, ready, read_until).await == Held::NeverRuns {
+                    let _sent = connection.send(not_ready, REQUEST_ANSWER_WITHIN.value()).await;
+                    connection.finish_writing();
+                    let _taken = connection.take_what_came();
+                    return;
+                }
+                let leftover = held.split_off(body_at.min(held.len()));
+                drop(held);
+                let body_conn = BodyConn {
+                    connection,
+                    turns,
+                    leftover,
+                };
+                break answering(IncomingRequest::Stream(request, body_conn));
+            }
+            StreamReading::Answer(refusal) => {
+                let _sent = connection.send(&refusal, REQUEST_ANSWER_WITHIN.value()).await;
+                connection.finish_writing();
+                drain_until(connection, turns, read_until).await;
+                return;
+            }
+        }
+        let left = read_until.saturating_sub(turns.now_ms());
+        if left == 0 {
+            return;
+        }
+        match connection.receive(Milliseconds(left)).await {
+            Ok(bytes) if bytes.is_empty() => return,
+            Ok(bytes) => held.extend_from_slice(&bytes),
+            Err(_) => return,
+        }
+    };
+    let _sent = connection.send(&answer, REQUEST_ANSWER_WITHIN.value()).await;
+    if drain_after {
+        connection.finish_writing();
+        drain_until(connection, turns, deadline_from(turns.now_ms())).await;
+    }
+}
+
+fn take_streaming_on<R: Send + 'static, S: Send + 'static>(
+    listener: &OsListener,
+    (busy, not_ready): (Vec<u8>, Vec<u8>),
+    reading: StreamReads<R, (S, usize)>,
+    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool) + Send + Sync + 'static,
+    ready: Ready,
+) -> Result<(), IoFailure> {
+    let turns = OsTurns { began: Instant::now() };
+    let answering = Arc::new(answering);
+    let (busy, not_ready) = (Arc::new(busy), Arc::new(not_ready));
+    let taken: Result<(), Ended> = on_this_thread(Box::pin(async move {
+        let out = Arc::new(AtomicU64::new(0));
+        loop {
+            let mut connection = listener.accept().await?;
+            let at_once = Count(out.load(Ordering::SeqCst).saturating_add(1));
+            if REQUESTS_AT_ONCE.within(at_once).is_err() {
+                let _sent = connection.send(&busy, REQUEST_ANSWER_WITHIN.value()).await;
+                connection.finish_writing();
+                let _taken = connection.take_what_came();
+                connection.close();
+                continue;
+            }
+            out.fetch_add(1, Ordering::SeqCst);
+            let (runs_on, answering, done) = (turns, answering.clone(), out.clone());
+            let (ready, not_ready) = (ready.clone(), not_ready.clone());
+            let work = Box::pin(async move {
+                let held = (&ready, not_ready.as_slice());
+                one_streaming_request(connection.as_mut(), &runs_on, reading, answering.as_ref(), held).await;
+                connection.close();
+                done.fetch_sub(1, Ordering::SeqCst);
+            });
+            if !turns.spawn(work) {
+                out.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    }));
+    taken.map_err(|failure| IoFailure {
+        doing: "taking a connection",
+        kind: match failure {
+            Ended::Failed(kind) => kind,
+            Ended::TimedOut => ErrorKind::TimedOut,
+            Ended::Closed => ErrorKind::ConnectionAborted,
+        },
+    })
 }
 
 #[derive(Debug)]

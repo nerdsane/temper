@@ -11,6 +11,9 @@ pub struct BundleFile {
 /// Where a version's bundle holds the files of the version it replaces, which are admission's evidence and no part of it.
 pub const REPLACED: &str = "parent/";
 
+/// Name of the admitted bundle's source file written beside its verdict under `<store>/<bundle>/` (S-IR-01, S-EVOLVE-08).
+pub const SOURCE_BUNDLE_FILE: &str = "source.bundle";
+
 pub fn of_the_replaced(path: &str) -> Option<&str> {
     path.strip_prefix(REPLACED)
 }

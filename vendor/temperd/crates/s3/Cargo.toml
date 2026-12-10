@@ -12,7 +12,9 @@ unsafe_code = "forbid"
 missing_debug_implementations = "deny"
 
 [dependencies]
+aws-runtime = "1"
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
+aws-sigv4 = "1"
 temperd-ownership = { path = "../ownership" }
 
 [dev-dependencies]

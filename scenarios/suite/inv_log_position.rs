@@ -123,6 +123,7 @@ use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{OpaqueId, Time, Value};
 use temper_kernel::Row;
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::commit::{
     CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
@@ -751,6 +752,9 @@ impl Walks {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         }))
     }
 
@@ -912,7 +916,8 @@ fn refused_beside_the_step(
         | RefusedFor::DispatchTransient
         | RefusedFor::NoKey
         | RefusedFor::KeyConflict
-        | RefusedFor::RecordMoved => Err(format!(
+        | RefusedFor::RecordMoved
+        | RefusedFor::AppHeld => Err(format!(
             "its commit says it was refused for {reason:?}, which only a caller's request is refused for, and a \
              refused request commits nothing"
         )),
@@ -944,7 +949,8 @@ const fn says_what_its_position_held(reason: &RefusedFor) -> bool {
         | RefusedFor::EngineError { .. }
         | RefusedFor::NoKey
         | RefusedFor::KeyConflict
-        | RefusedFor::RecordMoved => false,
+        | RefusedFor::RecordMoved
+        | RefusedFor::AppHeld => false,
     }
 }
 

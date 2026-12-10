@@ -3,7 +3,12 @@
 //! own log ends its messages to one receiver in the order it sent them, each once. That is part of S-WORK-02, S-WORK-03,
 //! S-WORK-05 and S-WORK-09, which these name in `covers` once a plant shows each failing within the checks' seeds
 //! (run/unit-notes/new-dst-design.md). Of the storm's apps, the waits arm a timer, the status timer that lapses a wait
-//! left waiting for 30 s (apps/waits.qnt), and the relay's runners send one message each.
+//! left waiting for 30 s (apps/waits.qnt), and the relay's runners send one message each. A grant's follow-on
+//! (`Planned::Grant`) is a message to its app's control actor, which decides it under the key its sender's commit stored
+//! and whose outcome its sender journals as a message's: every grant of one sender goes in one lane, to that actor
+//! (crates/temper-kernel/src/commit/delivery.rs, `receiver_name`), so both order rules hold grants too (the B6 review's
+//! finding 3, t-v2-b6-roles-from-records); the founders' Founder and Seat records ask them
+//! (scenarios/suite/apps/founders.qnt, scenarios/roles_in_order).
 //! A plant that has a receiver decide a copy again, its key's entry unread (crates/temper-kernel/src/commit/delivery.rs,
 //! `receive`), was caught by "decided twice" at seeds 0 and 15 of seeds 0 to 19 of the storm and at 17 of seeds 20 to
 //! 199, in runs never landed with the simulator's own checks set aside; read only of the actors a client asked of, as
@@ -304,7 +309,8 @@ fn decisions(receiver: &str, log: &[CommitRecord]) -> Result<BTreeMap<CommitKey,
 }
 
 /// Of this sender's messages that this log of a receiver decided, each was decided after the ones before it in the
-/// sender's log.
+/// sender's log. A grant's follow-on is a message to its app's control actor, which decides it under the key the
+/// sender's commit stored (`Control::receive_grant`), so the grants a control actor's log decided are held so too.
 fn in_log_order(
     sender: &str,
     log: &[CommitRecord],
@@ -314,7 +320,7 @@ fn in_log_order(
     let mut last: Option<(u64, usize, u64)> = None;
     for commit in log {
         for (step, follow_on) in commit.follow_ons.iter().enumerate() {
-            if !matches!(follow_on, Planned::Message { .. }) {
+            if !matches!(follow_on, Planned::Message { .. } | Planned::Grant { .. }) {
                 continue;
             }
             let Some(key) = commit.follow_on_keys.get(step) else {
@@ -341,8 +347,17 @@ fn in_log_order(
     Ok(())
 }
 
+/// Whom a sender's message goes to, as `ended_in_order` holds its lanes: a record, by the value its follow-on names it
+/// by, or its app's control actor, which a grant's follow-on goes to and which no such value names.
+#[derive(Debug, PartialEq, Eq)]
+enum Receiver {
+    Record(Value),
+    Control,
+}
+
 /// Of this sender's messages to one receiver, in its log's order, one whose outcome the log journals has every earlier
-/// one's outcome journaled before it; and no message's outcome is journaled twice.
+/// one's outcome journaled before it; and no message's outcome is journaled twice. A grant's follow-on is a message to
+/// its app's control actor, so a sender's grants are one lane.
 fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
     let mut ended: BTreeMap<(u64, u64), u64> = BTreeMap::new();
     for commit in log {
@@ -355,8 +370,9 @@ fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
             ));
         }
     }
-    // Each receiver, by the value its follow-ons name it by, with the outcome of the last of its messages so far.
-    let mut lanes: Vec<(Value, Option<u64>, (u64, u64))> = vec![];
+    // Each receiver, by the value its follow-ons name it by, or the app's control actor, which every grant of a sender
+    // goes to (`MoveMachine::receiver_name`), with the outcome of the last of its messages so far.
+    let mut lanes: Vec<(Receiver, Option<u64>, (u64, u64))> = vec![];
     for commit in log {
         // The step's own follow-ons, and then the kernel's give-ups, which its claim facts hold at the places after them
         // (`claims::give_ups_in`), each as the message production sends (`claims::give_up_message`).
@@ -365,7 +381,10 @@ fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
         let given_up = give_ups_in(commit).filter_map(|(step, fact)| Some((step, give_up_message(fact)?.0)));
         for (step, follow_on) in planned.chain(given_up) {
             let to = match follow_on {
-                Planned::Message { to, .. } | Planned::Make { to, .. } | Planned::GiveUp { to, .. } => to,
+                Planned::Message { to, .. } | Planned::Make { to, .. } | Planned::GiveUp { to, .. } => {
+                    Receiver::Record(to)
+                }
+                Planned::Grant { .. } => Receiver::Control,
                 _ => continue,
             };
             let here = (commit.position, step);

@@ -23,17 +23,17 @@ use temper_check::obligation::aggregate_form;
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::json::{
     Json, JsonRefusal, as_its_type, field_from_json, field_to_json, fields_to_json, from_json, key_as_its_type, key_from_json,
-    to_json,
+    to_json, to_json_typed,
 };
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::integration::{
-    Destination, Digest, Integration, WireHint, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, StatusQuery,
-    StreamDecoder, Verifier, VerifierKind,
+    Destination, Endpoint, HookMove, Integration, KeyHandle, Part, Reach, Route, Scheme, StreamDecoder, Verifier,
+    WireHint,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
-use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
+use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm, verifying_answer, verifying_input};
 use temper_ir::kinds::policy::{
     ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
     What, Who,
@@ -43,7 +43,7 @@ use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Su
 use temper_ir::kinds::rule::{AGGREGATE_FORMS, AggregateForm, HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, ProofMethod, Sentence};
-use temper_ir::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, REQUEST_BODY, Unit};
+use temper_ir::limits::{BLOB_SIZE_CEILING, Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, Unit};
 use temper_ir::sorted::SortedMap;
 use temper_ir::schema::{
     InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerSource, ServerValues,
@@ -832,7 +832,15 @@ fn whole_app() -> App {
                 input: Type::Int,
                 answer: Type::Int,
                 constraints: Vec::new(),
-                    },
+            },
+            ModuleContract {
+                name: name("paid_verify"),
+                source_hash: vec![7, 8, 9],
+                form: ModuleForm::Verifying,
+                input: verifying_input(),
+                answer: verifying_answer(),
+                constraints: Vec::new(),
+            },
         ],
         converters: vec![Converter {
             record: name("Order"),
@@ -1497,7 +1505,7 @@ fn record_breaks() -> Vec<Break> {
             change: |app| {
                 for limit in &mut app.limits {
                     if let BundleLimit::BlobSize { size, .. } = limit {
-                        *size = Bytes(REQUEST_BODY.value().0.saturating_add(1));
+                        *size = Bytes(BLOB_SIZE_CEILING.value().0.saturating_add(1));
                     }
                 }
             },
@@ -3046,7 +3054,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 let Integration::Route(route) = &mut app.integrations[0] else {
                     unreachable!("the fixture's first integration is a route")
                 };
-                route.verifier.key = name("ghost");
+                route.verifier.keys = vec![name("ghost")];
             },
             kind: Kind::Integration,
             problem: Problem::Undeclared(name("ghost")),
@@ -3057,7 +3065,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 let Integration::Route(route) = &mut app.integrations[0] else {
                     unreachable!("the fixture's first integration is a route")
                 };
-                route.verifier.key = name("payments");
+                route.verifier.keys = vec![name("payments")];
             },
             kind: Kind::Integration,
             problem: Problem::WrongIntegrationKind(name("payments")),
@@ -3567,25 +3575,46 @@ fn declaring(word: &str) -> Vec<(&'static str, App)> {
     each
 }
 
-/// No app can declare a name `checks/49-kernel-generic` lists as no app's, as any kind of declaration. The list is
-/// read from that check's own text, so a name can't join it and stay open to an app.
+/// Slot-specific kernel name refusals and regression checks that ordinary words freed from the old global
+/// `NO_APP_DECLARES` list (`change`, `blob`, `Some`, `None`, `ErasedValue`) load in every declaration slot.
 fn no_app_declares_the_list(broken: &mut Vec<String>) {
-    let source = include_str!("../kernel-generic/structure.rs");
-    let list = source.split_once("const NO_APP_DECLARES").and_then(|(_, rest)| rest.split_once("];"));
-    let list = list.map_or("", |(list, _)| list);
-    let words: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
-    if words.is_empty() {
-        broken.push("checks/kernel-generic/structure.rs holds no NO_APP_DECLARES to read".to_string());
+    // 1. Slot-specific kernel names: refused ONLY in their colliding slot, allowed in every other slot.
+    let slot_reserved: [(&str, &[(&str, Problem)]); 4] = [
+        ("kernel_outside_change", &[("a record", Problem::RecordTakesKernelName(name("kernel_outside_change")))]),
+        (
+            "kernel_commit",
+            &[
+                ("a record", Problem::RecordTakesKernelName(name("kernel_commit"))),
+                ("a field", Problem::FieldTakesKernelName(name("kernel_commit"))),
+            ],
+        ),
+        ("created", &[("a field", Problem::FieldTakesStampName(name("created")))]),
+        ("updated", &[("a field", Problem::FieldTakesStampName(name("updated")))]),
+    ];
+    for (word, refused_slots) in slot_reserved {
+        for (what, app) in declaring(word) {
+            let expected = refused_slots.iter().find(|(slot, _)| *slot == what).map(|(_, problem)| problem);
+            match (expected, check_app(&app, &CEILINGS)) {
+                (Some(want), Err(LoaderRefusal { problem, .. })) if problem == *want => {}
+                (None, Ok(())) => {}
+                (want, outcome) => broken.push(format!("{what} named {word} expected {want:?}, got {outcome:?}")),
+            }
+        }
     }
-    for word in words {
+    // 2. Platform hook and type names remain refused in every slot, case-insensitively (S-AUTH-03).
+    for word in ["GenerateCedarPolicy", "generatecedarpolicy", "AgentCredential", "agentcredential"] {
         for (what, app) in declaring(word) {
             match check_app(&app, &CEILINGS) {
-                Err(LoaderRefusal {
-                    problem:
-                        Problem::DeclaresKernelName(said) | Problem::FieldTakesStampName(said) | Problem::RecordTakesKernelName(said),
-                    ..
-                }) if said.as_str() == word => {}
+                Err(LoaderRefusal { problem: Problem::NamesPlatform(said), .. }) if said.as_str() == word => {}
                 outcome => broken.push(format!("{what} named {word} was answered {outcome:?}")),
+            }
+        }
+    }
+    // 3. Ordinary words with zero kernel collision load in every single declaration slot.
+    for word in ["change", "blob", "Some", "None", "ErasedValue"] {
+        for (what, app) in declaring(word) {
+            if let Err(outcome) = check_app(&app, &CEILINGS) {
+                broken.push(format!("{what} named {word} must load cleanly, got {outcome:?}"));
             }
         }
     }
@@ -5820,7 +5849,7 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
         (optional(opt_text.clone()), some(some(words("None"))), some_json(some_json(text("None")))),
     ];
     for (ty, value, form) in written {
-        match to_json(&value, depth()) {
+        match to_json_typed(&value, &ty, depth()) {
             Ok(said) if said == form => {}
             said => broken.push(format!("{value:?} must write {form:?}, and writes {said:?}")),
         }
@@ -5829,12 +5858,89 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
             said => broken.push(format!("{form:?} must read as {value:?} of {ty:?}, and reads as {said:?}")),
         }
     }
+    // App-declared sums whose variants happen to be named `Some` or `None` are NOT `Opt[T]`, so type-directed
+    // JSON encoding never drops `"None"` keys or unwraps `"Some"` payloads at top level or inside nested records.
+    let flag_ty = Type::Sum([(name("Everyone"), None), (name("Off"), None), (name("Some"), None)].into());
+    let scope_ty = Type::Sum([(name("All"), None), (name("None"), None)].into());
+    let tri_ty = Type::Sum([(name("All"), None), (name("None"), None), (name("Some"), Some(Type::Text))].into());
+    let nested_ty = Type::Record(
+        [
+            (name("flag"), flag_ty.clone()),
+            (name("opt"), opt_int.clone()),
+            (name("scope"), scope_ty.clone()),
+            (name("tri"), tri_ty.clone()),
+        ]
+        .into(),
+    );
+    let mut sum_app = whole_app();
+    the_record(&mut sum_app, "Order").fields.extend([
+        field("flag", flag_ty.clone()),
+        field("scope", scope_ty.clone()),
+        field("tri", tri_ty.clone()),
+        field("nested", nested_ty.clone()),
+    ]);
+    let flag_some = Value::Sum { variant: name("Some"), payload: None };
+    let scope_none = Value::Sum { variant: name("None"), payload: None };
+    let tri_some = Value::Sum { variant: name("Some"), payload: Some(Box::new(words("hi"))) };
+    let nested_val = Value::Record(
+        [
+            (name("flag"), flag_some.clone()),
+            (name("opt"), none.clone()),
+            (name("scope"), scope_none.clone()),
+            (name("tri"), tri_some.clone()),
+        ]
+        .into(),
+    );
+    let sum_fields: BTreeMap<Name, Value> = [
+        (name("flag"), flag_some.clone()),
+        (name("scope"), scope_none.clone()),
+        (name("tri"), tri_some.clone()),
+        (name("nested"), nested_val.clone()),
+    ]
+    .into();
+    let expected_sum_json = object(vec![
+        ("flag", text("Some")),
+        (
+            "nested",
+            object(vec![
+                ("tri", some_json(text("hi"))),
+                ("flag", text("Some")),
+                ("scope", text("None")),
+            ]),
+        ),
+        ("scope", text("None")),
+        ("tri", some_json(text("hi"))),
+    ]);
+    match fields_to_json(Some(&sum_app), &order, &sum_fields) {
+        Ok(said) if said == expected_sum_json => {}
+        said => broken.push(format!("non-option sums named Some/None must write {expected_sum_json:?}, and write {said:?}")),
+    }
+    let sum_whole_ty = Type::Record(
+        [
+            (name("flag"), flag_ty),
+            (name("nested"), nested_ty),
+            (name("scope"), scope_ty),
+            (name("tri"), tri_ty),
+        ]
+        .into(),
+    );
+    match from_json(&expected_sum_json, &sum_whole_ty, depth()) {
+        Ok(Value::Record(read)) if read.iter().all(|(key, value)| sum_fields.get(key) == Some(value)) => {}
+        said => broken.push(format!("non-option sums named Some/None must round-trip from JSON, and read as {said:?}")),
+    }
 }
 
 // ---- through the skin ----
 
 /// The whole form, as an author writes it, through the one loader, with one change.
-fn loaded_with(spec: &str, score: &str, charge: &str, from: &str, to: &str) -> Result<LoadRefusal, String> {
+fn loaded_with(
+    spec: &str,
+    score: &str,
+    charge: &str,
+    paid_verify: &str,
+    from: &str,
+    to: &str,
+) -> Result<LoadRefusal, String> {
     if !spec.contains(from) {
         return Err(format!("the whole-form fixture no longer holds {from:?}"));
     }
@@ -5852,6 +5958,10 @@ fn loaded_with(spec: &str, score: &str, charge: &str, from: &str, to: &str) -> R
             path: "charge.rs".to_string(),
             text: charge.to_string(),
         },
+        BundleFile {
+            path: "paid_verify.rs".to_string(),
+            text: paid_verify.to_string(),
+        },
     ];
     match load(&bundle, &CEILINGS) {
         Ok(_) => Err(format!("changing {from:?} to {to:?} still loads")),
@@ -5865,7 +5975,12 @@ fn loaded_with(spec: &str, score: &str, charge: &str, from: &str, to: &str) -> R
 fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), String> {
     let dir = checks.join("quint-skin/shop");
     let read = |file: &str| fs::read_to_string(dir.join(file)).map_err(|why| format!("{file}: {why}"));
-    let (spec, score, charge) = (read("shop.qnt")?, read("score.rs")?, read("charge.rs")?);
+    let (spec, score, charge, paid_verify) = (
+        read("shop.qnt")?,
+        read("score.rs")?,
+        read("charge.rs")?,
+        read("paid_verify.rs")?,
+    );
     let bundle = [
         BundleFile {
             path: "shop.qnt".to_string(),
@@ -5879,6 +5994,10 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             path: "charge.rs".to_string(),
             text: charge.clone(),
         },
+        BundleFile {
+            path: "paid_verify.rs".to_string(),
+            text: paid_verify.clone(),
+        },
     ];
     match load(&bundle, &CEILINGS) {
         Ok(admitted) => {
@@ -5887,13 +6006,24 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         }
         Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
     }
-    as_each_form_writes(&spec, &score, &charge, broken);
-    // A verifier is a closed type in the library, so one the kernel does not ship is a name the type check knows nothing of.
-    match loaded_with(&spec, &score, &charge, "verifier: SignedBody(", "verifier: NoSuchVerifier(") {
-        Err(why) => broken.push(format!("a route's verifier the kernel does not ship: {why}")),
-        Ok(LoadRefusal::Spec(refusal)) if format!("{:?}", refusal.reason) == "UnknownName" => {}
+    as_each_form_writes(&spec, &score, &charge, &paid_verify, broken);
+    // A route naming an undeclared verifying module is refused by the loader's checks.
+    match loaded_with(
+        &spec,
+        &score,
+        &charge,
+        &paid_verify,
+        "middleware: \"paid_verify\"",
+        "middleware: \"no_such_verifier\"",
+    ) {
+        Err(why) => broken.push(format!("a route naming an undeclared verifying module: {why}")),
+        Ok(LoadRefusal::Checks(LoaderRefusal {
+            kind: Kind::Door,
+            problem: Problem::Undeclared(missing),
+            ..
+        })) if missing == name("no_such_verifier") => {}
         Ok(refusal) => broken.push(format!(
-            "a route's verifier the kernel does not ship, through the one loader, was refused as {refusal:?}"
+            "a route naming an undeclared verifying module, through the one loader, was refused as {refusal:?}"
         )),
     }
     let cases: [(&str, &str, &str, Kind, Problem); 12] = [
@@ -5907,7 +6037,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         (
             "two routes on one path, running two actions",
             "Route({ name: \"paid_hook\",",
-            "Route({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    Route({ name: \"paid_hook\",",
+            "Route({ name: \"other_hook\", path: \"/hooks/paid\", middleware: \"paid_verify\", params: [], keys: [\"hook_key\"], event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    Route({ name: \"paid_hook\",",
             Kind::Integration,
             Problem::TwoRoutesOnOnePath(name("other_hook")),
         ),
@@ -5926,11 +6056,11 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             Problem::RouteMoveNeverRuns(name("close")),
         ),
         (
-            "a route whose key is read from no header's name",
-            "header: \"x-signature\", event_id: None",
-            "header: \"x signature\", event_id: None",
+            "a route that names no verifying middleware",
+            "middleware: \"paid_verify\"",
+            "middleware: \"\"",
             Kind::Integration,
-            Problem::RouteHeaderNotAName,
+            Problem::RouteWithoutMiddleware,
         ),
         (
             "a superstate of an undeclared status",
@@ -5983,7 +6113,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         ),
     ];
     for (what, from, to, kind, problem) in cases {
-        match loaded_with(&spec, &score, &charge, from, to) {
+        match loaded_with(&spec, &score, &charge, &paid_verify, from, to) {
             Err(why) => broken.push(format!("{what}: {why}")),
             Ok(LoadRefusal::Checks(LoaderRefusal {
                 kind: refused_by,
@@ -6007,20 +6137,22 @@ fn same_as_written<T: PartialEq + std::fmt::Debug>(what: &str, lowered: &T, writ
     }
 }
 
-/// A route as the fixtures write one: signed over its body with HMAC-SHA256, its key `hook_key`, and one move that
+/// A route as the fixtures write one: verified by `paid_verify` with its key `hook_key`, and one move that
 /// always runs on the record the body's `/id` names.
 fn signed_route(route: &str, path: &str, record: &str, action: &str) -> Route {
     Route {
         name: name(route),
         path: path.to_string().into(),
         verifier: Verifier {
-            kind: VerifierKind::RequestSignature {
-                digest: Digest::Sha256,
-                prefix: "sha256=".to_string().into(),
-                signed_time: None,
+            middleware: Some(name("paid_verify")),
+            params: {
+                let mut params = SortedMap::new();
+                params.insert(name("digest"), "sha256".into());
+                params.insert(name("header"), "x-signature".into());
+                params.insert(name("prefix"), "sha256=".into());
+                params
             },
-            key: name("hook_key"),
-            header: "x-signature".into(),
+            keys: vec![name("hook_key")],
         },
         event_id: None,
         moves: vec![HookMove {
@@ -6178,6 +6310,14 @@ fn module_contracts_as_written(score_constraint_never_fails: bool) -> Vec<Module
             },
             input: Type::Record([(name("amount"), Type::Int)].into()),
             answer: Type::Bool,
+            constraints: Vec::new(),
+        },
+        ModuleContract {
+            name: name("paid_verify"),
+            source_hash: bytes_of("bb5e4855d944f40195a5eb2bdcc80a961049c9b8d9a2d06cb6990acf1445e31e"),
+            form: ModuleForm::Verifying,
+            input: verifying_input(),
+            answer: verifying_answer(),
             constraints: Vec::new(),
         },
     ]
@@ -6460,7 +6600,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
 
 /// What the file writes only one way, written another way, so that each form the file does not use, and each of
 /// the four paths apart from the others, shows what it lowers to.
-fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<String>) {
+fn as_each_form_writes(spec: &str, score: &str, charge: &str, paid_verify: &str, broken: &mut Vec<String>) {
     let loads = |from: &str, to: &str| -> Option<App> {
         let bundle = [
             BundleFile {
@@ -6474,6 +6614,10 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
             BundleFile {
                 path: "charge.rs".to_string(),
                 text: charge.to_string(),
+            },
+            BundleFile {
+                path: "paid_verify.rs".to_string(),
+                text: paid_verify.to_string(),
             },
         ];
         spec.contains(from)

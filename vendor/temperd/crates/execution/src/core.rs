@@ -39,6 +39,13 @@ pub enum Event {
     },
     /// This activation's storage failed, so its `Unload` comes next, with no other node's claim behind it.
     StorageFailed(Activation),
+    /// Its database was restored at this commit, before it builds.
+    Restored {
+        /// The activation it was restored for.
+        activation: Activation,
+        /// The newest commit it holds.
+        seq: u64,
+    },
     Stopped(String),
     CloseRefused(Activation),
     FinalStored(Activation),
@@ -114,6 +121,9 @@ pub enum Event {
     },
     /// A wake asks for this actor to be loaded. It takes no mailbox place.
     WakeLoad(String),
+    /// A read of this actor asks for it to be loaded, as a wake does. If this load is what activates it, it goes as soon
+    /// as it is idle, until anything other than a read reaches it (`Slot::for_a_read`).
+    LoadToRead(String),
     /// What this finished run does about its entry.
     Planned {
         work: u64,
@@ -269,11 +279,51 @@ enum RunKind {
 
 /// Which kind of work ran last, for the turns between messages and due timers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Turn {
+pub enum Turn {
+    /// Nothing has had a turn.
     #[default]
     None,
+    /// A message's.
     Message,
+    /// A timer's. At the size cap, everything the actor owes itself.
     Timer,
+}
+
+/// What got the handler slot of an actor at its size cap, and what the core knew as it chose. All but `chosen` is
+/// read before the choice, so a wrong choice can't change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapChoice {
+    /// What started.
+    pub chosen: Chosen,
+    /// Whose turn went through last since the mark.
+    pub last: Turn,
+    /// How many messages waited.
+    pub waiting: usize,
+    /// One of them was accepted while the actor was rebuilding.
+    pub accepted_rebuilding: bool,
+    /// A retry run waited.
+    pub retry: bool,
+    /// A reconcile run waited.
+    pub reconcile: bool,
+    /// A cleanup run waited.
+    pub cleanup: bool,
+    /// A timer may have been due.
+    pub timer_due: bool,
+}
+
+/// The kind of run that got the handler slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    /// A message's handler.
+    Message,
+    /// A due timer's.
+    Timer,
+    /// A failed firing's retry run.
+    Retry,
+    /// A reconcile run.
+    Reconcile,
+    /// A cleanup run.
+    Cleanup,
 }
 
 /// Whose turn a run is at its actor's size cap. Every run with no message is the actor's own.
@@ -293,6 +343,15 @@ pub enum Stage {
     Ready,
     Rebuilding,
     Closing,
+}
+
+/// The line a waiting load is in. A message's load goes before a load with none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    /// A message waits for this load.
+    Asked,
+    /// No message waits: a wake's load, or a read's.
+    Wake,
 }
 
 /// Which of a work's two parts is still out.
@@ -327,6 +386,9 @@ pub struct CommitTimes {
     pub confirmed_ms: u64,
 }
 
+/// What a handler returned OK with: its state, its sends, and what it noted.
+type Returned = (Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>);
+
 #[derive(Debug)]
 struct Running {
     work: u64,
@@ -339,6 +401,8 @@ struct Running {
     paced: Option<String>,
     /// A message that went ahead of a due timer, because the timer's pace turned it away.
     let_by_pace: bool,
+    /// Its actor was at its size cap, and this is how the core chose it.
+    cap_choice: Option<CapChoice>,
     deadline_ms: Option<u64>,
     /// The handler has returned, and the commit waits for the bucket to confirm its entry.
     holding_entry: bool,
@@ -353,7 +417,7 @@ struct Running {
     nothing: bool,
     cancelled: bool,
     /// The handler returned OK, and its commit has not reported.
-    returned: Option<(Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>)>,
+    returned: Option<Returned>,
     /// The handler failed, or its commit did, and its rollback has not reported.
     failed: Option<String>,
     /// When it started, returned and asked to commit, so far.
@@ -391,8 +455,8 @@ struct Slot {
     last_started_ms: u64,
     /// A hook failed, so this activation closes once its tickets have left.
     hook_failed: bool,
-    /// This load waits in the queue.
-    queued: bool,
+    /// The line this load waits in, if it waits.
+    queued: Option<Line>,
     /// When this actor began waiting for room.
     room_since_ms: Option<u64>,
     /// A refused close may be tried again from this time.
@@ -418,10 +482,15 @@ struct Slot {
     cap_wait_until_ms: Option<u64>,
     /// Its storage failed, so the `Unload` that follows is no sign of another node.
     storage_failed: bool,
+    /// The last message accepted while it was rebuilding.
+    accepted_rebuilding: Option<MessageId>,
     /// It stays loaded, however long it is idle.
     pinned: bool,
     /// It goes as soon as it is idle, however long that has been.
     let_go: bool,
+    /// A read's load activated it (`Event::LoadToRead`), and nothing other than a read has reached it since: no commit that
+    /// moved its log, no timer, no pin, no entry held, no other load. It goes as soon as it is idle, unless pinned.
+    for_a_read: bool,
     /// When this activation's wake went through each stage so far, on the node's wall clock.
     woke: WakeTimes,
 }
@@ -439,7 +508,7 @@ impl Slot {
             idle_since_ms: now_ms,
             last_started_ms: now_ms,
             hook_failed: false,
-            queued: false,
+            queued: None,
             room_since_ms: None,
             close_retry_at_ms: None,
             close_sent: false,
@@ -455,8 +524,10 @@ impl Slot {
             last_turn: Turn::None,
             cap_wait_until_ms: None,
             storage_failed: false,
+            accepted_rebuilding: None,
             pinned: false,
             let_go: false,
+            for_a_read: false,
             woke: WakeTimes {
                 claim_ms: 0,
                 claimed_ms: 0,
@@ -499,10 +570,14 @@ impl Slot {
     const fn loaded(&self) -> bool {
         !matches!(self.stage, Stage::Waiting)
     }
+    /// Whether the actor holds one of the node's load places. Its activation hook (`Building`)
+    /// holds none, as a rebuild holds none: a hook may wait on another actor's load, such as its
+    /// app's control actor's on the same node, and a hook holding a place would hold that load up
+    /// behind itself until the hook limit cut it off.
     const fn loading(&self) -> bool {
         matches!(
             self.stage,
-            Stage::Claiming | Stage::Restoring | Stage::Starting | Stage::Building
+            Stage::Claiming | Stage::Restoring | Stage::Starting
         )
     }
     const fn log_full(&self, config: &Config) -> bool {
@@ -597,8 +672,10 @@ pub struct Execution {
     paces: pace::Paces,
     /// Which actors' runs failed at their databases' size cap.
     caps: cap::Caps,
-    /// Actors waiting to load, oldest first.
-    queue: VecDeque<String>,
+    /// Actors a message waits for, waiting to load, oldest first.
+    asked: VecDeque<String>,
+    /// Actors waiting to load with no message (a wake's or a read's), oldest first. They load after `asked`.
+    wakes: VecDeque<String>,
     /// How many of them are waiting for room.
     room_waiting: usize,
     /// Which actor each piece of outstanding work belongs to.
@@ -622,7 +699,8 @@ impl Execution {
             actors: BTreeMap::new(),
             paces: pace::Paces::new(),
             caps: cap::Caps::new(),
-            queue: VecDeque::new(),
+            asked: VecDeque::new(),
+            wakes: VecDeque::new(),
             room_waiting: 0,
             owners: BTreeMap::new(),
             next_work: 1,
@@ -675,11 +753,12 @@ impl Execution {
     }
     /// A message for one more actor would load with no wait for room, at the cost of unloading an
     /// idle actor if it has to. A node that admits nothing says so too, because `receive` refuses
-    /// with the reason that is true, and that reason is not lack of room.
+    /// with the reason that is true, and that reason is not lack of room. Queued wakes take no room from it, since a
+    /// message's load goes before theirs.
     #[must_use]
     pub fn has_room(&self) -> bool {
         !self.admitting
-            || self.loaded_count() + self.queue.len() < self.config.loaded_limit
+            || self.loaded_count() + self.asked.len() < self.config.loaded_limit
             || self
                 .actors
                 .values()
@@ -704,9 +783,13 @@ impl Execution {
     pub fn stage(&self, actor: &str) -> Option<Stage> {
         self.actors.get(actor).map(|s| s.stage)
     }
-    /// The actors waiting in the load queue, oldest first, for the same node (v2's own patch, decision 188).
-    pub fn queued(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
-        self.queue.iter().map(String::as_str)
+    /// The actors waiting to load, in their two lines: those a message waits for, then those with none, each oldest
+    /// first, for the same node (v2's own patch, decision 188).
+    pub fn queued(&self) -> [impl DoubleEndedIterator<Item = &str> + ExactSizeIterator + Clone; 2] {
+        [
+            self.asked.iter().map(String::as_str),
+            self.wakes.iter().map(String::as_str),
+        ]
     }
     #[must_use]
     pub fn view(&self, actor: &str) -> Option<View> {
@@ -733,6 +816,12 @@ impl Execution {
             run_open: s.run.is_some(),
             let_by_pace: s.run.as_ref().is_some_and(|r| r.let_by_pace),
         })
+    }
+    /// The run open now on this actor started at the size cap, and this is how the core chose it. Its own reader, not
+    /// a field of [`View`], so the views other crates build by hand are unchanged.
+    #[must_use]
+    pub fn cap_choice(&self, actor: &str) -> Option<CapChoice> {
+        self.actors.get(actor)?.run.as_ref()?.cap_choice.clone()
     }
     /// This actor is held back by its log, with no handler running to hold the log open.
     #[must_use]
@@ -788,7 +877,7 @@ impl Execution {
                 due(at);
             }
             if s.idle() && s.close_retry_at_ms.is_none() {
-                if s.let_go {
+                if s.let_go || (s.for_a_read && !s.pinned) {
                     due(now.mono_ms);
                 } else if !s.pinned {
                     due(s.idle_since_ms + self.config.idle_ms);
@@ -876,6 +965,7 @@ impl Execution {
             Event::Pin(actor) => {
                 if let Some(s) = self.actors.get_mut(&actor) {
                     s.pinned = true;
+                    s.for_a_read = false;
                 }
             }
             Event::Unpin(actor) => {
@@ -901,6 +991,13 @@ impl Execution {
                     && s.holds(&a)
                 {
                     s.storage_failed = true;
+                }
+            }
+            Event::Restored { activation, seq } => {
+                if self.caps.restored(&activation.actor, seq)
+                    && let Some(s) = self.actors.get_mut(&activation.actor)
+                {
+                    s.cap_wait_until_ms = None;
                 }
             }
             Event::Unload { actor, .. } => {
@@ -987,6 +1084,7 @@ impl Execution {
                     && s.holds(&a)
                 {
                     s.timer_due = true;
+                    s.for_a_read = false;
                     self.try_start(now_ms, &a.actor);
                 }
             }
@@ -995,6 +1093,7 @@ impl Execution {
                     && s.holds(&a)
                 {
                     s.reconcile = true;
+                    s.for_a_read = false;
                     self.try_start(now_ms, &a.actor);
                 }
             }
@@ -1005,10 +1104,12 @@ impl Execution {
                     if !s.cleanups.contains(&entry) {
                         s.cleanups.push_back(entry);
                     }
+                    s.for_a_read = false;
                     self.try_start(now_ms, &activation.actor);
                 }
             }
-            Event::WakeLoad(actor) => self.wake_load(now_ms, actor),
+            Event::WakeLoad(actor) => self.wake_load(now_ms, actor, false),
+            Event::LoadToRead(actor) => self.wake_load(now_ms, actor, true),
             Event::Planned {
                 work,
                 current,
@@ -1052,7 +1153,7 @@ impl Execution {
             return;
         }
         // Past this many waiters, a message that needs a new actor fails at once.
-        let needs_room = slot.is_none_or(|s| s.stage == Stage::Waiting && !s.queued);
+        let needs_room = slot.is_none_or(|s| s.stage == Stage::Waiting && s.queued.is_none());
         if needs_room
             && self.loaded_count() >= self.config.loaded_limit
             && self.room_waiting >= self.config.room_waiters
@@ -1071,6 +1172,9 @@ impl Execution {
             .actors
             .entry(actor.clone())
             .or_insert_with(|| Slot::new(now_ms));
+        if s.stage == Stage::Rebuilding {
+            s.accepted_rebuilding = Some(m.id);
+        }
         s.mailbox.push_back(m);
         s.idle_since_ms = now_ms;
         s.cap_wait_until_ms = None;
@@ -1082,12 +1186,15 @@ impl Execution {
             _ => {}
         }
     }
-    /// Loading for a wake is a load like any other. Past the limit on waiters, or while the actor
+    /// Loading for a wake is a load like any other, except that it goes after the loads messages
+    /// asked for and leaves them the last places (`pump_loads`). Past the limit on waiters, or while the actor
     /// waits at its size cap or keeps the next turn there for a message, it is refused, the entry
     /// stays, and a later scan tries again.
-    fn wake_load(&mut self, now_ms: u64, actor: String) {
+    /// A load of this actor with no message: a wake's, or a read's (`for_a_read`), which marks the actor to go once idle
+    /// only if this load is what activates it, and an ordinary load clears that mark.
+    fn wake_load(&mut self, now_ms: u64, actor: String, for_a_read: bool) {
         let slot = self.actors.get(&actor);
-        let needs_room = slot.is_none_or(|s| s.stage == Stage::Waiting && !s.queued);
+        let needs_room = slot.is_none_or(|s| s.stage == Stage::Waiting && s.queued.is_none());
         if !self.admitting
             || self.caps.own_from(&actor).is_some_and(|from| now_ms < from)
             || (needs_room
@@ -1102,7 +1209,13 @@ impl Execution {
             .entry(actor.clone())
             .or_insert_with(|| Slot::new(now_ms));
         s.woken = true;
+        if !for_a_read {
+            s.for_a_read = false;
+        }
         if s.stage == Stage::Waiting {
+            if for_a_read && s.queued.is_none() && s.mailbox.is_empty() && !s.pinned {
+                s.for_a_read = true;
+            }
             if s.mailbox.is_empty() {
                 self.caps.took(now_ms, &actor, Turn::Timer);
             }
@@ -1149,35 +1262,78 @@ impl Execution {
         let Some(s) = self.actors.get_mut(actor) else {
             return;
         };
-        if s.queued {
-            return;
+        let line = if s.mailbox.is_empty() {
+            Line::Wake
+        } else {
+            Line::Asked
+        };
+        match s.queued {
+            // A message now waits for a wake's load, so the load moves to the line of loads a message asked for.
+            Some(Line::Wake) if line == Line::Asked => {
+                s.queued = Some(Line::Asked);
+                self.wakes.retain(|a| a != actor);
+                self.asked.push_back(actor.to_owned());
+                return;
+            }
+            Some(_) => return,
+            None => {}
         }
-        s.queued = true;
+        s.queued = Some(line);
         // Leftover work holds this load back, and the wait for room applies to it.
         if !s.in_flight.is_empty() {
             self.reached.hit(Probe::LoadBehindLeftoverWork);
             s.room_since_ms = Some(now_ms);
             self.room_waiting += 1;
         }
-        self.queue.push_back(actor.to_owned());
+        self.line(line).push_back(actor.to_owned());
     }
-    /// Start each load that can start now, oldest first.
+    const fn line(&mut self, line: Line) -> &mut VecDeque<String> {
+        match line {
+            Line::Asked => &mut self.asked,
+            Line::Wake => &mut self.wakes,
+        }
+    }
+    /// Start each load that can start now: first the loads a message asked for, oldest first, then the loads with no
+    /// message (a wake's or a read's), oldest first. A load with no message may not take the node's last
+    /// `loading_limit` places (all but one, on a node with no more places than that), so a message's load finds a
+    /// place once the loads before it end, however many wakes wait. Its cost: while messages' loads keep every load
+    /// place busy, a wake waits.
     fn pump_loads(&mut self, now_ms: u64) {
-        if self.queue.is_empty() || self.booting {
+        if (self.asked.is_empty() && self.wakes.is_empty()) || self.booting {
             return;
         }
+        let limit = self.config.loaded_limit;
+        let wake_places = limit
+            .saturating_sub(self.config.loading_limit)
+            .max(1)
+            .min(limit);
+        if self.pump_line(now_ms, Line::Asked, limit) {
+            self.pump_line(now_ms, Line::Wake, wake_places);
+        }
+    }
+    /// Start the loads of one line, oldest first, while fewer than `limit` actors are loaded. False when the loading
+    /// limit or `limit` stopped it.
+    fn pump_line(&mut self, now_ms: u64, line: Line, limit: usize) -> bool {
         let mut i = 0;
         let mut loading = self.loading_count();
         let mut loaded = None;
-        while let Some(actor) = self.queue.get(i).cloned() {
+        while let Some(actor) = self.line(line).get(i).cloned() {
             let Some(s) = self.actors.get_mut(&actor) else {
-                self.queue.remove(i);
+                self.line(line).remove(i);
                 continue;
             };
             if !s.wants_load() || s.stage != Stage::Waiting {
                 Self::unqueue(s, &mut self.room_waiting);
-                self.queue.remove(i);
+                self.line(line).remove(i);
                 self.remove_if_done(&actor);
+                continue;
+            }
+            // Every message for it was refused while it waited, and a wake still wants it: it waits on as a wake's
+            // load, at the back of that line.
+            if line == Line::Asked && s.mailbox.is_empty() {
+                s.queued = Some(Line::Wake);
+                self.asked.remove(i);
+                self.wakes.push_back(actor);
                 continue;
             }
             if !s.in_flight.is_empty() {
@@ -1186,18 +1342,26 @@ impl Execution {
             }
             if loading >= self.config.loading_limit {
                 self.reached.hit(Probe::LoadingLimitReached);
-                break;
+                return false;
             }
-            let count =
-                *loaded.get_or_insert_with(|| self.actors.values().filter(|s| s.loaded()).count());
+            let count = *loaded.get_or_insert_with(|| self.loaded_count());
             let Some(s) = self.actors.get_mut(&actor) else {
-                break;
+                return false;
             };
             if count >= self.config.loaded_limit {
                 self.reached.hit(Probe::NodeFull);
-                self.start_room_waits(now_ms, i);
+                self.start_room_waits(now_ms);
                 self.make_room();
-                break;
+                return false;
+            }
+            // Only a wake's line stops below the node's limit. The node is not full, so the wake waits in its line
+            // with no wait for room, and an idle actor is closed for it only when that frees a place a wake may take.
+            if count >= limit {
+                self.reached.hit(Probe::WakeLeftRoom);
+                if count == limit {
+                    self.make_room();
+                }
+                return false;
             }
             Self::unqueue(s, &mut self.room_waiting);
             s.stage = Stage::Claiming;
@@ -1207,20 +1371,21 @@ impl Execution {
             };
             // The newest message's lookup is the freshest read of the record this node has.
             let known = s.mailbox.back().and_then(|m| m.known_owner);
-            self.queue.remove(i);
+            self.line(line).remove(i);
             self.out.push(Effect::Claim { actor, known });
             loading += 1;
             loaded = Some(count + 1);
         }
+        true
     }
-    /// The node is full, so every actor from this place in the queue on waits for room, and
-    /// each one's limit runs from now. Counting only the first would leave the limit on
-    /// waiters unreached, and give each actor behind it a wait of its own at the front.
-    fn start_room_waits(&mut self, now_ms: u64, from: usize) {
-        if self.room_waiting >= self.queue.len() {
+    /// The node is full, so every actor waiting to load waits for room, and each one's limit runs
+    /// from now. Counting only the first would leave the limit on waiters unreached, and give
+    /// each actor behind it a wait of its own at the front.
+    fn start_room_waits(&mut self, now_ms: u64) {
+        if self.room_waiting >= self.asked.len() + self.wakes.len() {
             return;
         }
-        for actor in self.queue.iter().skip(from) {
+        for actor in self.asked.iter().chain(&self.wakes) {
             if let Some(s) = self.actors.get_mut(actor)
                 && s.room_since_ms.is_none()
             {
@@ -1230,7 +1395,7 @@ impl Execution {
         }
     }
     const fn unqueue(s: &mut Slot, room_waiting: &mut usize) {
-        s.queued = false;
+        s.queued = None;
         if s.room_since_ms.take().is_some() {
             *room_waiting -= 1;
         }
@@ -1314,6 +1479,7 @@ impl Execution {
             s.idle_since_ms = now_ms;
             s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
+            s.for_a_read &= !s.timer_due;
             if woke {
                 s.woke.ready_ms = self.wall_ms;
                 self.out.push(Effect::Woke {
@@ -1388,6 +1554,20 @@ impl Execution {
         // with all of these, and who went through last says whose turn it is.
         let at_cap = self.caps.last(actor);
         let last_turn = at_cap.unwrap_or(s.last_turn);
+        // What waits, taken before anything is chosen, for the report of the choice.
+        let knew = at_cap.map(|last| CapChoice {
+            chosen: Chosen::Message,
+            last,
+            waiting: s.mailbox.len(),
+            accepted_rebuilding: s
+                .mailbox
+                .iter()
+                .any(|m| s.accepted_rebuilding == Some(m.id)),
+            retry: s.retry.is_some(),
+            reconcile: s.reconcile,
+            cleanup: !s.cleanups.is_empty(),
+            timer_due: s.timer_due,
+        });
         let library = if at_cap == Some(Turn::Timer) && !s.mailbox.is_empty() {
             None
         } else if let Some(firing) = s.retry.take() {
@@ -1443,6 +1623,14 @@ impl Execution {
         if kind == RunKind::Timer {
             s.timer_due = false;
         }
+        let chosen = match &kind {
+            RunKind::Message => Chosen::Message,
+            RunKind::Timer => Chosen::Timer,
+            RunKind::Library(LibraryRun::Retry(_)) => Chosen::Retry,
+            RunKind::Library(LibraryRun::Reconcile) => Chosen::Reconcile,
+            RunKind::Library(LibraryRun::Cleanup { .. }) => Chosen::Cleanup,
+        };
+        let cap_choice = knew.map(|knew| CapChoice { chosen, ..knew });
         let turn_before = s.last_turn;
         match kind {
             RunKind::Message => s.last_turn = Turn::Message,
@@ -1463,6 +1651,7 @@ impl Execution {
             message: message.as_ref().map(|m| m.id),
             paced,
             let_by_pace,
+            cap_choice,
             deadline_ms: message
                 .as_ref()
                 .and_then(|m| m.limit_ms)
@@ -1612,6 +1801,7 @@ impl Execution {
         let message = run.message;
         if log_frames != s.log_frames {
             s.log_resettable = false;
+            s.for_a_read = false;
         }
         s.log_frames = log_frames;
         s.idle_since_ms = now_ms;
@@ -1648,6 +1838,7 @@ impl Execution {
             // The next run starts in this step, so the turn rule has to see this deadline now.
             s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
+            s.for_a_read &= !s.timer_due;
             self.out.push(Effect::TimersCommitted {
                 activation: activation.clone(),
                 change,
@@ -1715,6 +1906,9 @@ impl Execution {
         run.retire = retire;
         if wait {
             run.holding_entry = true;
+            if let Some(s) = self.actors.get_mut(&actor) {
+                s.for_a_read = false;
+            }
         } else {
             self.out.push(Effect::Commit {
                 work,
@@ -1934,6 +2128,7 @@ impl Execution {
         s.log_resettable = false;
         s.pinned = false;
         s.let_go = false;
+        s.for_a_read = false;
         if !tickets.is_empty() {
             self.reached.hit(Probe::FenceDroppedTickets);
         }
@@ -2031,6 +2226,7 @@ impl Execution {
         s.log_resettable = false;
         s.pinned = false;
         s.let_go = false;
+        s.for_a_read = false;
         self.out.push(Effect::DropInstance(a.actor.clone()));
         self.settle(now_ms, &a.actor);
     }
@@ -2086,7 +2282,10 @@ impl Execution {
     }
     fn remove_if_done(&mut self, actor: &str) {
         let done = self.actors.get(actor).is_some_and(|s| {
-            s.stage == Stage::Waiting && !s.wants_load() && s.in_flight.is_empty() && !s.queued
+            s.stage == Stage::Waiting
+                && !s.wants_load()
+                && s.in_flight.is_empty()
+                && s.queued.is_none()
         });
         if done {
             self.actors.remove(actor);
@@ -2177,9 +2376,9 @@ impl Execution {
             if s.room_since_ms.take().is_some() {
                 self.room_waiting -= 1;
             }
-            s.queued = false;
-            let name = actor.to_owned();
-            self.queue.retain(|a| *a != name);
+            if let Some(line) = s.queued.take() {
+                self.line(line).retain(|a| a != actor);
+            }
             self.refuse_mailbox(actor, &RefuseReason::AtCapacity);
             self.refuse_wake(actor);
             self.remove_if_done(actor);
@@ -2199,7 +2398,9 @@ impl Execution {
             }
         }
         let idle_long_enough = !s.pinned && now_ms >= s.idle_since_ms + config.idle_ms;
-        if s.idle() && s.close_retry_at_ms.is_none() && (s.let_go || idle_long_enough) {
+        let read_done = s.for_a_read && !s.pinned;
+        if s.idle() && s.close_retry_at_ms.is_none() && (s.let_go || read_done || idle_long_enough)
+        {
             self.reached.hit(Probe::IdleClose);
             self.send_close(actor);
         }

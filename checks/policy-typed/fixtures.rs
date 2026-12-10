@@ -11,11 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, load};
+use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
-use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
     ActionRef, AppChange, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
@@ -242,9 +242,15 @@ fn partner() -> Who {
     Who::ImportedApp(name(PARTNER))
 }
 
+/// A permit whose condition reads its move's input, which the loader refuses. The door still reads the input under its
+/// own key.
+fn reads_the_input() -> Statement {
+    let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
+    moves(Decision::Permit, person_kind(), NOTE, &[LABEL], Some(label_is_ok))
+}
+
 fn statements() -> Vec<Statement> {
     use Decision::{Forbid, Permit};
-    let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
     let every_change = CHANGES.map(|(_, of)| change(Permit, person_kind(), of));
     let mut all = vec![
         moves(Permit, person_kind(), NOTE, &[OPEN], None),
@@ -253,7 +259,6 @@ fn statements() -> Vec<Statement> {
         moves(Permit, staff(), NOTE, &[BANNED], None),
         moves(Forbid, reviewer(), NOTE, &[BANNED], None),
         moves(Permit, reviewer(), NOTE, &[BANNED], None),
-        moves(Permit, person_kind(), NOTE, &[LABEL], Some(label_is_ok)),
         reads(Permit, person_kind(), NOTE, only(&[TITLE]), None),
         reads(Permit, staff(), NOTE, ReadFields::All, None),
         reads(Permit, reviewer(), NOTE, ReadFields::All, None),
@@ -361,6 +366,10 @@ fn the_loader(broken: &mut Vec<String>) {
         Err(refusal) if refusal.problem == Problem::ActionOfAnotherRecord(name(OTHER_OPEN)) => {}
         other => broken.push(format!("a statement on another record's action: {other:?}")),
     }
+    match check_app(&with(reads_the_input()), &CEILINGS) {
+        Err(refusal) if refusal.problem == Problem::PolicyReadsInput(name(KEY)) && refusal.within == name(NOTE) => {}
+        other => broken.push(format!("a condition on its move's own input: {other:?}")),
+    }
     let field_gone = Expr::Field {
         of: Box::new(Expr::This),
         record: name(NOTE),
@@ -407,11 +416,18 @@ fn the_library(broken: &mut Vec<String>) {
         path: path.to_owned(),
         text: text.to_owned(),
     };
-    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+    let (Ok(spec), Ok(score), Ok(charge), Ok(paid_verify)) =
+        (read("shop.qnt"), read("score.rs"), read("charge.rs"), read("paid_verify.rs"))
+    else {
         broken.push("the whole-form fixture does not read".to_owned());
         return;
     };
-    let bundle = [file("shop.qnt", &spec), file("score.rs", &score), file("charge.rs", &charge)];
+    let bundle = [
+        file("shop.qnt", &spec),
+        file("score.rs", &score),
+        file("charge.rs", &charge),
+        file("paid_verify.rs", &paid_verify),
+    ];
     let policy = match load(&bundle, &CEILINGS) {
         Ok(admitted) => admitted.ir.policy,
         Err(refusal) => {
@@ -443,7 +459,12 @@ fn the_library(broken: &mut Vec<String>) {
         return;
     }
     let with_changes = spec.replace(last, &format!("{last}{written}"));
-    let bundle = [file("shop.qnt", &with_changes), file("score.rs", &score), file("charge.rs", &charge)];
+    let bundle = [
+        file("shop.qnt", &with_changes),
+        file("score.rs", &score),
+        file("charge.rs", &charge),
+        file("paid_verify.rs", &paid_verify),
+    ];
     let policy = match load(&bundle, &CEILINGS) {
         Ok(admitted) => admitted.ir.policy,
         Err(refusal) => {
@@ -523,6 +544,7 @@ fn principal_of(who: &Principal, groups: &[&str], roles: &[&str]) -> RequestPrin
         groups: groups.iter().map(|group| name(group)).collect(),
         roles: roles.iter().map(|role| name(role)).collect(),
         owner: false,
+        only_roles: None,
     }
 }
 
@@ -544,7 +566,7 @@ fn person(called: &str) -> Principal {
 }
 
 fn moves_decide(broken: &mut Vec<String>) {
-    let authorizer = CedarAuthorizer::new(&app(), POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&with(reads_the_input()), POLICY_WORK.value());
     let alice = person("alice");
     let ok = || vec![(KEY, text("ok"))];
     let partner_app = Principal::verified(CallerKind::App, id(PARTNER_ID), None);
@@ -999,39 +1021,258 @@ fn values_as_read(broken: &mut Vec<String>) {
     }
 }
 
-/// Each part of a statement Cedar has no form for errors the statement when it is reached, under a permit that
-/// matches, so it can never be skipped as if it did not apply.
-fn no_form_is_never_skipped(broken: &mut Vec<String>) {
+/// Each part Cedar has no form for that a statement's condition may hold once the loader's other rules are met, as the
+/// whole condition or within one, each named as the loader names it.
+fn no_form_parts() -> Vec<(&'static str, Expr)> {
     let one = || Box::new(int(1));
-    let bound = || Expr::Bound(name("item"));
-    let forms = [
-        ("a binder", bound()),
-        ("a table", Expr::Table(name(NOTE))),
-        ("a next table", Expr::NextTable(name(NOTE))),
-        ("division", Expr::Binary(BinaryOp::Divide, one(), one())),
-        ("remainder", Expr::Binary(BinaryOp::Remainder, one(), one())),
-        ("a union", Expr::Binary(BinaryOp::Union, one(), one())),
-        ("an intersection", Expr::Binary(BinaryOp::Intersection, one(), one())),
-        ("a difference", Expr::Binary(BinaryOp::Difference, one(), one())),
-        ("an append", Expr::Binary(BinaryOp::Append, one(), one())),
-        ("a concat", Expr::Binary(BinaryOp::Concat, one(), one())),
-        ("a position", Expr::Binary(BinaryOp::At, one(), one())),
-        ("a map's value", Expr::Binary(BinaryOp::Get, one(), one())),
-        ("a child's id", Expr::Binary(BinaryOp::ChildId, one(), one())),
-        ("a size", Expr::Unary(UnaryOp::Size, one())),
-        ("a length", Expr::Unary(UnaryOp::Length, one())),
-        ("a head", Expr::Unary(UnaryOp::Head, one())),
-        ("a tail", Expr::Unary(UnaryOp::Tail, one())),
-        ("a map's keys", Expr::Unary(UnaryOp::Keys, one())),
+    let the_person = || Box::new(Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))));
+    // A list of people made in the condition, since a spec may write no user as a literal.
+    let people = || Box::new(Expr::Many(ManyOp::MakeList, vec![*the_person()]));
+    let is_the_person = || Box::new(Expr::Binary(BinaryOp::Equal, Box::new(Expr::Bound(name("p"))), the_person()));
+    let bind = |op| Expr::Bind {
+        op,
+        over: people(),
+        bound: name("p"),
+        body: is_the_person(),
+    };
+    let unary = |op| Expr::Unary(op, one());
+    let binary = |op| Expr::Binary(op, one(), one());
+    let counted = Expr::Binary(
+        BinaryOp::Greater,
+        Box::new(Expr::Unary(UnaryOp::Length, Box::new(bind(BindOp::Filter)))),
+        Box::new(int(0)),
+    );
+    vec![
+        ("a filter", bind(BindOp::Filter)),
+        ("a transform", bind(BindOp::Transform)),
+        ("a quantifier", bind(BindOp::Exists)),
+        ("a quantifier", bind(BindOp::ForAll)),
+        (
+            "a fold",
+            Expr::Fold {
+                over: people(),
+                start: Box::new(int(0)),
+                total: name("n"),
+                bound: name("p"),
+                body: Box::new(Expr::Bound(name("n"))),
+            },
+        ),
+        (
+            "a match",
+            Expr::Match {
+                on: Box::new(Expr::Field {
+                    of: Box::new(Expr::This),
+                    record: name(NOTE),
+                    field: name("status"),
+                }),
+                arms: vec![MatchArm {
+                    variant: name(LIVE),
+                    bound: None,
+                    body: literal(Value::Bool(true)),
+                }],
+            },
+        ),
+        (
+            "a record with a field changed",
+            Expr::With {
+                of: Box::new(Expr::MakeRecord([(name("a"), int(1))].into())),
+                field: name("a"),
+                value: one(),
+            },
+        ),
+        ("a map", Expr::MakeMap(vec![(int(1), int(1))])),
+        (
+            "a map with a key put",
+            Expr::Put {
+                map: Box::new(Expr::MakeMap(vec![])),
+                key: one(),
+                value: one(),
+            },
+        ),
+        (
+            "a format",
+            Expr::Format {
+                template: "{}".to_owned().into(),
+                values: vec![int(1)],
+            },
+        ),
         ("a digest", Expr::Digest(one())),
         (
             "a calendar part",
             Expr::Calendar {
                 part: CalendarPart::Year,
-                of: one(),
+                of: Box::new(Expr::Context(Context::Now)),
             },
         ),
+        (
+            "the person of anyone but the caller",
+            Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::ActingFor))),
+        ),
+        ("a size", unary(UnaryOp::Size)),
+        ("a length", unary(UnaryOp::Length)),
+        ("a head", unary(UnaryOp::Head)),
+        ("a tail", unary(UnaryOp::Tail)),
+        ("a map's keys", unary(UnaryOp::Keys)),
+        ("division", binary(BinaryOp::Divide)),
+        ("remainder", binary(BinaryOp::Remainder)),
+        ("a union", binary(BinaryOp::Union)),
+        ("an intersection", binary(BinaryOp::Intersection)),
+        ("a difference", binary(BinaryOp::Difference)),
+        ("an append", binary(BinaryOp::Append)),
+        ("a concat", binary(BinaryOp::Concat)),
+        ("a position", binary(BinaryOp::At)),
+        ("a map's value", binary(BinaryOp::Get)),
+        ("a child's id", binary(BinaryOp::ChildId)),
+        ("a number Cedar can't hold", equal(literal(number(1 << 70)), int(1))),
+        ("a number Cedar can't hold", literal(Value::List(vec![number(1 << 70)]))),
+        ("a length", Expr::Many(ManyOp::And, vec![Expr::CausedBy(Cause::Request), counted])),
+    ]
+}
+
+/// A statement whose condition holds a part Cedar has no form for is refused when its app is admitted, naming the record
+/// and the part, whatever it decides and whatever it is about: the door would answer every request that reaches it with
+/// an engine error, those another permit lets through among them, the owners' own.
+fn no_form_is_refused_at_admission(broken: &mut Vec<String>) {
+    use Decision::{Forbid, Permit};
+    for (said, part) in no_form_parts() {
+        let statements = [
+            ("a permit on a move", moves(Permit, person_kind(), NOTE, &[STAMP], Some(part.clone()))),
+            ("a forbid on a move", moves(Forbid, person_kind(), NOTE, &[STAMP], Some(part.clone()))),
+            ("a permit on a read", reads(Permit, person_kind(), NOTE, only(&[SECRET]), Some(part.clone()))),
+            ("a forbid on a read", reads(Forbid, person_kind(), NOTE, ReadFields::All, Some(part))),
+        ];
+        let mut admitted = Vec::new();
+        for (of, statement) in statements {
+            let named = Problem::NoCedarForm {
+                decision: statement.decision,
+                who: statement.who.clone(),
+                what: statement.what.clone(),
+                part: said,
+            };
+            match check_app(&with(statement), &CEILINGS) {
+                Ok(()) => admitted.push(of),
+                Err(refusal) if refusal.within == name(NOTE) && refusal.problem == named => {}
+                Err(refusal) => broken.push(format!("{of} whose condition holds {said} is refused for {refusal:?}")),
+            }
+        }
+        if !admitted.is_empty() {
+            broken.push(format!("the loader admits {} whose condition holds {said}", admitted.join(", ")));
+        }
+    }
+    // Through the one loader, a spec whose condition counts who is in a list of people, as the evidence's did.
+    let read = |called: &str| fs::read_to_string(format!("checks/quint-skin/shop/{called}"));
+    let file = |path: &str, text: &str| BundleFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    };
+    let (Ok(spec), Ok(score), Ok(charge), Ok(paid_verify)) =
+        (read("shop.qnt"), read("score.rs"), read("charge.rs"), read("paid_verify.rs"))
+    else {
+        broken.push("the whole-form fixture does not read".to_owned());
+        return;
+    };
+    let after = "  pure def owner_only(t: Row, c: Ctx): bool = person_of(c.principal) == t.owner\n";
+    let condition = "  pure def among_note_owners(t: Row, c: Ctx): bool = \
+                     t.note_owners.select(p => p == person_of(c.principal)).length() > 0\n";
+    let first = "  pure val statements: List[Statement] = [\n";
+    let statement = "    { decide: Permit, who: CallerPerson, what: MovesOf({ record: \"Order\", moves: [\"pay\"] }), \
+                     when: WhenHolds(\"among_note_owners\") },\n";
+    if spec.matches(after).count() != 1 || spec.matches(first).count() != 1 {
+        broken.push("the whole-form fixture's conditions or statements are not where this writes one".to_owned());
+        return;
+    }
+    // The same statement on a condition Cedar has a form for loads where this writes it, and a spec may declare no
+    // condition that no statement names.
+    let formed = statement.replace("among_note_owners", "owner_only");
+    let with_formed = spec.replace(first, &format!("{first}{formed}"));
+    let with_condition = spec.replace(after, &format!("{after}{condition}"));
+    let with_statement = with_condition.replace(first, &format!("{first}{statement}"));
+    let bundle_of = |spec: &str| {
+        [
+            file("shop.qnt", spec),
+            file("score.rs", &score),
+            file("charge.rs", &charge),
+            file("paid_verify.rs", &paid_verify),
+        ]
+    };
+    if let Err(refusal) = load(&bundle_of(&with_formed), &CEILINGS) {
+        broken.push(format!("the whole-form fixture with one more statement on a formed condition does not load: {refusal:?}"));
+    }
+    match load(&bundle_of(&with_statement), &CEILINGS) {
+        Ok(_) => broken.push("the loader admits a spec whose condition counts the people in a list".to_owned()),
+        Err(LoadRefusal::Checks(refusal))
+            if refusal.within.as_str() == "Order" && refusal.problem == the_pay_statement_counts() => {}
+        Err(refusal) => {
+            broken.push(format!("a spec whose condition counts the people in a list is refused for {refusal:?}"));
+        }
+    }
+}
+
+/// The loader's refusal of the spec's permit on `pay` for the length its condition counts.
+fn the_pay_statement_counts() -> Problem {
+    Problem::NoCedarForm {
+        decision: Decision::Permit,
+        who: person_kind(),
+        what: What::Moves {
+            record: RecordRef(name("Order")),
+            actions: vec![ActionRef(name("pay"))],
+        },
+        part: "a length",
+    }
+}
+
+/// The loader admits a condition exactly when the door has its form, however deep it nests, in its joins and in the
+/// values it writes: one it admits is decided, one it refuses as too deep would end in an engine error, and each kind
+/// of nesting reaches the limit.
+fn admission_and_the_door_agree_on_depth(broken: &mut Vec<String>) {
+    let by_request = || Expr::CausedBy(Cause::Request);
+    let joins = |levels: usize| (0..levels).fold(by_request(), |inner, _| Expr::Many(ManyOp::And, vec![by_request(), inner]));
+    let written = |levels: usize| {
+        let value = (0..levels).fold(Value::Bool(true), |inner, _| Value::List(vec![inner]));
+        equal(literal(value.clone()), literal(value))
+    };
+    let kinds: [(&str, &dyn Fn(usize) -> Expr, usize); 2] = [("joins", &joins, 100), ("a written value", &written, 160)];
+    for (said, nested, most) in kinds {
+        let (mut admitted, mut refused) = (0, 0);
+        for levels in 1..=most {
+            let statement = moves(Decision::Permit, person_kind(), NOTE, &[STAMP], Some(nested(levels)));
+            let admits = match check_app(&with(statement.clone()), &CEILINGS) {
+                Ok(()) => true,
+                Err(refusal) if matches!(refusal.problem, Problem::NoCedarForm { part: "a condition nested too deep", .. }) => {
+                    false
+                }
+                Err(refusal) => {
+                    broken.push(format!("{said} {levels} deep are refused for {refusal:?}"));
+                    continue;
+                }
+            };
+            let authorizer = CedarAuthorizer::new(&with(statement), POLICY_WORK.value());
+            let answered = authorizer.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
+            if admits != (answered == PolicyAnswer::Permit) {
+                broken.push(format!("{said} {levels} deep: the loader admits it: {admits}; the authorizer answers {answered:?}"));
+            }
+            if admits {
+                admitted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        if admitted == 0 || refused == 0 {
+            broken.push(format!("{said}: {admitted} depths admitted and {refused} refused, so no limit was reached"));
+        }
+    }
+}
+
+/// Each part of a statement Cedar has no form for errors the statement when it is reached, under a permit that
+/// matches, so it can never be skipped as if it did not apply. A part the loader refuses for another reason is among
+/// them, should an app reach the door some other way.
+fn no_form_is_never_skipped(broken: &mut Vec<String>) {
+    let mut forms = vec![
+        ("a binder", Expr::Bound(name("item"))),
+        ("a table", Expr::Table(name(NOTE))),
+        ("a next table", Expr::NextTable(name(NOTE))),
     ];
+    forms.extend(no_form_parts());
     for (said, form) in forms {
         let mut app_with = app();
         app_with.policy.statements = vec![
@@ -1058,6 +1299,8 @@ fn main() -> ExitCode {
     let mut broken = Vec::new();
     the_loader(&mut broken);
     the_library(&mut broken);
+    no_form_is_refused_at_admission(&mut broken);
+    admission_and_the_door_agree_on_depth(&mut broken);
     moves_decide(&mut broken);
     reads_decide(&mut broken);
     reads_by_an_agents_kind(&mut broken);

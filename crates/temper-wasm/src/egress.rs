@@ -249,7 +249,7 @@ fn egress_import_for(function: &ComponentFunc, destinations: &[String]) -> Egres
 pub fn destination_labels(form: &ModuleForm) -> Vec<String> {
     match form {
         ModuleForm::Calling { destinations } => destinations.iter().map(label_of).collect(),
-        ModuleForm::Pure | ModuleForm::Signing => Vec::new(),
+        ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => Vec::new(),
     }
 }
 

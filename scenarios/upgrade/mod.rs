@@ -1,10 +1,10 @@
 //! A cluster the release before ran, upgraded in place, serves the apps it served (S-EVOLVE-04: kernel, IR and verifier
 //! releases are versioned and rollback-safe). First W-ir17-upgrade-red (Sesh and Rita, hub chat, 22 Nov 2026), on IR 17;
-//! since IR 19 (t-v2-door-middleware), on IR 18, as the release before is always the one this holds.
+//! since IR 21 (t-v2-door-middleware, decision 224), on IR 20, as the release before is always the one this holds.
 //!
-//! `ir18/ir18.freeze` is what a run of seed 0 left at 5fabdff4af, a scratch build over ed230fd699, the last build at
-//! IR 18, made by that build's own storm setup with the seed's faults held (`Run::start_set_up_before_the_faults`), the
-//! suite's apps and two more, the guarded counter and `ir18/hooked.qnt` (a counter with a signed route, whose header
+//! `ir20/ir20.freeze` is what a run of seed 0 left at 8bbb3e189, a scratch build over 43f872781, the last build at
+//! IR 20, made by that build's own storm setup with the seed's faults held (`Run::start_set_up_before_the_faults`), the
+//! suite's apps and two more, the guarded counter and `ir20/hooked.qnt` (a counter with a signed route, whose header
 //! still says it was written for the freeze), installed in three tenants; a fresh record of the first tenant's counter
 //! started; and the suite's quiet phase. Its lines are every object the bucket held then (`object`), every file that
 //! build's admission journaled (`journal`), what that build answered four deliveries to the hooked app's route
@@ -15,18 +15,23 @@
 //! The run of any seed starts on that cluster (`Run::start_upgraded`): the bucket holds those objects before any node
 //! boots, admission's store those files, and the nodes, issuers, root key and store are seed 0's; the run's own seed
 //! draws its faults and its steps. Nothing is installed again. Then:
-//! - (v) before any node boots, each bundle the freeze's verdicts store at IR 18 reads, through the kernel's one reader
+//! - (v) before any node boots, each bundle the freeze's verdicts store at IR 20 reads, through the kernel's one reader
 //!   of what it serves (`temper_kernel::served::table_of_stored`), as exactly the app today's loader makes of that
-//!   app's frozen text, said in IR 19's words (`as_said_at_19`). At IR 18 a key handle held its place; at IR 19 a key
-//!   handle is its name, a route's verifier names the header it reads, and a destination's keys go only to the signing
-//!   module it names. So a key read from IR 18 keeps its name, a route reads the header its key's place named, and a
-//!   destination reads as naming no middleware, no params and no keys. Nothing else of an app is read differently from
-//!   one release to the next, which this holds on every frozen bundle;
-//! - (iv) an update of the first tenant's counter over its IR 18 version goes through admission's parse step and its
-//!   check of the version it replaces, to the rules' step, which stops with no solver named (`gate::verdict_on`); the
-//!   same update over that version's files hashed at a version two back, or over files that are not that version, is
-//!   refused as over no version it names;
-//! - (iii) under the seed's faults, each of the four deliveries is answered what IR 18 answered, its status and its
+//!   app's frozen text (`as_said_at_21`). IR 21 replaced built-in inbound route verifiers (`VerifierKind`) with
+//!   verifying WASM middleware (`ModuleForm::Verifying`), so an IR 20 route decodes fail-closed with no middleware,
+//!   no params and no keys (Option A, a Forum post). Nothing else of an app is read differently from one
+//!   release to the next, which this holds on every frozen bundle;
+//! - (iv) an update of the first tenant's counter over its IR 20 version goes through admission's parse step and its
+//!   check of the version it replaces, to the rules' step, which stops with no solver named (`gate::verdict_on`), and
+//!   so does the same update over that version's files hashed at a version two back, as a pointer still names a version
+//!   admitted two bumps back once temper-stores wrote its app again (t-v2-ir-bump-keeps-stores-readable); over those
+//!   files hashed at a version no release has written yet, or over files that are not that version, it is refused as over
+//!   no version it names;
+//! - (vi) before any node boots, temper-stores writes each verdict the freeze journaled again with its app at this
+//!   release's IR version and no other line changed, and it is still the verdict a node serves its bundle under, which
+//!   reads as the app it read as before; a second run writes nothing; and a verdict whose app is stored at a version two
+//!   back is one temper-stores says a node does not read, and leaves as it was (t-v2-ir-bump-keeps-stores-readable);
+//! - (iii) under the seed's faults, each of the four deliveries is answered what IR 20 answered, its status and its
 //!   body, asked again a lease later while it is told 503, at most `ASKS` times; one the faults kept from any answer
 //!   in those asks is asked again after the quiet phase, and must be answered so there;
 //! - (i) every tenant's counter is asked to start a record, under the seed's faults, whatever they make of it;
@@ -46,14 +51,18 @@ use temper_check::gate::verdict_on;
 use temper_check::loader::{BundleFile, PARENT, REPLACED, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::bundle::bundle_of_files;
-use temper_ir::encoding::{IR_VERSION, IrVersion, bytes_under};
+use temper_ir::encoding::{IR_VERSION, IrVersion, StoredUnread, bytes_under};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
+use temper_ir::kinds::integration::{Integration, Verifier};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::sorted::SortedMap;
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::served::table_of_stored;
 use temper_sim::Failure;
+use temper_stores::{Why, restored_text, unread};
 
 use crate::client::To;
 use crate::suite::apps::{self, Place};
@@ -68,10 +77,13 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: a_cluster_upgraded_from_the_release_before_serves_its_apps,
 }];
 
-/// What the cluster at IR 18 left (the module's head says how it was made).
-const FREEZE: &str = include_str!("ir18/ir18.freeze");
-/// The hooked app's text as 5fabdff4af's admission was given it.
-const HOOKED: &str = include_str!("ir18/hooked.qnt");
+/// What the cluster at IR 20 left (the module's head says how it was made).
+const FREEZE: &str = include_str!("ir20/ir20.freeze");
+/// The hooked app's text as 8bbb3e189's admission was given it.
+const HOOKED: &str = include_str!("ir20/hooked.qnt");
+/// Stand-in verifying module source used only while parsing IR 20 RouteDoor specs into IR 21 (removed immediately after).
+const LEGACY_STUB: &str = "pub fn call(input: Input) -> (answer: Option<Answer>) { Some(Answer::Refused) }";
+const LEGACY_STUB_HASH: &str = "dce098755b4b09bddbe78cf2b0dd467fba42a3af436bf20a756c09042e9befb6";
 /// The seed whose run left the freeze, which names its cluster.
 const FROZEN_SEED: u64 = 0;
 /// How many times a request here is asked, a lease apart, while it is told 503.
@@ -87,30 +99,31 @@ const FAULT_REASONS: &[&str] = &["store-cannot-write", "recovery-failed"];
 type Installed = (usize, &'static str, &'static [(&'static str, &'static str)]);
 
 /// The apps the freeze's setup installed, by their places in each tenant: the storm's six (`APP_NAMES`), then the two
-/// the freeze added, each with the files it was made of at the freeze's build (`ir18/`, as 5fabdff4af held them). A
+/// the freeze added, each with the files it was made of at the freeze's build (`ir20/`, as 8bbb3e189 held them). A
 /// bundle is judged against its own text, so a later change to a suite app's text leaves what the freeze stored as it was.
 const INSTALLED: &[Installed] = &[
-    (0, "counter", &[("counter.qnt", include_str!("ir18/counter.qnt"))]),
-    (1, "relay", &[("relay.qnt", include_str!("ir18/relay.qnt"))]),
+    (0, "counter", &[("counter.qnt", include_str!("ir20/counter.qnt"))]),
+    (1, "relay", &[("relay.qnt", include_str!("ir20/relay.qnt"))]),
     (
         2,
         "pager",
         &[
-            ("pager.qnt", include_str!("ir18/pager.qnt")),
-            ("pager.rs", include_str!("ir18/pager.rs")),
+            ("pager.qnt", include_str!("ir20/pager.qnt")),
+            ("pager.rs", include_str!("ir20/pager.rs")),
         ],
     ),
-    (3, "waits", &[("waits.qnt", include_str!("ir18/waits.qnt"))]),
+    (3, "waits", &[("waits.qnt", include_str!("ir20/waits.qnt"))]),
     (
         4,
         "keyed",
         &[
-            ("keyed.qnt", include_str!("ir18/keyed.qnt")),
-            ("keyed.rs", include_str!("ir18/keyed.rs")),
+            ("keyed.qnt", include_str!("ir20/keyed.qnt")),
+            ("keyed.rs", include_str!("ir20/keyed.rs")),
+            ("bearer.rs", include_str!("ir20/bearer.rs")),
         ],
     ),
-    (5, "teller", &[("teller.qnt", include_str!("ir18/teller.qnt"))]),
-    (6, "guarded", &[("guarded.qnt", include_str!("ir18/guarded.qnt"))]),
+    (5, "teller", &[("teller.qnt", include_str!("ir20/teller.qnt"))]),
+    (6, "guarded", &[("guarded.qnt", include_str!("ir20/guarded.qnt"))]),
     (7, "hooked", &[("hooked.qnt", HOOKED)]),
 ];
 /// The hooked app's place.
@@ -122,7 +135,7 @@ struct Frozen {
     answers: Vec<Delivery>,
 }
 
-/// A delivery's URL, whether it was signed, and what IR 18 answered it: its status and its body.
+/// A delivery's URL, whether it was signed, and what IR 19 answered it: its status and its body.
 type Delivery = (String, bool, u16, Vec<u8>);
 
 fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Ending {
@@ -133,7 +146,8 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
     // Read before any node boots, and told once the run is up, so a failure here names the run's trace as any other.
     let read = each_bundle_reads_as_its_text(&frozen.upgraded)
         .map_err(|why| format!("(v) {why}"))
-        .and_then(|()| an_update_over_its_ir18_version(&frozen.upgraded).map_err(|why| format!("(iv) {why}")));
+        .and_then(|()| an_update_over_its_ir20_version(&frozen.upgraded).map_err(|why| format!("(iv) {why}")))
+        .and_then(|()| each_verdict_restored(&frozen.upgraded).map_err(|why| format!("(vi) {why}")));
     let answers = frozen.answers;
     if answers.is_empty() {
         return Ending::failed(String::new(), "nothing tested: the freeze holds no delivery".to_owned());
@@ -150,12 +164,12 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         let failure = failed(&run, why);
         return run.ended(Some(failure));
     }
-    let failure = each_delivery_answered_as_at_ir18(&mut run, answers)
+    let failure = each_delivery_answered_as_at_ir20(&mut run, answers)
         .and_then(|unanswered| {
             each_counter_starts_a_record(&mut run)?;
             no_app_failed(&mut run)?;
             quiet::settle(&mut run)?;
-            let still = each_delivery_answered_as_at_ir18(&mut run, unanswered)?;
+            let still = each_delivery_answered_as_at_ir20(&mut run, unanswered)?;
             match still.first() {
                 Some((url, ..)) => Err(failed(
                     &run,
@@ -258,11 +272,13 @@ fn hooked_place(upgraded: &Upgraded) -> Result<Place, String> {
         .ok_or_else(|| "the freeze made no hooked app".to_owned())
 }
 
-/// The app today's loader makes of these files, the first its spec as IR 18's skin wrote it, said in IR 19's words.
+/// The app today's loader makes of these files, the first its spec as IR 20's skin wrote it, said in IR 21's words
+/// (`as_said_at_21`). For IR 20 specs that declare `RouteDoor`s, each route's decoded verifier is fail-closed
+/// (`middleware: None, params: empty, keys: empty`), matching `temper_ir::encoding::before`.
 fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
     let ((path, spec), sources) = files.split_first().ok_or_else(|| "an app of no files".to_owned())?;
-    let text = as_said_at_19(spec)?;
-    let written = generate_marked_part(&text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
+    let (rewritten, had_routes) = as_said_at_21(spec);
+    let written = generate_marked_part(&rewritten).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let mut bundle = vec![BundleFile {
         path: (*path).to_owned(),
         text: written,
@@ -271,53 +287,64 @@ fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
         path: (*source).to_owned(),
         text: (*text).to_owned(),
     }));
+    if had_routes {
+        bundle.push(BundleFile {
+            path: "legacy_v.rs".to_owned(),
+            text: LEGACY_STUB.to_owned(),
+        });
+    }
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    let admitted = load(&bundle, &ceilings).map_err(|why| format!("the one loader refused {path}: {why:?}"))?;
-    Ok(admitted.ir)
+    let mut app = load(&bundle, &ceilings)
+        .map_err(|why| format!("the one loader refused {path}: {why:?}"))?
+        .ir;
+    if had_routes {
+        app.module_contracts.retain(|c| c.name.as_str() != "legacy_v");
+        for integration in &mut app.integrations {
+            if let Integration::Route(route) = integration {
+                route.verifier = Verifier {
+                    middleware: None,
+                    params: SortedMap::new(),
+                    keys: Vec::new(),
+                };
+            }
+        }
+    }
+    Ok(app)
 }
 
-/// A spec written in IR 18's Quint skin, said in IR 19's, as `temper_ir::encoding::before` reads what IR 18 stored: a
-/// key handle `KeyDoor({ name: N, place: P })` is `KeyDoor({ name: N })`, a route whose key's place was
-/// `InHeader(H)` reads `header: H` after its `key: N,`, and a destination's `reach:` line is followed by no middleware,
-/// no params and no keys. Each frozen text writes a key handle on one line and a route's key on a line of its own.
-fn as_said_at_19(spec: &str) -> Result<String, String> {
-    let mut headers: Vec<(String, String)> = vec![];
+/// Rewrites IR 20 `RouteDoor` fields (`verifier`, `key`, `header`) to IR 21's stand-in `legacy_v` verifying module
+/// so today's loader can parse every other field of the frozen IR 20 spec verbatim.
+fn as_said_at_21(spec: &str) -> (String, bool) {
+    if !spec.contains("RouteDoor(") {
+        return (spec.to_owned(), false);
+    }
     let mut said = String::new();
     for line in spec.lines() {
         let trimmed = line.trim_start();
-        let indent = line.get(..line.len() - trimmed.len()).unwrap_or_default();
-        if let Some(rest) = trimmed.strip_prefix("KeyDoor({ name: \"") {
-            let (name, place) = rest
-                .split_once("\", place: ")
-                .ok_or_else(|| format!("a key handle IR 18's skin did not write: {trimmed}"))?;
-            if let Some(header) = place.strip_prefix("InHeader(\"").and_then(|rest| rest.split_once('"')) {
-                headers.push((name.to_owned(), header.0.to_owned()));
-            }
-            said.push_str(&format!("{indent}KeyDoor({{ name: \"{name}\" }}),\n"));
+        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+        if trimmed.starts_with("verifier: ") {
+            said.push_str(&format!("{indent}middleware: \"legacy_v\", params: [], keys: [],\n"));
+            continue;
+        }
+        if trimmed.starts_with("key: ") || trimmed.starts_with("header: ") {
             continue;
         }
         said.push_str(line);
         said.push('\n');
-        if let Some(key) = trimmed
-            .strip_prefix("key: \"")
-            .and_then(|rest| rest.strip_suffix("\","))
-        {
-            let (_, header) = headers
-                .iter()
-                .find(|(name, _)| name == key)
-                .ok_or_else(|| format!("a route's key {key} has no header before it"))?;
-            said.push_str(&format!("{indent}header: \"{header}\",\n"));
-        }
-        if trimmed.starts_with("reach: ") {
-            said.push_str(&format!("{indent}middleware: None, params: [], keys: [],\n"));
-        }
     }
-    Ok(said)
+    let decl = format!(
+        "  pure val modules: List[ModuleDecl] = [{{ name: \"legacy_v\", source_hash: \"{LEGACY_STUB_HASH}\", \
+         form: VerifyingModule, input: \"\", answer: \"\", constraints: [] }}]\n"
+    );
+    if let Some(pos) = said.rfind('}') {
+        said.insert_str(pos, &decl);
+    }
+    (said, true)
 }
 
-/// The verdict admission at IR 18 journaled on each app the freeze's setup made: its place, its bundle and the record.
+/// The verdict admission at IR 19 journaled on each app the freeze's setup made: its place, its bundle and the record.
 fn frozen_verdicts(upgraded: &Upgraded) -> Result<Vec<(usize, VerdictRecord)>, String> {
     let mut verdicts = vec![];
     for (at, place) in places(upgraded)? {
@@ -348,7 +375,7 @@ fn each_bundle_reads_as_its_text(upgraded: &Upgraded) -> Result<(), String> {
         let stored = record
             .stored
             .as_ref()
-            .ok_or_else(|| format!("the {name}'s IR 18 verdict on {} stores no IR", record.key.bundle))?;
+            .ok_or_else(|| format!("the {name}'s IR 19 verdict on {} stores no IR", record.key.bundle))?;
         let table = table_of_stored(stored).map_err(|why| {
             format!(
                 "the {name}'s bundle {}, stored at IR {}, does not read: {why:?}",
@@ -380,37 +407,43 @@ fn version_of(stored: &[u8]) -> String {
         .map_or_else(|| "none".to_owned(), |first| u64::from_be_bytes(first).to_string())
 }
 
-/// (iv): the first tenant's counter's next version, over the version IR 18 admitted, as its author proposes it: its
+/// (iv): the first tenant's counter's next version, over the version IR 20 admitted, as its author proposes it: its
 /// text, a `parent` file naming that version's hash, and that version's files under `parent/`. It goes through to the
-/// rules' step. The same proposal naming those files' hash under a version two back, which no release now reads, is
-/// refused as not over the version it names, and so is one whose files under `parent/` are not the version it names.
-fn an_update_over_its_ir18_version(upgraded: &Upgraded) -> Result<(), String> {
+/// rules' step, and so does the same proposal naming those files' hash under a version two back, which a pointer names
+/// after two bumps. One naming their hash under a version no release has written yet is refused as not over the version
+/// it names, and so is one whose files under `parent/` are not the version it names.
+fn an_update_over_its_ir20_version(upgraded: &Upgraded) -> Result<(), String> {
     let Some((_, first)) = frozen_verdicts(upgraded)?.into_iter().find(|(at, _)| *at == 0) else {
         return Err("nothing tested: the freeze made no counter".to_owned());
     };
     let counter = apps::counter()?;
     let parent = first.key.bundle.clone();
     let over = |parent: &str, replaced: &str| over_this(&counter.written, parent, replaced);
-    match over(&parent, &counter.written)? {
-        Some(why) if why.contains("no solver was named") => {}
-        other => {
-            return Err(format!(
-                "the counter's next version over its IR 18 version {parent} stopped at {other:?}, not at the rules' \
-                 step with no solver named"
-            ));
-        }
-    }
     let replaced = bundle_of_files(&[BundleFile {
         path: "counter.qnt".to_owned(),
         text: counter.written.clone(),
     }]);
-    let two_back = IrVersion(IR_VERSION.0 - 2);
-    let at_two_back = sha256(bytes_under(two_back, &replaced).as_slice()).hex();
+    let hashed_at = |version: u64| sha256(bytes_under(IrVersion(version), &replaced).as_slice()).hex();
+    let two_back = IR_VERSION.0 - 2;
+    let at_two_back = (format!("its IR 20 version named at IR {two_back}"), hashed_at(two_back));
+    for (what, parent) in [("its IR 20 version".to_owned(), parent.clone()), at_two_back] {
+        match over(&parent, &counter.written)? {
+            Some(why) if why.contains("no solver was named") => {}
+            other => {
+                return Err(format!(
+                    "the counter's next version over {what}, {parent}, stopped at {other:?}, not at the rules' step \
+                     with no solver named"
+                ));
+            }
+        }
+    }
+    let unwritten = IR_VERSION.0 + 1;
+    let at_unwritten = hashed_at(unwritten);
     let other_files = format!("// Not the version it names.\n{}", counter.written);
     for (what, parent, replaced) in [
         (
-            format!("named at IR {}", two_back.0),
-            at_two_back.as_str(),
+            format!("named at IR {unwritten}, which no release has written"),
+            at_unwritten.as_str(),
             counter.written.as_str(),
         ),
         (
@@ -428,6 +461,77 @@ fn an_update_over_its_ir18_version(upgraded: &Upgraded) -> Result<(), String> {
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// (vi): temper-stores over each verdict the freeze journaled, as a put runs it on a node before a release that moves
+/// the IR version on.
+fn each_verdict_restored(upgraded: &Upgraded) -> Result<(), String> {
+    let mut written = 0;
+    let verdicts = upgraded
+        .journaled
+        .iter()
+        .filter(|(.., name, _)| name.ends_with(".verdict"));
+    for (_, bundle, name, text) in verdicts {
+        let was = VerdictRecord::read(text).ok_or_else(|| format!("{bundle}'s {name} is no record"))?;
+        let Some(stored) = &was.stored else {
+            continue;
+        };
+        let at = version_of(stored);
+        let before = table_of_stored(stored).map_err(|why| format!("{bundle}'s {name} does not read: {why:?}"))?;
+        let restored = match restored_text(text) {
+            Ok(Some(restored)) => restored,
+            other => {
+                return Err(format!(
+                    "{bundle}'s {name}, stored at IR {at}, was not written again: {other:?}"
+                ));
+            }
+        };
+        let changed = text.lines().zip(restored.lines()).filter(|(was, now)| was != now);
+        let changed: Vec<(&str, &str)> = changed.collect();
+        let one_line = changed.len() == 1 && changed.iter().all(|(was, _)| was.starts_with("stored "));
+        if text.lines().count() != restored.lines().count() || !one_line {
+            return Err(format!(
+                "{bundle}'s {name}, written again, changed in more than its stored app's line"
+            ));
+        }
+        let files = [(name.clone(), restored.clone())];
+        let served = serving_verdict(bundle, &THIS_RELEASE, verdicts_among(bundle, &files))
+            .and_then(|record| record.stored)
+            .ok_or_else(|| format!("{bundle}'s {name}, written again, is no verdict a node serves the bundle under"))?;
+        let now = table_of_stored(&served)
+            .map_err(|why| format!("{bundle}'s {name}, written again, does not read: {why:?}"))?;
+        if version_of(&served) != IR_VERSION.0.to_string() || now.app() != before.app() {
+            return Err(format!(
+                "{bundle}'s {name}, written again from IR {at}, stores at IR {} an app {} the one it stored",
+                version_of(&served),
+                if now.app() == before.app() {
+                    "that is"
+                } else {
+                    "other than"
+                }
+            ));
+        }
+        if !matches!(restored_text(&restored), Ok(None)) {
+            return Err(format!("a second run over {bundle}'s {name} writes it again"));
+        }
+        let two_back = IR_VERSION.0 - 2;
+        let mut aged = was.clone();
+        aged.stored = Some([&two_back.to_be_bytes()[..], stored.get(8..).unwrap_or_default()].concat());
+        let aged = aged
+            .text()
+            .map_err(|why| format!("{bundle}'s {name} has no text: {why:?}"))?;
+        let named = matches!(unread(&aged), Some(Why::Unread(StoredUnread::Version(version))) if version == two_back);
+        if !named || !matches!(restored_text(&aged), Err(Why::Unread(StoredUnread::Version(_)))) {
+            return Err(format!(
+                "{bundle}'s {name}, stored at IR {two_back}, is not one temper-stores says a node does not read and leaves"
+            ));
+        }
+        written += 1;
+    }
+    if written == 0 {
+        return Err("nothing tested: the freeze journaled no verdict that stores an app".to_owned());
     }
     Ok(())
 }
@@ -454,9 +558,9 @@ fn over_this(text: &str, parent: &str, replaced: &str) -> Result<Option<String>,
     Ok(verdict_on(&bundle_of_files(&files), vec![]).refused_at)
 }
 
-/// (iii): each delivery the freeze holds is answered what IR 18 answered it, or, while the faults keep every node from
+/// (iii): each delivery the freeze holds is answered what IR 20 answered it, or, while the faults keep every node from
 /// answering it, handed back to be asked again once they stop.
-fn each_delivery_answered_as_at_ir18(run: &mut Run, answers: Vec<Delivery>) -> Result<Vec<Delivery>, Failure> {
+fn each_delivery_answered_as_at_ir20(run: &mut Run, answers: Vec<Delivery>) -> Result<Vec<Delivery>, Failure> {
     let mut unanswered = vec![];
     for delivery in answers {
         let (url, signed, status, body) = &delivery;
@@ -480,7 +584,7 @@ fn each_delivery_answered_as_at_ir18(run: &mut Run, answers: Vec<Delivery>) -> R
                 return Err(failed(
                     run,
                     format!(
-                        "the {how} delivery to {url} was answered {:?} where IR 18 answered {status} {}",
+                        "the {how} delivery to {url} was answered {:?} where IR 19 answered {status} {}",
                         said.map(|said| (said.status, String::from_utf8_lossy(&said.body).into_owned())),
                         String::from_utf8_lossy(body)
                     ),

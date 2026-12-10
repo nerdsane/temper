@@ -163,6 +163,15 @@ async fn write(
     store.wait_out_delay("PUT", &key).await;
     store.note("PUT", &key);
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // R2's status and body for an empty upload that named no length (a staging bucket, 1 December 2026).
+    if header("content-length").is_none() {
+        let body = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>MissingContentLength</Code>"#,
+            "<Message>You must provide the Content-Length HTTP header.</Message></Error>",
+        );
+        let xml = [("content-type", "application/xml")];
+        return (StatusCode::LENGTH_REQUIRED, xml, body).into_response();
+    }
     let condition = match (header("if-none-match"), header("if-match")) {
         (Some("*"), None) => Condition::Absent,
         (None, Some(tag)) => Condition::Matches(tag.into()),

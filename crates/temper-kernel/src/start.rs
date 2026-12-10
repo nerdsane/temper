@@ -13,7 +13,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
-use crate::scope::RunningScope;
+use crate::scope::{ActorId, AppId, RunningScope};
 use crate::status::{ActorReport, MissesHeard, Placed};
 use crate::{MachineError, NodeRow, OnNode, Row, Txn};
 
@@ -712,6 +712,10 @@ impl Txn for NothingStored {
         Ok(Vec::new())
     }
     fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        self.wrote = true;
+        Ok(())
+    }
+    fn send_to_app(&mut self, _app: AppId, _to: &ActorId, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.wrote = true;
         Ok(())
     }

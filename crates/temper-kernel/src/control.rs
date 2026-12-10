@@ -43,10 +43,12 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
+use crate::caller::{ANONYMOUS, CauseStanding};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveMachine, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    every_commit, kernel_request, kernel_set, platform_principal,
+    CommitKey, CommitRecord, GrantCopy, MessageEnded, MoveMachine, MoveRequest, RefusedFor, Serving, WrittenRecord,
+    append_fact_move, append_facts_under, commit_time_after, every_commit, kernel_request, kernel_set,
+    platform_principal,
 };
 use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Ended, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
@@ -89,7 +91,7 @@ impl GrantAsked {
         }
     }
 
-    fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
+    pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
         write_value(&Value::User(self.holder.clone()), out)?;
         write_grantable(&self.gives, out)?;
         write_optional(self.scope.as_ref(), out)?;
@@ -98,7 +100,7 @@ impl GrantAsked {
         Ok(())
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
         let Value::User(holder) = read_value(reader)? else {
             return Err(malformed("a grant's holder").into());
         };
@@ -205,16 +207,21 @@ pub enum ControlRequest {
         keys: Vec<String>,
     },
     /// Decide this change of the app, which the tenant's platform log makes (C1): its rename, its delete or a vault key's
-    /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. Holding an
-    /// app (S-EVOLVE-15) is not built, so it is no change this takes yet.
+    /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. A hold
+    /// of the app, or its release, is journaled here alone, and the pointer stands at it (S-EVOLVE-15).
     Change {
         change: AppChange,
         principal: Principal,
         key: String,
         /// For a vault key's write, the user of a per-user key, if it is one.
         user: Option<OpaqueId>,
+        /// For a hold, that this ends it: the app is served again.
+        release: bool,
     },
 }
+
+/// The byte after a change's user that says it releases a hold ([`ControlRequest::Change`]).
+const RELEASE: u8 = b'r';
 
 /// A part of the app as a control request holds it: the IR's one byte for it.
 fn put_part(part: AppPart, out: &mut Vec<u8>) {
@@ -406,12 +413,17 @@ impl ControlRequest {
                 principal,
                 key,
                 user,
+                release,
             } => {
                 out.push(b'z');
                 out.push(change.tag());
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
                 write_optional(user.clone().map(Value::User).as_ref(), &mut out)?;
+                // Only a release says so, so every other change reads as a node that knows no release wrote it.
+                if *release {
+                    out.push(RELEASE);
+                }
             }
         }
         Ok(out)
@@ -513,6 +525,11 @@ impl ControlRequest {
                     Some(Value::User(user)) => Some(user),
                     Some(_) => return Err(malformed("a vault key's user")),
                 },
+                release: match reader.finished() {
+                    Ok(()) => false,
+                    Err(_) if reader.byte()? == RELEASE => true,
+                    Err(_) => return Err(malformed("a hold's release")),
+                },
             },
             _ => return Err(malformed("a control request's form")),
         };
@@ -601,6 +618,8 @@ pub enum ControlReply {
     Waiting { position: u64 },
     /// What the pointer names, and the position of this log that named it.
     Pointer { bundle: String, position: u64 },
+    /// The same, with the app held there (S-EVOLVE-15): its actors fire no timer until a later position serves it.
+    Held { bundle: String, position: u64 },
     /// A pending decision by this id waits on what was asked, filed by this ask or an earlier one.
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
@@ -731,6 +750,11 @@ impl ControlReply {
                 put_text(bundle, &mut out)?;
                 write_u64(*position, &mut out);
             }
+            Self::Held { bundle, position } => {
+                out.push(b'l');
+                put_text(bundle, &mut out)?;
+                write_u64(*position, &mut out);
+            }
             Self::DecisionWaits { decision } => {
                 out.push(b'k');
                 write_u64(*decision, &mut out);
@@ -751,6 +775,23 @@ impl ControlReply {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         Ok(Self::read_naming_its_head(bytes)?.0)
+    }
+
+    /// What the pointer names and the position of the log that named it, held there or not, if this reply says.
+    pub fn pointer_named(&self) -> Option<(&str, u64)> {
+        match self {
+            Self::Pointer { bundle, position } | Self::Held { bundle, position } => Some((bundle.as_str(), *position)),
+            Self::Proposed { .. }
+            | Self::Admission { .. }
+            | Self::Committed { .. }
+            | Self::Conflict { .. }
+            | Self::Answered { .. }
+            | Self::Waiting { .. }
+            | Self::DecisionWaits { .. }
+            | Self::Grants { .. }
+            | Self::Permitted
+            | Self::Refused { .. } => None,
+        }
     }
 
     /// Where this log stands in this reply, if it says (S-LOG-07).
@@ -783,6 +824,10 @@ impl ControlReply {
                 position: reader.number()?,
             },
             b'n' => Self::Pointer {
+                bundle: reader.text()?,
+                position: reader.number()?,
+            },
+            b'l' => Self::Held {
                 bundle: reader.text()?,
                 position: reader.number()?,
             },
@@ -829,6 +874,9 @@ const END_ADMISSION: &str = "EndAdmission";
 const DEPLOY: &str = "Deploy";
 pub(crate) const BUNDLE: &str = "bundle";
 pub(crate) const PARENT: &str = "parent";
+/// What holds a hold of the app or its release (S-EVOLVE-15), and whether it holds the app, true, or serves it again.
+pub(crate) const HOLD: &str = "Hold";
+pub(crate) const ON_HOLD: &str = "on_hold";
 /// The ref a proposal's app source pinned its bundle from (decision 190).
 pub(crate) const SOURCE: &str = "source";
 pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
@@ -1186,15 +1234,38 @@ impl ControlLog {
         Ok(Self { commits, next_position })
     }
 
-    /// What the pointer names at the end of this log, from what the app serves before anything is deployed.
+    /// What the pointer names at the end of this log, from what the app serves before anything is deployed. A hold or
+    /// release since the last deploy stands where the pointer does, at its own position, so each node takes it up as it
+    /// does a deploy, and a move written under it waits for a node that has (S-EVOLVE-15).
     fn head(&self, first: &Serving) -> Serving {
-        pointer_moves(&self.commits).pop().map_or_else(
+        let mut head = pointer_moves(&self.commits).pop().map_or_else(
             || first.clone(),
             |last| Serving {
                 bundle: last.bundle,
                 control_position: last.position,
             },
-        )
+        );
+        if let Some((at, _)) = self.last_hold()
+            && at > head.control_position
+        {
+            head.control_position = at;
+        }
+        head
+    }
+
+    /// The position of the last hold or release of the app in this log, and whether it holds it (S-EVOLVE-15).
+    fn last_hold(&self) -> Option<(u64, bool)> {
+        let of_hold = |commit: &CommitRecord| {
+            let fields = &written_of(commit, HOLD)?.fields;
+            let held = fields.get(&name(ON_HOLD).ok()?) == Some(&Value::Bool(true));
+            Some((commit.position, held))
+        };
+        self.commits.iter().rev().find_map(of_hold)
+    }
+
+    /// Whether the app is held: its last hold was not released since (S-EVOLVE-15).
+    fn held(&self) -> bool {
+        self.last_hold().is_some_and(|(_, held)| held)
     }
 
     /// The proposal journaled at this position. Its admission ended if a row says so, and it began under a holder
@@ -1379,6 +1450,8 @@ pub fn position_on_board(row: &[u8]) -> Option<u64> {
 struct Control<'a, G, A> {
     log: ControlLog,
     head: Serving,
+    /// The app is held where the pointer names (S-EVOLVE-15).
+    held: bool,
     holds: &'a NodeHolds,
     /// What its node can find of this app's bundles, and that app's handle, if a host minted one.
     given: &'a G,
@@ -1411,10 +1484,20 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     ) -> Result<(), MachineError> {
         let last_time = self.log.commits.last().map(|last| &last.commit_time);
         let commit_time = commit_time_after(last_time, txn.now());
+        // `append_fact_move` leaves no follow-on, which a caller's request here assumes.
         append_fact_move(request, cause, &self.head, position, commit_time, &[fact], txn)
     }
 
-    fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
+    /// A commit of this log as a caller's move. No commit here leaves a follow-on, so its standing is never a cause's;
+    /// it says what admitted the caller: the API's `ReadAppToChange`, which only a caller that may change apps passes,
+    /// for a change of the app, or a delivered grant's cause's own (S-AUTH-02); and may-not for an ask of a decision,
+    /// which no such gate admits.
+    fn caller_request(
+        action: Name,
+        principal: &Principal,
+        key: &str,
+        standing: CauseStanding,
+    ) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
             set: kernel_set()?,
             action,
@@ -1425,6 +1508,9 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing,
+            asked: None,
         })
     }
 
@@ -1482,7 +1568,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             holder_epoch: txn.epoch(),
             source: pinned,
         };
-        let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
+        let request = Self::caller_request(name(PROPOSE)?, principal, key, CauseStanding::MayChangeApps)?;
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Proposed { position })
     }
@@ -1576,7 +1662,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             bundle: asked.bundle,
             parent: asked.parent,
         };
-        let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
+        let request = Self::caller_request(name(DEPLOY)?, principal, key, CauseStanding::MayChangeApps)?;
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1586,15 +1672,16 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     /// While the app serves no bundle it has no policy, and only its maker, or an agent acting for its maker (whose
     /// grants it holds, decision 134), proposes and deploys its first bundle (B1); no one else changes anything.
     fn may_change(&self, change: AppChange, principal: &Principal, now: &Time) -> Result<(), ControlRefusal> {
-        self.may_change_as(change, principal, now, false)
+        self.may_change_as(change, (principal, Cause::Request), now, false)
     }
 
-    /// The same, saying whether this is a person's write of their own per-user vault key, which the library's built-ins
-    /// permit unless the app's policy forbids it (S-POLICY-09).
+    /// The same, under the cause the policy's conditions may name, a caller's request or a record's message, saying
+    /// whether this is a person's write of their own per-user vault key, which the library's built-ins permit unless the
+    /// app's policy forbids it (S-POLICY-09).
     fn may_change_as(
         &self,
         change: AppChange,
-        principal: &Principal,
+        (principal, cause): (&Principal, Cause),
         now: &Time,
         own_key: bool,
     ) -> Result<(), ControlRefusal> {
@@ -1608,7 +1695,11 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
                 Err(ControlRefusal::PolicyRefused)
             };
         };
-        let request = ChangeRequest::for_change(principal, Cause::Request, now.clone(), change, &self.authority(now));
+        let authority = self.authority(now);
+        if !authority.lets_act(principal) {
+            return Err(ControlRefusal::PolicyRefused);
+        }
+        let request = ChangeRequest::for_change(principal, cause, now.clone(), change, &authority);
         let request = if own_key { request.of_own_key() } else { request };
         refusal_of(
             &self
@@ -1636,7 +1727,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     ) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
             input,
-            ..Self::caller_request(move_name, principal, key)?
+            ..Self::caller_request(move_name, principal, key, CauseStanding::MayChangeApps)?
         })
     }
 
@@ -1704,7 +1795,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let request = Self::caller_request(move_name, principal, key)?;
+        let request = Self::caller_request(move_name, principal, key, CauseStanding::MayChangeApps)?;
         self.append(position, &request, Cause::Message, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1800,12 +1891,62 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         let own_key = change == AppChange::WriteVaultKey
             && principal.kind() == CallerKind::Person
             && user.is_some_and(|user| user == principal.id());
-        if let Err(reason) = self.may_change_as(change, principal, &self.decided_at(txn), own_key) {
+        if let Err(reason) = self.may_change_as(change, (principal, Cause::Request), &self.decided_at(txn), own_key) {
             return refused(reason);
         }
         let fact = Fact::Decided { at: position, change };
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
+    }
+
+    /// The app held, or released and served again, by whom the policy of the version the pointer names permits, the
+    /// platform by the library's built-ins (S-EVOLVE-15). The pointer stands at its position from then on, naming the
+    /// same bundle ([`ControlLog::head`]). Each key journals it once.
+    fn hold(
+        &self,
+        position: u64,
+        release: bool,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl OnNode,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let what = alloc::vec![
+            (String::from(WHAT), Value::Text(AppChange::Hold.name().as_str().into())),
+            (String::from(ON_HOLD), Value::Bool(!release)),
+        ];
+        let request = Self::asked(name(CHANGE)?, what, principal, key)?;
+        let made = match self.known_key(&request)? {
+            Some(ControlReply::Committed { position }) => position,
+            Some(known) => return Ok(known),
+            None => {
+                if let Err(reason) = self.may_change(AppChange::Hold, principal, &self.decided_at(txn)) {
+                    return refused(reason);
+                }
+                let fact = Fact::Hold {
+                    at: position,
+                    held: !release,
+                };
+                self.append(position, &request, Cause::Request, fact, txn)?;
+                position
+            }
+        };
+        Ok(self.settled(made, txn))
+    }
+
+    /// A hold or serve made at this position, answered once its pass has taken it to every actor of the app from this
+    /// node: each committed under it, so whatever node runs one after has adopted it or waits until it has, and no
+    /// timer fires under an older position once the hold is answered (S-EVOLVE-15). Until then the node is told to take
+    /// it there, and the caller, told to wait, asks again under its key. An app that follows no pointer has no pass to
+    /// wait for. The node adopts the hold first, since its pass goes only under what it has adopted.
+    fn settled(&self, position: u64, txn: &mut impl OnNode) -> ControlReply {
+        let settled = txn.on_node(NodeRow::Settled).as_deref().and_then(position_on_board);
+        if !self.follows || settled.is_some_and(|at| at >= position) {
+            return ControlReply::Committed { position };
+        }
+        txn.tell_node(NodeRow::Wants, &position.to_be_bytes());
+        txn.tell_node(NodeRow::Settle, &position.to_be_bytes());
+        ControlReply::Waiting { position }
     }
 
     /// What this grant can be: only what the bundle declares, and never an ownership, which no app gives any more
@@ -1841,7 +1982,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if self.is_erased(&grant.holder) {
             return Some(ControlRefusal::Erased);
         }
-        if !self.can_be_given(grant) {
+        if grant.holder.as_str() == ANONYMOUS || !self.can_be_given(grant) {
             return Some(ControlRefusal::BadGrant);
         }
         let live = grants_in(&self.log.commits);
@@ -1904,18 +2045,87 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
-            return refused(reason);
-        }
-        let refuses = if takes {
-            self.refuses_taking(grant)
-        } else {
-            self.refuses_giving(grant)
-        };
-        if let Some(reason) = refuses {
+        let asker = (principal, Cause::Request);
+        if let Some(reason) = self.refuses_change((grant, change), asker, &self.decided_at(txn)) {
             return refused(reason);
         }
         self.grant_move(position, &request, row, txn)
+    }
+
+    /// Why this principal can't make this change of this grant at this time under this cause, if it can't: what the
+    /// policy of the version the pointer names lets it change (S-POLICY-09), then what this log holds (S-POLICY-03).
+    fn refuses_change(
+        &self,
+        (grant, change): (&GrantAsked, AppChange),
+        asker: (&Principal, Cause),
+        now: &Time,
+    ) -> Option<ControlRefusal> {
+        if let Err(reason) = self.may_change_as(change, asker, now, false) {
+            return Some(reason);
+        }
+        if change == AppChange::TakeGrant {
+            self.refuses_taking(grant)
+        } else {
+            self.refuses_giving(grant)
+        }
+    }
+
+    /// A grant's follow-on reaches this log (S-POLICY-03, S-IR-04): a change of the app's grants a record's move asked,
+    /// decided here as a caller's give or take is, by the same checks, as the principal of that move (S-AUTH-07). Given
+    /// or taken, its row is this log's commit under the key the sending commit stored; refused, that commit holds the key
+    /// and why and writes nothing (S-COMMIT-02, S-WORK-05), so a copy sent again is answered from it. Its answer goes back
+    /// to the actor that sent it, whose move takes the path it declared for that end (S-WORK-09). A policy that could not
+    /// decide commits nothing and answers nothing (S-AUTH-11): the sender's next copy asks again, and past its bound the
+    /// message ends unknown. A copy past that bound is dropped unanswered, as any receiver drops one.
+    fn receive_grant(&self, position: u64, copy: &GrantCopy, txn: &mut impl OnNode) -> Result<(), MachineError> {
+        let now = self.decided_at(txn);
+        if copy.too_late(&now)? {
+            return Ok(());
+        }
+        let ended = if let Some(made) = self.log.commits.iter().find(|commit| commit.key == copy.key) {
+            made.refused
+                .clone()
+                .map_or(MessageEnded::Applied, |reason| MessageEnded::Refused { reason })
+        } else {
+            let change = if copy.gives {
+                AppChange::GiveGrant
+            } else {
+                AppChange::TakeGrant
+            };
+            // A follow-on never changes more than its cause could directly (S-POLICY-09): a cause that may not change
+            // apps, under the one rule its verification decided by (`Standing::under`), is refused before the policy.
+            let decided = match grant_row(position, &copy.grant, !copy.gives) {
+                _ if copy.standing == CauseStanding::MayNot => Err(ControlRefusal::Caller),
+                None => Err(ControlRefusal::BadGrant),
+                Some(row) => self
+                    .refuses_change((&copy.grant, change), (&copy.principal, Cause::Message), &now)
+                    .map_or(Ok(row), Err),
+            };
+            let (facts, refused) = match decided {
+                Ok(row) => (alloc::vec![Fact::Grant(row)], None),
+                Err(refusal) => {
+                    let Some(reason) = delivered_refusal(&refusal)? else {
+                        return Ok(());
+                    };
+                    (Vec::new(), Some(reason))
+                }
+            };
+            // The commit joins the trace of the move that asked it.
+            let request = MoveRequest {
+                trace_context: copy.trace_context.clone(),
+                ..Self::caller_request(
+                    name(if copy.gives { GIVE } else { TAKE })?,
+                    &copy.principal,
+                    "",
+                    copy.standing,
+                )?
+            };
+            let at = (Cause::Message, &self.head, position);
+            append_facts_under((copy.key.clone(), refused.clone()), &request, at, now, &facts, txn)?;
+            refused.map_or(MessageEnded::Applied, |reason| MessageEnded::Refused { reason })
+        };
+        let (to, id, answer) = copy.answer(ended)?;
+        txn.send(&to, id, answer)
     }
 
     /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
@@ -1946,7 +2156,12 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             asked: asked.clone(),
             record: record.clone(),
         };
-        let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
+        let request = Self::caller_request(
+            name(ASK_DECISION)?,
+            caller,
+            &format!("decision/{position}"),
+            CauseStanding::MayNot,
+        )?;
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::DecisionWaits { decision: position })
     }
@@ -2000,7 +2215,13 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             }
             Err(reason) => return ControlReply::Refused { reason },
         };
-        let request = PartRequest::for_part(principal, Cause::Request, now.clone(), part, &self.authority(now));
+        let authority = self.authority(now);
+        if !authority.lets_act(principal) {
+            return ControlReply::Refused {
+                reason: ControlRefusal::PolicyRefused,
+            };
+        }
+        let request = PartRequest::for_part(principal, Cause::Request, now.clone(), part, &authority);
         match refusal_of(
             &self
                 .asks
@@ -2017,14 +2238,16 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         matches!(table, Some(Ok(_)))
     }
 
-    /// Whether the barrier has answered this deploy on this node. If not, this says someone is waiting.
-    fn answer_of(&self, deploy: u64, txn: &mut impl OnNode) -> ControlReply {
+    /// Whether the barrier has answered, on this node, the deploy the pointer stands on at this position. If not, this
+    /// says someone is waiting. A hold or release since stands at its own later position, which names that same deploy.
+    fn answer_of(&self, at: u64, txn: &mut impl OnNode) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
-        let Some(moved) = moves.into_iter().find(|one| one.position == deploy) else {
+        let Some(moved) = moves.into_iter().rev().find(|one| one.position <= at) else {
             return ControlReply::Refused {
                 reason: ControlRefusal::NoSuchProposal,
             };
         };
+        let deploy = moved.position;
         // With one bundle for good, a deploy can only name what every actor here already serves.
         let passed = txn.on_node(NodeRow::Barrier);
         if !self.follows
@@ -2049,9 +2272,11 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
         }
-        ControlReply::Pointer {
-            bundle: self.head.bundle.clone(),
-            position,
+        let bundle = self.head.bundle.clone();
+        if self.held {
+            ControlReply::Held { bundle, position }
+        } else {
+            ControlReply::Pointer { bundle, position }
         }
     }
 
@@ -2083,6 +2308,12 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             ControlRequest::Give { grant, principal, .. } => {
                 self.change_grant(position, (grant, AppChange::GiveGrant), principal, key, txn)
             }
+            ControlRequest::Change {
+                change: AppChange::Hold,
+                principal,
+                release,
+                ..
+            } => self.hold(position, *release, principal, key, txn),
             ControlRequest::Change {
                 change,
                 principal,
@@ -2191,21 +2422,16 @@ pub fn is_control_actor(running: Option<&RunningScope>) -> bool {
 /// The position of the control log this node has adopted of its app's pointer, if it has read it.
 fn adopted_position(txn: &impl OnNode) -> Option<u64> {
     let row = txn.on_node(NodeRow::Pointer)?;
-    let Ok(ControlReply::Pointer { position, .. }) = ControlReply::from_bytes(&row) else {
-        return None;
-    };
-    Some(position)
+    let reply = ControlReply::from_bytes(&row).ok()?;
+    Some(reply.pointer_named()?.1)
 }
 
 /// What this node has adopted of its app's pointer, as the reply that named it, or none deployed if it has adopted none.
 fn adopted_here(txn: &impl OnNode) -> ControlReply {
     let row = txn.on_node(NodeRow::Pointer);
-    match row.as_deref().map(serving_of_row) {
-        Some(Ok(serving)) => ControlReply::Pointer {
-            bundle: serving.bundle,
-            position: serving.control_position,
-        },
-        Some(Err(_)) | None => ControlReply::Pointer {
+    match row.as_deref().map(ControlReply::from_bytes) {
+        Some(Ok(reply)) if reply.pointer_named().is_some() => reply,
+        Some(_) | None => ControlReply::Pointer {
             bundle: String::new(),
             position: 0,
         },
@@ -2214,15 +2440,50 @@ fn adopted_here(txn: &impl OnNode) -> ControlReply {
 
 /// What a row of a node's board says the pointer names, as the reply that named it.
 pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
-    let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(row)? else {
+    let reply = ControlReply::from_bytes(row)?;
+    let Some((bundle, position)) = reply.pointer_named() else {
         return Err(MachineError(String::from(
             "what this node holds of its pointer is no pointer",
         )));
     };
     Ok(Serving {
-        bundle,
+        bundle: String::from(bundle),
         control_position: position,
     })
+}
+
+/// What a refusal of a grant's follow-on says to the move that asked it: the policy's refusal as one (S-POLICY-02), and
+/// what this log's grants can't take as an effect that can't apply, naming the grant, as a refused effect names what it
+/// writes (S-COMMIT-02). A policy that could not decide, or a machine that could not run, is no refusal (S-AUTH-11), so
+/// nothing is journaled and the next copy asks again.
+fn delivered_refusal(refusal: &ControlRefusal) -> Result<Option<RefusedFor>, MachineError> {
+    Ok(match refusal {
+        ControlRefusal::Undecided | ControlRefusal::CouldNotRun { .. } => None,
+        ControlRefusal::Caller | ControlRefusal::PolicyRefused => Some(RefusedFor::PolicyRefused),
+        ControlRefusal::NoSuchProposal
+        | ControlRefusal::NotAdmitted
+        | ControlRefusal::NotCompiled
+        | ControlRefusal::NotAnOwner
+        | ControlRefusal::LastOwner
+        | ControlRefusal::HasMaker
+        | ControlRefusal::Erased
+        | ControlRefusal::NoSuchGrant
+        | ControlRefusal::BadGrant
+        | ControlRefusal::NotThatContent
+        | ControlRefusal::NoKey
+        | ControlRefusal::KeyConflict
+        | ControlRefusal::NotABundle
+        | ControlRefusal::NoChange
+        | ControlRefusal::NotASource => Some(RefusedFor::EffectCannotApply { effect: name(GRANT)? }),
+    })
+}
+
+/// The position a row of a node's board names its app held at, if the app is held there (S-EVOLVE-15).
+pub(crate) fn held_at(row: &[u8]) -> Option<u64> {
+    let Ok(ControlReply::Held { position, .. }) = ControlReply::from_bytes(row) else {
+        return None;
+    };
+    Some(position)
 }
 
 /// One request of a control actor. Whatever it found, a node that follows this app's pointer hears of a position it has
@@ -2234,10 +2495,10 @@ pub(crate) fn run_control(
     request: &[u8],
     txn: &mut impl OnNode,
 ) -> Result<Vec<u8>, MachineError> {
-    let asked = ControlRequest::from_bytes(request)?;
+    let grant_copy = GrantCopy::of(request)?;
     let log = ControlLog::read(txn)?;
     let position = log.next_position;
-    let head = log.head(&holds.first);
+    let (head, held) = (log.head(&holds.first), log.held());
     let app = match txn.running() {
         Some(RunningScope::Actor(actor)) => Some(actor.app()),
         Some(RunningScope::PlatformLog(_)) | None => None,
@@ -2245,6 +2506,7 @@ pub(crate) fn run_control(
     let control = Control {
         log,
         head,
+        held,
         holds,
         given,
         own,
@@ -2252,6 +2514,13 @@ pub(crate) fn run_control(
         follows,
         asks,
     };
+    // A grant's follow-on, as a copy of a message from one of the app's records: its answer goes back by a send, and
+    // what the copy's sender hears of this run is nothing.
+    if let Some(copy) = grant_copy {
+        control.receive_grant(position, &copy, txn)?;
+        return Ok(Vec::new());
+    }
+    let asked = ControlRequest::from_bytes(request)?;
     let reply = control.run(position, &asked, txn)?;
     let mut latest = control.head.control_position;
     if let ControlReply::Committed { position } = reply {
@@ -2279,7 +2548,9 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
             | ControlReply::Answered { position, .. }
             | ControlReply::Waiting { position }),
         ) => Some(position),
-        (_, &ControlReply::Pointer { position, .. }) if position > 0 => Some(position),
+        (_, &(ControlReply::Pointer { position, .. } | ControlReply::Held { position, .. })) if position > 0 => {
+            Some(position)
+        }
         (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. }) => {
             next.checked_sub(1)
         }

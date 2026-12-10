@@ -906,6 +906,8 @@ pub(crate) fn of_move(
     Some(match reason {
         // Neither of these refused anything: a task goes on from the one, and the other says to retry.
         RefusedFor::EngineError { .. } | RefusedFor::NeedsClaims { .. } | RefusedFor::DispatchTransient => return None,
+        // Nothing of the request or the record lets it through, but the platform's serve of the app (S-EVOLVE-15).
+        RefusedFor::AppHeld => return None,
         RefusedFor::KeyHeld { key, by } => TypedRefusal::of_key_held(key, by.as_ref()),
         RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
             on_policy(who_may_read_its_guard(app, declared))

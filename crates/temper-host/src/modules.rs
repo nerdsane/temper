@@ -14,7 +14,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use temper_api::FindsBundles;
+use temper_api::{Api, FindsBundles};
 use temper_ir::hash::{Hash, bytes_of_hex};
 use temper_ir::kinds::App;
 use temper_ir::limits::POLICY_WORK;
@@ -29,6 +29,7 @@ use temper_kernel::served::{LoadedBundle, share_bundle, table_of_stored};
 use temper_kernel::start::BundleUnreadable;
 use temper_policy::CedarAuthorizer;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
+use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact, Verifier};
 
 use crate::BundleStore;
 
@@ -174,6 +175,12 @@ impl Authorizer for CachedAuthorizer {
     fn of_nothing(&self) -> StatelessAuthorizer<'_> {
         self.authorizer()
             .map_or_else(|| StatelessAuthorizer::new(self), Authorizer::of_nothing)
+    }
+    fn for_list(&self, template: &ReadRequest) -> Option<Box<dyn Authorizer>> {
+        self.authorizer().and_then(|d| d.for_list(template))
+    }
+    fn for_conversion(&self) -> Option<Box<dyn Authorizer>> {
+        self.authorizer().and_then(Authorizer::for_conversion)
     }
 }
 
@@ -442,4 +449,77 @@ pub fn found_app(
         ir,
         artefacts,
     }))
+}
+
+struct CachedModules {
+    bundle: String,
+    generation: u64,
+    modules: AppModules,
+}
+
+impl Scoped for CachedModules {
+    type Scope = AppScope;
+}
+
+/// One active bundle's loaded modules per app on this node, keyed by [`AppScope`] (S-TENANT-01), bounded to one
+/// active bundle per app so deploys replace old compiled modules immediately. Shared by `temper-serve` and the
+/// simulator's front to load inbound verifying middleware from the same production path (`AppModules::load`).
+#[derive(Clone)]
+pub struct ActiveModules {
+    kept: Arc<Mutex<ScopedMap<CachedModules>>>,
+    clock: DeadlineClock,
+}
+
+impl ActiveModules {
+    #[must_use]
+    pub fn ticking_by(clock: DeadlineClock) -> Self {
+        Self {
+            kept: Arc::new(Mutex::new(ScopedMap::new())),
+            clock,
+        }
+    }
+
+    /// The verifying module `module` of `(app, bundle)`, loaded through `AppModules::load` over the verdict and
+    /// artefacts `api` holds for it, cached per `AppScope` (replacing any prior bundle on deploy).
+    #[must_use]
+    pub fn verifier_of(&self, api: &Api, app: &ScopeHandle<AppScope>, bundle: &str, module: &Name) -> Option<Verifier> {
+        let seen = {
+            let guard = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = guard.get(app) {
+                if entry.bundle == bundle {
+                    return entry.modules.verifier(module);
+                }
+                Some(entry.generation)
+            } else {
+                None
+            }
+        };
+        let actors = app.app_key_prefix();
+        let loaded = api.held_bundle(&actors, bundle)?;
+        let verdict = loaded.verdict()?;
+        let named = artefacts_named(&verdict.modules, |file| api.beside_file(&actors, bundle, file)).ok()?;
+        let artefacts: Vec<NamedArtefact> = named
+            .into_iter()
+            .map(|one| NamedArtefact {
+                module: one.module,
+                named: one.named.0,
+                bytes: one.bytes,
+            })
+            .collect();
+        let host = ModuleHost::ticking_by(&self.clock).ok()?;
+        let modules = AppModules::load(&host, loaded.app(), &artefacts).ok()?;
+        let verifier = modules.verifier(module);
+        let mut guard = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.get(app).map(|entry| entry.generation) == seen {
+            guard.insert(
+                app,
+                CachedModules {
+                    bundle: bundle.to_owned(),
+                    generation: seen.map_or(1, |generation| generation.saturating_add(1)),
+                    modules,
+                },
+            );
+        }
+        verifier
+    }
 }

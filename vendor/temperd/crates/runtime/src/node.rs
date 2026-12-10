@@ -10,15 +10,15 @@ use std::future::{Future, poll_fn};
 use std::io;
 use std::net::TcpListener;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
-use temperd_execution::facts::{self, NodeReads, WithFiles, Woken};
+use temperd_execution::facts::{self, Looked, NodeReads, WithFiles, Woken};
 use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
@@ -114,7 +114,7 @@ pub enum Asked {
 
 /// What is open on one actor of a node, and how an actor stands in the store: the node's facts, whose rules are
 /// `temperd_execution::facts`'s (v2's own patch, decision 188).
-pub use temperd_execution::facts::{OpenWork, Standing};
+pub use temperd_execution::facts::OpenWork;
 
 /// The path of this under that directory, for what a program keeps beside its node.
 #[must_use]
@@ -257,12 +257,21 @@ enum Told {
 
 type Telling = Arc<Mutex<Option<Sender<Told>>>>;
 
-/// Wakes a node's work off any handler.
-struct Turns(Sender<Told>);
+/// Wakes a node's work off any handler. At most one turn waits to be told at a time: a wake while one waits says
+/// nothing the turn it asked for won't see, so thousands of wakes never queue thousands of sweeps ahead of a commit.
+struct Turns {
+    tell: Sender<Told>,
+    queued: AtomicBool,
+}
 
 impl Wake for Turns {
     fn wake(self: Arc<Self>) {
-        let _ = self.0.send(Told::Turn);
+        self.wake_by_ref();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        if !self.queued.swap(true, Ordering::AcqRel) {
+            let _ = self.tell.send(Told::Turn);
+        }
     }
 }
 
@@ -305,6 +314,8 @@ struct Running<A: Actor> {
     woken: Arc<Mutex<Woken>>,
     /// This start of the node, as its owner records name it.
     life: Process,
+    /// The number the last look at every actor was asked under, and that look while it is unanswered.
+    looking: Mutex<(u64, Option<Receiver<BTreeMap<String, View>>>)>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -531,6 +542,7 @@ impl<A: Actor> Node<A> {
             with_files,
             woken,
             life,
+            looking: Mutex::new((0, None)),
         })))
     }
 
@@ -603,24 +615,37 @@ impl<A: Actor> Node<A> {
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: once with none as it begins, so work that
-    /// waits on no commit still starts on a node none come to; with each commit this node confirms from now on; and with
-    /// none when something it waits on has come. Its context wakes it for that, so nothing looks again on a clock.
+    /// waits on no commit still starts on a node none come to; then with every commit this node confirmed since the last
+    /// call, in order, or none when only something it waits on has come. Its context wakes it for that, so nothing looks
+    /// again on a clock. Each call takes all that is told by then, so no commit waits behind wakes or other commits for
+    /// more than one call (a production node, 9 December: one call per commit and per wake left this thread 6.5 hours behind).
     pub fn run_off_handlers(
         &self,
-        mut work: impl FnMut(Option<Confirmed>, &mut Context<'_>) + Send + 'static,
+        mut work: impl FnMut(Vec<Confirmed>, &mut Context<'_>) + Send + 'static,
     ) -> io::Result<()> {
         let (tell, told) = mpsc::channel();
         *held(&self.0.telling) = Some(tell.clone());
-        let waker = Waker::from(Arc::new(Turns(tell)));
+        let turns = Arc::new(Turns {
+            tell,
+            queued: AtomicBool::new(false),
+        });
+        let waker = Waker::from(turns.clone());
         waker.wake_by_ref();
         spawn::thread("node-work".to_owned(), move || {
             let mut turn = Context::from_waker(&waker);
-            while let Ok(next) = told.recv() {
-                let commit = match next {
-                    Told::Commit(commit) => Some(commit),
-                    Told::Turn => None,
-                };
-                work(commit, &mut turn);
+            while let Ok(first) = told.recv() {
+                let commits: Vec<Confirmed> = core::iter::once(first)
+                    .chain(told.try_iter())
+                    .filter_map(|next| match next {
+                        Told::Commit(commit) => Some(commit),
+                        Told::Turn => None,
+                    })
+                    .collect();
+                // Cleared after all that was told is taken and before the work polls: a wake from here on tells a turn
+                // again, and one before it is seen by this call. A swap, not a store: as a read of the flag it orders
+                // this call's polls after any wake whose swap it follows, so none is lost in a store buffer.
+                turns.queued.swap(false, Ordering::AcqRel);
+                work(commits, &mut turn);
             }
         })?;
         Ok(())
@@ -710,6 +735,13 @@ impl<A: Actor> Node<A> {
         held(&self.0.runtime).load(actor.to_owned());
     }
 
+    /// Loads this actor only to read it, with no message: if this load is what activates it, it goes as soon as it is
+    /// idle, until anything other than a read reaches it. An actor held already, or loading for another reason, stays as
+    /// it is.
+    pub fn load_to_read(&self, actor: &str) {
+        held(&self.0.runtime).load_to_read(actor.to_owned());
+    }
+
     /// Keeps this actor loaded however long it is idle, or stops doing so, its idle time starting now: for work this node
     /// carries out for it off any handler, which nothing in the actor's own state holds it loaded for. An actor not loaded
     /// here is not loaded by this, and one this node lets go or loses is let go of as ever.
@@ -734,12 +766,6 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
         facts::stored_under(self, start)
-    }
-
-    /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
-    #[must_use]
-    pub fn standing(&self, actor: &str) -> Standing {
-        facts::standing(self, actor)
     }
 
     /// This node's wall clock, in milliseconds.
@@ -769,11 +795,44 @@ impl<A: Actor> NodeReads for Node<A> {
             .flatten()
     }
 
-    fn views(&self) -> BTreeMap<String, View> {
+    fn views(&self) -> Option<BTreeMap<String, View>> {
         let hears = held(&self.0.runtime).look();
         hears
             .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .unwrap_or_default()
+            .ok()
+    }
+
+    fn views_answered(&self, issued_after: u64) -> Looked {
+        let mut looking = self
+            .0
+            .looking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let hears = match looking.1.take() {
+            Some(hears) if looking.0 > issued_after => hears,
+            _ => {
+                looking.0 = looking.0.max(issued_after).saturating_add(1);
+                held(&self.0.runtime).look()
+            }
+        };
+        let issued = looking.0;
+        match hears.try_recv() {
+            Ok(views) => Looked {
+                issued,
+                views: Some(views),
+            },
+            Err(TryRecvError::Empty) => {
+                looking.1 = Some(hears);
+                Looked {
+                    issued,
+                    views: None,
+                }
+            }
+            Err(TryRecvError::Disconnected) => Looked {
+                issued,
+                views: None,
+            },
+        }
     }
 
     fn of_store(&self, operation: Operation) -> Option<Response> {

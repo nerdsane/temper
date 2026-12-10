@@ -34,6 +34,9 @@ use crate::{Ending, Entry};
 use temper_kernel::commit::MoveReply;
 use temper_sim::{Event, Failure, Options, Scenario, Sim, Step, World};
 
+mod imported;
+mod stream;
+mod unnamed_upload;
 mod unpermitted;
 mod upload;
 
@@ -49,6 +52,18 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_file_is_read_only_by_whom_its_app_lets",
         run: unpermitted::a_file_is_read_only_by_whom_its_app_lets,
+    },
+    Entry {
+        name: "a_file_brought_in_keeps_its_times_and_bytes_by_one_move",
+        run: imported::a_file_brought_in_keeps_its_times_and_bytes_by_one_move,
+    },
+    Entry {
+        name: "an_unnamed_upload_skips_import",
+        run: unnamed_upload::an_unnamed_upload_skips_import,
+    },
+    Entry {
+        name: "a_large_file_streams_past_request_body",
+        run: stream::a_large_file_streams_past_request_body,
     },
 ];
 

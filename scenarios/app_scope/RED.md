@@ -31,3 +31,14 @@ scenario=a_pass_acts_only_in_its_app seed=4 commit=e23bf6e376c4284e927a2ec1ffb91
 scenario=a_pass_acts_only_in_its_app seed=5 commit=e23bf6e376c4284e927a2ec1ffb91afc8674b063 assertion=transition 19756: a pass bound to here, acting for the tenant's person, giving the role owner in here, was told 200 {"position":7,"chain_head":"1818a21d515ae0d5019f120803cdf47ad7e207a9611f190b0b49ad8c3be520a3"}, where it should be refused 403
 scenario=a_pass_acts_only_in_its_app seed=6 commit=e23bf6e376c4284e927a2ec1ffb91afc8674b063 assertion=transition 11615: a pass bound to here, acting for the tenant's person, giving the role owner in here, was told 200 {"position":7,"chain_head":"b5877fc2c1ab9bae0a86a719cb57fb1f17e10cdda054a6e79e1b5bb4a303aa57"}, where it should be refused 403
 scenario=a_pass_acts_only_in_its_app seed=7 commit=e23bf6e376c4284e927a2ec1ffb91afc8674b063 assertion=transition 33081: a pass bound to here, acting for the tenant's person, giving the role owner in here, was told 200 {"position":7,"chain_head":"5859fe1196de79b84a611a2f785a935eddeff3691ff7ee15fccfd7fcac816664"}, where it should be refused 403
+
+What `temper-v2 dst an_app_permits_only_itself_as_the_app --seeds 3` printed at 36702c71bd, before a permit to
+`CallerApp` was narrowed to the app itself, on the warm pool (temper-v2-warm-7, job v2-storm-reach-1796149700-12581),
+1 December 2026. Seeds 0 to 2 all failed the same way: the door made for the seed's app permitted a bump by another
+app of its tenant, since `Who::Caller(App)` compiled to `principal is Platform::App`. That run ended at its first wrong
+answer; from 8d571eca12 the scenario makes all three asks, so a failure also names the app of another tenant let in.
+At the landing merge all 3 seeds pass, twice.
+
+scenario=an_app_permits_only_itself_as_the_app seed=0 commit=36702c71bd2b938b0be1a1a82fe08acde454c913 assertion=a bump by another app of its tenant, principal Platform::App::"a90001", was answered Permit where Refuse was wanted, by the door of app a90000 of tenant 7e0000, whose policy permits bump to CallerApp
+scenario=an_app_permits_only_itself_as_the_app seed=1 commit=36702c71bd2b938b0be1a1a82fe08acde454c913 assertion=a bump by another app of its tenant, principal Platform::App::"a90002", was answered Permit where Refuse was wanted, by the door of app a90001 of tenant 7e0001, whose policy permits bump to CallerApp
+scenario=an_app_permits_only_itself_as_the_app seed=2 commit=36702c71bd2b938b0be1a1a82fe08acde454c913 assertion=a bump by another app of its tenant, principal Platform::App::"a90003", was answered Permit where Refuse was wanted, by the door of app a90002 of tenant 7e0002, whose policy permits bump to CallerApp

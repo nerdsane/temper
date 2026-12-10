@@ -10,8 +10,8 @@
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::integration::VerifierKind;
-use temper_ir::limits::{MAX_EGRESS_REPLY, VAULT_STORE_STEP};
+use temper_ir::hash::{Hash, sha256};
+use temper_ir::limits::{FILE_READ_REPLY, MAX_EGRESS_REPLY, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes, open};
@@ -24,6 +24,14 @@ use crate::{effects::EgressCall, secret::Secret};
 /// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
 const STORE_BOUNDS: Bounds = Bounds {
     reply: MAX_EGRESS_REPLY,
+    step: VAULT_STORE_STEP,
+    addresses: Addresses::Any,
+};
+
+/// Bounds for reading a blob file off the operator's store: covers files up to `BLOB_SIZE_CEILING` plus headers
+/// (S-READ-08).
+const FILE_GET_BOUNDS: Bounds = Bounds {
+    reply: FILE_READ_REPLY,
     step: VAULT_STORE_STEP,
     addresses: Addresses::Any,
 };
@@ -51,7 +59,7 @@ pub trait Draws: Send + Sync {
 /// (`temper_host::VaultDraws`, DST-FINDINGS 233).
 #[must_use]
 pub fn drawn_on_this_host() -> Option<u64> {
-    let (mut drawn, provider) = (0_u64.to_be_bytes(), rustls::crypto::ring::default_provider());
+    let (mut drawn, provider) = (0_u64.to_be_bytes(), rustls::crypto::aws_lc_rs::default_provider());
     provider.secure_random.fill(&mut drawn).ok()?;
     Some(u64::from_be_bytes(drawn))
 }
@@ -178,30 +186,66 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         }
     }
 
-    /// Whether a delivery to an inbound route carries what this key at this version signs, or the key itself for a
-    /// shared token (S-DOOR-05), over the value `read` reads: false when the store holds no value that opens for that
-    /// key, and nothing when the store could not be read now, so the delivery is told to come again.
+    /// Whether a delivery to an inbound route verifies under its sealed verifying module and the route's keys at
+    /// their tenant-log versions (S-DOOR-05, decision 224). Any store error returns `None` (`503 unavailable`).
+    /// Unwritten or unreadable keys are omitted from `secrets`; if `keys` is non-empty and zero keys open, this fails
+    /// closed (`Some(false)`) without running the module.
     pub async fn verifies(
         &self,
-        key: &VaultKey,
-        version: u64,
-        kind: &VerifierKind,
+        verifier: &temper_wasm::Verifier,
+        keys: &[(VaultKey, Option<u64>)],
         delivery: &Delivery<'_>,
     ) -> Option<bool> {
-        match self.read(key, version).await {
-            Ok(kept) => Some(inbound::verifies(&kept, kind, delivery)),
-            Err(VaultFailed::Store(_)) => None,
-            Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(false),
+        let mut opened = Vec::new();
+        for (key, version) in keys {
+            let Some(version) = version else {
+                continue;
+            };
+            match self.read(key, *version).await {
+                Ok(secret) => opened.push(secret),
+                Err(VaultFailed::Store(_)) => return None,
+                Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => {}
+            }
         }
+        if !keys.is_empty() && opened.is_empty() {
+            return Some(false);
+        }
+        let refs: Vec<&Secret> = opened.iter().collect();
+        Some(inbound::verifies(verifier, &refs, delivery))
     }
 
     /// Puts a file's bytes on the store under this name, unless it holds that name already: a file's name ends with
-    /// the hash of its bytes, so what it holds there is these bytes (S-READ-08).
+    /// the hash of its bytes, so what it holds there is these bytes (S-READ-08). Streams in `UPLOAD_STREAM_CHUNK` chunks
+    /// through [`Self::put_file_stream`] so both serving nodes and DST exercise one streaming upload path.
     pub async fn put_file(&self, object: &str, bytes: &[u8]) -> Result<(), VaultFailed> {
+        let hash = sha256(bytes);
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.put_file_stream(object, length, &hash, &mut std::io::Cursor::new(bytes))
+            .await
+    }
+
+    /// Streams a file's bytes from `reader` onto the store under `object` in `UPLOAD_STREAM_CHUNK` chunks without
+    /// buffering the whole file in memory, using the precomputed `hash` and exact `length` (S-READ-08).
+    pub async fn put_file_stream<R: std::io::Read>(
+        &self,
+        object: &str,
+        length: u64,
+        hash: &Hash,
+        reader: &mut R,
+    ) -> Result<(), VaultFailed> {
         let target = self.target(object)?;
         let reply = self
-            .send(Method::Put, &target, &[("if-none-match", "*")], bytes)
-            .await?;
+            .client
+            .send_stream(
+                Method::Put,
+                &target,
+                &[("if-none-match", "*")],
+                (length, &hash.hex()),
+                reader,
+                STORE_BOUNDS,
+            )
+            .await
+            .map_err(VaultFailed::Store)?;
         match store_said(reply.status) {
             StoreSaid::Did | StoreSaid::HoldsItAlready => Ok(()),
             StoreSaid::HoldsNothing | StoreSaid::Other => Err(misread("a store's answer")),
@@ -210,7 +254,69 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
 
     /// The bytes the store holds under this file's name, if any.
     pub async fn file(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
-        self.get(object).await
+        self.get_with(object, FILE_GET_BOUNDS).await
+    }
+
+    /// Reads an inclusive byte range `[start, end_inclusive]` of an object off the store using an HTTP `Range`
+    /// request (S-READ-08, RFC 9110), returning `(bytes, reported_total)` when present or `Ok(None)` on `404`.
+    pub async fn file_range(
+        &self,
+        object: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Option<(Vec<u8>, Option<u64>)>, VaultFailed> {
+        if start > end_inclusive {
+            return Err(misread("a file range"));
+        }
+        let expected_len_u64 = end_inclusive
+            .checked_sub(start)
+            .and_then(|span| span.checked_add(1))
+            .ok_or_else(|| misread("a file range"))?;
+        let expected_len = usize::try_from(expected_len_u64).map_err(|_| misread("a file range"))?;
+        let target = self.target(object)?;
+        let range_value = format!("bytes={start}-{end_inclusive}");
+        let request = Request {
+            method: Method::Get,
+            target: &target,
+            headers: &[("range", range_value.as_str())],
+            body: &[],
+        };
+        let reply = self
+            .client
+            .send(&request, FILE_GET_BOUNDS)
+            .await
+            .map_err(VaultFailed::Store)?;
+        match reply.status {
+            206 => {
+                let mut ranges = reply
+                    .headers
+                    .iter()
+                    .filter(|(name, _)| name == "content-range")
+                    .map(|(_, value)| value.as_str());
+                let content_range = ranges.next().ok_or_else(|| misread("a store's content-range"))?;
+                if ranges.next().is_some() {
+                    return Err(misread("a store's content-range"));
+                }
+                let (got_start, got_end, total) =
+                    parse_content_range(content_range).ok_or_else(|| misread("a store's content-range"))?;
+                if got_start != start || got_end != end_inclusive || reply.body.len() != expected_len {
+                    return Err(misread("a store's range reply"));
+                }
+                Ok(Some((reply.body, total)))
+            }
+            200 => {
+                let total = u64::try_from(reply.body.len()).map_err(|_| misread("a store's answer"))?;
+                let from = usize::try_from(start).map_err(|_| misread("a store's range reply"))?;
+                let to = usize::try_from(end_inclusive).map_err(|_| misread("a store's range reply"))?;
+                let slice = reply
+                    .body
+                    .get(from..=to)
+                    .ok_or_else(|| misread("a store's range reply"))?;
+                Ok(Some((slice.to_vec(), Some(total))))
+            }
+            404 => Ok(None),
+            _ => Err(misread("a store's answer")),
+        }
     }
 
     /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
@@ -228,8 +334,18 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
 
     /// What the store holds under this name, if anything.
     async fn get(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
+        self.get_with(object, STORE_BOUNDS).await
+    }
+
+    async fn get_with(&self, object: &str, bounds: Bounds) -> Result<Option<Vec<u8>>, VaultFailed> {
         let target = self.target(object)?;
-        let reply = self.send(Method::Get, &target, &[], &[]).await?;
+        let request = Request {
+            method: Method::Get,
+            target: &target,
+            headers: &[],
+            body: &[],
+        };
+        let reply = self.client.send(&request, bounds).await.map_err(VaultFailed::Store)?;
         match store_said(reply.status) {
             StoreSaid::Did => Ok(Some(reply.body)),
             StoreSaid::HoldsNothing => Ok(None),
@@ -332,6 +448,41 @@ fn store_said(status: u16) -> StoreSaid {
         412 => StoreSaid::HoldsItAlready,
         _ => StoreSaid::Other,
     }
+}
+
+/// Parses a single RFC 9110 `Content-Range: bytes <start>-<end>/<total|*>` header value.
+fn parse_content_range(header: &str) -> Option<(u64, u64, Option<u64>)> {
+    let trimmed = header.trim();
+    let prefix = "bytes ";
+    let unit = trimmed.get(..prefix.len())?;
+    if !unit.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let rest = trimmed.get(prefix.len()..)?.trim();
+    let (span, total_str) = rest.split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
+    if !is_digits(start_str) || !is_digits(end_str) {
+        return None;
+    }
+    let start = start_str.parse::<u64>().ok()?;
+    let end = end_str.parse::<u64>().ok()?;
+    if start > end {
+        return None;
+    }
+    let total = if total_str == "*" {
+        None
+    } else {
+        if !is_digits(total_str) {
+            return None;
+        }
+        let total = total_str.parse::<u64>().ok()?;
+        if end >= total {
+            return None;
+        }
+        Some(total)
+    };
+    Some((start, end, total))
 }
 
 fn from_table(failed: KeyTableError) -> VaultFailed {

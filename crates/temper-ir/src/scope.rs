@@ -15,6 +15,7 @@ use alloc::string::String;
 use core::fmt::Debug;
 
 use crate::errors::InputError;
+use crate::values::OpaqueId;
 
 /// A tenant's id. It is opaque, so nothing reads a meaning out of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,6 +52,12 @@ impl AppId {
     /// This id as a request, a reply or a record holds it, which is a value and no key's text.
     pub fn as_value_text(self) -> String {
         format!("{:x}", self.0)
+    }
+
+    /// The id of this app's principal, the one spelling of an app as a caller: what a policy's `CallerApp` matches as
+    /// the app itself (S-AUTH-07, v2-kernel a Forum post). It is the id's value text.
+    pub fn principal_id(self) -> OpaqueId {
+        OpaqueId::new(self.as_value_text())
     }
 }
 

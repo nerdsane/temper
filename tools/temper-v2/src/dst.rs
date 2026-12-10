@@ -27,6 +27,9 @@ const JUDGED: &str = "judged: ";
 /// How a storm's seed says, on stderr, its receipts: `receipts: <under faults> <after healing>`, each a count or `-`
 /// where it has none (scenarios/suite/storm.rs, `say_receipts`), said with the seed's verdict.
 const RECEIPTS: &str = "receipts: ";
+/// How a seed says, on stderr, how far it has got: `progress: transition <n> at <ms> simulated ms`, every
+/// `PROGRESS_EVERY` transitions (crates/temper-sim). `dst` passes each such line on as the seed says it.
+const PROGRESS: &str = "progress: ";
 
 fn workers() -> usize {
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
@@ -324,6 +327,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     };
     build(&root, &own_target, below_one)?;
     let state = state_dir(&root)?;
+    remove_dead_binaries(&state);
     let own = Nowhere::make_named(&state, "dst-binary")?;
     let binary = own.0.join(BINARY);
     fs::copy(own_target.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
@@ -536,6 +540,23 @@ impl Nowhere {
 impl Drop for Nowhere {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// Removes each `dst-binary-<pid>` whose process is gone: a run a signal ended never ran `Nowhere`'s `Drop`, and its
+/// copy stayed (113 of them, 5 GB, on one warm box). A live process's copy stays, and with no /proc to say, they all do.
+fn remove_dead_binaries(state: &Path) {
+    if !Path::new("/proc/self").exists() {
+        return;
+    }
+    for entry in fs::read_dir(state).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|name| name.strip_prefix("dst-binary-"));
+        if let Some(pid) = pid.and_then(|pid| pid.parse::<u32>().ok())
+            && !Path::new("/proc").join(pid.to_string()).exists()
+        {
+            fs::remove_dir_all(entry.path()).ok();
+        }
     }
 }
 
@@ -873,10 +894,46 @@ impl SeedRun {
     }
 }
 
+/// A seed's output, its stderr read as the seed runs: each progress line (`PROGRESS`) goes on to this process's stderr at
+/// once, after the scenario and seed it is from, so a run stopped or killed before the seed ends still leaves in its log
+/// how far the seed got. Every line, progress lines too, is also kept in the output's stderr, as `output()` keeps it.
+fn output_saying_progress(mut child: std::process::Child, scenario: &str, seed: u64) -> std::io::Result<Output> {
+    use std::io::BufRead;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("the seed's stderr is not piped"))?;
+    let reader = thread::spawn({
+        let from = format!("{scenario} seed {seed} ");
+        move || {
+            let mut stderr = std::io::BufReader::new(stderr);
+            let (mut kept, mut line) = (vec![], vec![]);
+            while stderr.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+                if line.starts_with(PROGRESS.as_bytes()) {
+                    let mut said = std::io::stderr().lock();
+                    said.write_all(from.as_bytes())
+                        .and_then(|()| said.write_all(&line))
+                        .ok();
+                }
+                kept.append(&mut line);
+            }
+            kept
+        }
+    });
+    let mut out = child.wait_with_output()?;
+    out.stderr = reader
+        .join()
+        .map_err(|_| std::io::Error::other("reading the seed's stderr panicked"))?;
+    Ok(out)
+}
+
 fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
     let out = scenario_command(bench.binary, bench.cwd)
         .args(["--run", scenario, "--seed", &seed.to_string()])
-        .output();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|child| output_saying_progress(child, scenario, seed));
     match out {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();

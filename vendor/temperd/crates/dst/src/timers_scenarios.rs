@@ -292,7 +292,7 @@ const NAMES: [&str; 3] = ["a", "b", "c"];
 /// More than the wakes and messages a storm can have waiting on one peer at once.
 const WAKE_BURST: usize = 64;
 
-/// The limits a seed's timer storm runs under.
+/// What the testing crate's timer storm runs under for a seed, and the base of `storm_tuning`.
 #[must_use]
 pub fn tuning(seed: u64) -> ExecTuning {
     let mut rng = Schedule::stream(seed, "limits");
@@ -311,10 +311,27 @@ pub fn tuning(seed: u64) -> ExecTuning {
         scanner: true,
         wake_limit: Some(limit(pick(&mut rng, &[1, 2, 1_000]))),
         scan_ms: None,
+        entry_limit_ms: None,
         seam: false,
         start_after_snapshot: false,
         waits_for_its_lease: false,
         tell_commits: false,
+    }
+}
+/// What `storm` and `routed_storm` run under: `tuning`, with the hook's limit and the timers' entry
+/// limit, both config fields, drawn at short storm values beside production's 30 s. With a short
+/// one, a hook whose outside call outlasts its limit, or a run whose entry PUT stays unconfirmed
+/// past it, fails on a node that has not stopped; the harness says whether that node still held
+/// its lease (`ENTRY_LIMIT_HELD`). With 30 s alone, only a lease's worth of time at once passed
+/// either, so the storms reached both only in the look that stopped the node. The draws have their
+/// own stream, so `tuning`'s stay where they were.
+fn storm_tuning(seed: u64) -> ExecTuning {
+    let mut rng = Schedule::stream(seed, "run-limits");
+    let pick = |rng: &mut Schedule, options: &[u64]| options[rng.choose(options.len())];
+    ExecTuning {
+        hook_limit_ms: pick(&mut rng, &[500, 3_000, 30_000]),
+        entry_limit_ms: Some(pick(&mut rng, &[2_000, 30_000])),
+        ..tuning(seed)
     }
 }
 
@@ -520,7 +537,7 @@ fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>
         peers_look_dead: seed % 4 == 1,
         ..tuning_for(seed)
     }))?;
-    c.step(Step::UseEngine(tuning(seed)))?;
+    c.step(Step::UseEngine(storm_tuning(seed)))?;
     c.step(Step::Boot(1))?;
     c.step(Step::Boot(2))?;
     c.drain(&mut pick)?;
@@ -613,7 +630,7 @@ fn routed_storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<Wak
         arrival_limit: limits.arrival_limit.max(WAKE_BURST),
         ..limits
     })))?;
-    c.step(Step::UseEngine(tuning(seed)))?;
+    c.step(Step::UseEngine(storm_tuning(seed)))?;
     c.step(Step::Boot(1))?;
     c.step(Step::Boot(2))?;
     c.drain(&mut pick)?;

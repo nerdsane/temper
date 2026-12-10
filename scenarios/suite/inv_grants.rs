@@ -45,7 +45,8 @@
 //! skew at the look that first saw its answer. A repeat's receipt (`Replayed`) is judged as its first commit is: that
 //! commit came of some ask under the same key, sent no earlier than the client's first ask under it (quiet.rs asks the
 //! storm's unanswered asks again under their own keys), and decided before this answer, by one of the runs under that
-//! key, so off the holder.
+//! key, so off the holder; it is asked as the client's first ask under that key asked it, under the bundle the commit
+//! at the position it names ran under, which a deploy since may have changed (S-COMMIT-03 matches a repeat as asked).
 //!
 //! A log a look can't read is put off, never skipped (decision 191 (n)). A move is kept, and judged again at every
 //! later look, while a log it needs: doesn't read, whatever failed, or sits on a disk a fault changed where it sat; is
@@ -132,8 +133,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::inv_authz::{Asked, heard_committed};
 use super::inv_no_gap::view_starts_at;
 use super::invariant::{
-    Broken, CHECKPOINT_ROWS, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of,
-    plain_move,
+    Broken, CHECKPOINT_ROWS, Heard, Invariant, LogUnread, Observed, REPEATS_JUDGED, RunStarted, Sees, Snapshot, SpecId,
+    control_of, plain_move,
 };
 
 use temper_kernel::asks::Asks;
@@ -160,6 +161,8 @@ pub struct Reached {
     pub permitted: u64,
     pub refused: u64,
     pub under_grants: u64,
+    /// Of those, repeats' receipts, each judged as its first commit is, under the bundle that commit ran under.
+    pub repeats: u64,
     /// Of those, judged at the run's end with a log they need held by no node then (`unheld`).
     pub unheld_at_the_end: u64,
 }
@@ -306,7 +309,10 @@ impl Invariant for GrantsReachInTime {
         let Ok(watched) = self.watched.try_borrow() else {
             return vec![];
         };
-        vec![("moves under a policy that reads a grant", watched.judged.under_grants)]
+        vec![
+            ("moves under a policy that reads a grant", watched.judged.under_grants),
+            (REPEATS_JUDGED, watched.judged.repeats),
+        ]
     }
     fn counted(&self) -> Option<String> {
         let watched = self.watched.try_borrow().ok()?;
@@ -377,6 +383,9 @@ impl GrantsReachInTime {
                         &mut watched.judged.refused
                     };
                     *count = count.saturating_add(1);
+                    if decided.receipt.is_some() {
+                        watched.judged.repeats = watched.judged.repeats.saturating_add(1);
+                    }
                     if seen
                         .app_served(&decided.actor)
                         .is_some_and(|app| reads_grants(&app.policy))
@@ -426,6 +435,8 @@ struct Decided {
     request: MoveRequest,
     /// The last position of the actor's log it was decided on, if the log held any.
     decided_on: Option<u64>,
+    /// The position a repeat's receipt names, whose commit's bundle it is judged under.
+    receipt: Option<u64>,
     /// Let through by the policy (applied, a repeat's first receipt, or refused after the policy let it through, by its
     /// step or what came after it), or refused by the policy.
     permitted: bool,
@@ -486,6 +497,11 @@ fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Resul
     let Ok(said) = MoveReply::reflecting(reply) else {
         return Err(never("its reply doesn't read as a move's"));
     };
+    let receipt = if let (MoveReply::Replayed { position }, _) = &said {
+        Some(*position)
+    } else {
+        None
+    };
     let (permitted, replayed, decided_on) = match said {
         (MoveReply::Applied { position }, _) => (true, false, position.checked_sub(1)),
         (MoveReply::Replayed { position }, _) => (true, true, position.checked_sub(1)),
@@ -499,18 +515,20 @@ fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Resul
     };
     // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
     let own = (heard.id, heard.sent_at);
-    let first = if replayed {
+    let first_ask = if replayed {
         let under_it =
             |one: &&Heard| one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key);
-        let earliest = all
-            .iter()
+        all.iter()
             .filter(under_it)
-            .map(|one| (one.id, one.sent_at))
-            .min_by_key(|(_, sent)| *sent);
-        earliest.filter(|(_, sent)| *sent < own.1).unwrap_or(own)
+            .min_by_key(|one| one.sent_at)
+            .filter(|one| one.sent_at < own.1)
     } else {
-        own
+        None
     };
+    let first = first_ask.map_or(own, |one| (one.id, one.sent_at));
+    // A repeat is judged as its first commit is: as the client's first ask under its key asked it, the same write as
+    // asked (S-COMMIT-03), which a deploy since may no longer take as this one was sent.
+    let request = first_ask.and_then(Heard::the_move).unwrap_or(request);
     let Some(ended_at) = heard.ended_at else {
         return Err(never("it finished with no moment its end was heard"));
     };
@@ -527,6 +545,7 @@ fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Resul
         actor: heard.actor.clone(),
         request,
         decided_on,
+        receipt,
         permitted,
         decided_here,
         rule,
@@ -567,6 +586,7 @@ fn by_the_policy(reason: &RefusedFor) -> ByThePolicy {
         | RefusedFor::KeyHeld { .. }
         | RefusedFor::NeedsClaims { .. } => ByThePolicy::LetThrough,
         RefusedFor::UndeclaredAction
+        | RefusedFor::AppHeld
         | RefusedFor::InvalidId
         | RefusedFor::BadInput { .. }
         | RefusedFor::NoSuchRecord
@@ -1009,13 +1029,28 @@ fn judge(
         );
         return Ok(Verdict::NotYet(Unread::Behind, why));
     }
-    let record_log = match decided.decided_on {
+    // A repeat's log is read through the commit its receipt names, for the bundle that commit ran under.
+    let mut record_log = match decided.receipt.or(decided.decided_on) {
         None => vec![],
         Some(last) => match record_log(seen, decided, held_now, last, bucket)? {
             RecordLog::Through(log) => log,
             RecordLog::TakenOut => return Ok(Verdict::TakenOut),
             RecordLog::NotYet(kind, why) => return Ok(Verdict::NotYet(kind, why)),
         },
+    };
+    let app = match decided.receipt {
+        None => app,
+        Some(position) => {
+            let Some(own) = record_log.pop().filter(|own| own.position == position) else {
+                return Err(never("its log holds no commit at the position its receipt names"));
+            };
+            let Some(app) = seen.app_of(&own.bundle) else {
+                return Err(never(
+                    "the commit its receipt names ran under a bundle the storm never loaded",
+                ));
+            };
+            app
+        }
     };
     let asked = (&decided.request, decided.decided_on);
     let Some(asked) = Asked::of(app, &actor, asked, &record_log, decided.now_ms) else {

@@ -1,0 +1,20 @@
+check: a_waiting_message_goes_before_the_actors_own_work_at_its_cap
+line: the core reported choosing a run it could not have taken at the size cap
+by: at-cap red
+why: S-LOG-10 at the size cap: the core reports the turn it meant to give rather than the run that started, so a message started after a message went last is reported as a timer, and a timer started after a timer as a message, while the run itself is chosen as before (t-v2-f1-fix-forward).
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+index 009e1000d..b2b4d9272 100644
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1554,8 +1554,8 @@ impl Execution {
+             s.timer_due = false;
+         }
+         let chosen = match &kind {
+-            RunKind::Message => Chosen::Message,
+-            RunKind::Timer => Chosen::Timer,
++            RunKind::Message | RunKind::Timer if last_turn == Turn::Timer => Chosen::Message,
++            RunKind::Message | RunKind::Timer => Chosen::Timer,
+             RunKind::Library(LibraryRun::Retry(_)) => Chosen::Retry,
+             RunKind::Library(LibraryRun::Reconcile) => Chosen::Reconcile,
+             RunKind::Library(LibraryRun::Cleanup { .. }) => Chosen::Cleanup,

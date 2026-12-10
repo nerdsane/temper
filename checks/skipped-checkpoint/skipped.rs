@@ -34,6 +34,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -209,6 +210,9 @@ fn a_move(at: u64) -> Result<Vec<u8>, MachineError> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
 }

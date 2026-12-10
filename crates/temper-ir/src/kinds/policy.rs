@@ -4,6 +4,7 @@
 //! declares, and there is no statement in text, so authors write no Cedar and none reaches evaluation
 //! from text.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::kinds::expr::Expr;
@@ -27,7 +28,8 @@ pub struct Statement {
     pub decision: Decision,
     pub who: Who,
     pub what: What,
-    /// A condition over the record, the principal and the move's cause.
+    /// A condition over the record, the principal and the move's cause. It reads no key of the move's input that the
+    /// request gives: admission refuses one that does (S-AUTH-05).
     pub condition: Option<Expr>,
 }
 
@@ -215,3 +217,22 @@ impl Clone for Grantable {
 
 /*~ } ~*/
 //@ } // verus!
+
+/// The statements every app's door holds besides its own: the platform's changes and reads of what the kernel keeps
+/// (S-POLICY-02). The door and the prover of a rule about the policy both read them here, so they are one list.
+pub fn built_in_statements() -> Vec<Statement> {
+    let the_platform = |what| Statement {
+        decision: Decision::Permit,
+        who: Who::Caller(CallerKind::Platform),
+        what,
+        condition: None,
+    };
+    vec![
+        the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
+        the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
+        the_platform(What::ChangesOfApp(AppChange::Delete)),
+        the_platform(What::ChangesOfApp(AppChange::Hold)),
+        the_platform(What::ReadsOfApp(AppPart::Status)),
+        the_platform(What::ChangesOfApp(AppChange::WriteVaultKey)),
+    ]
+}

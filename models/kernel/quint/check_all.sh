@@ -25,3 +25,7 @@ for witness in witness_an_unloaded_actor_has_a_due_timer witness_a_fire_is_in_fl
   witness_a_replace_races_a_fire witness_a_give_up_follows_a_takeover; do
   "$here/run.sh" timers "INVARIANT=$witness"
 done
+# The hold (S-EVOLVE-15): held from 1 until the serve at 2, so `first`, due at 1, comes due while held.
+"$here/run.sh" timers HOLD_FROM=1 SERVE_AT=2 PROPERTY=every_timer_ends_under_a_fair_schedule
+"$here/run.sh" timers HOLD_FROM=1 SERVE_AT=2 REMOVED=HOLD-WAITS
+"$here/run.sh" timers HOLD_FROM=1 SERVE_AT=2 INVARIANT=witness_a_timer_due_while_held_fires_once_served

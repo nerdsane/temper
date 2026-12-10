@@ -600,6 +600,91 @@ impl VerdictRecord {
         let has_basis = names_its_tools && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
         (whole && has_basis).then_some(record)
     }
+
+    /// Each action the vacuity search showed neither enabled nor dead, by its label, from the basis lines
+    /// [`not_shown_line`] wrote, or the first such line that does not read as one.
+    pub fn not_shown(&self) -> Result<Vec<String>, BadVacuityLine> {
+        let mut found = Vec::new();
+        for line in &self.basis.bounds {
+            if let Some(rest) = line.strip_prefix(NOT_SHOWN) {
+                if rest.is_empty() {
+                    return Err(BadVacuityLine { line: line.clone() });
+                }
+                found.push(rest.to_string());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Each action whose inputs had more assignments than its search's budget, from the basis lines [`skipped_line`]
+    /// wrote, or the first such line that does not read as one.
+    pub fn skipped(&self) -> Result<Vec<SkippedAction>, BadVacuityLine> {
+        let mut found = Vec::new();
+        for line in &self.basis.bounds {
+            if let Some(rest) = line.strip_prefix(SKIPPED) {
+                let Some((action, count)) = rest.rsplit_once(' ') else {
+                    return Err(BadVacuityLine { line: line.clone() });
+                };
+                if action.is_empty() {
+                    return Err(BadVacuityLine { line: line.clone() });
+                }
+                let assignments = if count == UNCOUNTABLE {
+                    None
+                } else {
+                    let Ok(parsed) = count.parse() else {
+                        return Err(BadVacuityLine { line: line.clone() });
+                    };
+                    Some(parsed)
+                };
+                found.push(SkippedAction {
+                    action: action.to_string(),
+                    assignments,
+                });
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// How a basis line naming an action the vacuity search showed neither enabled nor dead opens, then its label. Only
+/// [`not_shown_line`] writes one and only [`VerdictRecord::not_shown`] reads one.
+const NOT_SHOWN: &str = "vacuity: not-shown ";
+
+/// How a basis line naming an action whose inputs were past its search's budget opens, then its label and how many
+/// assignments its inputs have ([`UNCOUNTABLE`] past 64 bits). Only [`skipped_line`] writes one and only
+/// [`VerdictRecord::skipped`] reads one.
+const SKIPPED: &str = "vacuity: skipped ";
+
+/// A count of assignments past what 64 bits hold.
+const UNCOUNTABLE: &str = "uncountable";
+
+/// An action whose inputs had more assignments than its search's budget, so the search left them out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedAction {
+    pub action: String,
+    /// How many, or none past what 64 bits count.
+    pub assignments: Option<u64>,
+}
+
+/// A basis line that opens as a vacuity list's line but does not read as one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadVacuityLine {
+    pub line: String,
+}
+
+/// The basis line naming this action as not shown enabled or dead.
+#[must_use]
+pub fn not_shown_line(action: &str) -> String {
+    format!("{NOT_SHOWN}{action}")
+}
+
+/// The basis line naming this action as skipped over its search's budget.
+#[must_use]
+pub fn skipped_line(skipped: &SkippedAction) -> String {
+    match skipped.assignments {
+        Some(count) => format!("{SKIPPED}{} {count}", skipped.action),
+        None => format!("{SKIPPED}{} {UNCOUNTABLE}", skipped.action),
+    }
 }
 
 /// The most bytes of one text a verdict's deciding part keeps whole ([`DECIDING_TEXT`]).

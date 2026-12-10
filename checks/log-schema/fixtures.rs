@@ -7,8 +7,10 @@
 //!   written beside the commit, in any format and by any path these moves take, is found here.
 //! - A row of another schema version, or of none, is refused, every version up to this one and just past it among
 //!   them, so a reader that also takes the next version, or a bump that still reads the last as its own, is found. A
-//!   move's commit holds the record it moved. A row of version 5, the one before, reads through its own reader as a
-//!   commit with no record moved, and the arming it holds fires as it did; this version's row under 5 is refused.
+//!   move's commit holds the record it moved and its cause's standing. The window is a build's own version and the
+//!   two before it: a row of version 6 reads through its own reader with its cause as one that may not change apps, a
+//!   row of version 5 the same with no record moved, and the arming it holds fires as it did; this version's row under
+//!   6 or 5 is refused, and a fire whose stored request a build before the standing wrote is a cause that may not.
 //! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
 //!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
 //!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
@@ -42,14 +44,17 @@ use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record};
 use temper_ir::limits::{Bytes, Milliseconds};
 use temper_ir::schema::InputSchema;
 use temper_ir::scope::{AppScope, TenantScope};
-use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
-    Serving, WRITES_CHECKPOINTS, checkpoint_again, checkpoint_of, checkpoint_position, fire_key,
+    Serving, WRITES_CHECKPOINTS, checkpoint_again, checkpoint_of, checkpoint_position, dedup_bucket_entries,
+    dedup_bucket_row, dedup_buckets_after, dedup_buckets_of, fire_key,
 };
+use temper_kernel::dedup::{DedupEntry, bucket_of};
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_TWO_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
@@ -245,6 +250,9 @@ fn request(action: &str, record: &str) -> MoveRequest {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -316,6 +324,7 @@ fn arming_of(one: &MoveRequest, armed_at: u64, moved: Option<(Name, OpaqueId)>) 
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved,
+        standing: CauseStanding::MayChangeApps,
     }
 }
 
@@ -337,21 +346,49 @@ fn the_fire_of(machine: &mut MoveMachine, one: &MoveRequest, armed_at: u64, rows
 
 // ---- the log's one schema ----
 
-/// A row of log schema 5 as the release before wrote this commit: version 6's row, which ends with the record moved,
-/// without that record, under version 5. Only a commit with no record moved has one.
-fn row_of_schema_5(commit: &CommitRecord) -> Result<Vec<u8>, MachineError> {
+/// The stored form of a cause's standing, which ends a row of this version: its word, as text.
+fn standing_bytes(standing: CauseStanding) -> Vec<u8> {
+    let word = match standing {
+        CauseStanding::MayChangeApps => "may_change_apps",
+        CauseStanding::MayNot => "may_not",
+    };
+    let mut bytes = Vec::new();
+    let _ = Text::new(word).encode(&mut bytes, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));
+    bytes
+}
+
+/// A row of log schema 6 as the release before wrote this commit: this version's row, which ends with its cause's
+/// standing, without it, under version 6.
+fn row_of_schema_6(commit: &CommitRecord) -> Result<Vec<u8>, MachineError> {
     let row = commit.to_row()?;
     let ours = version_bytes(LOG_SCHEMA_VERSION);
-    let rest = row.strip_prefix(ours.as_slice()).and_then(|rest| rest.strip_suffix(&[0]));
-    match rest.filter(|_| commit.moved.is_none()) {
+    let standing = standing_bytes(commit.standing);
+    let rest = row.strip_prefix(ours.as_slice()).and_then(|rest| rest.strip_suffix(standing.as_slice()));
+    match rest {
         Some(rest) => Ok([version_bytes(LOG_SCHEMA_BEFORE), rest.to_vec()].concat()),
+        None => Err(MachineError("a commit's row does not end with its standing".to_string())),
+    }
+}
+
+/// A row of log schema 5 as the release two before wrote this commit: version 6's row, which ends with the record
+/// moved, without that record, under version 5. Only a commit with no record moved has one.
+fn row_of_schema_5(commit: &CommitRecord) -> Result<Vec<u8>, MachineError> {
+    let row = row_of_schema_6(commit)?;
+    let before = version_bytes(LOG_SCHEMA_BEFORE);
+    let rest = row.strip_prefix(before.as_slice()).and_then(|rest| rest.strip_suffix(&[0]));
+    match rest.filter(|_| commit.moved.is_none()) {
+        Some(rest) => Ok([version_bytes(LOG_SCHEMA_TWO_BEFORE), rest.to_vec()].concat()),
         None => Err(MachineError("a commit with a record moved has no row of schema 5".to_string())),
     }
 }
 
-/// A move's commit holds the record it moved. A commit the release before wrote reads, as a commit with no record
-/// moved, and its arming fires under the seam row named by its timer alone; a row of this version under version 5's
-/// number is refused, so version 5's reader reads nothing past version 5's form (S-EVOLVE-04, S-WORK-01).
+/// The rule of the window (S-EVOLVE-04, focus a Forum post): a build reads its own version and the two
+/// before it, each through that version's own reader, and no other. A move's commit holds the record it moved and
+/// its cause's standing. A commit of version 6 reads with its record moved and its cause as one that may not change
+/// apps; one of version 5 with no record moved and the same; and a row of this version under either older number is
+/// refused, so each older reader reads nothing past its own form. The arming a version 5 commit left fires under the
+/// seam row named by its timer alone (S-WORK-01), and a fire whose stored request a build before the standing wrote
+/// commits as a cause that may not change apps (S-POLICY-09).
 fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
     let mut rows = Rows::default();
@@ -367,11 +404,28 @@ fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<
     if commit.moved != Some((name("Order"), opaque("old"))) {
         broken.push(format!("a move's commit holds {:?} as the record it moved", commit.moved));
     }
-    let rest = first.strip_prefix(version_bytes(LOG_SCHEMA_VERSION).as_slice()).unwrap_or_default();
-    if CommitRecord::from_row(&[version_bytes(LOG_SCHEMA_BEFORE), rest.to_vec()].concat()).is_ok() {
-        broken.push("a commit row of this version, with its record moved, was read under schema version 5".to_string());
+    if commit.standing != CauseStanding::MayChangeApps {
+        broken.push(format!("a move's commit holds {:?} as its cause's standing, not its request's", commit.standing));
     }
-    let unmoved = CommitRecord { moved: None, ..commit };
+    let rest = first.strip_prefix(version_bytes(LOG_SCHEMA_VERSION).as_slice()).unwrap_or_default();
+    for older in [LOG_SCHEMA_BEFORE, LOG_SCHEMA_TWO_BEFORE] {
+        if CommitRecord::from_row(&[version_bytes(older), rest.to_vec()].concat()).is_ok() {
+            let older = String::from_utf8_lossy(older);
+            broken.push(format!("a commit row of this version was read under schema version {older}"));
+        }
+    }
+    let may_not = CommitRecord {
+        standing: CauseStanding::MayNot,
+        ..commit.clone()
+    };
+    match row_of_schema_6(&commit).and_then(|row| CommitRecord::from_row(&row)) {
+        Ok(read) if read == may_not => {}
+        read => broken.push(format!("a commit row of schema version 6 read as {read:?}")),
+    }
+    let unmoved = CommitRecord {
+        moved: None,
+        ..may_not
+    };
     match row_of_schema_5(&unmoved).and_then(|row| CommitRecord::from_row(&row)) {
         Ok(read) if read == unmoved => {}
         read => broken.push(format!("a commit row of schema version 5 read as {read:?}")),
@@ -386,7 +440,51 @@ fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<
                 && fire.moved == Some((name("Order"), opaque("old"))) => {}
         fire => broken.push(format!("the arming a commit of schema version 5 left fired as {fire:?}")),
     }
+    an_old_fire_is_a_cause_that_may_not(broken)?;
     an_old_arming_ends_when_its_name_is_armed_again(broken)
+}
+
+/// A fire whose stored request a build before the standing wrote, which ends at its set, commits as a cause that may
+/// not change apps, and one this build wrote keeps its request's standing.
+fn an_old_fire_is_a_cause_that_may_not(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    for (old, kept) in [(true, CauseStanding::MayNot), (false, CauseStanding::MayChangeApps)] {
+        let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+        let mut rows = Rows::default();
+        let ship = request("Ship", "old");
+        asked(&mut machine, &request("Open", "old"), &mut rows)?;
+        rows.put(&log_key(1), &arming_of(&ship, 1, None).to_row()?)?;
+        let fire = MoveRequest {
+            key: fire_key(1, &name(FIRE)),
+            ..ship.clone()
+        };
+        let mut payload = fire.to_bytes()?;
+        if old {
+            let mut standing = Vec::new();
+            let _ = Value::Text(Text::new("may_change_apps")).encode(
+                &mut standing,
+                temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION),
+            );
+            match payload.strip_suffix(standing.as_slice()) {
+                Some(before) => payload = before.to_vec(),
+                None => broken.push("a fire's stored request does not end with its standing".to_string()),
+            }
+        }
+        let delivered = DueTimer {
+            name: FIRE.to_string(),
+            deadline_ms: 0,
+            attempt: 0,
+            payload,
+        };
+        machine.on_timer(&delivered, &mut rows)?;
+        match rows.rows.get(&log_key(2)).map(|row| CommitRecord::from_row(row)) {
+            Some(Ok(fire)) if fire.cause == CommitCause::Move(Cause::TimerFire) && fire.standing == kept => {}
+            fire => {
+                let form = if old { "a build before the standing's" } else { "this build's" };
+                broken.push(format!("a fire whose stored request is {form} committed as {fire:?}, not as {kept:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An arming a commit of schema version 5 left is one per name, so a record's later arming of its timer replaces it, as
@@ -415,6 +513,27 @@ fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let _ = version.to_vec().encode(&mut bytes, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));
     bytes
+}
+
+/// Whether these commits' dedup buckets, folded in two checkpoints, the first at the commit before `split` and the
+/// second at the last, the second merging into the rows the first wrote as a live checkpoint does, hold every entry one
+/// fold of them gives, each with its chain head and in its bucket's row.
+fn two_checkpoints_hold(app: &App, commits: &[CommitRecord], split: usize) -> Result<bool, MachineError> {
+    let (before, after) = commits.split_at(split);
+    let mut rows: BTreeMap<u64, Vec<u8>> = dedup_buckets_of(app, before)?.into_iter().collect();
+    let checkpoint = checkpoint_of(app, before)?;
+    let second = dedup_buckets_after(app, Some(&checkpoint), after, |bucket| Ok(rows.get(&bucket).cloned()))?;
+    rows.extend(second);
+    for (bucket, row) in dedup_buckets_of(app, commits)? {
+        let Some(held) = rows.get(&bucket) else {
+            return Ok(false);
+        };
+        let held = dedup_bucket_entries(held)?;
+        if !dedup_bucket_entries(&row)?.iter().all(|entry| held.contains(entry)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Every row is a commit in the one schema or what folding the log says it is, and the commits are the log, from its
@@ -465,12 +584,66 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
             None => broken.push(format!("the log starts at {first} with no checkpoint there that folding it gives")),
         }
     }
+    // The dedup buckets (a Forum post): of a log that starts at 0, those its checkpoint there writes, as folding its
+    // first commit gives them; of one taken out behind its checkpoint, which this can't fold again, each row that reads
+    // as a bucket's and holds only entries whose keys fall in that bucket.
+    match starts {
+        Some(0) if WRITES_CHECKPOINTS => match dedup_buckets_of(&app, &commits[..1]) {
+            Ok(written) => {
+                for (bucket, row) in written {
+                    folded.insert(read_models::dedup_bucket_key(bucket), row);
+                }
+            }
+            Err(why) => broken.push(format!("folding the log's first commit gives no dedup buckets: {why:?}")),
+        },
+        // A release that writes no checkpoint writes no bucket either, so a log from 0 there keeps none.
+        Some(0) | None => {}
+        Some(_) => {
+            let buckets = rows.rows.iter().filter(|(key, _)| key.starts_with(read_models::DEDUP_BUCKET_PREFIX));
+            for (key, row) in buckets {
+                let in_its_bucket = |key_of: &CommitKey| {
+                    bucket_of(key_of).is_ok_and(|bucket| read_models::dedup_bucket_key(bucket) == *key)
+                };
+                // A bucket is written only when an entry falls in it, so an empty one is no bucket's row.
+                let holds = |entries: &[(DedupEntry, Vec<u8>)]| {
+                    !entries.is_empty() && entries.iter().all(|(entry, _)| in_its_bucket(&entry.key))
+                };
+                if dedup_bucket_entries(row).is_ok_and(|entries| holds(&entries)) {
+                    folded.insert(key.clone(), row.clone());
+                }
+            }
+        }
+    }
     // The log's checkpoint, read and written again, is the row it was: each part reads back whole, the chain heads of
     // its dedup entries among them, so what the release that writes checkpoints stores reads here (S-LOG-10).
     if starts == Some(0) {
         let again = checkpoint_of(&app, &commits).and_then(|row| Ok(checkpoint_again(&app, &row)? == row));
         if !matches!(again, Ok(true)) {
             broken.push(format!("the log's checkpoint, read and written again, is not the row it was: {again:?}"));
+        }
+        // Its dedup buckets the same way, now that the checkpoint keeps none inline: each holds an entry, and each entry
+        // with its chain head reads back whole and writes the row it was.
+        let buckets = dedup_buckets_of(&app, &commits);
+        let read_again = |row: &[u8]| -> Result<bool, MachineError> {
+            let entries = dedup_bucket_entries(row)?;
+            Ok(!entries.is_empty() && dedup_bucket_row(&entries)? == row)
+        };
+        let again = buckets.and_then(|buckets| {
+            buckets.iter().try_fold(true, |all, (_, row)| Ok(all && read_again(row.as_slice())?))
+        });
+        if !matches!(again, Ok(true)) {
+            broken.push(format!("the log's dedup buckets, read and written again, are not the rows they were: {again:?}"));
+        }
+        // And folded in two checkpoints, split at each commit, they hold every entry one fold gives, each with its chain
+        // head: every checkpoint after an actor's first merges its entries into the rows the one before wrote.
+        for split in 1..commits.len() {
+            let held = two_checkpoints_hold(&app, &commits, split);
+            if !matches!(held, Ok(true)) {
+                broken.push(format!(
+                    "the log's dedup buckets, folded in two checkpoints split at commit {split}, do not hold what one \
+                     fold gives: {held:?}"
+                ));
+            }
         }
     }
     let beyond: BTreeMap<_, _> = rows.rows.iter().filter(|(key, _)| !key.starts_with(LOG_PREFIX)).collect();
@@ -1226,8 +1399,38 @@ fn a_platform_log_writes_nothing_for_a_timer(broken: &mut Vec<String>) -> Result
     Ok(())
 }
 
+/// Two moves whose keys fall in one dedup bucket, so the log folded in two checkpoints split between them merges the
+/// second's entry into the row that holds the first's, as a live actor's checkpoints do (`two_checkpoints_hold`): the
+/// other fixtures' logs are too short for two of their keys to share one of the buckets.
+fn two_keys_in_one_bucket(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut rows = Rows::default();
+    let first = request("Open", "first");
+    let bucket = bucket_of(&CommitKey::Caller(first.key.clone()))?;
+    let mut second = request("Open", "second");
+    for n in 0.. {
+        second.key = format!("a fixture's key in bucket {bucket}, try {n}");
+        if bucket_of(&CommitKey::Caller(second.key.clone()))? == bucket {
+            break;
+        }
+    }
+    for one in [&first, &second] {
+        let said = asked(&mut machine, one, &mut rows)?;
+        if !matches!(said, MoveReply::Applied { .. }) {
+            broken.push(format!("a move under a key in bucket {bucket} answered {said:?}"));
+        }
+    }
+    let commits = every_row_is_the_log_or_folds_from_it(&rows, broken);
+    let buckets: Result<Vec<u64>, _> = commits.iter().map(|commit| bucket_of(&commit.key)).collect();
+    if buckets? != [bucket, bucket] {
+        broken.push(format!("the two moves' commits are not both in bucket {bucket}, so no merge was tried"));
+    }
+    Ok(())
+}
+
 fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     sealing_keeps_to_the_rfc(broken);
+    two_keys_in_one_bucket(broken)?;
     a_platform_log_writes_nothing_for_a_timer(broken)?;
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);

@@ -12,11 +12,12 @@ use alloc::vec::Vec;
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Levels,
 };
-use temper_step::explore::{AppFacts, ExploreStep, RuleFacts, RuleKind};
+use temper_step::explore::{AppFacts, ExploreStep, Renaming, RuleFacts, RuleKind, Taken};
 
 use bounds::{instance_for, sends_no_rule_reaches};
-use report::{BudgetKind, Report};
-use search::{SearchLimits, Shortcut, search, search_sends};
+use replay::run_that_breaks_the_rule;
+use report::{BrokenRun, BudgetKind, Defect, Ending, Report};
+use search::{SearchLimits, Shortcut, action_assignments, search, search_sends};
 
 /*@ data { @*/
 
@@ -111,6 +112,69 @@ pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Mo
     };
     let (rules, sends) = spending(&mut searches, budget);
     app_report_of(rules, sends, facts.actions.as_slice(), facts.branches.as_slice())
+}
+
+/// The actions a rule's search can't list the inputs of under the budget, by their place among the app's: those that
+/// stop its first search with none of its states explored (S-VERIFY-04).
+pub fn actions_past_budget<S: ExploreStep>(step: &S, rule: usize, budget: &Budget) -> Vec<usize> {
+    let facts = step.facts();
+    let Some(of_rule) = facts.rules.get(rule) else {
+        return Vec::new();
+    };
+    let instance = instance_for(&facts, of_rule);
+    (0..facts.actions.len())
+        .filter(|&action| {
+            let fits = action_assignments(&facts, &instance, action)
+                .is_some_and(|product| product <= budget.states_per_rule.0);
+            !fits && step.action_runs_in(action, &instance)
+        })
+        .collect()
+}
+
+/// One safety rule's search on its own, under what is left of the app's budget: the part of a rule's second search
+/// that explores, with the actions past the budget untried, its other actions as its first search does (S-VERIFY-04). A
+/// liveness rule has none.
+pub fn search_one_rule<S: ExploreStep>(step: &S, rule: usize, budget: &Budget, left: u64) -> Option<Report<S::Move>> {
+    let facts = step.facts();
+    let of_rule = facts.rules.get(rule)?;
+    if !matches!(of_rule.kind, RuleKind::Safety) {
+        return None;
+    }
+    let instance = instance_for(&facts, of_rule);
+    let limits = limits_with(budget, left);
+    Some(search(step, &instance, Some(rule), Shortcut::Renaming, &limits).report)
+}
+
+/// A run a rule's second search proposes, kept only where it replays through the step from the rule's `start`-th start
+/// and leaves the rule broken (`run_that_breaks_the_rule`): the first search's report, ending on that run, or on the
+/// checker's defect where a run of offered moves does not replay (S-VERIFY-04).
+pub fn replayed_run<S: ExploreStep>(
+    step: &S,
+    rule: usize,
+    start: usize,
+    moves: Vec<S::Move>,
+    first: &Report<S::Move>,
+) -> Option<Report<S::Move>> {
+    let facts = step.facts();
+    let instance = instance_for(&facts, facts.rules.get(rule)?);
+    let mut taken = Taken::none_of(facts.branches.len());
+    let state = match run_that_breaks_the_rule(step, &instance, rule, start, &moves, &mut taken) {
+        Ok(state) => state,
+        Err(Defect::RuleNotBroken) => return None,
+        Err(defect) => {
+            return Some(Report {
+                ending: Ending::CheckerDefect(defect),
+                ..first.clone()
+            });
+        }
+    };
+    let mut bytes = Vec::new();
+    step.encode(&state, &Renaming::identity(instance.slot_count()), &mut bytes);
+    Some(Report {
+        depth_reached: u64::try_from(moves.len()).unwrap_or(u64::MAX),
+        ending: Ending::Broken(BrokenRun { start: bytes, moves }),
+        ..first.clone()
+    })
 }
 
 /*@ verus! { @*/

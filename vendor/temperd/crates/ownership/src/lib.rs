@@ -138,7 +138,11 @@ pub enum OwnerRead {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    Start,
+    /// Start the node. `nonce` is drawn at random for this start alone, and its startup check writes it beside each
+    /// step, so a read after a lost answer tells this start's own write from any other start's.
+    Start {
+        nonce: u128,
+    },
     Timer,
     /// Claim an actor. `known` is a read of its owner record made elsewhere on this node, such as
     /// Messaging's lookup, for the claim to start from; `None` reads the record first. The claim's
@@ -229,6 +233,12 @@ pub enum Effect {
     },
     /// This process held this actor under this epoch and no longer does.
     Lost(Activation),
+    /// The startup check asks a store request again: `step` names it and `failure` says what came back. Told for
+    /// each retry, so a start the store holds up shows in the node's log rather than as a hang.
+    CheckAskedAgain {
+        step: &'static str,
+        failure: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -364,6 +374,12 @@ pub struct Ownership {
     to_adopt: Vec<(String, u64)>,
     /// Changes this node has adopted that some node may not have.
     watches: BTreeMap<(String, u64), seam::Watch>,
+    /// What this start's startup check writes beside each step: the start's nonce.
+    probe_mark: u128,
+    /// A store request of the startup check was told it failed, so a refusal may be of its own write.
+    probe_lost: bool,
+    /// The startup check's request to ask again, and when.
+    check_again_at: Option<(u64, lease::Again)>,
 }
 
 impl Ownership {
@@ -393,6 +409,9 @@ impl Ownership {
             has_adopted: false,
             to_adopt: vec![],
             watches: BTreeMap::new(),
+            probe_mark: 0,
+            probe_lost: false,
+            check_again_at: None,
         }
     }
     /// The probes this process has taken. See [`probe`].
@@ -458,7 +477,15 @@ impl Ownership {
             Slot::Held(a) => a.retry_at.map(|t| t.saturating_sub(now.mono_ms)),
             Slot::Claiming => None,
         });
-        let mut delay = requests.chain(retries).chain(self.next_sweep_ms(now)).min();
+        let again = self
+            .check_again_at
+            .as_ref()
+            .map(|(at, _)| at.saturating_sub(now.mono_ms));
+        let mut delay = requests
+            .chain(retries)
+            .chain(again)
+            .chain(self.next_sweep_ms(now))
+            .min();
         if let Some(l) = self.lease.as_ref().filter(|_| !self.revoked) {
             let renewing_a_lapsed_lease = self.seam && self.lease_expired(now);
             if renewing_a_lapsed_lease {
@@ -481,7 +508,7 @@ impl Ownership {
     }
     pub fn step(&mut self, now: Now, event: Event) -> Vec<Effect> {
         match event {
-            Event::Start if self.mode == Mode::New => self.start(now),
+            Event::Start { nonce } if self.mode == Mode::New => self.start(now, nonce),
             Event::Timer => self.timer(now),
             Event::Completed(id, result) => self.complete(now, id, result),
             Event::Claim { actor, known } => self.claim(now, actor, known),
@@ -543,7 +570,7 @@ impl Ownership {
                 }
             }
             Event::GiveUp { actor, etag, epoch } => self.give_up(now, actor, etag, epoch),
-            Event::Start => {}
+            Event::Start { .. } => {}
             Event::Recheck(activation) => self.recheck(now, &activation),
             Event::Adopt { app, change } => self.adopt(now, app, change),
             Event::Revoke(node) => self.revoke(now, node, seam::TRIES),
@@ -617,6 +644,24 @@ impl Ownership {
         let Some((_, p)) = self.pending.remove(&id) else {
             return;
         };
+        // A store that refuses a request of the start for good can't pass its check, so the start stops with what it
+        // said rather than ask again forever. To everything else a refusal is one more failure.
+        let of_the_start = self.mode == Mode::Starting
+            && matches!(
+                p,
+                Pending::Probe(_)
+                    | Pending::LeaseRead
+                    | Pending::LeaseWrite(_)
+                    | Pending::LeaseResolve(..)
+            );
+        let r = match r {
+            Response::Refused(e) if of_the_start => {
+                self.hit(Probe::StartupStoreRefused);
+                self.stop(format!("the store refused the startup check for good: {e}"));
+                return;
+            }
+            r => r.unless_refused(),
+        };
         match p {
             Pending::Probe(p) => self.probe_result(now, p, r),
             Pending::LeaseRead => self.lease_read(now, r),
@@ -658,6 +703,8 @@ impl Ownership {
     fn stop(&mut self, reason: impl Into<String>) {
         self.mode = Mode::Stopped;
         self.lease = None;
+        // A retry of the startup check runs only while the node starts, so a stopped node owes none.
+        self.check_again_at = None;
         // Whoever asked for a give-up is still waiting, and this process will not finish it.
         for (_, p) in std::mem::take(&mut self.pending).into_values() {
             if let Pending::GiveUpWrite { actor, .. } | Pending::GiveUpResolve { actor, .. } = p {

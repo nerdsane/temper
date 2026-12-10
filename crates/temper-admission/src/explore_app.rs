@@ -37,7 +37,8 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use temper_check::vacuity::inputs_nothing_reads;
+use temper_check::explorer::bounds::instance_for;
+use temper_check::vacuity::{fitted_to_the_budget, inputs_nothing_reads};
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{bytes_of_hex, hex_of, sha256};
@@ -65,6 +66,8 @@ use temper_step::one_move::{
     ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step, step_on_message,
 };
 use temper_step::rule_checks::Reads;
+
+use crate::value_classes::{ValueClasses, moved};
 
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
@@ -1126,6 +1129,14 @@ fn messages_of(app: &App) -> Vec<(usize, usize)> {
 }
 
 /// One value of a type, for an input the search does not try more of.
+/// One value of an input's type, as the vacuity search tries an input nothing reads: what an input a solver's proposal
+/// leaves out is pinned to, since the action's guard holds whatever it is.
+pub fn one_value_of(ty: &Type) -> Option<Value> {
+    some_value(ty, &Outside::of_a_search().person, DepthLeft::of(RECURSION))
+        .ok()
+        .flatten()
+}
+
 fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Option<Value>, LimitReached> {
     let below = depth.deeper()?;
     Ok(Some(match ty {
@@ -1304,6 +1315,138 @@ fn kind_of_key(
     }
 }
 
+/// What one input key of an action tries in a rule's search: what its value class can tell apart ([`ValueClasses`]).
+/// Where the class is compared with itself, a number, a count of milliseconds or a time takes each literal of its
+/// class, plus and minus one, or three values where it has none, and a text takes each text of its class and three
+/// fresh texts. Where it is not, its members are told apart only by the literals they are compared with, so a value
+/// of each stretch those literals cut takes them all: one below the least, each literal, one above each where that is
+/// short of the next, and one value where there is no literal; a text takes each text it is compared with and one
+/// fresh text. An unsure class, and every other type, takes what [`kind_of_key`] gives.
+fn kind_in_class(
+    app: &App,
+    compared: &Compared,
+    classes: &ValueClasses,
+    (action, key, ty): (&Action, &Name, &Type),
+    principal: &Principal,
+) -> InputKind<Pick> {
+    let class = classes.of_input(&action.record, &action.name, key);
+    if class.unsure {
+        return kind_of_key(app, compared, action, key, ty, principal, false);
+    }
+    // Literals a member is only given tell no member apart from another unless members are compared with each other.
+    let telling = if class.equated {
+        &class.literals
+    } else {
+        &class.compared
+    };
+    let of_kind = |kept: fn(&Value) -> bool| -> Vec<Pick> {
+        let literals = telling.iter().filter(|literal| kept(literal));
+        literals.cloned().map(Pick::Value).collect()
+    };
+    let ordered = |constants: Vec<Pick>, centre: Value| {
+        if class.equated {
+            let constants = if constants.is_empty() {
+                vec![Pick::Value(centre)]
+            } else {
+                constants
+            };
+            InputKind::Unbounded {
+                constants: apart(constants, &class.offsets),
+            }
+        } else if constants.is_empty() {
+            let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
+            InputKind::Wide {
+                small_set: value.map(Pick::Value).into_iter().collect(),
+            }
+        } else {
+            InputKind::Wide {
+                small_set: one_of_each_stretch(&constants),
+            }
+        }
+    };
+    match ty {
+        Type::Int => ordered(
+            of_kind(|value| matches!(value, Value::Int(_))),
+            Value::Int(Int::from_i128(0)),
+        ),
+        // One, so that one below it is no negative count.
+        Type::Milliseconds => ordered(
+            of_kind(|value| matches!(value, Value::Milliseconds(_))),
+            Value::Milliseconds(Int::from_i128(1)),
+        ),
+        Type::Time => ordered(
+            of_kind(|value| matches!(value, Value::Time(_))),
+            Value::Time(search_time()),
+        ),
+        Type::Text => {
+            let mut small_set = of_kind(|value| matches!(value, Value::Text(_)));
+            let fresh = if class.equated { 3 } else { 1 };
+            let named = |at: usize| match at {
+                1 => FRESH_TEXT.to_string(),
+                at => format!("{FRESH_TEXT}-{at}"),
+            };
+            let texts = (1..=class.literals.len().saturating_add(fresh)).map(|at| Value::Text(named(at).into()));
+            let unliteral: Vec<Value> = texts
+                .filter(|text| !class.literals.contains(text))
+                .take(fresh)
+                .collect();
+            small_set.extend(unliteral.into_iter().map(Pick::Value));
+            small_set.sort();
+            small_set.dedup();
+            InputKind::Wide { small_set }
+        }
+        Type::Bool
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => kind_of_key(app, compared, action, key, ty, principal, false),
+    }
+}
+
+/// Each constant, and each value one or two of these offsets from it either way: of the at most three values a search
+/// tells apart in a class, two differ by at most two steps from a constant, so these keep each run whose members'
+/// differences the app compares with an offset.
+fn apart(constants: Vec<Pick>, offsets: &BTreeSet<Value>) -> Vec<Pick> {
+    let mut values: BTreeSet<Pick> = constants.into_iter().collect();
+    for _ in 0..2 {
+        let mut reached = Vec::new();
+        for value in &values {
+            let Pick::Value(value) = value else {
+                continue;
+            };
+            for by in offsets {
+                let either = [moved(value, by, true), moved(value, by, false)];
+                reached.extend(either.into_iter().flatten().map(Pick::Value));
+            }
+        }
+        values.extend(reached);
+    }
+    values.into_iter().collect()
+}
+
+/// One value of each stretch these ordered literals cut a number line into: one below the least, each literal, and one
+/// above each where that is short of the next.
+fn one_of_each_stretch(literals: &[Pick]) -> Vec<Pick> {
+    let mut values: Vec<Pick> = literals.first().and_then(InputValue::minus_one).into_iter().collect();
+    for (at, literal) in literals.iter().enumerate() {
+        values.push(literal.clone());
+        let next = literals.get(at.saturating_add(1));
+        if let Some(above) = literal.plus_one()
+            && next.is_none_or(|next| above < *next)
+        {
+            values.push(above);
+        }
+    }
+    values
+}
+
 /// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
 /// slot names one (S-IR-05).
 fn child_type<'a>(app: &'a App, ty: &Type) -> Option<(&'a Name, &'a Name)> {
@@ -1332,11 +1475,55 @@ pub fn action_label(app: &App, action: &Action) -> String {
     }
 }
 
+/// What each input's own action's guards compare it with, by input as [`facts_of`] numbers them, for the vacuity
+/// search's narrowed rounds: each literal those guards compare something with or ask whether something is in, and of a
+/// boolean, which a guard reads as itself rather than compares, both values.
+pub fn compared_by_own_guards(app: &App) -> Vec<Vec<Pick>> {
+    let mut compared = Vec::new();
+    for action in &app.actions {
+        let mut literals: Vec<Pick> = action
+            .guard
+            .iter()
+            .flat_map(|require| {
+                compared_literals(&require.condition)
+                    .into_iter()
+                    .chain(set_members(&require.condition))
+            })
+            .map(|value| Pick::Value(value.clone()))
+            .collect();
+        literals.sort();
+        literals.dedup();
+        for (_, ty) in caller_keys(&action.input) {
+            let values = match ty {
+                Type::Bool => vec![Pick::Value(Value::Bool(false)), Pick::Value(Value::Bool(true))],
+                Type::Int
+                | Type::Text
+                | Type::Time
+                | Type::Milliseconds
+                | Type::Blob
+                | Type::Bytes
+                | Type::Record(_)
+                | Type::List(_)
+                | Type::Set(_)
+                | Type::Map(_, _)
+                | Type::Sum(_)
+                | Type::Id(_)
+                | Type::ForeignId(_)
+                | Type::User
+                | Type::Principal => literals.clone(),
+            };
+            compared.push(values);
+        }
+    }
+    compared
+}
+
 /// The search's reading of the app, worked out once.
 fn facts_of(
     app: &App,
     principal: &Principal,
     one_value: &BTreeSet<(Name, Name, Name)>,
+    pinned: &Pinned,
     widened: bool,
 ) -> AppFacts<Pick> {
     let compared = if widened {
@@ -1344,6 +1531,8 @@ fn facts_of(
     } else {
         Compared::of(app)
     };
+    // The vacuity search tries what it tried before; the rules' searches try what each input's class tells apart.
+    let classes = (!widened).then(|| ValueClasses::of(app, &Value::Time(search_time())));
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
     let mut branches = Vec::new();
@@ -1357,10 +1546,20 @@ fn facts_of(
                 )
             });
             let stored = stored.unwrap_or_default();
+            let kind = match (
+                pinned.get(&(action.record.clone(), action.name.clone(), key.clone())),
+                &classes,
+            ) {
+                (Some(value), _) => InputKind::Wide {
+                    small_set: value.iter().cloned().map(Pick::Value).collect(),
+                },
+                (None, Some(classes)) => kind_in_class(app, &compared, classes, (action, key, ty), principal),
+                (None, None) => kind_of_key(app, &compared, action, key, ty, principal, widened),
+            };
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}{stored}", key.as_str(), action_label(app, action)),
-                kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
+                kind: match kind {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
                     kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
@@ -1411,6 +1610,29 @@ fn facts_of(
 fn search_time() -> Time {
     Time(Int::from_i128(0))
 }
+
+/// A row of a record type a run reaches, with that run: its start's place among the starts, and its moves.
+#[derive(Clone, Debug)]
+pub struct Reached {
+    pub row: BTreeMap<Name, Value>,
+    pub start: usize,
+    pub moves: Vec<AppMove>,
+}
+
+/// The moves from a start to the state met at `at`, by each state's link to the one before it.
+fn run_to(met: &[(usize, Option<(usize, AppMove)>)], at: usize) -> Vec<AppMove> {
+    let mut moves = Vec::new();
+    let mut here = at;
+    while let Some((_, Some((before, one_move)))) = met.get(here) {
+        moves.push(one_move.clone());
+        here = *before;
+    }
+    moves.reverse();
+    moves
+}
+
+/// Inputs a search tries one value of, or none, by their action's record type and name and their own.
+pub type Pinned = BTreeMap<(Name, Name, Name), Option<Value>>;
 
 /// The world outside the app that a search stands in for: who calls its moves, and what only the kernel hands a move
 /// in. Two admission findings were this world drawn too small (docs/DST-FINDINGS.md): 284, where no move was handed
@@ -1570,7 +1792,124 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
-        Self::built(app, &BTreeSet::new(), false)
+        Self::built(app, &BTreeSet::new(), &Pinned::new(), false)
+    }
+
+    /// The app as a second search of a rule drives it, where its first stopped on an action past the budget: each input
+    /// pinned here takes only its one value, or none, which leaves its action untried, and every other input what it
+    /// takes in the first (S-VERIFY-04).
+    pub fn with_inputs_pinned(app: App, pinned: &Pinned) -> Self {
+        Self::built(app, &BTreeSet::new(), pinned, false)
+    }
+
+    /// Up to `most` distinct rows of a record type that runs reach, each with the first run met that reaches it, in the
+    /// order a breadth-first walk of the rule's instance meets them, the walk stopping after `states` states; with the
+    /// states it walked. The rows a solver's model of a step question is pinned to, so the inputs it proposes act on a
+    /// row a run holds (S-VERIFY-04). It takes the moves of the instance fitted to `states` ([`fitted_to_the_budget`]),
+    /// so its walk goes past the first state, where one state's moves alone could be more states than it may hold.
+    pub fn rows_reached(
+        &self,
+        of_rule: &RuleFacts,
+        record: &Name,
+        (states, compared): (u64, &[Vec<Pick>]),
+        most: usize,
+    ) -> (Vec<Reached>, u64) {
+        let mut rows: Vec<Reached> = Vec::new();
+        let instance = instance_for(&self.facts, of_rule);
+        let fitted = fitted_to_the_budget(self, &self.facts, &instance, compared, states);
+        let full = |seen: &BTreeSet<Vec<u8>>| u64::try_from(seen.len()).unwrap_or(u64::MAX) >= states;
+        let mut seen = BTreeSet::new();
+        // Each state met: the start it comes from, and the state before it with the move between them.
+        let mut met: Vec<(usize, Option<(usize, AppMove)>)> = Vec::new();
+        let mut frontier = std::collections::VecDeque::new();
+        for (start, state) in self.start(&instance).into_iter().enumerate() {
+            let mut bytes = Vec::new();
+            put_state(&state, &mut bytes);
+            if seen.insert(bytes) {
+                frontier.push_back((state, met.len()));
+                met.push((start, None));
+            }
+        }
+        let mut moves = Vec::new();
+        while let Some((state, at)) = frontier.pop_front() {
+            for row in state
+                .records
+                .get(record)
+                .into_iter()
+                .flat_map(|of_type| of_type.values())
+            {
+                if rows.len() < most && !rows.iter().any(|reached| reached.row == row.fields) {
+                    rows.push(Reached {
+                        row: row.fields.clone(),
+                        start: met.get(at).map_or(0, |(start, _)| *start),
+                        moves: run_to(&met, at),
+                    });
+                }
+            }
+            if rows.len() >= most || full(&seen) {
+                break;
+            }
+            moves.clear();
+            self.app_moves(&fitted, &state, &mut moves);
+            for one_move in &moves {
+                if full(&seen) {
+                    break;
+                }
+                let mut taken = Taken::none_of(self.facts.branches.len());
+                let Some(next) = self.step(&state, one_move, &mut taken) else {
+                    continue;
+                };
+                let mut bytes = Vec::new();
+                put_state(&next, &mut bytes);
+                if seen.insert(bytes) {
+                    frontier.push_back((next, met.len()));
+                    let start = met.get(at).map_or(0, |(start, _)| *start);
+                    met.push((start, Some((at, one_move.clone()))));
+                }
+            }
+        }
+        (rows, u64::try_from(seen.len()).unwrap_or(u64::MAX))
+    }
+
+    /// Each run that takes `reached`'s run and then one move of the action at `place` that this app offers where it ends
+    /// and its step takes. Only that action's inputs take values in the moves offered at the end, so an action past the
+    /// budget elsewhere in the app has none made.
+    pub fn runs_ending_in(&self, of_rule: &RuleFacts, reached: &Reached, place: usize) -> Vec<Vec<AppMove>> {
+        let mut instance = instance_for(&self.facts, of_rule);
+        let its: BTreeSet<usize> = self
+            .facts
+            .action_inputs
+            .iter()
+            .filter(|(action, _)| *action == place)
+            .map(|(_, input)| *input)
+            .collect();
+        for input_values in &mut instance.inputs {
+            if !its.contains(&input_values.input) {
+                input_values.values.clear();
+            }
+        }
+        let mut starts = self.start(&instance);
+        if reached.start >= starts.len() {
+            return Vec::new();
+        }
+        let mut state = starts.swap_remove(reached.start);
+        for one_move in &reached.moves {
+            let mut taken = Taken::none_of(self.facts.branches.len());
+            let Some(next) = self.step(&state, one_move, &mut taken) else {
+                return Vec::new();
+            };
+            state = next;
+        }
+        let mut moves = Vec::new();
+        self.app_moves(&instance, &state, &mut moves);
+        moves
+            .into_iter()
+            .filter(|one_move| {
+                let mut taken = Taken::none_of(self.facts.branches.len());
+                self.action_of(one_move) == place && self.step(&state, one_move, &mut taken).is_some()
+            })
+            .map(|last| reached.moves.iter().cloned().chain([last]).collect())
+            .collect()
     }
 
     /// The app as the vacuity search drives it: each input nothing reads but to copy it where nothing reads it
@@ -1583,13 +1922,19 @@ impl AppOnTheStep {
     /// its type is compared with (the five ports refused on 10 November whose first moves read `or_else(i.n, 0) >= 1`
     /// and `Set(..).contains(i.kind)`).
     pub fn trying_one_value_of(app: App) -> Self {
-        let one_value = inputs_nothing_reads(&app);
-        Self::built(app, &one_value, true)
+        Self::trying_one_value_pinned(app, &Pinned::new())
     }
 
-    fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> Self {
+    /// The app as the vacuity search drives it, with these inputs pinned as [`Self::with_inputs_pinned`] pins them: the
+    /// search that may show an action enabled on inputs a solver proposed (S-VERIFY-10).
+    pub fn trying_one_value_pinned(app: App, pinned: &Pinned) -> Self {
+        let one_value = inputs_nothing_reads(&app);
+        Self::built(app, &one_value, pinned, true)
+    }
+
+    fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, pinned: &Pinned, widened: bool) -> Self {
         let outside = Outside::of_a_search();
-        let facts = facts_of(&app, &outside.person, one_value, widened);
+        let facts = facts_of(&app, &outside.person, one_value, pinned, widened);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),

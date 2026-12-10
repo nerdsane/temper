@@ -148,8 +148,6 @@ pub struct State {
     pub row_went_back: bool,
     pub answered_unsettled: bool,
     pub answered_over_drain: bool,
-    /// A turn read the store for the older life and then asked for or moved the row.
-    pub looked_before_a_swap: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -198,13 +196,12 @@ pub const FIX_LOOKS_AGAIN: &str = "the_older_life_is_looked_at_again_each_turn";
 pub const FIX_TAKES_OFF_WHAT_IT_READ: &str = "a_turn_takes_off_only_the_rows_it_read";
 pub const FIX_FAILED_LISTING: &str = "a_failed_listing_settles_nothing";
 pub const FIX_TURNS_WHILE_BEHIND: &str = "a_node_behind_takes_its_turn_on_an_empty_board";
-pub const FIX_SWAP_FIRST: &str = "the_swap_waits_on_no_look_at_the_older_life";
 pub const FIX_LOADS_AGAIN: &str = "a_look_loads_what_is_still_named";
 pub const WAITS_FOR_OLDER_LIFE: &str = "the_answer_waits_for_the_older_life";
 pub const WAITS_FOR_DRAIN: &str = "the_answer_waits_for_the_drain";
 /// The rules the code at main does not have.
-pub const FIXES: [&str; 6] =
-    [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND, FIX_SWAP_FIRST, FIX_LOADS_AGAIN];
+pub const FIXES: [&str; 5] =
+    [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND, FIX_LOADS_AGAIN];
 
 pub const RULES: &[Rule] = &[
     Rule {
@@ -233,13 +230,6 @@ pub const RULES: &[Rule] = &[
         entry: "S-EVOLVE-03",
         says: "a fix, in the code since adopt-fix: a turn runs while the node is behind what it was told, even with nothing on its board and nothing heard, so a failed ask's retry is taken (PointerTurns::begin)",
         breaks: &["every_deploy_this_life_heard_of_is_adopted"],
-        size: "default",
-    },
-    Rule {
-        name: FIX_SWAP_FIRST,
-        entry: "S-EVOLVE-03",
-        says: "a fix, in the code since adopt-fix: no look at the older life while its pointer ask is out or due or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; how many reads a look makes is not modelled, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
-        breaks: &["no_look_holds_a_swap"],
         size: "default",
     },
     Rule {
@@ -333,8 +323,8 @@ impl Adoption {
         for at in 0..self.actors() {
             match t.actors[usize::from(at)] {
                 Standing::Clean | Standing::Stored => {}
-                Standing::Claimed => settled = false,
-                Standing::Older => {
+                // The node reads the store alone, where a claim of this life with no snapshot is an older life's.
+                Standing::Claimed | Standing::Older => {
                     settled = false;
                     t.node.work.push(Work::Load(at));
                 }
@@ -362,12 +352,12 @@ impl Adoption {
         for at in left {
             match t.actors[usize::from(at)] {
                 Standing::Clean | Standing::Stored => t.node.left &= !(1 << at),
-                Standing::Claimed => {}
-                Standing::Older if self.has(FIX_LOADS_AGAIN) || t.node.loaded & (1 << at) == 0 => {
+                // Read from the store alone, `Claimed` is `Older`: it is loaded too, which a held actor takes as nothing.
+                Standing::Claimed | Standing::Older if self.has(FIX_LOADS_AGAIN) || t.node.loaded & (1 << at) == 0 => {
                     t.node.loaded |= 1 << at;
                     t.node.work.push(Work::Load(at));
                 }
-                Standing::Older => {}
+                Standing::Claimed | Standing::Older => {}
             }
         }
         t.node.settled = t.node.left == 0;
@@ -397,8 +387,6 @@ impl Adoption {
         }
         let mut t = s.clone();
         let mut used = false;
-        // The turn read the store for the older life.
-        let mut read = false;
         // read_what_is_open, on what is open now.
         if std::mem::take(&mut t.node.drain_unread) && t.handler.is_some() {
             t.node.older = true;
@@ -420,7 +408,6 @@ impl Adoption {
             if self.has(FIX_LOOKS_AGAIN) {
                 t.node.answer_asked = true;
             } else {
-                read = !t.node.settled;
                 used |= self.settle(&mut t, listing_fails);
             }
             t.node.work.push(Work::RemoveCounts);
@@ -433,14 +420,10 @@ impl Adoption {
         if t.node.wants > t.node.adopted && !t.node.retry_armed {
             t.node.work.push(Work::Ask { wanted: t.node.wants });
         }
-        let moves = t.node.work.iter().any(|one| matches!(one, Work::PutPointer(_)));
-        // Behind counts while its ask is out or due, not while it backs off after a failed one (`retry_armed`).
-        let swaps = (t.node.wants > t.node.adopted && !t.node.retry_armed) || moves;
-        if t.node.answer_asked && !t.node.settled && !t.node.look_armed && !(self.has(FIX_SWAP_FIRST) && swaps) {
-            read = true;
+        // A look waits on no ask or swap, which wait only on its reads, at most OLDER_LIFE_READS_PER_TURN a turn.
+        if t.node.answer_asked && !t.node.settled && !t.node.look_armed {
             used |= self.look(&mut t, listing_fails);
         }
-        t.looked_before_a_swap |= read && swaps;
         // give_the_answer
         if t.node.older && t.handler.is_none() {
             t.node.older = false;
@@ -560,7 +543,6 @@ impl Model for Adoption {
             row_went_back: false,
             answered_unsettled: false,
             answered_over_drain: false,
-            looked_before_a_swap: false,
         }]
     }
 

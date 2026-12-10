@@ -401,22 +401,23 @@ pub const CONVERSION_PASS_AFTER: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-EVOLVE-03: a record no one moves converts too, after the deploy's answer"),
 );
 
+/// How long a due timer of a held app waits before it looks again whether the app is served (S-EVOLVE-15). Each look
+/// writes the timer's row again and asks its node to read the pointer once, so the first look after the release fires
+/// it.
+pub const HELD_LOOK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait before a held app's due timer looks again whether the app is served",
+    Milliseconds(5_000),
+    Reason::Resource(
+        "each look of each due timer of a held app writes a row and asks its node for the pointer, so looking sooner \
+         piles those up for an app of many records, and later fires each that much later once the app is served",
+    ),
+);
+
 /// How often a node takes a turn at its apps' pointers: what its handlers left on its board, and what is due.
 pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     "a wait between a node's turns at its apps' pointers",
     Milliseconds(50),
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
-);
-
-/// How many reads one turn at a node's pointers makes for its apps' older lives, a look going on from where the last
-/// stopped. A turn's reads delay its pointer asks by the store's round trip times its requests. One actor's standing is
-/// 2 requests: its owner record and, held here, its epoch's files. An app's listing counts as one read and costs
-/// ceil(keys under the app / 1,000) requests, plus one owner record per actor whose name the store shortened; it is
-/// taken once a life, and again at most once each `POINTER_ASK_AGAIN` while it does not come back whole.
-pub const OLDER_LIFE_READS_PER_TURN: Limit<Count> = Limit::new(
-    "reads for older lives in one turn at a node's pointers",
-    Count(32),
-    Reason::Resource("a pointer ask waits on a turn's reads: 32 actors, 64 store requests, about 1 s at 15 ms each"),
 );
 
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
@@ -425,6 +426,14 @@ pub const PAGE_ROWS: Limit<Count> = Limit::new(
     "rows in one page of a list",
     Count(1_000),
     Reason::Resource("a page is one answer's work on one index actor, and it grows with the rows it returns"),
+);
+
+/// How many of a page's rows one request reads at once for their out-of-line fields (S-READ-04): read one after another,
+/// a page of 70 such rows took 4.5 s.
+pub const HYDRATION_READS_AT_ONCE: Limit<Count> = Limit::new(
+    "reads one request has out at once for a page's out-of-line fields",
+    Count(16),
+    Reason::Resource("each read out holds a thread of the node's and a message at a record actor"),
 );
 
 /// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04). A search of several text fields, or of every one
@@ -437,6 +446,44 @@ pub const FILTER_TERMS: Limit<Count> = Limit::new(
     Count(16),
     Reason::Attack("a filter written long so that its walk of an index never ends"),
 );
+
+/// Longest UTF-8 text value held directly inside a scalar index B-tree key (S-READ-04). Longer text values stay
+/// out of the scalar B-tree in a small per-field overflow set so bodies and markdown never bloat B-tree keys.
+pub const SCALAR_INDEX_TEXT_BYTES: Limit<Bytes> = Limit::new(
+    "UTF-8 bytes of one text value held in a scalar index B-tree key",
+    Bytes(256),
+    Reason::Resource("keeps in-memory scalar index B-tree keys bounded even when records carry long text fields"),
+)
+.fixed("a byte threshold on index key size, independent of cluster scale");
+
+/// Largest canonical encoded byte size of a single field value kept inline inside an index actor's stored copy
+/// (S-READ-04, S-READ-09). Larger field values stay out-of-line in their owning record actor and are hydrated on
+/// demand when a list caller selects them, preventing large text or collection fields from overflowing an index
+/// actor's 256 MiB SQLite database.
+pub const INDEX_INLINE_VALUE_BYTES: Limit<Bytes> = Limit::new(
+    "encoded bytes of one field value kept inline in an index row",
+    Bytes(4_096),
+    Reason::Resource("one SQLite page is 4 KiB; keeping larger field values out-of-line bounds index database growth"),
+);
+
+/// Most out-of-line hydrated rows one page of a list may return before stopping with a continuation cursor
+/// (S-READ-04). Matches `READ_LOADS_AT_ONCE` so one un-selected list page never wakes more record actors than a
+/// node's read-load budget.
+pub const INDEX_HYDRATE_ACTORS: Limit<Count> = Limit::new(
+    "hydrated record actors read for one list answer",
+    Count(64),
+    Reason::Resource("matches the node read-load budget of 64 actors at once when hydrating out-of-line fields"),
+);
+
+/// Most index entries one page walk may inspect when answering a non-selective list or text search (S-READ-04).
+/// A page that hits this walk bound stops at the last inspected entry and returns a continuation cursor rather
+/// than scanning an unbounded set.
+pub const INDEX_SCAN_ROWS: Limit<Count> = Limit::new(
+    "index entries walked in one page of a non-selective list",
+    Count(10_000),
+    Reason::Resource("keeps one list request's CPU work bounded regardless of total set size"),
+)
+.fixed("a per-page walk cap on one index actor, independent of cluster scale");
 
 /// How many levels one `$expand` may go down (S-READ-03, S-READ-04).
 pub const EXPAND_LEVELS: Limit<Levels> = Limit::new(
@@ -452,11 +499,15 @@ pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
     Reason::Resource("repeated items repeat the read of each, so depth alone bounds nothing"),
 );
 
-/// How many actors one simulation reads (S-READ-10).
-pub const ACTORS_ONE_SIMULATION_READS: Limit<Count> = Limit::new(
-    "actors one simulation reads",
+/// How many reads one simulation makes: one of each actor its runs reach, and one of the tenant's log for each person
+/// its moves name by subject (S-READ-10, S-AUTH-01).
+pub const READS_ONE_SIMULATION_MAKES: Limit<Count> = Limit::new(
+    "reads one simulation makes: each actor it reaches, and each person it names by subject",
     Count(64),
-    Reason::Resource("each actor's records are held whole in the program's memory, and each one reached runs it again"),
+    Reason::Resource(
+        "each actor's records are held whole in the program's memory and each one reached runs it again, and each \
+         person is asked of the tenant's log before it runs",
+    ),
 );
 
 /// How long one simulation program may run before the node kills it (S-READ-10, C-15).
@@ -473,6 +524,13 @@ pub const STEPS_ONE_SIMULATION_RUNS: Limit<Count> = Limit::new(
     Reason::Resource("its runs hold one CPU of the node until they end, and a count, not the clock, stops them alike"),
 );
 
+/// How many times the steady-input check fires each armed timer of one start before admission (t-temper-v2-steady-input-dst).
+pub const STEADY_FIRES: Limit<Count> = Limit::new(
+    "fires of each armed timer on one steady-input start",
+    Count(40),
+    Reason::Resource("each fire is a kernel step and a module run on admission's CPU; the task asked 30 to 50"),
+);
+
 /// How often a node looks whether a program it runs has exited.
 pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
     "time between a node's looks at whether a program it runs has exited",
@@ -480,11 +538,15 @@ pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
     Reason::Resource("each look is one system call, and its caller waits at most this past the program's end"),
 );
 
-/// How many moves one `POST /api/authorize` may ask about (S-READ-03, S-READ-02).
-pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
-    "moves one request to authorize asks about",
+/// How many asks one `POST /api/authorize` makes: one of each move it names, and one of the tenant's log for each person
+/// its moves name by subject (S-READ-03, S-READ-02, S-AUTH-01).
+pub const ASKS_ONE_AUTHORIZE_MAKES: Limit<Count> = Limit::new(
+    "asks one request to authorize makes: each move it names, and each person it names by subject",
     Count(64),
-    Reason::Resource("each is decided on its actor's turn, and the request answers them all before it ends"),
+    Reason::Resource(
+        "each move is decided on its actor's turn and each person is asked of the tenant's log, and the request \
+         answers them all before it ends",
+    ),
 );
 
 /// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
@@ -1075,6 +1137,14 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per app"),
 );
 
+/// How many inputs the solver proposes for each action past a rule's search budget: a second search of the rule tries
+/// each proposal in turn, so this many searches at most follow a first that stopped on that budget (S-VERIFY-04).
+pub const PROPOSED_INPUTS_PER_ACTION: Limit<Count> = Limit::new(
+    "inputs the solver proposes for an action past a rule's search budget",
+    Count(8),
+    Reason::Spec("S-VERIFY-04: a second search tries a fixed count of inputs the solver proposes"),
+);
+
 /// Which calibration these budgets are, which a verdict's key names. It holds nothing back, and it is here
 /// since the numbers it names are, and it moves with them.
 pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
@@ -1121,7 +1191,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(19),
+    Count(21),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 )
 .fixed("it names a version of the IR encoding, which is no ceiling a run can cross");
@@ -1131,7 +1201,7 @@ pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
 /// reader is rewritten; the encoding holds it one less than `IR_ENCODING_VERSION` at build.
 pub const IR_THE_RELEASE_BEFORE_WROTE: Limit<Count> = Limit::new(
     "IR version the release before wrote, which nodes still read",
-    Count(18),
+    Count(20),
     Reason::Spec("S-EVOLVE-04: a cluster upgraded in place reads what the release before stored"),
 )
 .fixed("it names a version of the IR encoding, which is no ceiling a run can cross");
@@ -1172,6 +1242,47 @@ pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
     Milliseconds(30_000),
     Reason::Spec("S-WORK-05: a sender journals unknown only twice this past its message's bound"),
 );
+
+/// How long after its signing a node's upload can still be taken by the store: each is signed to expire this long after
+/// the date it names (X-Amz-Expires over X-Amz-Date), and the store refuses it past that. A node's first answer after a
+/// restart waits this long and more ([`older_life_uploads_land_within_ms`]), so no upload an older life signed can land
+/// after the answer (S-EVOLVE-03).
+pub const UPLOAD_VALID: Limit<Milliseconds> = Limit::new(
+    "time from an upload's signing to the last moment the store takes it",
+    Milliseconds(60_000),
+    Reason::Resource(
+        "R2 and S3 refuse a presigned request past X-Amz-Date plus X-Amz-Expires, which they take from 1 s to 7 days \
+         (developers.cloudflare.com/r2/api/s3/presigned-urls); a minute outlasts a request's queue at the client, \
+         and a restart's first answer waits on it",
+    ),
+);
+
+/// How long after the store took an upload its body can still be arriving, so that it lands then.
+pub const UPLOAD_LANDS_WITHIN: Limit<Milliseconds> = Limit::new(
+    "time from the store taking an upload to its landing",
+    Milliseconds(120_000),
+    Reason::Resource(
+        "a process that died leaves its sockets to the kernel, and Linux gives up an orphaned socket's unsent bytes \
+         after tcp_orphan_retries, 8 by default, about 100 s of backoff",
+    ),
+);
+
+/// How long after a node's life begins it gives no deploy's answer, for any app (S-EVOLVE-03): by then every upload an
+/// older life of the node signed has landed or can no longer land. The wait is counted from this life's start, which
+/// comes after the older life's last signing: temper-serve holds its data directory's lock (`node.lock`) from before it
+/// signs anything until its process ends, and the kernel frees it only then, so a stopped or stalled older process
+/// keeps a newer one from starting. Its parts: [`UPLOAD_VALID`], the store taking a signed upload no later than that past its
+/// date; [`UPLOAD_LANDS_WITHIN`], the body of one it took still arriving; and twice [`ALLOWED_CLOCK_SKEW`], since the
+/// older life's signing clock and the store's may each be that far from this life's.
+#[must_use]
+pub const fn older_life_uploads_land_within_ms() -> u64 {
+    let skew = ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2);
+    UPLOAD_VALID
+        .value()
+        .0
+        .saturating_add(UPLOAD_LANDS_WITHIN.value().0)
+        .saturating_add(skew)
+}
 
 /// How long after its commit a message may be sent, sent again or taken by its receiver.
 pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
@@ -1309,6 +1420,40 @@ pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     Reason::Resource("each actor asked is one transaction in flight on its holder, and the feed is one request"),
 );
 
+/// How many actors one batch of an index's pass asks for their rows at once, its asks again too (S-READ-04). An actor a
+/// pass asks is often one no node holds, so each ask may load it from the store, and a node loads on the runtime's four
+/// restore threads in the order asked, its traffic's loads among them: at two, a pass holds at most half of them, and a
+/// user's read or write always finds one free (a production app, 10 December: a pass's batch of 64 cold loads held the
+/// lane for minutes, and single reads behind it timed out as 503s). The live feed asks actors its commits just woke,
+/// already loaded, and keeps `INDEX_FEED_ACTORS`.
+pub const INDEX_PASS_ACTORS: Limit<Count> = Limit::new(
+    "actors one batch of an index's pass asks at once",
+    Count(2),
+    Reason::Resource("half the runtime's four restore threads, so a node's traffic always has the other half"),
+)
+.fixed("it is half the runtime's restore threads, which the small-cap profile does not scale");
+
+/// How many actors a node holds loaded at once only to answer its own reads of them: a look at an app's older life and
+/// an index's pass. An actor loaded for such a read is let go once the read is answered, and the rest of the node's
+/// loaded room is its traffic's (a production node, 30 November: such loads held about 1,900 actors a minute for the idle period).
+pub const READ_LOADS_AT_ONCE: Limit<Count> = Limit::new(
+    "actors a node holds loaded only for its own reads",
+    Count(64),
+    Reason::Resource("one index batch in flight, under 1% of the 10,000 loaded cap"),
+);
+
+const _: [(); 1] = [(); if READ_LOADS_AT_ONCE.value().0 == INDEX_FEED_ACTORS.value().0 {
+    1
+} else {
+    0
+}];
+
+const _: [(); 1] = [(); if INDEX_HYDRATE_ACTORS.value().0 == READ_LOADS_AT_ONCE.value().0 {
+    1
+} else {
+    0
+}];
+
 /// How long after a node's holding of an app's index begins its first pass over the app's actors for the index begins
 /// (S-READ-04): a holding that begins with a node's start reads the store for what it serves, and a pass's listing of the
 /// store waits behind that.
@@ -1358,6 +1503,17 @@ pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
 )
 .fixed("it is a ratio between two measures of one log, which has no size to scale");
 
+/// How many commits an actor's log holds after its latest checkpoint before the next is due, whatever their entries and
+/// bytes (S-LOG-10, `checkpoint_due`). Every move folds the commits after the latest checkpoint (`LogSoFar::read`), so
+/// their number is what a move costs beyond the checkpoint itself. Bounded by ratios alone, a large checkpoint let the
+/// log run to ten times it: on 4 December a MemberActivityDay record's 3.1 MB checkpoint was followed by 30,633
+/// commits, each move folded them all, its moves fell behind one call a second, and every ask of it answered 503.
+pub const CHECKPOINT_AFTER_COMMITS: Limit<Count> = Limit::new(
+    "commits an actor's log holds after its latest checkpoint before its next is due",
+    Count(256),
+    Reason::Resource("each move folds every commit after the latest checkpoint, so this bounds a move's cost"),
+);
+
 /// How much of an actor's database its latest checkpoint and the commits after it hold before its next checkpoint is due,
 /// whatever that checkpoint's size (S-LOG-10, `checkpoint_due`): half of `ACTOR_DATABASE`. A commit that is not due one
 /// goes in while they hold less, and a commit is far smaller than the other half (an index's is one feed, at most
@@ -1370,6 +1526,25 @@ pub const CHECKPOINT_ROOM: Limit<Bytes> = Limit::new(
 );
 
 const _: [(); 1] = [(); if CHECKPOINT_ROOM.value().0.saturating_mul(2) == ACTOR_DATABASE.value().0 {
+    1
+} else {
+    0
+}];
+
+/// How much of an actor's database a checkpoint already past `CHECKPOINT_ROOM` and the commits after it may hold
+/// before an in-place compaction checkpoint is due (S-LOG-10, `checkpoint_due`): seven-eighths of `ACTOR_DATABASE`.
+/// Because an index checkpoint deletes prior log rows inside the same transaction before writing the replacement
+/// checkpoint row, SQLite reuses the freed pages in place without doubling the file size, while leaving one-eighth of
+/// `ACTOR_DATABASE` as headroom for SQLite page overhead.
+pub const COMPACT_WATERMARK: Limit<Bytes> = Limit::new(
+    "compaction watermark for deltas after an oversized checkpoint",
+    Bytes(234_881_024),
+    Reason::Resource("seven-eighths of the actor database leaves one-eighth headroom for SQLite page overhead"),
+);
+
+const _: [(); 1] = [(); if CHECKPOINT_ROOM.value().0 < COMPACT_WATERMARK.value().0
+    && COMPACT_WATERMARK.value().0 < ACTOR_DATABASE.value().0
+{
     1
 } else {
     0
@@ -1537,3 +1712,66 @@ pub const GIT_SHA256_ID: Limit<Bytes> = Limit::new(
 pub const fn is_a_whole_commit_id(length: u64) -> bool {
     length == GIT_SHA1_ID.value().0 || length == GIT_SHA256_ID.value().0
 }
+
+/// The largest file a blob field's declared `BlobSizeLimit` may allow, and the default ceiling when a blob field
+/// declares no tighter budget (S-READ-08, C-04). Matches `CHECKPOINT_ROOM` (128 MiB): fits well within S3/R2's
+/// single-PUT object limit, transfers within `BLOB_UPLOAD_WITHIN`, and bounds one node's local spool disk.
+pub const BLOB_SIZE_CEILING: Limit<Bytes> = Limit::new(
+    "maximum size of one stored blob",
+    Bytes(134_217_728),
+    Reason::Resource("fits one object-store PUT, transfers within deadline, and bounds local spool disk"),
+);
+
+const _: [(); 1] = [(); if BLOB_SIZE_CEILING.value().0 > REQUEST_BODY.value().0 {
+    1
+} else {
+    0
+}];
+
+/// The largest HTTP reply a node's object-store client reads for a blob file GET (S-READ-08): `BLOB_SIZE_CEILING`
+/// plus `REQUEST_HEAD` for the store's HTTP response headers.
+pub const FILE_READ_REPLY: Limit<Bytes> = Limit::new(
+    "HTTP response payload carrying a read-back object",
+    Bytes(134_283_264),
+    Reason::Resource("holds one file at BLOB_SIZE_CEILING plus its object-store HTTP response headers"),
+);
+
+const _: [(); 1] =
+    [(); if FILE_READ_REPLY.value().0 == BLOB_SIZE_CEILING.value().0.saturating_add(REQUEST_HEAD.value().0) {
+        1
+    } else {
+        0
+    }];
+
+/// Maximum byte window served in one open-ended `Range: bytes=start-` `206 Partial Content` reply on `GET /$value`
+/// (S-READ-08, RFC 9110 section 14.2): bounds per-request RAM and object-store bandwidth when browsers probe large
+/// media files with `Range: bytes=0-`.
+pub const PARTIAL_CONTENT_WINDOW: Limit<Bytes> = Limit::new(
+    "open-ended partial-content window for ranged media fetches",
+    Bytes(2_097_152),
+    Reason::Resource("bounds RAM and store bandwidth for open-ended Range: bytes=start- media probes"),
+)
+.fixed("it is one bounded range chunk window, not a ceiling a caller crosses");
+
+const _: [(); 1] =
+    [(); if PARTIAL_CONTENT_WINDOW.value().0 >= 1 && PARTIAL_CONTENT_WINDOW.value().0 <= BLOB_SIZE_CEILING.value().0 {
+        1
+    } else {
+        0
+    }];
+
+/// How many bytes of a streamed upload one buffer holds at a time on receive and on S3 send (S-READ-08).
+pub const UPLOAD_STREAM_CHUNK: Limit<Bytes> = Limit::new(
+    "streaming transfer buffer per socket or store copy",
+    Bytes(65_536),
+    Reason::Resource("each upload streams one 64 KiB buffer at a time so concurrent uploads hold bounded memory"),
+)
+.fixed("it is one streaming buffer size, not a ceiling a caller crosses");
+
+/// The longest a listener lets one streamed file upload run from head to EOF (S-DOOR-06, S-READ-08); each read step
+/// still waits at most `REQUEST_READ_WITHIN` for progress.
+pub const BLOB_UPLOAD_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the whole time a listener gives one streamed file upload",
+    Milliseconds(300_000),
+    Reason::Attack("a slow upload sent a chunk every few seconds to hold a listener connection for good"),
+);

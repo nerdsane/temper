@@ -196,7 +196,7 @@ use temper_egress::egress::{EffectDescriptor, Egress, Outcome, Refused, RefusedF
 use temper_io::net::{Network, Pending, Stream};
 use temper_sim::outside::{FarConnection, FarSide, Outside};
 use temper_ir::kinds::integration::{
-    Destination, Integration, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, Verifier, VerifierKind,
+    Destination, Endpoint, HookMove, Integration, KeyHandle, Part, Reach, Route, Scheme, Verifier,
 };
 use temper_ir::sorted::SortedMap;
 use temper_ir::limits::Milliseconds;
@@ -350,9 +350,9 @@ fn integrations() -> Vec<Integration> {
             name: name("inbound"),
             path: "/in".into(),
             verifier: Verifier {
-                kind: VerifierKind::Token,
-                key: name("secret"),
-                header: "x-key".into(),
+                middleware: Some(name("token_verify")),
+                params: SortedMap::new(),
+                keys: vec![name("secret")],
             },
             event_id: None,
             moves: vec![HookMove {

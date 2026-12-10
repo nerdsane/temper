@@ -21,6 +21,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::limits::message_ends_unknown_after;
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -158,6 +159,9 @@ impl Actor {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let reply = MoveReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut self.seam)?)?;
         Ok((reply, self.commits_since(&before)?))

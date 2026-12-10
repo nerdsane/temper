@@ -253,6 +253,13 @@ impl Router {
             }
         }
         while let Some(todo) = self.todo.pop_front() {
+            self.carry(now, todo);
+        }
+        std::mem::take(&mut self.out)
+    }
+
+    fn carry(&mut self, now: Now, todo: Todo) {
+        {
             match todo {
                 Todo::Core(event) => {
                     for effect in self.core.step(now, event) {
@@ -314,13 +321,28 @@ impl Router {
                     }
                 }
                 Todo::Engine(input) => {
+                    let mut said = self.todo.len();
                     for output in self.engine.step(now, input) {
+                        // An actor's let-go waits for what this step said before it: its sends, then its
+                        // answers. Otherwise its owner hears the actor unloaded before a call into it ends,
+                        // and a later step may load it again first (DST-FINDINGS 311).
+                        if let EngineOutput::Owner(
+                            OwnerEffect::Evicted(_)
+                            | OwnerEffect::HandedOff(_)
+                            | OwnerEffect::Unload { .. },
+                        ) = &output
+                        {
+                            let before: Vec<Todo> = self.todo.drain(said..).collect();
+                            for todo in before {
+                                self.carry(now, todo);
+                            }
+                            said = self.todo.len();
+                        }
                         self.engine_output(output);
                     }
                 }
             }
         }
-        std::mem::take(&mut self.out)
     }
 
     fn effect(&mut self, effect: Effect) {

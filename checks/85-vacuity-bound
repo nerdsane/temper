@@ -4,11 +4,12 @@
 #   decision 153 (2)'s copy-only-input treatment for the whole app, while a bound row read whole stays unsure.
 # - An action past the assignment budget stops only that action, reporting it as vacuity not shown with its
 #   assignment count, and still shows vacuity for the other actions in its group.
+# - For a group its first search did not finish, narrowed rounds may show an action enabled, and never refuse one.
 # Exit 1 means one of those did not hold, and exit 2 means this could not run.
 # covers = ["S-VERIFY-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/vacuity-bound", "checks/vacuity-and-seeds/read-inputs.qnt", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-quint", "crate:temper-step", ".cargo"]
+# reads = ["checks/vacuity-bound", "checks/vacuity-and-seeds/read-inputs.qnt", "checks/vacuity-and-seeds/dead-action.qnt", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-quint", "crate:temper-step", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

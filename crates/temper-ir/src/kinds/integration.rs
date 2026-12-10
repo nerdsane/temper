@@ -47,26 +47,6 @@ pub enum WireHint {
 /*~ } ~*/
 //@ } // verus!
 
-impl VerifierKind {
-    /// What a spec and the sheet call this one.
-    pub const fn word(&self) -> &'static str {
-        match self {
-            Self::RequestSignature { .. } => "hmac",
-            Self::Token => "token",
-        }
-    }
-}
-
-impl Digest {
-    /// What a spec and the sheet call this one.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Sha256 => "sha256",
-            Self::Sha1 => "sha1",
-        }
-    }
-}
-
 impl Integration {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
     pub fn name(&self) -> Option<&Name> {
@@ -91,8 +71,9 @@ impl Integration {
 
 /*~ data { ~*/
 
-/// An inbound route: a provider's webhook at `/apps/<app>/hooks/<name>`, which its verifier checks, and which runs
-/// the first of its moves whose conditions all hold over the delivery, or none (S-DOOR-05).
+/// An inbound route: a provider's webhook at `POST /tenants/<tenant>/apps/<app>/hooks/<path>`, by its declared path,
+/// not its name, which its verifier checks, and which runs the first of its moves whose conditions all hold over the
+/// delivery, or none (S-DOOR-05).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
@@ -135,35 +116,14 @@ pub enum Part {
     Body(Text),
 }
 
-/// What checks a route's caller: a verifier the kernel ships, the key handle it checks with, and the header of the
-/// delivery it reads.
+/// What checks a route's caller: the verifying module every delivery here goes through, its plain parameters, and the
+/// key handles it alone is handed (S-DOOR-05, decision 224). `middleware` is `None` only for a route read from IR 20
+/// before verifying middleware existed, which fails closed until re-admitted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
-    pub kind: VerifierKind,
-    pub key: Name,
-    pub header: Text,
-}
-
-/// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
-/// declared and then run by nothing (S-IR-02). Each is a scheme the route fills in, never a provider's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VerifierKind {
-    /// A spec's `hmac`: the header holds `prefix` then the hex of an HMAC of the raw body under the route's key. A
-    /// signed time, where the scheme has one, must be within the freshness limit of the verifier's clock.
-    RequestSignature {
-        digest: Digest,
-        prefix: Text,
-        signed_time: Option<Part>,
-    },
-    /// A spec's `token`: the header's whole value is the route's key, for providers that sign nothing.
-    Token,
-}
-
-/// The hash an HMAC is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Digest {
-    Sha256,
-    Sha1,
+    pub middleware: Option<Name>,
+    pub params: SortedMap<Name, Text>,
+    pub keys: Vec<Name>,
 }
 
 /// A secret by its handle. Where its value goes is the calling module's to say, piece by piece (S-DOOR-10).

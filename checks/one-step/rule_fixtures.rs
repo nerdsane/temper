@@ -45,6 +45,7 @@ use temper_ir::limits::{Count, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, WrittenRecord,
     checkpoint_of, fire_key,
@@ -53,7 +54,10 @@ use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome, WAKE_TIMER}
 use temper_kernel::journal::JournalWriter;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::module_call::{ModuleEnded, ModuleEntry};
-use temper_kernel::read_models::checkpoint_key;
+use temper_kernel::chain::chain_head;
+use temper_kernel::commit::dedup_bucket_entries;
+use temper_kernel::dedup::{DedupEntry, bucket_of};
+use temper_kernel::read_models::{DEDUP_BUCKET_PREFIX, checkpoint_key, dedup_bucket_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
 use temper_step::rule_checks::Reads;
@@ -869,6 +873,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     rows.store(&seed)?;
     Ok(rows)
@@ -885,6 +890,9 @@ fn request_of(table: &TransitionTable, breach: &Breach, keys: &[(&str, Value)], 
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -933,6 +941,7 @@ fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     rows.store(&arming)?;
     Ok(position)
@@ -1000,6 +1009,35 @@ fn deliver(
             rows,
         ),
     }
+}
+
+/// The keys of the actor's dedup bucket rows, if each is what the log's commits give (a Forum post): only a
+/// checkpoint writes buckets, so there is one when there is any bucket; each reads as a bucket's row holding at least
+/// one entry, and each entry falls in that bucket and is the entry and chain head of a commit `through` the
+/// checkpoint. None when one is not.
+fn buckets_from_the_log(
+    rows: &Rows,
+    through: &[CommitRecord],
+    has_checkpoint: bool,
+) -> Result<Option<Vec<Vec<u8>>>, MachineError> {
+    let mut keys = Vec::new();
+    for (key, row) in rows.rows.iter().filter(|(key, _)| key.starts_with(DEDUP_BUCKET_PREFIX)) {
+        let entries = dedup_bucket_entries(row)?;
+        if !has_checkpoint || entries.is_empty() {
+            return Ok(None);
+        }
+        for (entry, head) in entries {
+            let Some(commit) = through.iter().find(|commit| commit.position == entry.position) else {
+                return Ok(None);
+            };
+            let its_head = chain_head(&commit.previous_hash, &commit.to_row()?);
+            if dedup_bucket_key(bucket_of(&entry.key)?) != *key || DedupEntry::of(commit)? != entry || its_head != head {
+                return Ok(None);
+            }
+        }
+        keys.push(key.clone());
+    }
+    Ok(Some(keys))
 }
 
 fn commit_at(rows: &Rows, position: u64) -> Result<CommitRecord, MachineError> {
@@ -1102,6 +1140,7 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         egress_journal: Vec::new(),
         // A journaled move names the record it moved, so that a timer it arms is that record's (S-WORK-01).
         moved: Some((request.set.clone(), request.record.clone())),
+        standing: CauseStanding::MayChangeApps,
     }
 }
 
@@ -1152,8 +1191,11 @@ fn refused_on_the_machine(
                 Some(row) => *row == checkpoint_of(table.app(), &through)?,
                 None => first == 0,
             };
+            let buckets = buckets_from_the_log(&rows, &through, rows.rows.contains_key(&checkpoint))?;
             let kept = (first..=at).map(log_key).chain(rows.rows.contains_key(&checkpoint).then_some(checkpoint));
-            let only_its_journal = folded && rows.rows.keys().cloned().eq(kept.collect::<BTreeSet<_>>());
+            let kept = kept.chain(buckets.iter().flatten().cloned());
+            let only_its_journal =
+                folded && buckets.is_some() && rows.rows.keys().cloned().eq(kept.collect::<BTreeSet<_>>());
             if rows.next_position() != at + 1 || !only_its_journal || rows.sent != answered || !only_kernel_timers {
                 broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
             }
@@ -1206,6 +1248,9 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let this_cause = if reaches(cause, &held) { cause } else { Cause::Request };
         let (reply, position) = deliver(&mut machines, table, &request, this_cause, &mut rows)?;
@@ -1560,6 +1605,9 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let table = TransitionTable::new(accounts());
     match deliver(&mut machines(&table), &table, &open, Cause::Request, &mut rows) {

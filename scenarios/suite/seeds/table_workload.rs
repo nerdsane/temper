@@ -3,16 +3,19 @@
 //! ask through the faults, under its one key. Nothing here knows of an app: what it knows of a record, it was told by
 //! the checks, which read the commits.
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources};
+use temper_ir::kinds::expr::{Expr, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::rule::RuleForm;
 use temper_ir::limits::Bytes;
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitRecord, MoveRequest};
 use temper_sim::clients::Asks;
@@ -26,6 +29,13 @@ const WRONG_RECORD_ONE_IN: usize = 6;
 const NEW_RECORD_ONE_IN: usize = 5;
 /// One ask in this many is any action of the table, whatever its record's status.
 const ANY_ACTION_ONE_IN: usize = 6;
+/// One ask in this many starts a concurrent multi-agent burst targeting the same active record.
+const HOT_BURST_ONE_IN: usize = 3;
+/// Minimum and extra concurrent asks in a hot-record multi-agent conflict burst (2 to 4 asks).
+const HOT_BURST_BASE: usize = 2;
+const HOT_BURST_SPAN: usize = 3;
+/// Number of distinct simulated agents and persons contending on records.
+const PRINCIPAL_COUNT: usize = 4;
 /// One request in this many has parameters its schema refuses.
 const INVALID_ONE_IN: usize = 10;
 /// How deep a value goes, so a type that holds itself ends.
@@ -93,6 +103,178 @@ pub struct TableAsks {
     seen: Seen,
     /// What has been answered, and nobody is asking again.
     answered: Vec<Request>,
+    /// Deterministic pools of base + IR-harvested literals so guards on any app are reachable.
+    ints: Vec<i128>,
+    texts: Vec<String>,
+    /// An active record targeted by a burst of concurrent multi-agent conflicting actions.
+    hot_burst: Option<(Name, Place, Option<Name>, usize)>,
+}
+
+fn harvest_value(value: &Value, ints: &mut BTreeSet<i128>, texts: &mut BTreeSet<String>) {
+    match value {
+        Value::Int(n) => {
+            if let Some(n) = n.small() {
+                ints.insert(n.saturating_sub(1));
+                ints.insert(n);
+                ints.insert(n.saturating_add(1));
+            }
+        }
+        Value::Text(s) => {
+            texts.insert(s.as_str().to_owned());
+        }
+        Value::List(items) => {
+            for item in items {
+                harvest_value(item, ints, texts);
+            }
+        }
+        Value::Set(items) => {
+            for item in items.iter() {
+                harvest_value(item, ints, texts);
+            }
+        }
+        Value::Map(entries) => {
+            for (k, v) in entries {
+                harvest_value(k, ints, texts);
+                harvest_value(v, ints, texts);
+            }
+        }
+        Value::Record(fields) => {
+            for (_, v) in fields.iter() {
+                harvest_value(v, ints, texts);
+            }
+        }
+        Value::Sum { payload: Some(v), .. } => harvest_value(v, ints, texts),
+        _ => {}
+    }
+}
+
+fn harvest_expr(expr: &Expr, ints: &mut BTreeSet<i128>, texts: &mut BTreeSet<String>) {
+    match expr {
+        Expr::Literal(value) => harvest_value(value, ints, texts),
+        Expr::Unary(UnaryOp::Negate, inner) => {
+            if let Expr::Literal(Value::Int(n)) = inner.as_ref()
+                && let Some(n) = n.small()
+            {
+                let neg = n.saturating_neg();
+                ints.insert(neg.saturating_sub(1));
+                ints.insert(neg);
+                ints.insert(neg.saturating_add(1));
+            } else {
+                harvest_expr(inner, ints, texts);
+            }
+        }
+        Expr::Field { of, .. }
+        | Expr::Stamp { of, .. }
+        | Expr::Unary(_, of)
+        | Expr::CronNext { after: of, .. }
+        | Expr::Digest(of)
+        | Expr::Calendar { of, .. } => harvest_expr(of, ints, texts),
+        Expr::Binary(_, left, right) => {
+            harvest_expr(left, ints, texts);
+            harvest_expr(right, ints, texts);
+        }
+        Expr::Many(_, items) | Expr::Format { values: items, .. } => {
+            for item in items {
+                harvest_expr(item, ints, texts);
+            }
+        }
+        Expr::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            harvest_expr(condition, ints, texts);
+            harvest_expr(then, ints, texts);
+            harvest_expr(otherwise, ints, texts);
+        }
+        Expr::MakeRecord(fields) => {
+            for (_, v) in fields.iter() {
+                harvest_expr(v, ints, texts);
+            }
+        }
+        Expr::With { of, value, .. } => {
+            harvest_expr(of, ints, texts);
+            harvest_expr(value, ints, texts);
+        }
+        Expr::MakeMap(entries) => {
+            for (k, v) in entries {
+                harvest_expr(k, ints, texts);
+                harvest_expr(v, ints, texts);
+            }
+        }
+        Expr::Put { map, key, value } => {
+            harvest_expr(map, ints, texts);
+            harvest_expr(key, ints, texts);
+            harvest_expr(value, ints, texts);
+        }
+        Expr::Variant { payload: Some(p), .. } => harvest_expr(p, ints, texts),
+        Expr::Match { on, arms } => {
+            harvest_expr(on, ints, texts);
+            for arm in arms {
+                harvest_expr(&arm.body, ints, texts);
+            }
+        }
+        Expr::Bind { over, body, .. } => {
+            harvest_expr(over, ints, texts);
+            harvest_expr(body, ints, texts);
+        }
+        Expr::Fold { over, start, body, .. } => {
+            harvest_expr(over, ints, texts);
+            harvest_expr(start, ints, texts);
+            harvest_expr(body, ints, texts);
+        }
+        _ => {}
+    }
+}
+
+fn harvest_pools(app: &App) -> (Vec<i128>, Vec<String>) {
+    let mut ints: BTreeSet<i128> = INTS.into_iter().collect();
+    let mut texts: BTreeSet<String> = TEXTS.into_iter().map(str::to_owned).collect();
+    for action in &app.actions {
+        for req in &action.guard {
+            harvest_expr(&req.condition, &mut ints, &mut texts);
+        }
+        for effect in &action.effects {
+            match effect {
+                Effect::Set { value, .. } => harvest_expr(value, &mut ints, &mut texts),
+                Effect::Spawn { id, fields, .. } => {
+                    harvest_expr(id, &mut ints, &mut texts);
+                    for (_, v) in fields.iter() {
+                        harvest_expr(v, &mut ints, &mut texts);
+                    }
+                }
+            }
+        }
+        for follow in &action.follow_ons {
+            match follow {
+                FollowOn::Intent { input, .. } => {
+                    for (_, v) in input.iter() {
+                        harvest_expr(v, &mut ints, &mut texts);
+                    }
+                }
+                FollowOn::Message { to, input, .. } => {
+                    harvest_expr(to, &mut ints, &mut texts);
+                    for (_, v) in input.iter() {
+                        harvest_expr(v, &mut ints, &mut texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for rule in &app.rules {
+        match &rule.form {
+            RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
+                harvest_expr(holds, &mut ints, &mut texts)
+            }
+            RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => {
+                harvest_expr(when, &mut ints, &mut texts);
+                harvest_expr(leads_to, &mut ints, &mut texts);
+            }
+            RuleForm::Policy { .. } => {}
+        }
+    }
+    (ints.into_iter().collect(), texts.into_iter().collect())
 }
 
 impl Asks for TableAsks {
@@ -116,6 +298,9 @@ impl Asks for TableAsks {
             trace_context: format!("trace of {key}").into_bytes(),
             platform_positions: vec![],
             stored_bytes: stored_bytes_for(&action),
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         Some(request_of(&actor, &request))
     }
@@ -127,35 +312,63 @@ impl Asks for TableAsks {
 
 impl TableAsks {
     pub fn over(app: App, seen: Seen) -> Self {
+        let (ints, texts) = harvest_pools(&app);
         Self {
             app,
             next_record: 0,
             roots: BTreeMap::new(),
             seen,
             answered: vec![],
+            ints,
+            texts,
+            hot_burst: None,
         }
     }
 
-    /// Usually a move a record's status lets it make, on a record a commit has shown, then a first move on a new record,
-    /// and now and then any action of the table anywhere, which is how a refusal for a status or a missing record gets
-    /// tried. A type whose first move the draw rarely passes still gets asked until it has records to move.
-    fn what_next(&mut self, rng: &mut Schedule) -> (Action, Place) {
-        if rng.choose(ANY_ACTION_ONE_IN) != 0
-            && rng.choose(NEW_RECORD_ONE_IN) != 0
-            && let Some((of, place, status)) = self.seen.any(rng)
-        {
-            let fits = |action: &&Action| {
-                action.record == of
+    fn fitting_actions(&self, of: &Name, status: &Option<Name>) -> Vec<&Action> {
+        self.app
+            .actions
+            .iter()
+            .filter(|action| {
+                action.record == *of
                     && match &action.sources {
                         Sources::Absent | Sources::Imported => false,
                         Sources::Statuses(from) | Sources::Opening(from) => {
                             status.as_ref().is_some_and(|status| from.contains(status))
                         }
                     }
-            };
-            let fitting: Vec<&Action> = self.app.actions.iter().filter(fits).collect();
+            })
+            .collect()
+    }
+
+    /// Usually a move a record's status lets it make, on a record a commit has shown, including bursts of concurrent
+    /// conflicting asks from distinct agents against one hot active record; then a first move on a new record; and now
+    /// and then any action of the table anywhere.
+    fn what_next(&mut self, rng: &mut Schedule) -> (Action, Place) {
+        if let Some((of, place, status, left)) = self.hot_burst.take() {
+            let fitting = self.fitting_actions(&of, &status);
             if !fitting.is_empty() {
-                return (fitting[rng.choose(fitting.len())].clone(), place);
+                let action = fitting[rng.choose(fitting.len())].clone();
+                if left > 1 {
+                    self.hot_burst = Some((of, place.clone(), status, left - 1));
+                }
+                return (action, place);
+            }
+        }
+        if rng.choose(ANY_ACTION_ONE_IN) != 0
+            && rng.choose(NEW_RECORD_ONE_IN) != 0
+            && let Some((of, place, status)) = self.seen.any(rng)
+        {
+            let fitting = self.fitting_actions(&of, &status);
+            if !fitting.is_empty() {
+                let action = fitting[rng.choose(fitting.len())].clone();
+                if rng.choose(HOT_BURST_ONE_IN) == 0 {
+                    let burst = HOT_BURST_BASE + rng.choose(HOT_BURST_SPAN);
+                    if burst > 1 {
+                        self.hot_burst = Some((of, place.clone(), status, burst - 1));
+                    }
+                }
+                return (action, place);
             }
         }
         // Nothing to move yet, or now and then more of it: a first move, on a record no one has named.
@@ -248,15 +461,15 @@ impl TableAsks {
     fn value_of(&mut self, ty: &Type, rng: &mut Schedule, depth: u32) -> Value {
         match ty {
             Type::Bool => Value::Bool(rng.choose(2) == 0),
-            Type::Int => Value::Int(Int::from_i128(INTS[rng.choose(INTS.len())])),
-            Type::Text => Value::Text(TEXTS[rng.choose(TEXTS.len())].into()),
+            Type::Int => Value::Int(Int::from_i128(self.ints[rng.choose(self.ints.len())])),
+            Type::Text => Value::Text(self.texts[rng.choose(self.texts.len())].clone().into()),
             Type::Time => Value::Time(Time(Int::from_i128(MILLIS[rng.choose(MILLIS.len())]))),
             Type::Milliseconds => Value::Milliseconds(Int::from_i128(MILLIS[rng.choose(MILLIS.len())])),
             Type::Blob => Value::Blob(Blob {
                 hash: vec![7; 32],
                 size: Bytes(1),
             }),
-            Type::Bytes => Value::Bytes(TEXTS[rng.choose(TEXTS.len())].as_bytes().to_vec()),
+            Type::Bytes => Value::Bytes(self.texts[rng.choose(self.texts.len())].as_bytes().to_vec()),
             Type::Record(fields) => Value::Record(
                 fields
                     .iter()
@@ -316,18 +529,19 @@ impl TableAsks {
     }
 }
 
-/// A person, an agent for one, and now and then who may do little.
+/// Distinct people and agents acting for them, so concurrent multi-agent conflicts are exercised, plus app/anonymous.
 fn principal_of(rng: &mut Schedule) -> Principal {
-    let person = || OpaqueId::new("person-1".to_owned());
+    let idx = rng.choose(PRINCIPAL_COUNT);
+    let person = OpaqueId::new(format!("person-{idx}"));
     match rng.choose(12) {
         0 => Principal::verified(CallerKind::App, OpaqueId::new("app-1".to_owned()), None),
         1 => Principal::verified(CallerKind::Anonymous, OpaqueId::new("nobody".to_owned()), None),
-        2..=4 => Principal::verified(
+        2..=6 => Principal::verified(
             CallerKind::AgentForPerson,
-            OpaqueId::new("agent-1".to_owned()),
-            Some(person()),
+            OpaqueId::new(format!("agent-{idx}")),
+            Some(person),
         ),
-        _ => Principal::verified(CallerKind::Person, person(), Some(person())),
+        _ => Principal::verified(CallerKind::Person, person.clone(), Some(person)),
     }
 }
 
@@ -411,6 +625,9 @@ pub fn scripted_on(
         trace_context: format!("trace of {key}").into_bytes(),
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     request_of(actor, &request)
 }

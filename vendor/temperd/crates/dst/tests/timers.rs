@@ -681,6 +681,38 @@ fn a_poison_actor_reloads_only_as_often_as_its_backoff_allows() {
     );
 }
 
+/// An actor's run fails at its database's size cap, and while the actor waits its timer comes due. The look at the
+/// timers that ends that wait is also the one in which the node finds its lease gone and stops. The stop reaches the
+/// core before the core's own look, so the slot the wait gave the timer starts no run on a node that has stopped: the
+/// harness fails any step that starts a run after its node's `Stopped` (t-v2-at-cap-start-after-stop).
+#[test]
+fn a_cap_wait_that_ends_in_the_look_that_stops_the_node_starts_no_run() {
+    // The cap holds for the nodes booted after it is set.
+    let mut c = Cluster::new();
+    c.cap_actor_databases(64 * 4096);
+    start(&mut c, &[1]).unwrap();
+    send(&mut c, 1, A, 1, vec![set_timer("t", MINUTE_MS, 2, 11)]).unwrap();
+    settle(&mut c).unwrap();
+    pass(&mut c, MINUTE_MS - 1_000).unwrap();
+    // Half a megabyte in one handler is past the cap, so the run rolls back and the actor waits 2 s.
+    send(&mut c, 1, A, 2, vec![Op::Spill]).unwrap();
+    settle(&mut c).unwrap();
+    assert!(c.coverage.contains("an actor waited at its size cap"));
+    // Its timer comes due inside the wait, and waits for it.
+    c.step(Step::Advance(1_000)).unwrap();
+    c.step(Step::Timer(1)).unwrap();
+    settle(&mut c).unwrap();
+    let view = c.engine(1).and_then(|e| e.execution().view(A)).unwrap();
+    assert_eq!(view.stage, Stage::Ready);
+    assert!(view.timer_due, "its timer is due");
+    assert!(!view.run_open, "the wait holds it back");
+    // No look at the timers until both the wait and the lease have run out.
+    c.step(Step::Advance(LEASE_MS + 1)).unwrap();
+    let looked = c.step(Step::Timer(1));
+    assert!(looked.is_ok(), "{looked:?}");
+    assert!(c.coverage.contains("lease expiry stopped a node"));
+}
+
 fn wakes(c: &Cluster) -> usize {
     c.trace
         .iter()

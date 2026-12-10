@@ -22,7 +22,7 @@ The one rule most of this code protects: while an actor has a timer, the bucket 
 6. A node loads the actor. At or after the deadline, the library runs the timer when the handler slot is free, with the row chosen by a query in the transaction.
 7. The handler succeeds, and its commit deletes the row. An entry no longer needed goes on that run's ticket and is deleted after the ticket's check passes.
 
-Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min, or deletes the row and records nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
+Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min. With no retries left it gives up: the row stays, marked as given up and due now, and the next run of it is the actor's `on_give_up`, whose success deletes it. A failed `on_give_up` waits for the backoff and spends nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns. The exception is an actor whose run failed at its database's size cap, until a commit writes or its node loses the actor. There these three, its timers and a wake's load are one side, which takes turns with messages. After a turn of that side a waiting message goes first, ahead of a retry run or a due timer too. After a message's turn, whatever that side has waiting goes first.
 
 The scanner holds `wake/scanner.json`, renewed every 20 s and expiring after 60 s. Every node reads it every 20 s, and the first to find it expired wins with a conditional write. Two scanners at once send duplicate wakes, which do no harm.
 
@@ -40,7 +40,7 @@ A rolled-back run's entry goes at once, because no saved state names it. That in
 
 | Model | Question | Size |
 | --- | --- | --- |
-| `models/timer_firing.qnt` | Which timer runs next, and what does a failure or a crash leave in the table? One actor on one node, with no bucket. | 13 properties, 14 rule switches |
+| `models/timer_firing.qnt` | Which timer runs next, and what does a failure or a crash leave in the table? One actor on one node, with no bucket. | 13 properties, 15 rule switches |
 | `models/timer_entries.qnt` | Does a restorable timer always have an entry while owners change? One actor, three nodes and a network that holds requests. | 5 properties, 9 rule switches |
 | `models/timer_scan.qnt` | Does a due timer eventually fire in every fair run? | 1 temporal property, 3 rule switches |
 
@@ -202,17 +202,17 @@ The real limit can fill. It took a peer whose claims have stopped keeping up, an
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | The minute uses a local offset | Yes | Yes | Yes | Yes | Yes |  |  |
 | A scan stops one minute early | Yes | Yes |  |  |  | No | Yes |
-| A scan drops the continuation token | Yes |  |  |  |  | No | Yes |
+| A scan drops the continuation token | Yes |  |  |  |  | Yes | Yes |
 | A failed entry PUT counts as stored | Yes | Yes | Yes |  |  |  |  |
-| A conflict on an entry PUT fails the handler | Yes |  |  |  |  | No | Yes |
+| A conflict on an entry PUT fails the handler | Yes |  |  |  |  | No |  |
 | The sequence resets after a rebuild | Yes |  | Yes | Yes |  |  |  |
 | The core's earliest deadline is not updated after a rollback's rebuild |  |  |  |  |  | No |  |
 | A scanner read's answer leaves the election marked as running | Yes | Yes | Yes |  |  |  |  |
 | A retire goes out at the commit | Yes | Yes | Yes | Yes | Yes |  |  |
-| A failure's attempt is not saved |  | Yes | Yes | Yes | Yes |  |  |
+| A failure's attempt is not saved |  | Yes | Yes | Yes |  |  |  |
 | A library write of the current entry does not set the write flag |  | Yes | Yes |  |  |  |  |
 | A scan stops at a key it cannot parse | Yes |  |  |  |  | No |  |
-| A reconcile skips its test at run start |  |  |  |  |  | No | Yes |
+| A reconcile skips its test at run start |  |  | Yes |  |  |  |  |
 | An actor name with a slash is not encoded | Yes |  | Yes |  |  |  |  |
 | A wake takes a mailbox place | Yes | Yes | Yes | Yes |  |  |  |
 | A reconcile runs while a handler runs | Yes | Yes | Yes |  |  |  |  |
@@ -221,32 +221,34 @@ The real limit can fill. It took a peer whose claims have stopped keeping up, an
 | SKIP_ENTRY_ON_EARLIER: an earlier deadline gets no new entry | Yes |  | Yes | Yes | Yes |  |  |
 | ENTRY_ROUNDS_UP: an entry's minute rounds up | Yes | Yes | Yes | Yes | Yes |  |  |
 | WAKE_DELETES_AT_ONCE: a wake from another entry deletes it with no check | Yes | Yes | Yes | Yes |  |  |  |
-| REUSE_NAME_AFTER_ROLLBACK: a rollback gives its name back | Yes |  |  | Yes |  | Yes |  |
+| REUSE_NAME_AFTER_ROLLBACK: a rollback gives its name back | Yes |  | Yes | Yes |  |  |  |
 | CLEANUP_ON_ARRIVAL: a cleanup does not look at the saved name |  | Yes | Yes |  |  |  |  |
 | FIRE_EARLY: a timer runs before its deadline |  | Yes | Yes | Yes | Yes |  |  |
 | ANY_ORDER: the latest due deadline runs first |  |  | Yes |  |  |  |  |
 | KEEP_ROW_AFTER_FIRE: a success leaves its row |  | Yes | Hung | Yes | Yes |  |  |
-| NO_RETRY_SPEND: a failure spends no retry |  | Yes | Yes | Yes | Yes |  |  |
+| NO_RETRY_SPEND: a failure spends no retry |  | Yes | Yes | Yes |  |  |  |
 | RETRY_FOREVER: no retries left does not end it |  | Yes | Yes | Yes | Yes |  |  |
 | RETRY_NOT_FIRST: a message goes ahead of a retry run | Yes |  | Yes |  |  |  |  |
 | NO_BACKOFF: a retry does not wait |  | Yes | Yes | Yes | Yes |  |  |
-| TIMERS_FIRST: a timer never gives way to a message | Yes |  | Yes |  |  |  |  |
+| TIMERS_FIRST: a timer never gives way to a message | Yes |  | Yes | Yes |  |  |  |
 | MESSAGES_FIRST: a message never gives way to a timer | Yes |  | Yes | Yes |  |  |  |
 | SCANNER_NEVER_REPLACED: an expired record is never taken | Yes | Yes | Yes |  |  |  |  |
 | SCAN_FROM_NOW: a new scanner starts at this minute | Yes | Yes | Yes |  |  |  |  |
 | DELETE_ENTRY_ON_WAKE: a wake removes its entry | Yes | Yes | Yes |  |  |  |  |
 
-These rows ran at `ec92879`, on a 16-core machine with two other planted-bug scripts beside this one. Of the 35 bugs, unit tests caught 23, written tests 21, storm tests 27, model-based tests 16, journal tests 11. The soak ran on the 7 bugs the storm test missed and caught 1 of them. The exact probe list changed on 4 bugs, which says that the run changed and that the audit saw nothing wrong, so those do not count as catches. Nothing caught 2, which are "The core's earliest deadline is not updated after a rollback's rebuild" and "A reconcile skips its test at run start". Unit tests alone caught "A scan drops the continuation token", "A conflict on an entry PUT fails the handler", "A scan stops at a key it cannot parse". Storm tests alone caught "ANY_ORDER: the latest due deadline runs first". The bug "KEEP_ROW_AFTER_FIRE: a success leaves its row" made the storm test hang, because a row that is never deleted fires forever, so it is marked Hung and not counted. Written tests finished on it, with 15 failing.
+These rows ran at temper-v2 `68c22f5c89` (warm-pool job `v2-storm-reach-20261201T073056Z-9719`), where the baseline with no bug planted failed nothing. Of the 35 bugs, unit tests caught 23, written tests 21, storm tests 29, model-based tests 17, journal tests 9. The soak ran on the 5 bugs the storm test missed and caught 1 of them, "A scan drops the continuation token", at seed 268. The exact probe list changed on 2 bugs, which says that the run changed and that the audit saw nothing wrong, so those do not count as catches. Nothing caught "The core's earliest deadline is not updated after a rollback's rebuild". Unit tests alone caught "A conflict on an entry PUT fails the handler" and "A scan stops at a key it cannot parse", and with the soak "A scan drops the continuation token". Storm tests alone caught "ANY_ORDER: the latest due deadline runs first" and "A reconcile skips its test at run start". The bug "KEEP_ROW_AFTER_FIRE: a success leaves its row" made the storm test hang, because a row that is never deleted fires forever, so it is marked Hung and not counted.
 
-Two bugs passed every test that looks for a fault. One skips updating the Timers core's earliest deadline after a rebuild. A rebuild reopens the same committed database, so reading the code says the value it skips is the value already held, and this bug as planted appears to have no effect a test could see. The other runs a reconcile with no test at its start. An unneeded reconcile still follows the entry rule, so it costs one extra PUT and one retire, and only the probe list noticed it.
+One bug passed every test that looks for a fault. It skips updating the Timers core's earliest deadline after a rebuild. A rebuild reopens the same committed database, so reading the code says the value it skips is the value already held, and this bug as planted appears to have no effect a test could see. The storm's catch of "A reconcile skips its test at run start" is weak: its only failure is that a poison actor held a timer the storm expected to be reached. An unneeded reconcile still follows the entry rule, so it costs one extra PUT and one retire.
 
-Since the merge the model-based traces use derived seeds, and they catch 16 bugs where seed 47 caught 19, so the choice of seed moves that count. A planted bug in the election's flag shows `Timers::validate` can fail: seed 0 stops at "node 1 broke a core rule: 0 scanner reads, with electing true".
+Journal tests caught 11 at `ec92879` and 9 here. The two they lost, "NO_RETRY_SPEND: a failure spends no retry" and "A failure's attempt is not saved", both change the retry's SQL. Since 43b1c2ca94, storage refuses a read from a database that differs from what the process wrote, so the tour fails at the first retry: "this database read back what this process never wrote to it: the timers read as 1 rows, and 1 were written" (no-retry-spend, seed 10, job `v2-storm-reach-20261201T131626Z-64658`). So storage now catches both bugs first. The planted-bug script's capture saves the journal whatever the tour returns, so that this column judges the journal alone, and Model 1 accepts the journal up to the refusal. At `9b1d2d1e29`, before that check, the same 12 seeds give 4 rejected journals for each bug (job `v2-storm-reach-20261201T110608Z-65435`). The journal catch of "RETRY_FOREVER: no retries left does not end it" is only that 4 of its 24 runs left no journal to read.
+
+Since the merge the model-based traces use derived seeds, and they catch 17 bugs where seed 47 caught 19, so the choice of seed moves that count. A planted bug in the election's flag shows `Timers::validate` can fail: seed 0 stops at "node 1 broke a core rule: 0 scanner reads, with electing true".
 
 The same person chose the bugs and wrote the tests, so these rates are not an estimate of how many unknown bugs the tests would catch.
 
 ## What the tests leave out
 
-- **Model-based exclusions:** an out-of-date hint, a timer handler's own writes in Model 1, an unload, a lost PUT while its sender lives, and any rollback except when a check comes next and passes. Time jumps only when nothing is in the network.
+- **Model-based exclusions:** an out-of-date hint, a timer handler's own writes and a failed give-up run in Model 1, an unload, a lost PUT while its sender lives, and any rollback except when a check comes next and passes. Time jumps only when nothing is in the network.
 - **Journals cannot express:** a message-less run that finds nothing due because of a stale hint, a rollback's error ticket in Model 2, a handler's writes as they happen, a store with commits after its capture, a restore as anything but one step, retries and lost requests, and the scanner and wakes. Model 3 has no journal.
 - **Model 1:** no entries, no time bounds, a backoff of one tick, and no reconcile or cleanup in the turn rule. The audit's rule on turns and storm recovery cover those.
 
@@ -269,7 +271,7 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 - **Placement:** a woken actor no node owns loads on the scanner's node. A node with no room refuses it, and the scanner reads leases and sends it to the node with the most room. It gets no wait for room and no time budget, and any ending other than a loaded actor drops the wake, so the next scan does the retrying. After a whole-cluster restart, 1,000 of 1,000 woken actors loaded on the scanner's node. A node with no Messaging still loads only on itself and drops a wake for an actor another node owns.
 - **A wake past a limit:** a wake past the limit on waiting sends to a peer, or on arrivals waiting for a lookup, is dropped like any other ending. A scan sends wakes in key order, so wakes that fill a limit on every scan can keep a later key out. Soak seed 4693 found this with a limit of 1 per peer: `account/43` never got a wake past the keys ahead of it. The router storm now keeps both limits at 64 or more, and the real limits are 10,000. The real limit on waiting sends does fill against a peer that has stopped keeping up, as measured above, and each actor still got its wake once the peer recovered. Nothing here shows that this holds in every case.
 - **A wake's end:** a wake ends at the claim or at a loaded actor, so a load that fails after its claim says nothing to the scanner. The next scan offers it again, after the backoff of 60 s doubling to 600 s.
-- **Giving up:** a give-up deletes the row and records nothing. The plan says it logs.
+- **Giving up:** the test actor's `on_give_up` always succeeds, so only Model 1's scenarios and searches have a failed give-up run. The model deleted the row at a give-up until 1 December 2026, three weeks after the code stopped doing so in 5df165498a, and 4 of 60 model-based traces and 4 of 24 journals failed on it.
 - **Audit:** its turn and mailbox rules read Execution's own view, so those two depend on the code they check.
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.

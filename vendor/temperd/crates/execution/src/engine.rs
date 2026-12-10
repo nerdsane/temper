@@ -25,8 +25,10 @@ use temperd_timers::{Effect as TimerEffect, Event as TimerEvent, Timers};
 
 #[derive(Clone, Debug)]
 pub enum Input {
-    /// Start the node: ownership begins taking its lease.
-    Boot,
+    /// Start the node: ownership begins taking its lease. `nonce` is drawn at random for this start alone.
+    Boot {
+        nonce: u128,
+    },
     Receive(Message),
     /// Write this record to name no owner, if Execution has no slot for the actor.
     GiveUp {
@@ -53,6 +55,11 @@ pub enum Input {
     },
     /// Load this actor with no message and no entry to do it.
     Load {
+        actor: String,
+    },
+    /// Load this actor to read it, as `Load` does. If this load is what activates it, it goes as soon as it is idle, until
+    /// a commit that moves its log, a timer, a pin, an entry held or another load reaches it.
+    LoadToRead {
         actor: String,
     },
     /// Run one scan now, regardless of time. Model-based tests place a scan with this.
@@ -479,7 +486,7 @@ impl Engine {
     pub fn step(&mut self, now: Now, input: Input) -> Vec<Output> {
         let a_look = matches!(input, Input::Timer);
         match input {
-            Input::Boot => self.tell_node(NodeInput::Owner(OwnerEvent::Start)),
+            Input::Boot { nonce } => self.tell_node(NodeInput::Owner(OwnerEvent::Start { nonce })),
             Input::Receive(m) => self.tell_core(Event::Receive(m)),
             Input::GiveUp { actor, etag, epoch } => {
                 if self.core.holds(&actor) {
@@ -492,7 +499,11 @@ impl Engine {
                 }
             }
             Input::Timer => {
-                self.tell_node(NodeInput::Timer);
+                // Ownership looks first, and what it decides (a stop, an actor lost) reaches the core and the timers
+                // before their own looks, so neither starts or sends anything for a node or actor it has just lost.
+                for output in self.node.step(now, NodeInput::Timer) {
+                    self.node_output(output);
+                }
                 self.tell_core(Event::Timer);
                 self.tell_timers(TimerEvent::Timer);
             }
@@ -507,6 +518,7 @@ impl Engine {
             }
             Input::WakeNotSent { entry } => self.tell_timers(TimerEvent::WakeNotSent { entry }),
             Input::Load { actor } => self.tell_core(Event::WakeLoad(actor)),
+            Input::LoadToRead { actor } => self.tell_core(Event::LoadToRead(actor)),
             Input::Scan => self.tell_timers(TimerEvent::ScanNow),
             Input::Owner(event) => self.tell_node(NodeInput::Owner(event)),
             Input::Pin { actor } => self.tell_core(Event::Pin(actor)),
@@ -834,6 +846,10 @@ impl Engine {
                     Notice::Installed { activation, .. } => {
                         let restored_at = self.node.status(&activation.actor).committed_seq;
                         self.confirmed.insert(activation.actor.clone(), restored_at);
+                        self.tell_core(Event::Restored {
+                            activation: activation.clone(),
+                            seq: restored_at,
+                        });
                         if !self.core.start_after_snapshot() {
                             self.tell_core(Event::Installed(activation.clone()));
                         }
@@ -931,16 +947,24 @@ impl Engine {
                 actor: actor.clone(),
                 reason: reason.clone(),
             }),
-            OwnerEffect::Stopped(reason) => Some(Event::Stopped(reason.clone())),
             OwnerEffect::Evicted(a) | OwnerEffect::HandedOff(a) => Some(Event::Gone(a.clone())),
             OwnerEffect::Send(_)
             | OwnerEffect::GaveUp { .. }
             | OwnerEffect::Rechecked { .. }
-            | OwnerEffect::Lost(_) => None,
+            | OwnerEffect::CheckAskedAgain { .. }
+            | OwnerEffect::Lost(_)
+            | OwnerEffect::Stopped(_) => None,
         };
         match &effect {
             OwnerEffect::LeaseReady => self.tell_timers(TimerEvent::LeaseReady),
-            OwnerEffect::Stopped(_) => self.tell_timers(TimerEvent::Stopped),
+            // A stop takes the whole node at once, as `leaseStop` does in models/execution.qnt, so it goes ahead of
+            // the work this step has already queued. That work then meets a stopped core and stopped timers, as work
+            // from a later step would, and starts nothing.
+            OwnerEffect::Stopped(reason) => {
+                self.todo
+                    .push_front(Todo::Core(Event::Stopped(reason.clone())));
+                self.todo.push_front(Todo::Timers(TimerEvent::Stopped));
+            }
             _ => {}
         }
         // Observers hear of a decision before anything that follows from it.

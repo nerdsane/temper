@@ -2,23 +2,21 @@
 //! route the app's deployed bundle declares at that path whose conditions hold, once per event, as that route.
 //!
 //! The integration finds the tenant's log from the cluster's, the app from the tenant's log and the deployed bundle from the
-//! app's control actor, as any move does. It reads the route from that bundle, and its verifier checks the delivery
-//! before any move is asked: the key's version from the tenant's log, then the node, which alone holds the vault,
-//! answers only whether the delivery carries what that key signs ([`HookCheck`]). A delivery that is not signed, or is
-//! signed outside the freshness window, moves nothing. The move's principal is the route itself
+//! app's control actor, as any move does. It reads the route from that bundle, asks the tenant's log for the sealed
+//! version of each key handle the route declares, and asks the node — which alone holds the vault and the compiled
+//! verifying module — whether the delivery verifies ([`HookCheck`]). A delivery that does not verify, or whose signed
+//! timestamp is outside `HOOK_FRESHNESS`, moves nothing. The move's principal is the route itself
 //! ([`CallerKind::Hook`]), with the route's name as its id and no one it acts for, and its idempotency key is the
 //! route's name and the event's id, so a redelivery of one event replays the first move's receipt (S-COMMIT-03); a
 //! route that declares no event id takes its body's digest, so two deliveries of one body are one event. A delivery
 //! that no move's conditions take is answered 200 `ignored`, naming its route, so a provider sends it no more. Every
-//! delivery that does not verify, whatever failed, is the one answer 401 `not_verified`, after the same two asks, the
-//! key's version and the node's check.
+//! delivery that does not verify, whatever failed, is the one answer 401 `not_verified`.
 
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
-use temper_ir::kinds::integration::{HookMove, Integration, Part, Route, VerifierKind};
+use temper_ir::kinds::integration::{HookMove, Integration, Part, Route};
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{HOOK_FRESHNESS, Milliseconds};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::caller::platform_read;
@@ -38,8 +36,11 @@ pub(crate) const HOOK_KEYS: &str = "hook/";
 pub(crate) struct Hooking {
     tenant: TenantId,
     app: AppId,
+    method: String,
     path: String,
-    /// The request's own path, which an answer that no route is declared there names, as the shell's does.
+    /// The request's full path and query as received, handed to the verifying module in `request.path`.
+    request_path: String,
+    /// The request's own path without query, which an answer that no route is declared there names, as the shell's does.
     asked: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
@@ -59,9 +60,9 @@ pub(crate) enum HookAt {
         log: String,
         actors: String,
     },
-    /// The tenant's log is asked the version of the route's key.
+    /// The tenant's log is asked the version of each key handle in `route.verifier.keys` in order.
     KeyVersion(Box<Checking>),
-    /// The node is asked whether the delivery carries what that key signs.
+    /// The node is asked whether the delivery verifies under the route's sealed verifying module and vault keys.
     Verify(Box<Checking>),
 }
 
@@ -69,17 +70,15 @@ pub(crate) enum HookAt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Checking {
     hooking: Box<Hooking>,
+    log: String,
     actors: String,
     /// The app's deployed bundle and the position of its control log the pointer was read at, which its move is built
     /// under.
     pointer: (String, u64),
     route: Route,
     check: HookCheck,
-    version: u64,
-    /// That the delivery already fails its verifier (no signature, no signed time, or one past the window), which is
-    /// answered only once the key has been read and checked as for any other, so every refusal is one answer at one
-    /// cost and a caller learns nothing of which part failed.
-    doomed: bool,
+    /// Index of the key handle in `route.verifier.keys` currently being asked of the tenant's log.
+    next_key: usize,
 }
 
 /// The route's path under the app, as a delivery names it, matched segment by segment.
@@ -151,8 +150,8 @@ fn value_of(hooking: &Hooking, part: &Part) -> Option<Option<Value>> {
     }
 }
 
-/// The one answer to a delivery that does not verify, whatever failed: its signature or token, its signed time, or
-/// the key it is checked against.
+/// The one answer to a delivery that does not verify, whatever failed: its signature or token, its signed time, the
+/// verifying module trapping or running out of fuel, or the keys it is checked against.
 fn not_verified() -> Turn {
     done(refused(Status::NotVerified, "not_verified"))
 }
@@ -163,7 +162,9 @@ impl Api {
         let hooking = Box::new(Hooking {
             tenant,
             app,
+            method: request.method.clone(),
             path,
+            request_path: request.path.clone(),
             asked: request.path.split('?').next().unwrap_or_default().to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
@@ -198,12 +199,21 @@ impl Api {
                 self.heard_hook_pointer(crate::control_reply(reply), hooking, log, actors)
             }
             HookAt::KeyVersion(mut checking) => match reply.and_then(vault_entry_version) {
-                // A key the log holds no value for is checked at version 0, which holds none, so it costs what any
-                // other check does and fails as one.
                 Some(version) => {
-                    checking.doomed |= version.is_none();
-                    checking.version = version.unwrap_or(0);
-                    asking(String::new(), Vec::new(), At::Hook(Box::new(HookAt::Verify(checking))))
+                    let Some(handle) = checking.route.verifier.keys.get(checking.next_key).cloned() else {
+                        return done(unavailable());
+                    };
+                    checking.check.keys.push((handle, version));
+                    checking.next_key = checking.next_key.saturating_add(1);
+                    if let Some(next_handle) = checking.route.verifier.keys.get(checking.next_key) {
+                        let Ok(ask) = vault_entry_ask(checking.hooking.app, next_handle) else {
+                            return done(unavailable());
+                        };
+                        let log = checking.log.clone();
+                        asking(log, ask, At::Hook(Box::new(HookAt::KeyVersion(checking))))
+                    } else {
+                        asking(String::new(), Vec::new(), At::Hook(Box::new(HookAt::Verify(checking))))
+                    }
                 }
                 None => done(unavailable()),
             },
@@ -229,53 +239,47 @@ impl Api {
         let Some(route) = route_at(held.app(), &hooking.path) else {
             return crate::undeclared_route("POST", &hooking.asked);
         };
-        let key_header = route.verifier.header.as_str().to_owned();
-        let carried = header(&hooking.headers, &key_header).flatten().unwrap_or_default();
-        let mut doomed = carried.is_empty();
-        let signed_time = match &route.verifier.kind {
-            VerifierKind::RequestSignature {
-                signed_time: Some(part),
-                ..
-            } => {
-                let time = text_of(&hooking, part).unwrap_or_default();
-                let fresh = time.trim().parse::<u64>().ok().is_some_and(|seconds| {
-                    let at_ms = seconds.saturating_mul(1000);
-                    HOOK_FRESHNESS
-                        .within(Milliseconds(hooking.now_ms.abs_diff(at_ms)))
-                        .is_ok()
-                });
-                doomed = doomed || !fresh;
-                Some(time.into_bytes())
-            }
-            VerifierKind::RequestSignature { signed_time: None, .. } | VerifierKind::Token => None,
+        // A legacy IR 20 route has no verifying middleware and fails closed until re-admitted (Option A, decision 224).
+        let Some(middleware) = route.verifier.middleware.clone() else {
+            return not_verified();
         };
         let check = HookCheck {
-            kind: route.verifier.kind.clone(),
-            handle: route.verifier.key.clone(),
+            bundle: bundle.clone(),
+            middleware,
+            params: route.verifier.params.clone(),
+            keys: Vec::new(),
+            method: hooking.method.clone(),
+            path: hooking.request_path.clone(),
+            headers: hooking.headers.clone(),
             body: hooking.body.clone(),
-            carried: carried.as_bytes().to_vec(),
-            signed_time,
+            now_ms: hooking.now_ms,
         };
-        let Ok(ask) = vault_entry_ask(hooking.app, &route.verifier.key) else {
-            return done(unavailable());
-        };
+        let first_key = route.verifier.keys.first().cloned();
         let checking = Box::new(Checking {
             hooking,
+            log: log.clone(),
             actors,
             pointer: (bundle, under),
             route,
             check,
-            version: 0,
-            doomed,
+            next_key: 0,
         });
-        asking(log, ask, At::Hook(Box::new(HookAt::KeyVersion(checking))))
+        match first_key {
+            Some(handle) => {
+                let Ok(ask) = vault_entry_ask(checking.hooking.app, &handle) else {
+                    return done(unavailable());
+                };
+                asking(log, ask, At::Hook(Box::new(HookAt::KeyVersion(checking))))
+            }
+            None => asking(String::new(), Vec::new(), At::Hook(Box::new(HookAt::Verify(checking)))),
+        }
     }
 
-    /// What the node said of a delivery's signature: `None` is that it could not read the key now.
+    /// What the node said of a delivery's verification: `None` is that it could not read the vault or bundle store now.
     pub(crate) fn heard_hook_checked(&self, said: Option<bool>, checking: Checking) -> Turn {
         match said {
-            Some(true) if !checking.doomed => {}
-            Some(_) => return not_verified(),
+            Some(true) => {}
+            Some(false) => return not_verified(),
             None => return done(unavailable()),
         }
         let hooking = &checking.hooking;
@@ -319,6 +323,7 @@ impl Api {
         };
         let moving = Box::new(Moving {
             principal: Principal::verified(CallerKind::Hook, id, None),
+            caller: None,
             read: Vec::new(),
             actor,
             request,
@@ -331,6 +336,7 @@ impl Api {
                 ..Conditions::default()
             },
             made: false,
+            asked: None,
         });
         self.move_under(&checking.actors, checking.pointer.clone(), moving, hooking.now_ms)
     }
@@ -352,8 +358,8 @@ fn holds(hooking: &Hooking, one: &HookMove) -> bool {
 }
 
 impl Checking {
-    /// What the node checks, under the app the control actor of these actors' names is of, at the key's version.
-    pub(crate) fn asked(&self) -> (String, u64, &HookCheck) {
-        (format!("{}{CONTROL_ACTOR}", self.actors), self.version, &self.check)
+    /// What the node checks, under the app the control actor of these actors' names is of.
+    pub(crate) fn asked(&self) -> (String, &HookCheck) {
+        (format!("{}{CONTROL_ACTOR}", self.actors), &self.check)
     }
 }

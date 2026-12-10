@@ -19,16 +19,6 @@ temperd-macros = { path = "../macros" }
 temperd-messaging = { path = "../messaging" }
 temperd-ownership = { path = "../ownership" }
 temperd-probe = { path = "../probe" }
-temperd-runtime = { path = "../runtime" }
-temperd-s3 = { path = "../s3" }
-temperd-storage = { path = "../storage" }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
-prost = "0.14"
-temperd-timers = { path = "../timers" }
-rcgen = "0.14"
-serde = "1"
-serde_json = "1"
-temperd-loopback = { path = "../loopback" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+temperd-storage = { path = "../storage" }

@@ -36,11 +36,22 @@ const REACHED: [&str; 23] = [
 /// model (a deleted or foreign object, a misconfigured lease); some would mean a bug (a
 /// regressing TXID); the harness evicts only idle actors and hands off only after a
 /// close. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 17] = [
+///
+/// The startup check asks a failed store request again, so its stops need a store that answers wrongly or refuses for
+/// good: a foreign object at the probe key (`startup probe failed`), bytes that are no lease (`lease read failed at
+/// startup`) or AccessDenied (`refused ... for good`), which tests/storage.rs
+/// a_start_stops_on_a_foreign_probe_object_or_lease_record and a_start_stops_when_its_store_refuses_a_check_request_for_good
+/// reach. Before, one failed request stopped a node in every one of these seeds. A handoff's write conflicts in too
+/// few seeds for 400 to be sure of one (1 of 400 at main 81fe9de7d2; 0 of 400 with the startup retry): v2's
+/// `checks/63-temperd-storm` soak of 2,000 seeds reaches it (6 of 2,000), and so does execution_storm.rs.
+const NEVER_TAKEN: [&str; 20] = [
+    "ownership: startup probe failed",
+    "ownership: the store refused the startup check for good",
+    "ownership: lease read failed at startup",
+    "ownership: handoff write conflicted",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
     "ownership: epoch exhausted",
-    "ownership: handoff write conflicted",
     "ownership: handler observed a regressing TXID",
     "ownership: eviction refused, not idle",
     "ownership: give-up asked of a node not live",

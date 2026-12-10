@@ -2,6 +2,7 @@
 //! is a call any `u64::from` could reach as `checks/45-app-input` reads a call, and a map's order reads each key's form.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -59,7 +60,9 @@ macro_rules! by_name {
                 }
                 same
             });
-            SortedMap { entries }
+            SortedMap {
+                entries: Arc::new(entries),
+            }
         }
     };
 }

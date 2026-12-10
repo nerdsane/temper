@@ -19,6 +19,7 @@ pub mod clients;
 pub mod conformance;
 mod egress_io;
 pub mod ingress;
+mod led_to;
 mod node_work;
 pub mod outside;
 pub mod protocol;
@@ -30,7 +31,7 @@ mod sustained;
 pub mod vault;
 mod watch;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
@@ -38,6 +39,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
+pub use led_to::LedTo;
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
@@ -56,7 +58,8 @@ pub use temper_host::modules::{BesideABundle, ModulesStore};
 use temper_host::modules::{FoundBundles, FoundIn};
 use temper_host::node_task;
 use temper_host::pointers::{
-    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, StoreRead, StoreReadAnswer, barrier_key, unheard_key,
+    waiting_key, waits_for_grants,
 };
 use temper_host::status::served_on_board;
 use temper_host::store_said;
@@ -80,7 +83,7 @@ use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, actor_report,
     app_status_of,
 };
-use temper_kernel::status::{ActorReport, KernelCommit, Placed};
+use temper_kernel::status::{ActorReport, KernelCommit, OlderLife, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
@@ -88,12 +91,13 @@ use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::exec::{Opaque, SimActor};
 use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
+use temperd_dst::replay::TimerImage;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-use temperd_execution::facts::{NodeReads, WithFiles, Woken};
+use temperd_execution::facts::{Looked, NodeReads, WithFiles, Woken};
 use temperd_messaging::NeverRan;
 pub use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
@@ -163,6 +167,9 @@ const TICK_MS: u64 = 1_000;
 const LOST_SYNCS_LEASES: u64 = 2;
 /// The most steps a node with its clock ahead gets to make its claim on an actor mid-restore.
 const CLAIM_STEPS: usize = 40;
+/// Every this many transitions a run says on stderr how far it got: a run stopped or killed before its end still
+/// leaves its last transition and simulated ms in its log. It writes nothing a trace or a verdict reads.
+const PROGRESS_EVERY: usize = 100_000;
 /// How many leases pass once the faults have ended, so that every lease left behind has run out.
 const QUIET_LEASES: u64 = 2;
 /// How long a stalled handler holds its thread: this, and up to this much more, in ms.
@@ -1209,6 +1216,10 @@ trait Peek {
     /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket now (`Sim::rebuilt_rows`).
     fn rebuilt_rows(&self, actor: &str) -> Rows;
     fn board_rows(&self, node: u64) -> Vec<Row>;
+    /// What the timers audit holds a restore of this actor would return (`Cluster::restorable_timers`).
+    fn restorable_timers(&self, actor: &str) -> Option<&TimerImage>;
+    /// How many times the timers audit's restorable state of any actor has changed (`Cluster::restorable_changes`).
+    fn restorable_changes(&self) -> u64;
 }
 /// The cluster a run drives, with the runtime form of each name it has been asked of (`runtime_name`), each worked out
 /// once in the run (storm-speed, 14 November): a name's runtime form is a function of the name alone, and parsing a name
@@ -1348,6 +1359,12 @@ impl<A: SimActor> Peek for Peeked<A> {
     fn rebuilt_rows(&self, actor: &str) -> Rows {
         let prefix = bucket_prefix(actor);
         temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.stored_objects(&prefix))
+    }
+    fn restorable_timers(&self, actor: &str) -> Option<&TimerImage> {
+        Cluster::restorable_timers(&self.cluster, &self.runtime(actor))
+    }
+    fn restorable_changes(&self) -> u64 {
+        Cluster::restorable_changes(&self.cluster)
     }
 }
 
@@ -1592,6 +1609,9 @@ pub enum WaitKind {
     Program,
     /// A request its listener holds until its node is ready, given up at its deadline.
     Held,
+    /// A request of its to the store, which has not yet taken the time every request to a slow store takes
+    /// (`Sim::slow_store_requests`).
+    Store,
     /// A step of the outside world on the wire, waiting its turns of the scheduler: due a turn from now
     /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the node's whose turns poll
     /// it, so a paused node's step holds no one's clock; one no node's turns poll is the run's, and names node 0, and
@@ -1914,6 +1934,18 @@ impl World<'_> {
     pub fn rebuilt_rows(&self, actor: &str) -> Rows {
         self.cluster.rebuilt_rows(actor)
     }
+    /// What the simulator's timers audit holds a restore of this actor would return, as it last rebuilt it from a file
+    /// of the actor put while the run ran; `None` while no such file was put, so it has judged none of its timers.
+    #[must_use]
+    pub fn restorable_timers(&self, actor: &str) -> Option<&TimerImage> {
+        self.cluster.restorable_timers(actor)
+    }
+    /// How many times the timers audit's restorable state of any actor has changed in the run, each on a file put while
+    /// it ran: none means the audit has judged no restored timer.
+    #[must_use]
+    pub fn restorable_changes(&self) -> u64 {
+        self.cluster.restorable_changes()
+    }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
     pub fn stored_files(&self, actor: &str) -> Vec<StoredFile> {
@@ -2044,6 +2076,28 @@ struct PointersOfALife {
     next_turn_ms: u64,
     /// A turn has begun and not yet ended: its work, or the ask it waits on, is still to do.
     turn_open: bool,
+    looking: std::cell::RefCell<LookOut>,
+    /// The store's trips the reads of the turn begun last made, each read waiting behind the requests its node had out
+    /// (`OnThisNode::of_store`), and until when on the node's monotonic clock its work waits for them, as serve's one
+    /// thread that keeps the turns waits on each read in turn.
+    trips: std::cell::Cell<u64>,
+    reading_until_ms: u64,
+    /// The reads of the store its turns asked and its one reader has not begun (serve's `pointer-read` thread, which
+    /// makes them in order); those it has made, each handed back at when it ended on the node's monotonic clock; and
+    /// until when that reader is busy.
+    reads_asked: VecDeque<StoreRead>,
+    reads_out: VecDeque<(u64, StoreReadAnswer)>,
+    reader_busy_ms: u64,
+}
+
+/// The look at every actor a life's turns asked, as a production node keeps it (`temperd_runtime::node`): the number
+/// the last was asked under, and the one out, with when it was asked on the node's monotonic clock and what the
+/// execution held then, the earliest a production execution can take it. A turn never waits for it: it is answered on a
+/// later turn than the one that asked it.
+#[derive(Debug, Default)]
+struct LookOut {
+    issued: u64,
+    out: Option<(u64, BTreeMap<String, View>)>,
 }
 
 impl PointersOfALife {
@@ -2054,6 +2108,12 @@ impl PointersOfALife {
             turns: PointerTurns::default(),
             next_turn_ms: now_ms,
             turn_open: false,
+            looking: std::cell::RefCell::default(),
+            trips: std::cell::Cell::new(0),
+            reading_until_ms: 0,
+            reads_asked: VecDeque::new(),
+            reads_out: VecDeque::new(),
+            reader_busy_ms: 0,
         }
     }
 }
@@ -2067,6 +2127,11 @@ struct OnThisNode<'a, A: SimActor> {
     node: u64,
     /// The node's wall clock as it is made (`Sim::wall_on`), which no step moves while its facts are read.
     now_ms: u64,
+    /// The look its life's turns have out, for a turn's facts; none for reads outside a turn, which ask no look.
+    looking: Option<&'a std::cell::RefCell<LookOut>>,
+    /// Where a turn's reads of the store count the trips they wait on, for the turn's work to wait them out; none for
+    /// reads outside a turn.
+    trips: Option<&'a std::cell::Cell<u64>>,
 }
 
 impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
@@ -2079,17 +2144,56 @@ impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
             .engine(self.node)
             .and_then(|engine| engine.execution().view(actor))
     }
-    fn views(&self) -> BTreeMap<String, View> {
+    fn views(&self) -> Option<BTreeMap<String, View>> {
         let Some(engine) = self.cluster.engine(self.node) else {
-            return BTreeMap::new();
+            return Some(BTreeMap::new());
         };
         let execution = engine.execution();
-        execution
+        let views = execution
             .actors()
-            .filter_map(|actor| Some((actor.to_owned(), execution.view(actor)?)))
-            .collect()
+            .filter_map(|actor| Some((actor.to_owned(), execution.view(actor)?)));
+        Some(views.collect())
     }
+    fn views_answered(&self, issued_after: u64) -> Looked {
+        let Some(looking) = self.looking else {
+            return Looked {
+                issued: issued_after.saturating_add(1),
+                views: self.views(),
+            };
+        };
+        let mono_ms = self.cluster.mono_ms(self.node);
+        let mut looking = looking.borrow_mut();
+        if looking.issued > issued_after
+            && let Some(asked_ms) = looking.out.as_ref().map(|out| out.0)
+        {
+            let views = if mono_ms > asked_ms {
+                looking.out.take().map(|(_, views)| views)
+            } else {
+                None
+            };
+            return Looked {
+                issued: looking.issued,
+                views,
+            };
+        }
+        looking.issued = looking.issued.max(issued_after).saturating_add(1);
+        looking.out = self.views().map(|views| (mono_ms, views));
+        Looked {
+            issued: looking.issued,
+            views: None,
+        }
+    }
+    /// The bucket's answer now. A read waits behind every request its node has out, as a production node's goes on the
+    /// core's one queue behind its loads (`temperd_runtime::node::Node::of_store`, `Msg::OfStore`): its own trip and one
+    /// for each of those, which a turn's work waits out (`Sim::slow_store_requests` prices them).
     fn of_store(&self, operation: Operation) -> Option<Response> {
+        if let Some(trips) = self.trips {
+            let out = self
+                .cluster
+                .operations()
+                .filter(|(id, _, done)| !done && id.process().node == self.node);
+            trips.set(trips.get().saturating_add(1).saturating_add(out.count() as u64));
+        }
         self.cluster.read_now(&operation)
     }
     fn life(&self) -> Option<Process> {
@@ -2220,6 +2324,17 @@ pub struct Sim<M: MakesMachine> {
     /// The node whose turns at its apps' pointers a written schedule holds, if it does, and when on the run's clock that
     /// hold ends (`Sim::hold_pointer_turns`).
     turns_held: Option<(u64, u64)>,
+    /// What each store request a node's turn at its pointers makes costs, drawn from the seed, once a written schedule
+    /// has made them slow (`Sim::slow_store_requests`); free until then.
+    slow_requests: Option<Schedule>,
+    /// What each node's turns at its pointers did, on the run's clock, once a written schedule asked to hear it
+    /// (`Sim::log_pointer_turns`): a reader of a red sees where a deploy's time to serve went.
+    pointer_log: Option<Vec<String>>,
+    /// How many reads the nodes' pointer readers have made since requests were slow.
+    reader_reads: u64,
+    /// The uploads a written schedule keeps on their way: each process's puts whose keys start and end so
+    /// (`Sim::hold_uploads`).
+    uploads_held: Vec<(Process, String, String)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -2279,6 +2394,8 @@ pub struct Sim<M: MakesMachine> {
     asks_out: BTreeMap<u64, AskOut>,
     /// The actor each ask out was sent to, by call, as the runtime names it.
     asked_of: BTreeMap<u64, String>,
+    /// What each request at a node's front led to.
+    led_to: led_to::Counts,
     /// A fault held the handler this ask waits on past its asker's limit, so its asker is to wait it out.
     ask_to_wait_out: Option<u64>,
     /// An asker is waiting out its limit, with time passing a tick at a time.
@@ -2299,6 +2416,11 @@ pub struct Sim<M: MakesMachine> {
     /// The step a fault drew whose landing the run must see for itself, since the harness keeps no harm for it, and
     /// the kind that drew it.
     seen_fault: Option<(Step, FaultKind)>,
+    /// A link broken specifically for `FaultKind::MessageLost`, so one of its now-broken in-flight frames is dropped on
+    /// the next turn before ordinary `NetCarry` drains it (obeying `Net::lose`'s broken-connection rule).
+    lose_after_break: Option<(u64, u64)>,
+    /// Re-entrancy guard preventing recursive `door_has_files` listings inside nested `scheduled_step` calls.
+    listing_intercept: bool,
     /// What the harness keeps no harm for, as this run saw each land: the kind, whether its node was in its own
     /// recovery, and the step of the harness's trace it landed at.
     seen_landed: Vec<(FaultKind, bool, usize)>,
@@ -2557,6 +2679,8 @@ pub struct PendingStore {
     pub node: u64,
     pub kind: StoreKind,
     pub key: String,
+    /// The stamp it is signed with, the asking node's wall clock when it sent it: a write's X-Amz-Date.
+    pub signed_ms: u64,
 }
 
 /// The cluster's store operations not yet answered, as the cluster itself holds them: the one reader of them.
@@ -2619,6 +2743,44 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         Ok(())
+    }
+
+    /// This node dies and boots again, and the first write of its startup check of the store (`probes/{node}/{boot}`)
+    /// is told it timed out, as one R2 request can be, while the write stays on its way and may still land: whether a
+    /// write of that check was on its way to be told so. A scripted fault, which a written schedule names itself.
+    pub fn reboot_with_one_startup_write_timed_out(
+        &mut self,
+        node: u64,
+        scenario: &mut impl Scenario,
+    ) -> Result<bool, Failure> {
+        self.take(Step::Crash(node), scenario)?;
+        self.take(Step::Boot(node), scenario)?;
+        let boot = self.cluster.boots(node);
+        let key = format!("probes/{node}/");
+        let probe = self.cluster.operations().find_map(|(id, op, answered)| {
+            let ours = id.process().node == node && id.process().boot == boot && !answered;
+            let is_probe = matches!(op, Operation::Put { key: put, .. } if put.starts_with(&key));
+            (ours && is_probe).then_some(id)
+        });
+        let Some(id) = probe else {
+            return Ok(false);
+        };
+        self.take(Step::Timeout(id), scenario)?;
+        Ok(true)
+    }
+
+    /// How each node's pointers look at each app's older life, as its status says it.
+    #[must_use]
+    pub fn older_lives_on_each_node(&self) -> Vec<(u64, Vec<(String, OlderLife)>)> {
+        let lives = self.pointers.iter();
+        lives.map(|(node, life)| (*node, life.turns.older_lives())).collect()
+    }
+
+    /// How many requests have taken a slow store's trip since a written schedule made them slow
+    /// (`Sim::slow_store_requests`): those the nodes' parts sent and those their pointer readers made.
+    #[must_use]
+    pub fn slow_store_trips(&self) -> u64 {
+        self.cluster.slow_trips().saturating_add(self.reader_reads)
     }
 
     /// How many actors each node that is up holds loaded now, loading and closing among them, as its engine counts them.
@@ -2736,6 +2898,10 @@ impl<M: MakesMachine> Sim<M> {
             partition: None,
             outbound_cut: None,
             turns_held: None,
+            slow_requests: None,
+            pointer_log: None,
+            reader_reads: 0,
+            uploads_held: vec![],
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
@@ -2795,6 +2961,7 @@ impl<M: MakesMachine> Sim<M> {
             node_replies: vec![],
             asks_out: BTreeMap::new(),
             asked_of: BTreeMap::new(),
+            led_to: led_to::Counts::default(),
             ask_to_wait_out: None,
             waiting_out_an_ask: false,
             asks_held: BTreeSet::new(),
@@ -2802,6 +2969,8 @@ impl<M: MakesMachine> Sim<M> {
             scripted_down: BTreeSet::new(),
             held_handlers: BTreeMap::new(),
             seen_fault: None,
+            lose_after_break: None,
+            listing_intercept: false,
             seen_landed: vec![],
             contended_seen: 0,
             contended_node: None,
@@ -2861,6 +3030,10 @@ impl<M: MakesMachine> Sim<M> {
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
+        // A node presigns each write to expire past its stamp as its operation says (temperd-s3, from
+        // `Operation::signed_to_expire_ms`), and the bucket refuses it past that, as R2 and S3 refuse a presigned
+        // request past X-Amz-Date plus X-Amz-Expires.
+        sim.cluster.refuse_expired_writes();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
         let one_app = sim
             .options
@@ -3103,13 +3276,65 @@ impl<M: MakesMachine> Sim<M> {
 
     /// One transition of the seed's schedule, faults included.
     fn scheduled_step(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        for step in self.due_later() {
-            self.take(step, scenario)?;
-        }
+        self.take_due_later(scenario)?;
         let step = match self.sustained_step().or_else(|| self.drawn_fault()) {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
+        if let Step::Send {
+            node,
+            actor,
+            id: call,
+            has_caller: true,
+            ..
+        } = &step
+            && !self.listing_intercept
+            && !self.faults_held()
+            && self.options.faults.contains(&FaultKind::ListingsFail)
+            && self.cluster.engine(*node).is_some_and(|engine| {
+                !self.seen_files_of(engine.node().process(), actor) && engine.execution().view(actor).is_none()
+            })
+            && self.calls.contains_key(call)
+        {
+            let (node, call, actor) = (*node, *call, actor.clone());
+            let life = self.cluster.boots(node);
+            // Pop pending call tracking while `actor_has_files` pumps nested steps so `AskAnswerLost` never observes an
+            // un-sent call in `asks_out`; re-insert only if the listing succeeded on the same node boot and node still admits.
+            let saved_call = self.calls.remove(&call);
+            let saved_ask = self.asks_out.remove(&call);
+            let saved_of = self.asked_of.remove(&call);
+            self.listing_intercept = true;
+            let listed = self.actor_has_files(node, &actor, scenario);
+            self.listing_intercept = false;
+            let listed = listed?;
+            if listed.is_some() && self.cluster.boots(node) == life && self.admitting().contains(&node) {
+                if let Some(req) = saved_call {
+                    self.calls.insert(call, req);
+                }
+                if let Some(ask) = saved_ask {
+                    self.asks_out.insert(call, ask);
+                }
+                if let Some(of) = saved_of {
+                    self.asked_of.insert(call, of);
+                }
+            } else {
+                let body = saved_call.map_or_else(Vec::new, |req| req.body);
+                let told = SendError::NeverRan(NeverRan::NoConnection);
+                let event = Event::NotAnswered {
+                    node,
+                    call,
+                    actor,
+                    body,
+                    may_have_run: false,
+                    error: format!("{told:?}"),
+                    told,
+                };
+                self.trace.absorb(&event);
+                scenario.heard(&event, &self.world()).map_err(|msg| self.failure(msg))?;
+                self.faults_stayed_on()?;
+                return Ok(());
+            }
+        }
         self.faults_stayed_on()?;
         if let Some((actor, bytes)) = self.held_refused.take() {
             return Err(self.failure(format!(
@@ -3166,16 +3391,20 @@ impl<M: MakesMachine> Sim<M> {
         scenario: &mut impl Scenario,
     ) -> Result<(), Failure> {
         let nodes = self.options.nodes.clone();
-        // Its node's due timers go first, so the wait may end a tick or two past its time.
-        let most_ticks = (ASK_HEARD_WITHIN_MS / TICK_MS).saturating_add(3);
-        for _ in 0..most_ticks {
+        // The wait is bounded by the time it passes, not by ticks taken: a tick ends at the next clock wait, so one can be
+        // far shorter than `TICK_MS`. Its node's due timers go first, so it may take up to 3 more ticks once its time has
+        // come; a node that went down and came back meanwhile restarts its clock, so the time passed bounds it too.
+        let most_ms = ASK_HEARD_WITHIN_MS.saturating_add(TICK_MS.saturating_mul(3));
+        let (mut gone_ms, mut past_its_time) = (0_u64, 0_u64);
+        while gone_ms < most_ms && past_its_time < 3 {
             if !self.asks_out.contains_key(&call) || !self.up().contains(&node) {
                 break;
             }
-            for step in self.due_later() {
-                self.take(step, scenario)?;
-            }
-            let by = until.saturating_sub(self.cluster.mono_ms(node)).clamp(1, TICK_MS);
+            past_its_time = past_its_time.saturating_add(u64::from(self.cluster.mono_ms(node) >= until));
+            self.take_due_later(scenario)?;
+            // A tick ends at the next clock wait (`up_to_the_next_wait`, t-v2-sim-store-waits-stop-the-clock).
+            let by = self.up_to_the_next_wait(until.saturating_sub(self.cluster.mono_ms(node)).clamp(1, TICK_MS));
+            gone_ms = gone_ms.saturating_add(by);
             self.take(Step::Advance(by), scenario)?;
             self.work_of_a_tick_under_faults(scenario)?;
             for on in &nodes {
@@ -3756,12 +3985,14 @@ impl<M: MakesMachine> Sim<M> {
 
     /// What this life of a node's program puts on its own board outside any handler, as serve's shell puts a status
     /// wait's mark (`temper_host::pointers::wanted_by_a_wait`), for the node's next turn at its pointers to read as it
-    /// reads a handler's rows. A life that has ended has no board to put it on.
-    pub fn put_on_the_board(&mut self, (node, life): (u64, u64), (key, value): (&[u8], &[u8])) {
+    /// reads a handler's rows. A life that has ended has no board to put it on. `caller` is the wait's caller at its
+    /// node's front, which what the node does for the mark is counted to (`Sim::led_to`).
+    pub fn put_on_the_board(&mut self, (node, life): (u64, u64), (key, value): (&[u8], &[u8]), caller: u64) {
         if !self.cluster.booted(node) || self.cluster.boots(node) != life {
             return;
         }
         self.trace.absorb(&("put on the board", node, key, value));
+        self.led_to.marked((node, life), key, caller);
         self.cluster.board_put(node, key, value);
     }
 
@@ -3923,7 +4154,9 @@ impl<M: MakesMachine> Sim<M> {
         let mine = |step: &Step| node_of(step).is_none_or(|n| nodes.contains(&n)) && allowed(step);
         let mut left = ms;
         while left > 0 {
-            let by = left.min(TICK_MS);
+            // A tick ends at the next clock wait, a slow store's trip or a timer among them, as the random walk's moves do
+            // (`up_to_the_next_wait`, t-v2-sim-store-waits-stop-the-clock).
+            let by = self.up_to_the_next_wait(left.min(TICK_MS));
             left -= by;
             // A node whose wait for its next wakeup runs out in this tick takes its timer, as a node's core thread does
             // when that wait times out, whatever the wakeup reads as once it has come, as one the tick's own work ended
@@ -4031,6 +4264,11 @@ impl<M: MakesMachine> Sim<M> {
     fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for _ in 0..2 {
             for step in self.revive_steps() {
+                // A fault drawn while a node before this one recovered can change what this one needs: a node to be
+                // replaced can go down, its disk with it. So its step is taken only while it still holds.
+                if !self.revive_steps().contains(&step) {
+                    continue;
+                }
                 let booted = if let Step::Boot(node) = &step {
                     Some(*node)
                 } else {
@@ -4503,6 +4741,7 @@ impl<M: MakesMachine> Sim<M> {
                     node: id.process().node,
                     kind,
                     key,
+                    signed_ms: self.cluster.signed_at_ms(id).unwrap_or_default(),
                 }
             })
             .collect()
@@ -4556,6 +4795,21 @@ impl<M: MakesMachine> Sim<M> {
             .partition::<Vec<_>, _>(|(at, _)| *at <= now);
         self.later = later;
         due.into_iter().map(|(_, step)| step).collect()
+    }
+
+    /// Runs every step due from `self.later`, re-checking before each queued `Step::NetLose` that faults are not held,
+    /// its frame is still in flight on a broken link, and it does not cross a held fault (so a prior crash, heal, carry,
+    /// or fault-free phase never fails or leaks a fault).
+    fn take_due_later(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for step in self.due_later() {
+            if matches!(&step, Step::NetLose(_))
+                && (self.faults_held() || !self.cluster.net_fault_steps().contains(&step) || self.crosses(&step))
+            {
+                continue;
+            }
+            self.take(step, scenario)?;
+        }
+        Ok(())
     }
     /// The simulator's own check of its faults (C-09: "faults that stay on through recovery, installs and rolling
     /// upgrades"): a fault of a kind the run was asked for, drawn by the seed, is never switched off, so a run whose
@@ -4626,10 +4880,15 @@ impl<M: MakesMachine> Sim<M> {
                 let mut steps = self.fault_steps(kind, on);
                 steps.retain(|step| self.target_of(step).is_none_or(|node| on.contains(&node)));
                 let step = (!steps.is_empty()).then(|| steps[self.pick.choose(steps.len())].clone());
-                if let Some(step) = &step
-                    && kind.landing_is_seen_by_the_run()
-                {
-                    self.seen_fault = Some((step.clone(), kind));
+                if let Some(step) = &step {
+                    if kind.landing_is_seen_by_the_run() {
+                        self.seen_fault = Some((step.clone(), kind));
+                    }
+                    if kind == FaultKind::MessageLost
+                        && let Step::NetBreak(from, to) = step
+                    {
+                        self.lose_after_break = Some((*from, *to));
+                    }
                 }
                 return step;
             }
@@ -4762,6 +5021,10 @@ impl<M: MakesMachine> Sim<M> {
         }
         steps.extend(self.cluster.net_steps());
         steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
+        // Under a written schedule's slow store every request waits its trip out (`Sim::slow_store_requests`).
+        if self.cluster.every_store_request_is_slow() {
+            steps.retain(|step| !self.cluster.waits_for_the_store(step));
+        }
         steps
     }
     /// The steps that move work along now, with no time passing: each node's executor polls, wakes and handler steps,
@@ -4989,6 +5252,14 @@ impl<M: MakesMachine> Sim<M> {
                 .map(|(node, until)| (WaitKind::Held, node, left(node, until))),
         );
         waits.extend(self.wire_waits());
+        if self.cluster.every_store_request_is_slow() {
+            let store = self
+                .cluster
+                .store_waits()
+                .into_iter()
+                .filter(|(node, _)| up.contains(node));
+            waits.extend(store.map(|(node, left)| (WaitKind::Store, node, left)));
+        }
         waits
     }
     /// Each up node with a step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), and the
@@ -5141,15 +5412,13 @@ impl<M: MakesMachine> Sim<M> {
         self.calls.insert(call, request.clone());
         self.ask_step(node, call, (runtime_name(&request.actor), request.body))
     }
-    /// Bring back what is down, as a supervisor would, and replace what has stopped.
+    /// Bring back what is down, as a supervisor would, and replace what has stopped. A node the script itself took down
+    /// is left as it is until the script boots it, as `recoveries_while_waiting` leaves it.
     fn revive_steps(&self) -> Vec<Step> {
         let mut steps = vec![];
-        for &node in self
-            .options
-            .nodes
-            .iter()
-            .filter(|n| !self.options.stay_dead.contains(n) && !self.gone.contains(n))
-        {
+        for &node in self.options.nodes.iter().filter(|n| {
+            !self.options.stay_dead.contains(n) && !self.gone.contains(n) && !self.scripted_down.contains(n)
+        }) {
             if !self.cluster.booted(node) {
                 steps.push(Step::Boot(node));
             } else if !self.cluster.paused(node) && self.cluster.stopped(node) {
@@ -5252,7 +5521,19 @@ impl<M: MakesMachine> Sim<M> {
                     .filter(|s| matches!(s, Step::NetLose(_)))
                     .cloned()
                     .collect();
-                let mut steps = if lost.is_empty() { steps } else { lost };
+                let mut steps = if !lost.is_empty() {
+                    lost
+                } else {
+                    let carrying: Vec<Step> = steps
+                        .iter()
+                        .filter(|s| {
+                            matches!(s, Step::NetBreak(from, to)
+                                if self.cluster.net.frames.values().any(|f| f.link == (*from, *to)))
+                        })
+                        .cloned()
+                        .collect();
+                    if carrying.is_empty() { steps } else { carrying }
+                };
                 steps.retain(|s| !self.crosses(s));
                 steps
             }
@@ -5432,14 +5713,29 @@ impl<M: MakesMachine> Sim<M> {
         let lease = self.lease_ms();
         let leases_only = |step: &Step| matches!(step, Step::Apply(IoId::Core(_)) | Step::Deliver(IoId::Core(_)));
         for creeps in 1..=CREEPS {
-            self.take(Step::Advance(lease / 3 + 1), scenario)?;
-            for up in self.up() {
-                if self.cluster.next_wakeup_ms(up) == Some(0) {
-                    self.take(Step::Timer(up), scenario)?;
+            // Each move ends at the next clock wait, so a renewal on the way is sent when its timer is due and answered
+            // when its trip to the store ends (`up_to_the_next_wait`, t-v2-sim-store-waits-stop-the-clock). The moves go on
+            // until the creeping node's own trips to the store have ended too, so its clock goes ahead with its renewal
+            // answered, as under a fast store, and never past a renewal still on its way.
+            let mut ahead_ms = lease / 3 + 1;
+            loop {
+                let waits = self.cluster.store_waits().into_iter();
+                let trip_ms = waits.filter(|(on, _)| *on == node).map(|(_, left)| left).max();
+                let left = ahead_ms.max(trip_ms.unwrap_or(0));
+                if left == 0 {
+                    break;
                 }
+                let by = self.up_to_the_next_wait(left);
+                ahead_ms = ahead_ms.saturating_sub(by);
+                self.take(Step::Advance(by), scenario)?;
+                for up in self.up() {
+                    if self.cluster.next_wakeup_ms(up) == Some(0) {
+                        self.take(Step::Timer(up), scenario)?;
+                    }
+                }
+                // The creep is a fault being carried out: no other is drawn inside it.
+                self.drive_drawing(scenario, leases_only, |_| false, false)?;
             }
-            // The creep is a fault being carried out: no other is drawn inside it.
-            self.drive_drawing(scenario, leases_only, |_| false, false)?;
             if self.up().contains(&node) {
                 let ahead = (creeps * lease / 3).min(WIDEST_CREEP_MS);
                 self.take(Step::ClockAhead(node, ahead), scenario)?;
@@ -5779,6 +6075,9 @@ impl<M: MakesMachine> Sim<M> {
         };
         for (_, of, reply) in now {
             if of == boots {
+                self.log_pointers(node, || {
+                    format!("ask heard, {}", if reply.is_some() { "a reply" } else { "no reply" })
+                });
                 life.turns.heard(reply);
             }
         }
@@ -5791,19 +6090,54 @@ impl<M: MakesMachine> Sim<M> {
         }
         went
     }
+    /// A node's pointer reader begins each read it was asked once it is free, makes it then, and is busy for as long as
+    /// that read's requests take, each behind the node's requests already out, as serve's reader thread does.
+    fn the_reader_goes_on(&mut self, node: u64, life: &mut PointersOfALife) {
+        let Some(now_ms) = self.wall_on(node) else {
+            return;
+        };
+        while life.reader_busy_ms <= self.cluster.mono_ms(node) {
+            let Some(read) = life.reads_asked.pop_front() else {
+                return;
+            };
+            let reader = std::cell::Cell::new(0);
+            let reads = OnThisNode {
+                cluster: &self.cluster,
+                node,
+                now_ms,
+                looking: None,
+                trips: Some(&reader),
+            };
+            let answer = read.made(&FactsOf(&reads));
+            let took_ms = self.store_trips_ms(reader.get());
+            let trips = reader.get();
+            life.reader_busy_ms = self.cluster.mono_ms(node).saturating_add(took_ms);
+            if took_ms > 0 {
+                self.reader_reads = self.reader_reads.saturating_add(1);
+            }
+            life.reads_out.push_back((life.reader_busy_ms, answer));
+            self.log_pointers(node, || format!("store read begun: {trips} trips, {took_ms} ms"));
+        }
+    }
     fn a_nodes_turn_goes_on(
         &mut self,
         node: u64,
         life: &mut PointersOfALife,
         scenario: &mut impl Scenario,
     ) -> Result<bool, Failure> {
+        self.the_reader_goes_on(node, life);
         let mut did = false;
         if !life.turns.is_turning() {
             // A turn whose last ask has just been heard, with nothing left, ends now, and the next begins
             // `POINTER_TURN_EVERY` from here, as serve's driver waits that long once its turn returns.
             if life.turn_open {
                 life.turn_open = false;
-                life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
+                let wait_ms = if life.turns.has_heard() {
+                    0
+                } else {
+                    PointerTurns::every_ms()
+                };
+                life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(wait_ms);
                 return Ok(false);
             }
             // A turn under way goes on and hears its asks' replies; a held node begins no next one (`hold_pointer_turns`).
@@ -5816,13 +6150,39 @@ impl<M: MakesMachine> Sim<M> {
             };
             life.turn_open = true;
             let board = self.cluster.board_rows(node);
+            // What the node's reader has made by now, which this turn takes up.
+            while life
+                .reads_out
+                .front()
+                .is_some_and(|(due, _)| *due <= self.cluster.mono_ms(node))
+            {
+                if let Some((_, answer)) = life.reads_out.pop_front() {
+                    life.turns.store_read(answer);
+                }
+            }
+            life.trips.set(0);
             let facts = OnThisNode {
                 cluster: &self.cluster,
                 node,
                 now_ms,
+                looking: Some(&life.looking),
+                trips: Some(&life.trips),
             };
             let begun = life.turns.begin(&board, &FactsOf(&facts));
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
+            if life.turns.is_turning() {
+                let kinds: Vec<String> = board
+                    .iter()
+                    .map(|(key, _)| String::from_utf8_lossy(key).chars().take(8).collect())
+                    .collect();
+                self.log_pointers(node, || format!("turn begins on board {kinds:?}"));
+            }
+            // The reads of the store the turn asked go to the node's reader as soon as the turn begins, off the turn.
+            life.reads_asked.extend(life.turns.store_reads());
+            self.the_reader_goes_on(node, life);
+            // The turn's reads of the store held its thread for their trips before any of its work went out.
+            let reading_ms = self.store_trips_ms(life.trips.get());
+            life.reading_until_ms = self.cluster.mono_ms(node).saturating_add(reading_ms);
             if life.turns.moves_a_row() {
                 self.between_a_turn_and_its_work(node, scenario)?;
                 if !self.in_life(node, life.boots) {
@@ -5830,15 +6190,36 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
+        // A turn's work goes out once its reads are done.
+        if self.cluster.mono_ms(node) < life.reading_until_ms {
+            return Ok(did);
+        }
         while let Some(one) = life.turns.next_work() {
             did = true;
+            self.log_pointers(node, || match &one {
+                NodeWork::Put { key, .. } => format!(
+                    "put {}",
+                    String::from_utf8_lossy(key).chars().take(8).collect::<String>()
+                ),
+                NodeWork::Remove { key } => format!(
+                    "remove {}",
+                    String::from_utf8_lossy(key).chars().take(8).collect::<String>()
+                ),
+                NodeWork::LoadToRead { .. } => "load to read".to_owned(),
+                NodeWork::Ask { actor, .. } => format!("ask {actor}"),
+            });
             match one {
                 NodeWork::Put { key, value } => self.cluster.board_put(node, &key, &value),
-                NodeWork::Remove { key } => self.cluster.board_remove(node, &key),
-                NodeWork::Load { actor } => self.take(Step::Load(node, actor), scenario)?,
+                NodeWork::Remove { key } => {
+                    self.led_to.taken_off((node, life.boots), &key);
+                    self.cluster.board_remove(node, &key);
+                }
+                NodeWork::LoadToRead { actor } => self.take(Step::LoadToRead(node, actor), scenario)?,
                 NodeWork::Ask { actor, body, .. } => {
                     self.next_call += 1;
                     self.node_calls.insert(self.next_call, (node, life.boots));
+                    self.led_to
+                        .asked_by_its_node((node, life.boots), &actor, self.next_call);
                     let step = self.node_ask(node, self.next_call, (actor, body));
                     self.take(step, scenario)?;
                 }
@@ -5851,7 +6232,15 @@ impl<M: MakesMachine> Sim<M> {
         }
         if !life.turns.is_turning() {
             life.turn_open = false;
-            life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
+            let wait_ms = if life.turns.has_heard() {
+                0
+            } else {
+                PointerTurns::every_ms()
+            };
+            life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(wait_ms);
+            if did {
+                self.log_pointers(node, || "turn ends".to_owned());
+            }
         }
         Ok(did)
     }
@@ -5902,6 +6291,10 @@ impl<M: MakesMachine> Sim<M> {
                         }
                         _ => None,
                     };
+                    let bundles = match (self.found.get(&node), &self.options.store) {
+                        (Some(found), Some(store)) => Some((found.clone(), store.clone())),
+                        _ => None,
+                    };
                     let vault = self.vault(node);
                     let reach = node_work::Reach {
                         world: &outside.world,
@@ -5910,6 +6303,7 @@ impl<M: MakesMachine> Sim<M> {
                         api_names: &self.api_hosts,
                         caps: self.caps,
                         finding,
+                        bundles,
                         vault,
                         life: (self.root_key(), life),
                         grants: self.grants.get(&node).cloned().unwrap_or_default(),
@@ -5920,6 +6314,7 @@ impl<M: MakesMachine> Sim<M> {
             // What a step took up comes before what it committed, as a start ends before any commit under its epoch.
             for (node, actor, epoch) in std::mem::take(&mut self.taken_up_heard) {
                 if self.cluster.booted(node) {
+                    self.outside_work.pointed(node, &self.cluster.board_rows(node));
                     self.outside_work.took_up(node, &actor, epoch);
                 }
             }
@@ -5944,7 +6339,9 @@ impl<M: MakesMachine> Sim<M> {
                     let mono_ms = self.cluster.mono_ms(node);
                     // Every app this node's board says it serves has its index's passes here, which pass while this node
                     // holds the index, as serve's turns hear.
-                    let served = served_on_board(&self.cluster.board_rows(node));
+                    let board = self.cluster.board_rows(node);
+                    self.outside_work.pointed(node, &board);
+                    let served = served_on_board(&board);
                     self.outside_work.serves(node, served.into_iter().map(|app| app.actors));
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms, wall_ms)));
@@ -5961,14 +6358,16 @@ impl<M: MakesMachine> Sim<M> {
                         self.take_alone(step, scenario)?;
                     }
                     // A listing of the store it asked for is answered from the bucket as this node reads it, as its
-                    // pointers' facts read it (`temper_host::node_task::files_for_the_index`), for its next turn to take.
-                    for (ticket, start) in self.outside_work.listings_asked(node) {
+                    // pointers' facts read it (`temper_host::node_task::files_for_named_index`), for its next turn to take.
+                    for (ticket, index, under) in self.outside_work.listings_asked(node) {
                         let facts = OnThisNode {
                             cluster: &self.cluster,
                             node,
                             now_ms: wall_ms,
+                            looking: None,
+                            trips: None,
                         };
-                        let found = node_task::files_for_the_index(&facts, &start);
+                        let found = node_task::files_for_named_index(&facts, &index, &under);
                         self.outside_work.listed(node, ticket, found);
                         listed_any = true;
                     }
@@ -6039,6 +6438,13 @@ impl<M: MakesMachine> Sim<M> {
         self.keep_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
+        if self.transitions.is_multiple_of(PROGRESS_EVERY) {
+            eprintln!(
+                "progress: transition {} at {} simulated ms",
+                self.transitions,
+                self.cluster.elapsed_ms()
+            );
+        }
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
@@ -6057,6 +6463,32 @@ impl<M: MakesMachine> Sim<M> {
             self.scripted_down.remove(node);
         }
         let ran = self.cluster.step(step);
+        if let Step::NetBreak(from, to) = &seen
+            && self.lose_after_break.take() == Some((*from, *to))
+        {
+            let broken: Vec<u64> = self
+                .cluster
+                .net_fault_steps()
+                .into_iter()
+                .filter_map(|s| match s {
+                    Step::NetLose(frame)
+                        if self
+                            .cluster
+                            .net
+                            .frames
+                            .get(&frame)
+                            .is_some_and(|f| f.link == (*from, *to)) =>
+                    {
+                        Some(frame)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !broken.is_empty() {
+                let frame = broken[self.fault.choose(broken.len())];
+                self.later.push((self.cluster.elapsed_ms(), Step::NetLose(frame)));
+            }
+        }
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
@@ -6157,6 +6589,7 @@ impl<M: MakesMachine> Sim<M> {
                 Event::Finished { node, .. } if self.freed.contains(node) => {
                     self.sustained.finished_after_free += 1;
                 }
+                Event::RestoreBegan { actor, .. } => self.led_to.taken_up(&runtime_name(actor), &self.asked_of),
                 _ => {}
             }
         }
@@ -6449,6 +6882,8 @@ impl<M: MakesMachine> Sim<M> {
                     cluster: &self.cluster,
                     node: *node,
                     now_ms,
+                    looking: None,
+                    trips: None,
                 };
                 let held = || {
                     let held = FactsOf(&facts).held_under("");

@@ -1,10 +1,10 @@
 # The adoption model, held
 
 One app on one node: how `temper-serve` adopts its app's deploys and answers them, step by step in the order the code takes
-them. `--set AT_MAIN=1` is the code at main `2a48059b22`. Without that, the six fixes are in, which the code holds since
+them. `--set AT_MAIN=1` is the code at main `2a48059b22`. Without that, the five fixes are in, which the code holds since
 adopt-fix (the `held` of its name): the older life is looked at again from one whole listing, a `POINTER_ASK_AGAIN` after the
 last look ended, each actor still `Older` loaded at every look (a load can be turned away, and an actor starts only on a
-load), and never while its pointer ask is out or due or its row moves (backing off after a failed ask holds no look). How many reads a look makes is not modelled:
+load), and no look waits on an ask or a swap. How many reads a look makes is not modelled:
 the code reads at most `OLDER_LIFE_READS_PER_TURN` a turn, and `models/adoption-tie`'s `long-look` holds it to that. It is
 checked to a stated size and proves nothing past it.
 `RESULTS.md` says what ran. `models/adoption-tie` walks it against production's `PointerTurns` on a real `NodeBoard`.
@@ -23,8 +23,8 @@ checked to a stated size and proves nothing past it.
 | A failed ask | no reply, another kind, a handler failure or the timeout: only `ask_again_ms` = now + 1 s (pointers.rs:377-381, `POINTER_ASK_AGAIN`), and pointers.rs logs nothing; `Node::ask` logs a handler failure, a send that never ran and an unknown end (node.rs:603-614), but not its timeout (node.rs:616-619), and a reply of another kind is logged nowhere | `NoReply` / `NeverRan` set `retry_armed`; `Tick` is the second passing |
 | Adoption | `adopt` moves the row only forward, and marks the drain on a swap (pointers.rs:423-438); a reply clears what it says was never committed (:383-386) | `adopt` |
 | The older life | at main, looked at on a turn that takes a Counts row, and only then; since adopt-fix, at each look until settled (`OnNode::look_at_the_older_life`); settled once every listed actor is `Clean` or `Stored`; `Older` ones are loaded | `settle` at main, `look` held |
-| A load | `NodeWork::Load` hands the actor to the runtime, which may turn it away; an actor an older life names starts on this life on a load | `Work` on a `Load`: `Done` leaves it pending, `NeverRan` turns it away; `Starts` needs it pending |
-| Standing | `Older` until this life holds it at its owner's epoch, `Claimed` until its first snapshot is listed, then `Stored` (vendor/temperd/crates/execution/src/facts.rs:169-195); a failed listing names no actor (:104-108, :199-215) | `Starts`, `Stores`, `Stops`; `Turn { listing_fails }` |
+| A load | `NodeWork::LoadToRead` hands the actor to the runtime, which may turn it away, and puts it out once it is idle if only reads reached it; an actor an older life names starts on this life on a load; the node's loads to read are at most `READ_LOADS_AT_ONCE` (64) at once, which no size here reaches, and one still out is loaded again at each look, holding the room it held until a look at the execution asked after its load no longer names it | `Work` on a `Load`: `Done` leaves it pending, `NeverRan` turns it away; `Starts` needs it pending |
+| Standing | `Older` until this life holds it at its owner's epoch, `Claimed` until its first snapshot is listed, then `Stored` (vendor/temperd/crates/execution/src/facts.rs:169-195); a failed listing names no actor (:104-108, :199-215); the node reads the store alone, so it reads `Claimed` as `Older` and loads it, which a held actor takes as nothing | `Starts`, `Stores`, `Stops`; `Turn { listing_fails }` |
 | The answer | the barrier row moves once the drain is read and ended and the older life is settled (pointers.rs:489-506) | `give_the_answer` |
 | A restart | a new process: empty board, new `Pointers`, every actor an owner record names is an older life's | `Restart` |
 
@@ -38,8 +38,9 @@ since the restart is `Older` when the Counts turn looks, is loaded by that turn,
 Safety: `nothing_is_adopted_past_the_journal` (the row, what the node adopted and the barrier are at most the journal's head,
 and the barrier at most the row), `the_row_never_moves_back` (adoption follows the journal's order), `no_answer_while_an_older_life_can_write`
 (no answer in a life while an actor an older life named has had no first snapshot of this life stored),
-`no_answer_while_an_old_handler_is_open`, and `no_look_holds_a_swap` (no turn reads the store for the older life and then
-asks for or moves the row: main does, on its Counts turn, which is a production node's 6 minutes).
+and `no_answer_while_an_old_handler_is_open`. A look waits on no ask or swap: its reads come before the turn's work, so an
+ask or a swap waits on at most `OLDER_LIFE_READS_PER_TURN` of them, which the model does not count and `models/adoption-tie`
+holds the code to on every turn.
 
 Liveness, read where the node is at rest (`Adoption::at_rest`: every step fair scheduling must take, the node's turns and
 work, time, every actor's start and store and a handler's end, changes nothing once a second has passed, other than arming the
@@ -58,7 +59,6 @@ in this model, time moves only to make a retry or a look due, and every fault is
 | `a_turn_takes_off_only_the_rows_it_read` | yes, since adopt-fix | `every_deploy_this_life_heard_of_is_adopted` |
 | `a_failed_listing_settles_nothing` | yes, since adopt-fix | `no_answer_while_an_older_life_can_write` |
 | `a_node_behind_takes_its_turn_on_an_empty_board` | yes, since adopt-fix | `every_deploy_this_life_heard_of_is_adopted` |
-| `the_swap_waits_on_no_look_at_the_older_life` | yes, since adopt-fix | nothing here: a look's cost is not modelled; `models/adoption-tie` holds the code to no older-life store read before a swap |
 | `the_answer_waits_for_the_older_life` | yes, pointers.rs:497 | `no_answer_while_an_older_life_can_write` |
 | `the_answer_waits_for_the_drain` | yes, pointers.rs:495-496 | `no_answer_while_an_old_handler_is_open` |
 

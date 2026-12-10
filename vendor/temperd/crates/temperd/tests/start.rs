@@ -48,10 +48,10 @@ fn an_address_depends_only_on_the_declared_name_and_the_key() {
 
 #[test]
 fn two_types_with_one_name_refuse_to_start() {
-    let error = System::builder()
+    let error = Builder::default()
         .register::<Account>()
         .register::<renamed::AccountRenamed>()
-        .start()
+        .check()
         .unwrap_err();
     match &error {
         StartError::TwoTypesOneName { name, .. } => assert_eq!(name, "account"),
@@ -104,21 +104,13 @@ impl Handler<Other> for Twice {
 
 #[test]
 fn two_items_with_one_name_refuse_to_start() {
-    let error = System::builder().register::<Twice>().start().unwrap_err();
+    let error = Builder::default().register::<Twice>().check().unwrap_err();
     assert_eq!(
         error,
         StartError::TwoItemsOneName {
             actor: "twice".into(),
             tag: "m:bank.Same".into()
         }
-    );
-}
-
-#[test]
-fn a_clean_list_gets_as_far_as_the_settings_a_node_needs() {
-    assert_eq!(
-        System::builder().register::<Account>().start().unwrap_err(),
-        StartError::Missing("`node`")
     );
 }
 
@@ -266,7 +258,7 @@ fn a_clock_reading_moves_by_a_duration_and_does_not_wrap() {
 fn the_state_version_defaults_to_zero() {
     assert_eq!(Account::STATE_VERSION, 0);
     assert_eq!(
-        System::builder()
+        Builder::default()
             .register::<Account>()
             .state_versions()
             .get("account"),

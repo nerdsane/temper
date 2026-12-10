@@ -224,6 +224,30 @@ const SCOPED_BUNDLE_BY_COUNT: (&str, &str, &str) = (
 );
 const SCOPED_BUNDLE_FILE: &str = "crates/temper-kernel/src/served.rs";
 const SCOPED_BUNDLE_INNER: &str = "ScopedLoaded";
+/// The policy engine's immutable compiled Cedar door (`c89cea421b`), which holds an `Arc` over `Compiled` only so that
+/// `CedarAuthorizer::list_authorizer` shares one compiled policy set by count across actors/lists of one app without cloning. It is
+/// exempted only while `Compiled` itself holds no holder (`!types.is_holder`), and `Arc<Compiled>` is exempted only in
+/// `crates/temper-policy/src/lib.rs`. `the_cedar_door_alone` holds that nothing else gets by.
+const CEDAR_DOOR_BY_COUNT: (&str, &str, &str) = (
+    "temper-policy",
+    "CedarAuthorizer",
+    "{ compiled : Result < Arc < Compiled > , Undecided > , budget : Count , converted : Vec < Name > , of_nothing : Option < Box < Self > > , }",
+);
+const CEDAR_DOOR_FILE: &str = "crates/temper-policy/src/lib.rs";
+const CEDAR_DOOR_INNER: &str = "Compiled";
+/// The Quint spec typechecker's immutable type AST (`7574d7aef`): `Ty` and `Row` share subtrees by `Arc` within a
+/// single `read_spec` compilation (no interior mutability, no statics, never stored in any shared holder).
+/// Only `Arc` (never `Mutex`/`RwLock`/`OnceLock`/etc.) is exempted in `types.rs` and `typecheck.rs`.
+const QUINT_TYPE_AST_CRATE: &str = "temper-quint";
+const QUINT_TYPE_AST_TYPES: [&str; 2] = ["Ty", "Row"];
+const QUINT_TYPE_AST_FILES: [&str; 2] = [
+    "crates/temper-quint/src/types.rs",
+    "crates/temper-quint/src/typecheck.rs",
+];
+/// Admission's write-only OTLP span sink (`5b882b7e0`): lives in `temper-io` because `temper-admission` has no `may os`,
+/// and is called only by `temper-admission` (enforced by `admission_telemetry_alone`, so no serving crate may use it).
+const ADMISSION_TELEMETRY_FILE: &str = "crates/temper-io/src/telemetry.rs";
+const ADMISSION_TELEMETRY_CALLER: &str = "temper-admission";
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -266,7 +290,7 @@ const SCOPE_FIELDS: [(&str, &str); 4] = [
 ];
 /// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
 /// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
-const KERNEL_FNS: [(&str, &str); 20] = [
+const KERNEL_FNS: [(&str, &str); 21] = [
     ("< S : Scope > ScopeHandle < S >", "pub const fn scope ( & self ) - > & S { & self . scope }"),
     // How key text is written, so that an app's sits under its tenant's and an actor's under its app's.
     (
@@ -290,6 +314,14 @@ const KERNEL_FNS: [(&str, &str); 20] = [
         r#"pub fn actor_key_prefix ( & self ) - > String { format ! ( "{}/" , self . runtime_name ( ) ) }"#,
     ),
     // The only ways from one handle to another: out to what holds it.
+    // A message to another app of the tenant (S-LOG-06): text under this tenant's prefix, and no handle to that app.
+    (
+        "ScopeHandle < TenantScope >",
+        concat!(
+            r#"pub fn message_to ( & self , app : AppId , actor : & ActorId ) - > String { "#,
+            r#"format ! ( "{}a{:032x}-{}" , self . tenant_key_prefix ( ) , app . bits ( ) , actor . as_str ( ) ) }"#,
+        ),
+    ),
     (
         "ScopeHandle < AppScope >",
         "pub fn tenant ( & self ) - > ScopeHandle < TenantScope > { ScopeHandle { scope : self . scope . tenant_scope ( ) , } }",
@@ -368,6 +400,17 @@ const HOST_RUNNING: &str =
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
 /// What makes the compiler read the host's scope file.
 const HOST_MOD: &str = "pub mod scope ;";
+/// What another app's actor is named under: the sender's own tenant, which only an app's actor sends from. It is the
+/// one caller of the kernel's `message_to`.
+const HOST_NAME_IN_APP: &str = concat!(
+    "pub ( crate ) fn name_in_app ( scope : & Result < RunningScope , InputError > , app : AppId , to : & ActorId , ) ",
+    "- > Result < String , MachineError > { match scope { ",
+    "Ok ( RunningScope :: Actor ( actor ) ) = > Ok ( actor . app ( ) . tenant ( ) . message_to ( app , to ) ) , ",
+    "Ok ( RunningScope :: PlatformLog ( _ ) ) | Err ( _ ) = > ",
+    r#"Err ( MachineError ( String :: from ( "only an app's actor sends a message to another app" , ) ) ) , } }"#,
+);
+/// The kernel's name for another app's actor, defined in its scope file and called only in `HOST_NAME_IN_APP`.
+const MESSAGE_TO: &str = "message_to";
 /// What a bare name a machine writes is sent under: its own app, or for a platform log its own tenant.
 const HOST_NAME_UNDER: &str = concat!(
     r#"pub ( crate ) fn name_under ( scope : & RunningScope , to : & str ) - > String { match scope { "#,
@@ -388,6 +431,10 @@ const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// How the seam sends: under the handle, by name, and a send that was not written fails the move (decision 164 (v)).
 const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) \
                          . map_err ( MachineError ) ? ; } Ok ( ( ) )";
+/// How the seam sends to another app (S-LOG-06): by the name `HOST_NAME_IN_APP` writes, and a send that was not
+/// written fails the move.
+const SEAM_SEND_TO_APP: &str =
+    "self . ctx . send ( name_in_app ( & self . scope , app , to ) ? , id , body ) . map_err ( MachineError )";
 /// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
 const CTX_SEND: &str = "ctx . send";
 /// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, the send above, and why
@@ -445,7 +492,7 @@ const CLUSTER_SCOPED: &str = "impl Scoped for HeardClaims { type Scope = Cluster
 const CLUSTER_KEPT: [(&str, &str); 4] = [
     ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
     ("HeardOfTheTenant", "{ replies : BTreeMap < Vec < u8 > , HeardFact > , ended_at : u64 , }"),
-    ("HeardFact", "{ reply : Vec < u8 > , heard_ms : u64 , }"),
+    ("HeardFact", "{ reply : Vec < u8 > , heard_ms : u64 , at : u64 , asked_ahead : bool , }"),
     ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , tenants : ScopedMap < HeardOfTheTenant > , }"),
 ];
 /// The caller file's free fns that say what `NodeClaims` keeps and answers from.
@@ -456,7 +503,7 @@ const CLUSTER_FREE_FNS: [&str; 2] = ["keeps", "is_a_fact_ask"];
 /// tenant's scope: only that tenant's log's found answers of a binding, a standing or an app, read there, answered from
 /// only while the window the node hands in says so, and each ended by a refusal of it, and all of them by a write that
 /// log applied or a Gone from it. Neither handle leaves.
-const CLUSTER_FNS: [(&str, &str); 5] = [
+const CLUSTER_FNS: [(&str, &str); 6] = [
     ("", concat!(
         "fn keeps ( actor : & str , body : & [ u8 ] , reply : & [ u8 ] ) - > bool { let Ok ( ",
         "PlatformReply :: Found { fact , read } ) = PlatformReply :: from_bytes ( reply ) else { return ",
@@ -480,25 +527,33 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
         ". clone ( ) ) }",
     )),
     ("NodeClaims", concat!(
-        "pub fn heard ( & mut self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , claim : bool , ",
-        "heard_ms : u64 ) { if claim & & keeps ( actor , body , reply ) { let mut heard = self . heard . ",
-        "remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; heard . replies . insert ( body . to_vec ",
-        "( ) , reply . to_vec ( ) ) ; self . heard . insert ( & mint_cluster ( ) , heard ) ; return ; } ",
-        "let Some ( tenant ) = self . tenant_of ( actor ) else { return ; } ; let mut kept = self . ",
-        "tenants . remove ( & tenant ) . unwrap_or_default ( ) ; let fact = is_a_fact_ask ( body ) ; let ",
-        "at = | read : & [ PlatformPosition ] | read . iter ( ) . find ( | one | one . log = = actor ) . ",
-        "map ( | one | one . position ) ; match PlatformReply :: from_bytes ( reply ) { Ok ( ",
-        "PlatformReply :: Found { read , . . } ) if fact & & at ( & read ) . is_some_and ( | at | at > = ",
-        "kept . ended_at ) = > { let reply = reply . to_vec ( ) ; kept . replies . insert ( body . to_vec ",
-        "( ) , HeardFact { reply , heard_ms } ) ; } Ok ( PlatformReply :: Applied { position , . . } ) = ",
-        "> { kept . ended_at = kept . ended_at . max ( position ) ; kept . replies . clear ( ) ; } Ok ( ",
-        "PlatformReply :: Refused { reason : PlatformRefusal :: Gone , read , } ) = > { kept . ended_at = ",
-        "kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: MAX ) ) ; kept . replies . clear ( ) ",
-        "; } Ok ( PlatformReply :: Refused { read , . . } ) if fact = > { kept . ended_at = kept . ",
-        "ended_at . max ( at ( & read ) . unwrap_or_default ( ) ) ; kept . replies . remove ( body ) ; } ",
-        "Ok ( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = > { kept . replies . remove ( body ) ",
-        "; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: Refused { . . } ) | Err ( _ ) = > { } ",
-        "} self . tenants . insert ( & tenant , kept ) ; }",
+        "pub fn heard ( & mut self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , claim : bool , heard_ms : ",
+        "u64 ) { if claim & & keeps ( actor , body , reply ) { let mut heard = self . heard . remove ( & ",
+        "mint_cluster ( ) ) . unwrap_or_default ( ) ; heard . replies . insert ( body . to_vec ( ) , reply . to_vec ",
+        "( ) ) ; self . heard . insert ( & mint_cluster ( ) , heard ) ; return ; } let Some ( tenant ) = self . ",
+        "tenant_of ( actor ) else { return ; } ; let mut kept = self . tenants . remove ( & tenant ) . ",
+        "unwrap_or_default ( ) ; let fact = is_a_fact_ask ( body ) ; let at = | read : & [ PlatformPosition ] | ",
+        "read . iter ( ) . find ( | one | one . log = = actor ) . map ( | one | one . position ) ; match ",
+        "PlatformReply :: from_bytes ( reply ) { Ok ( PlatformReply :: Found { read , . . } ) if fact & & at ( & ",
+        "read ) . is_some_and ( | at | at > = kept . ended_at ) = > { let at = at ( & read ) . unwrap_or_default ( ",
+        ") ; let newer = kept . replies . get ( body ) . is_none_or ( | kept | ( at , heard_ms ) > = ( kept . at , ",
+        "kept . heard_ms ) ) ; if newer { let reply = reply . to_vec ( ) ; let asked_ahead = false ; kept . replies ",
+        ". insert ( body . to_vec ( ) , HeardFact { reply , heard_ms , at , asked_ahead , } , ) ; } } Ok ( ",
+        "PlatformReply :: Applied { position , . . } ) = > { kept . ended_at = kept . ended_at . max ( position ) ; ",
+        "kept . replies . clear ( ) ; } Ok ( PlatformReply :: Refused { reason : PlatformRefusal :: Gone , read , } ",
+        ") = > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: MAX ) ) ; kept . ",
+        "replies . clear ( ) ; } Ok ( PlatformReply :: Refused { read , . . } ) if fact = > { kept . ended_at = ",
+        "kept . ended_at . max ( at ( & read ) . unwrap_or_default ( ) ) ; kept . replies . remove ( body ) ; } Ok ",
+        "( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = > { kept . replies . remove ( body ) ; } Ok ( ",
+        "PlatformReply :: Found { . . } | PlatformReply :: Refused { . . } ) | Err ( _ ) = > { } } self . tenants . ",
+        "insert ( & tenant , kept ) ; }",
+    )),
+    ("NodeClaims", concat!(
+        "pub fn ask_ahead ( & mut self , actor : & str , body : & [ u8 ] , due : impl Fn ( u64 ) - > bool ) - > ",
+        "bool { let Some ( tenant ) = is_a_fact_ask ( body ) . then ( | | self . tenant_of ( actor ) ) . flatten ( ",
+        ") else { return false ; } ; let Some ( fact ) = self . tenants . get_mut ( & tenant ) . and_then ( | kept ",
+        "| kept . replies . get_mut ( body ) ) else { return false ; } ; if fact . asked_ahead | | ! due ( fact . ",
+        "heard_ms ) { return false ; } fact . asked_ahead = true ; true }",
     )),
     ("NodeClaims", concat!(
         "fn tenant_of ( & self , actor : & str ) - > Option < ScopeHandle < TenantScope > > { let claims ",
@@ -518,7 +573,7 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
 /// (`VERIFICATION_ASK`, `VERIFICATION_ASK_USES`); the shell hands that on as it asks and as it hears, its one caller of each
 /// (`CLAIM_ASK_CALLERS`); and serve's shell hands it to `NodeClaims`, which nothing else holds (`CLAIMS_NAMED`). So the
 /// claim ask is in text this check holds, with no name in it.
-const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
+const CLAIM_ASK_FNS: [(&str, &str, &str); 6] = [
     (
         CALLER_FILE,
         "VerifyingAsk",
@@ -539,12 +594,14 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "crates/temper-api/src/shell.rs",
         "",
         concat!(
-            "async fn asked_or_kept ( node : & impl ShellsNode , asking : & Asking ) - > AskEnded { if let ",
-            "Some ( reply ) = node . kept ( & asking . actor , & asking . body , asking . asks_whose_issuer ( ",
-            ") ) { return AskEnded :: Replied ( reply ) ; } let asked_ms = node . mono_ms ( ) ; let asked = ",
-            "node . ask ( & asking . actor , & asking . body ) . await ; if let AskEnded :: Replied ( reply ) ",
-            "= & asked { let claim = asking . asks_whose_issuer ( ) ; node . heard_reply ( & asking . actor , ",
-            "& asking . body , reply , ( claim , asked_ms ) ) ; } asked }",
+            "async fn asked_or_kept ( node : & impl ShellsNode , asking : & Asking ) - > AskEnded { if asking . ",
+            "for_the_request_alone ( ) { return node . ask ( & asking . actor , & asking . body , asking . ",
+            "asked_for ( ) ) . await ; } if let Some ( reply ) = node . kept ( & asking . actor , & asking . body , ",
+            "asking . asks_whose_issuer ( ) ) { node . ask_ahead ( & asking . actor , & asking . body ) ; return ",
+            "AskEnded :: Replied ( reply ) ; } let asked_ms = node . mono_ms ( ) ; let asked = node . ask ( & ",
+            "asking . actor , & asking . body , asking . asked_for ( ) ) . await ; if let AskEnded :: Replied ( ",
+            "reply ) = & asked { let claim = asking . asks_whose_issuer ( ) ; node . heard_reply ( & asking . actor ",
+            ", & asking . body , reply , ( claim , asked_ms ) ) ; } asked }",
         ),
     ),
     (
@@ -566,22 +623,39 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
             "reply , claim , asked_ms ) ) ; }",
         ),
     ),
+    (
+        SERVE_FILE,
+        "ShellsNode for OneRequest < >",
+        concat!(
+            "fn ask_ahead ( & self , actor : & str , body : & [ u8 ] ) { let due = | heard_ms : u64 | temper_host ",
+            ":: mono_ms ( ) . saturating_sub ( heard_ms ) > = GRANTS_ASK_AHEAD . value ( ) . 0 ; let claims = self ",
+            ". claims . clone ( ) ; if claims . with_unbroken ( | kept | kept . ask_ahead ( actor , body , due ) ) ",
+            "! = Some ( true ) { return ; } let ( io , grants ) = ( self . io . clone ( ) , self . grants . clone ( ",
+            ") ) ; let ( actor , body ) = ( actor . to_owned ( ) , body . to_vec ( ) ) ; drop ( std :: thread :: ",
+            "Builder :: new ( ) . spawn ( move | | { let asked_ms = temper_host :: mono_ms ( ) ; let given = ( io . ",
+            "node . given ( ) , & grants ) ; let running = ( actor . as_str ( ) , mint_running ( & actor ) ) ; let ",
+            "asked = handle_request :: < PlatformMachine , _ > ( & io , given , running , ( & body , None ) ) ; if ",
+            "let AskEnded :: Replied ( reply ) = temper_io :: listen :: on_this_thread ( asked ) { claims . ",
+            "with_unbroken ( | claims | claims . heard ( & actor , & body , & reply , false , asked_ms ) ) ; } } ) ",
+            ") ; }",
+        ),
+    ),
 ];
 /// The crate whose shell asks: in it, and in every kernel crate built on it, a shell's `kept` and `heard_reply` are each
 /// called once, in `asked_or_kept`, however the call is written.
 const CLAIM_ASK_CALLERS: &str = "temper-api";
 /// Where `NodeClaims` is named, in every kernel crate: the caller file, as often as it likes, and serve's three places
-/// (its import, its shell's field and that field's one making); and in serve, `self . claims` only in its two shell fns
-/// that CLAIM_ASK_FNS holds. So nothing else keeps claims or hands them a claim.
+/// (its import, its shell's field and that field's one making); and in serve, `self . claims` only in its three shell
+/// fns that CLAIM_ASK_FNS holds. So nothing else keeps claims or hands them a claim.
 const CLAIMS_NAMED: [(&str, usize); 1] = [(SERVE_FILE, 3)];
-const CLAIMS_REACHED_IN_SERVE: usize = 2;
+const CLAIMS_REACHED_IN_SERVE: usize = 3;
 /// The one place the shell's ask is made from the authenticator's, with the authenticator's own log and body, and how many times
-/// temper-api names what it is made as (`asks_whose_issuer`'s read of it, this making, and `heard`'s).
+/// temper-api names what it is made as (`asked_for`'s read of it, `asks_whose_issuer`'s read of it, this making, and `heard`'s).
 const VERIFICATION_ASK: &str = concat!(
     "Verifying :: Ask ( verification ) = > { let ( actor , body ) = ( verification . log . clone ( ) , verification . body . clone ( ) ) ; ",
     "asking ( actor , body , At :: Verifying { verification , job , nonce , } , ) }",
 );
-const VERIFICATION_ASK_USES: usize = 3;
+const VERIFICATION_ASK_USES: usize = 4;
 /// How many times the caller file names the authenticator's first stage: `asks_whose_issuer`'s read of it, `Authenticator::begin`'s
 /// one making, and `Authenticator::heard`'s. So no other ask is made at that stage.
 const WHOSE_STAGE_NAMED: usize = 3;
@@ -660,6 +734,8 @@ fn check(built: &Path) -> Result<Vec<String>> {
     broken.extend(definitions_in_place(&sources));
     broken.extend(the_rustls_clock_alone(&types));
     broken.extend(the_scoped_bundle_alone());
+    broken.extend(the_cedar_door_alone());
+    broken.extend(admission_telemetry_alone(&sources));
     broken.extend(the_cluster_scope_alone(&sources));
     broken.extend(the_claim_ask_held(&sources, &on_the_api));
     for (file, keyed) in NODE_CATALOG_SCOPES {
@@ -1010,10 +1086,12 @@ impl Types {
                         let body = body.join(" ");
                         let entry = (krate.as_str(), name.as_str(), body.as_str());
                         (entry == SCOPED_BUNDLE_BY_COUNT && !types.is_holder(krate, SCOPED_BUNDLE_INNER))
+                            || (entry == CEDAR_DOOR_BY_COUNT && !types.is_holder(krate, CEDAR_DOOR_INNER))
                             || PLAIN_TEXT_BY_COUNT.iter().any(|row| *row == entry)
                     };
+                    let quint_ast_arc = krate == QUINT_TYPE_AST_CRATE && QUINT_TYPE_AST_TYPES.contains(&name.as_str());
                     let mut held = bodies.iter().filter(|body| !by_count(body)).flatten();
-                    if held.any(|token| types.is_holder(krate, token)) {
+                    if held.any(|token| !(quint_ast_arc && token == "Arc") && types.is_holder(krate, token)) {
                         found.push((krate.clone(), name.clone()));
                     }
                 }
@@ -1074,6 +1152,10 @@ impl Types {
                 continue;
             }
             if name == SCOPED_BUNDLE_BY_COUNT.1 && !self.is_holder(SCOPED_BUNDLE_BY_COUNT.0, SCOPED_BUNDLE_BY_COUNT.1) {
+                at += 1;
+                continue;
+            }
+            if name == CEDAR_DOOR_BY_COUNT.1 && !self.is_holder(CEDAR_DOOR_BY_COUNT.0, CEDAR_DOOR_BY_COUNT.1) {
                 at += 1;
                 continue;
             }
@@ -1180,6 +1262,9 @@ impl Types {
 // ---- process-wide state ----
 
 fn statics(source: &Source, types: &Types) -> Vec<String> {
+    if source.file == ADMISSION_TELEMETRY_FILE {
+        return Vec::new();
+    }
     let tokens = &source.tokens;
     let mut found = Vec::new();
     for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "static") {
@@ -1322,7 +1407,7 @@ fn scope_cases() -> Result<()> {
 const ONE_SEARCH_S_WORKING: &str = "crates/temper-admission/src/explore_app.rs";
 
 fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
-    if source.file == ONE_SEARCH_S_WORKING {
+    if source.file == ONE_SEARCH_S_WORKING || source.file == ADMISSION_TELEMETRY_FILE {
         return Vec::new();
     }
     let tokens = &source.tokens;
@@ -1330,6 +1415,9 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
     let mut found = Vec::new();
     for (at, holder) in tokens.iter().enumerate() {
         if !types.is_holder(&source.krate, holder) {
+            continue;
+        }
+        if holder == "Arc" && QUINT_TYPE_AST_FILES.contains(&source.file.as_str()) {
             continue;
         }
         // `Arc<..>`, `Arc::<..>::new(..)` and `Arc::new(..)`: what it holds is what follows.
@@ -1347,7 +1435,10 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         let is_scoped_bundle = source.file == SCOPED_BUNDLE_FILE
             && !types.is_holder(&source.krate, SCOPED_BUNDLE_INNER)
             && (held == [SCOPED_BUNDLE_INNER] || (word(held, 0) == SCOPED_BUNDLE_INNER && word(held, 1) == "{"));
-        if is_scoped_bundle {
+        let is_cedar_door = source.file == CEDAR_DOOR_FILE
+            && !types.is_holder(&source.krate, CEDAR_DOOR_INNER)
+            && (held == [CEDAR_DOOR_INNER] || (word(held, 0) == CEDAR_DOOR_INNER && word(held, 1) == "{"));
+        if is_scoped_bundle || is_cedar_door {
             continue;
         }
         let what = types
@@ -1514,6 +1605,118 @@ fn the_scoped_bundle_alone() -> Vec<String> {
     broken
 }
 
+/// `CEDAR_DOOR_BY_COUNT` lets by only `CedarAuthorizer` in `temper-policy` when `Compiled` itself holds no holder,
+/// and `shared_holders` lets by `Arc<Compiled>` only in `crates/temper-policy/src/lib.rs`.
+fn the_cedar_door_alone() -> Vec<String> {
+    let read_types = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        let mut below = BTreeMap::new();
+        below.insert("temper-host".to_string(), BTreeSet::from(["temper-policy".to_string()]));
+        Types::read(&[source], below)
+    };
+    let good = "struct Compiled { groups: BTreeMap<u8, u8>, } \
+                pub struct CedarAuthorizer { compiled: Result<Arc<Compiled>, Undecided>, budget: Count, converted: Vec<Name>, of_nothing: Option<Box<Self>>, } \
+                pub struct ListAuthorizer { fallback: CedarAuthorizer, }";
+    let mut broken = Vec::new();
+    let good_types = read_types("temper-policy", CEDAR_DOOR_FILE, good);
+    if good_types.is_holder("temper-policy", "CedarAuthorizer") || good_types.is_holder("temper-policy", "ListAuthorizer") {
+        broken.push(format!(
+            "{CEDAR_DOOR_FILE}: CedarAuthorizer over plain Compiled is still marked a holder"
+        ));
+    }
+    let bad_inner = "struct Compiled { m: Mutex<u8>, } \
+                     pub struct CedarAuthorizer { compiled: Result<Arc<Compiled>, Undecided>, budget: Count, converted: Vec<Name>, of_nothing: Option<Box<Self>>, } \
+                     pub struct ListAuthorizer { fallback: CedarAuthorizer, }";
+    let bad_inner_types = read_types("temper-policy", CEDAR_DOOR_FILE, bad_inner);
+    if !bad_inner_types.is_holder("temper-policy", "CedarAuthorizer")
+        || !bad_inner_types.is_holder("temper-policy", "ListAuthorizer")
+    {
+        broken.push(format!(
+            "{CEDAR_DOOR_FILE}: `struct Compiled {{ m: Mutex<u8> }}` gets by without making ListAuthorizer a holder"
+        ));
+    }
+    for (krate, name, text) in [
+        ("temper-host", "CedarAuthorizer", good),
+        (
+            "temper-policy",
+            "OtherDoor",
+            "struct Compiled { groups: BTreeMap<u8, u8>, } pub struct OtherDoor { compiled: Result<Arc<Compiled>, Undecided>, }",
+        ),
+        (
+            "temper-policy",
+            "CedarAuthorizer",
+            "struct Compiled { groups: BTreeMap<u8, u8>, } pub struct CedarAuthorizer { compiled: Result<Arc<Mutex<Compiled>>, Undecided>, budget: Count, converted: Vec<Name>, of_nothing: Option<Box<Self>>, }",
+        ),
+    ] {
+        let types = read_types(krate, CEDAR_DOOR_FILE, text);
+        if !types.is_holder(krate, name) {
+            broken.push(format!(
+                "{krate}: `{text}` gets by: CEDAR_DOOR_BY_COUNT lets by more than CedarAuthorizer in temper-policy"
+            ));
+        }
+    }
+    let check_shared = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, &good_types).is_empty()
+    };
+    if check_shared("temper-policy", CEDAR_DOOR_FILE, "fn f(c: Arc<Compiled>) {}") {
+        broken.push(format!("{CEDAR_DOOR_FILE}: Arc<Compiled> in temper-policy is refused"));
+    }
+    for (krate, file, text) in [
+        ("temper-host", "crates/temper-host/src/modules.rs", "fn f(c: Arc<Compiled>) {}"),
+        ("temper-policy", CEDAR_DOOR_FILE, "fn f(v: Arc<Vec<String>>) {}"),
+    ] {
+        if !check_shared(krate, file, text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: CEDAR_DOOR_FILE lets by more than Arc<Compiled> in {CEDAR_DOOR_FILE}"
+            ));
+        }
+    }
+    broken
+}
+
+/// Only `temper-admission` (and `temper-io` itself) may touch `temper_io::telemetry`, so the write-only OTLP sink
+/// exempted by `ADMISSION_TELEMETRY_FILE` can never hold serving state across tenants.
+fn admission_telemetry_alone(sources: &[Source]) -> Vec<String> {
+    let mut broken = Vec::new();
+    for source in sources {
+        if source.krate == "temper-io" || source.krate == ADMISSION_TELEMETRY_CALLER {
+            continue;
+        }
+        let tokens = &source.tokens;
+        let names_it = (0..tokens.len()).any(|at| {
+            if tokens[at] != "temper_io" || word(tokens, at + 1) != "::" {
+                return false;
+            }
+            if word(tokens, at + 2) == "telemetry" {
+                return true;
+            }
+            word(tokens, at + 2) == "{"
+                && closer(tokens, at + 2)
+                    .is_some_and(|close| tokens[at + 3..close].iter().any(|t| t == "telemetry"))
+        });
+        if names_it {
+            broken.push(format!(
+                "{}: uses `temper_io::telemetry`, which is exempted only for `{ADMISSION_TELEMETRY_CALLER}`",
+                source.file
+            ));
+        }
+    }
+    broken
+}
+
 fn leaks(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let is_leak = |at: &usize| tokens[*at] == "leak" && matches!(word(tokens, at.wrapping_sub(1)), "." | "::");
@@ -1625,7 +1828,7 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
             ));
         }
     }
-    if source.spells_no_path {
+    if source.spells_no_path && source.file != ADMISSION_TELEMETRY_FILE {
         let literals = string_literals(&source.text).into_iter().map(|literal| literal.text);
         let chars = reading::source::scan(&source.text).tokens.into_iter().filter(|token| is_char_literal(token));
         for text in literals.chain(chars).filter(|text| holds_slash(text)) {
@@ -1768,12 +1971,17 @@ fn real_path(source: &Source) -> Vec<String> {
     if !of_seam.iter().any(|function| function.name == "send" && function.body == SEAM_SEND) {
         broken.push(format!("the seam's send must be `{SEAM_SEND}`, so that a bare name stays inside its own scope"));
     }
-    let sends = spaced(tokens).matches(CTX_SEND).count();
-    if sends != 1 {
+    if !of_seam.iter().any(|function| function.name == "send_to_app" && function.body == SEAM_SEND_TO_APP) {
         broken.push(format!(
-            "`{CTX_SEND}` is named {sends} times, and only the seam's send may name it, as `{SEAM_SEND}`: another could send \
-             to any actor by its runtime name, past the handle, another tenant's included. A send to another app has to \
-             be added to this check openly"
+            "the seam's send_to_app must be `{SEAM_SEND_TO_APP}`, so that a message to another app stays in its tenant"
+        ));
+    }
+    let sends = spaced(tokens).matches(CTX_SEND).count();
+    if sends != 2 {
+        broken.push(format!(
+            "`{CTX_SEND}` is named {sends} times, and only the seam's send and send_to_app may name it, as `{SEAM_SEND}` \
+             and `{SEAM_SEND_TO_APP}`: another could send to any actor by its runtime name, past the handle, another \
+             tenant's included"
         ));
     }
     // A move's transaction is the only thing a handler's `ctx` makes, and it does only what is listed.
@@ -2247,6 +2455,19 @@ fn scope_parser_uses(source: &Source) -> Vec<String> {
             ));
         }
     }
+    let message_to: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == MESSAGE_TO).collect();
+    let fine = match source.file.as_str() {
+        KERNEL_FILE => message_to.iter().all(|&at| word(tokens, at.wrapping_sub(1)) == "fn"),
+        HOST_FILE => message_to.len() == 1,
+        _ => message_to.is_empty(),
+    };
+    if !fine {
+        found.push(format!(
+            "{MESSAGE_TO} is named {} times here: it is defined in {KERNEL_FILE} and called once, in {HOST_FILE}'s \
+             whole `{HOST_NAME_IN_APP}`, so nothing else writes another app's actor's name",
+            message_to.len()
+        ));
+    }
     for at in (0..tokens.len()).filter(|&at| tokens[at] == HOST_CTX_TYPE && word(tokens, at + 1) == "::") {
         if matches!(word(tokens, at + 2), "handler" | "hook") {
             found.push(format!(
@@ -2572,6 +2793,12 @@ fn host_rules(source: &Source) -> Vec<String> {
     let with_literals = reading::source::scan(&source.text).tokens;
     if !at_top_level(&spaced(&with_literals), HOST_NAME_UNDER) {
         broken.push(format!("a bare name is sent under its own scope, by this whole fn at the top of the file: `{HOST_NAME_UNDER}`"));
+    }
+    if !at_top_level(&spaced(&with_literals), HOST_NAME_IN_APP) {
+        broken.push(format!(
+            "another app's actor is named under the sender's own tenant, by this whole fn at the top of the file: \
+             `{HOST_NAME_IN_APP}`"
+        ));
     }
     let ctx_named = tokens.iter().filter(|token| *token == HOST_CTX_TYPE).count();
     if ctx_named != HOST_FILE_CTX_NAMED {

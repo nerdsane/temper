@@ -43,6 +43,7 @@ A run that must break an invariant or deadlock runs on one TLC worker, so the se
 | an unloaded actor's due timers fire | the quiet check, and `every_timer_ends_under_a_fair_schedule` | L-3 |
 | a give-up recorded | `a_give_up_is_recorded_after_every_retry`, and the quiet check | FIRE_FAILS (2.2, 3.10) |
 | | `no_fire_before_its_due_time` | S-5(a) |
+| a held app fires no timer until served | `no_fire_while_held`, and the fair schedule's ending once served | S-EVOLVE-15 |
 
 "Replaced" means what 2.2 means: a later owner's `Snap` is stored. With "replaced" read as "the epoch moved on", the property is false, and the run that shows it is in `RESULTS.md`.
 
@@ -55,7 +56,7 @@ A run that must break an invariant or deadlock runs on one TLC worker, so the se
 Both defaults are 4.10's LOG slice: 2 nodes, 1 crash, 1 steal, one actor.
 
 - **log:** keys `k1` and `k2`, moves `a` and `b`, so a repeat can carry another fingerprint.
-- **timers:** one client workload of three moves: arm `first` (due 1), cancel it, or replace it with `second` (due 2). The handler of `first` works. The handler of `second` always fails, so it can only end in a give-up. MAX_TIME is 2 and FIRE_RETRIES is 1.
+- **timers:** one client workload of three moves: arm `first` (due 1), cancel it, or replace it with `second` (due 2). The handler of `first` works. The handler of `second` always fails, so it can only end in a give-up. MAX_TIME is 2 and FIRE_RETRIES is 1. HOLD_FROM and SERVE_AT are both 0, so the app is never held; the hold's runs set them to 1 and 2, so `first` comes due while held and the serve comes before MAX_TIME.
 
 Every constant is set on the command line, so a size needs no change to the model.
 
@@ -63,6 +64,7 @@ Every constant is set on the command line, so a size needs no change to the mode
 
 - **One actor.** Actors share nothing at this level, so one stands for all, as in the LOG slice.
 - **No clocks, leases or control positions.** No property here rests on a clock (1). True time is one number with no skew, and the barrier's model owns leases and G-CP.
+- **The hold is a window of true time**, not a control position: every node sees it at once. How a hold reaches each node that holds the app (the pass and its barrier, S-EVOLVE-15) is the host's, and its scenarios test it; this model checks only that a fire waits it out and comes once after.
 - **Crash folds in Restart.** A down node takes no steps, which is what a node that is up may also do, so `up` adds no safety behaviour.
 - **A takeover is two steps.** `acquire_lost_actor` is progress, which no bound limits and which needs nobody to ask, as the host promises. `steal` is a fault, limited by MAX_STEALS.
 - **The wire keeps every part** (3.5). Loss needs no step, since a part need never land. For this reason there is no Resend, and G-SETTLE is not modelled.
@@ -97,3 +99,4 @@ Every constant is set on the command line, so a size needs no change to the mode
 | `GIVE-UP` | a timer with no retry left commits a give-up |
 | `RETRIES-FIRST` | a give-up comes only once every retry is spent |
 | `RETRY-COUNTED` | a journaled retry counts |
+| `HOLD-WAITS` | a due timer of a held app does not fire, and its arming stays live |

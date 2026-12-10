@@ -316,3 +316,29 @@ checkpoint (same traces: eb69fe449a25d2dd, e38b6a9d507cd5df).
 scenario=a_read_past_its_checkpoint_is_judged seed=1 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 9733: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-1, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-1 at position 2: no node's log and not the bucket's held its actor's log up to that position
 
 scenario=a_read_past_its_checkpoint_is_judged seed=2 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 13445: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-2, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-2 at position 2: no node's log and not the bucket's held its actor's log up to that position
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=0 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 28013: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 4]), and 2 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(5)), (Some(5), Some(0)), (Some(5), Some(5))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=1 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 22124: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [3, 4, 4, 3, 4]), and 3 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(3)), (Some(5), Some(2)), (Some(5), Some(3))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=2 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 20367: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 5]), and 3 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(5)), (Some(5), Some(4)), (Some(5), Some(2))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=3 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 23951: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 4]), and 2 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(0)), (Some(5), Some(5)), (Some(5), Some(5))])
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=1 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 39949: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=2 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 34181: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=3 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 40703: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+## A caller hears only an answer that passed its check (G-ACK): seed 100 on main, run on the warm pool, 1 December 2026
+
+scenario=lists_match_single_reads seed=100 commit=b5b8c5ccd8951ccc7b3f198591fb1c952ca5609b assertion=transition 57468: trace check: G-ACK is broken: node 1 told a caller Says { error: true, digest: 12948087146436527779 }, and no answer that passed a check says so
+
+## A list and its $count honor x-temper-min-position per actor (S-LOG-03, 2 December 2026)
+
+On `b323b397f9` (`warm-5` job `v2-list-min-pos-1796229753-52542`), before implementing list minimum positions, the API
+ignored `x-temper-min-position`, answering 200 immediately even on malformed headers and stale index state.
+
+scenario=a_list_waits_for_its_min_positions seed=0 commit=b323b397f99ce6df14145a3179c123e37e16af32 assertion=transition 16657: list with another app's actor in x-temper-min-position answered 200 code=None names=None, expected 400 malformed_min_position: {"rows":[],"count":0,"several_actors":true}
+scenario=a_list_waits_for_its_min_positions seed=1 commit=b323b397f99ce6df14145a3179c123e37e16af32 assertion=transition 8875: list with a bare integer in x-temper-min-position answered 200 code=None names=None, expected 400 malformed_min_position: {"rows":[],"count":0,"several_actors":true}

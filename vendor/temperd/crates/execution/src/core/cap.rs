@@ -139,14 +139,20 @@ impl Caps {
         };
         if mark.is_over(config, now_ms) {
             self.marks.remove(actor);
-        } else if mark.wrote_at_ms.is_none() {
-            if seq > mark.seq {
-                mark.wrote_at_ms = Some(now_ms);
-                mark.asked = false;
-            }
-            // A restore after its storage failed may have taken it back to an earlier commit.
-            mark.seq = seq;
+        } else if mark.wrote_at_ms.is_none() && seq > mark.seq {
+            mark.wrote_at_ms = Some(now_ms);
+            mark.asked = false;
         }
+    }
+    /// A restore took this actor's database to commit `seq`. A mark belongs to the commit its run failed at, so a
+    /// restore to before that commit holds a database that never reached the cap there, and the mark goes. Returns
+    /// whether it went.
+    pub(super) fn restored(&mut self, actor: &str, seq: u64) -> bool {
+        let before = self.marks.get(actor).is_some_and(|mark| seq < mark.seq);
+        if before {
+            self.marks.remove(actor);
+        }
+        before
     }
     /// This node claimed the actor. Each claim takes the next epoch, so one past that means another claim came between.
     pub(super) fn claimed(&mut self, a: &Activation) {

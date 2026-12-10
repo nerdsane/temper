@@ -11,19 +11,19 @@
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
 //! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
-use temper_admission::gate::{bundle_hash, verdict_under_the_stand_in};
-use temper_admission::modules::{ModuleBuilder, ModuleToolPaths};
+use temper_admission::gate::{bundle_hash, verdict_under_the_stand_in_parsed};
+use temper_admission::modules::{Kept, KeptModuleBuilder, ModuleBuilder, ModuleToolPaths};
 use temper_admission::review::StandInReviewer;
 use temper_admission::solvers::Tools;
-use temper_admission::store::journal;
-use temper_admission::tool_lock::compare_with_path;
+use temper_admission::store::{artefact_whole, journal, journaled, source_whole, store_source};
+use temper_admission::tool_lock::{Resolved, ToolRefusal, compare_with_path};
 use temper_admission::vacuity::SeedTools;
 use temper_check::checker::table::this_checker;
-use temper_check::gate::ModuleTools;
+use temper_check::gate::{ModuleTools, ParsedBundle, Reviewer, parse_bundle};
 use temper_io::telemetry::{self, Span};
-use temper_io::{ExitCode, arguments, read_bytes, say};
+use temper_io::{ExitCode, arguments, at_once, read_bytes, say};
 use temper_ir::built_from;
-use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, THIS_RELEASE};
+use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, PinnedTool, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 /// Why a run gave no verdict.
 enum WillNotRun {
@@ -63,6 +63,27 @@ fn inputs(args: &[String]) -> Result<Inputs<'_>, WillNotRun> {
     }
 }
 
+/// Whether judging again would write this journaled verdict. A verdict is the bundle's and the pinned tools' alone
+/// (S-VERIFY-07), so it must admit, on these tools, with every step run and no log position read, a position being
+/// stored state a later run may find moved. Each review answer it holds must be this run's reviewer's, which gives the
+/// same source the same answer: the stand-in handed another list, or none, may not (S-VERIFY-08). And every module
+/// artefact it names must be in the store, whole, since a node loads what it names from there.
+fn would_write_again(record: &VerdictRecord, store: &str, pinned: &[PinnedTool], reviewer: &str) -> bool {
+    let basis = &record.basis;
+    let artefacts_whole = record.modules.iter().all(|line| {
+        let Some((_, hash)) = line.split_once(' ') else {
+            return false;
+        };
+        artefact_whole(store, &record.key.bundle, hash)
+    });
+    record.is_admitting()
+        && basis.pinned_tools == pinned
+        && basis.steps_not_run.is_empty()
+        && record.log_positions.is_empty()
+        && record.review.answers.iter().all(|answer| answer.reviewer == reviewer)
+        && artefacts_whole
+}
+
 /// Whether this binary's checker is the one this release's key names.
 fn is_this_releases_checker() -> bool {
     let checker = this_checker();
@@ -70,16 +91,65 @@ fn is_this_releases_checker() -> bool {
         && checker.table.hex() == PROOF_CHECKER_TABLE
 }
 
+struct PreparedBundle {
+    hash: String,
+    prior: Option<(VerdictRecord, String)>,
+    parsed: Option<ParsedBundle>,
+}
+
+enum HeadResult {
+    Tools(Result<Vec<Resolved>, ToolRefusal>),
+    Bundle(Option<Box<PreparedBundle>>),
+}
+
 fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
     let inputs = inputs(args)?;
-    let lock = telemetry::begin("admission.tool_lock");
-    let tools = compare_with_path().map_err(WillNotRun::Tool)?;
-    drop(lock);
+    // Read the bundle bytes before checking tools so pure in-process parsing can overlap with SHA-256 tool locking,
+    // while preserving exact error precedence (Tool -> OtherChecker -> Bundle -> StandInList) and keeping both
+    // `read_bytes` calls directly in `run`.
+    let bundle_read = read_bytes(inputs.bundle);
+    let head = at_once(&[0u8, 1u8], |&which| {
+        if which == 0 {
+            let _lock = telemetry::begin("admission.tool_lock");
+            HeadResult::Tools(compare_with_path())
+        } else {
+            let Ok(bundle) = &bundle_read else {
+                return HeadResult::Bundle(None);
+            };
+            let hash = bundle_hash(bundle);
+            let key = VerdictKey {
+                bundle: hash.clone(),
+                versions: THIS_RELEASE,
+            };
+            let prior = journaled(inputs.store, &key);
+            let parsed = prior.is_none().then(|| {
+                let _parse = telemetry::begin("admission.parse");
+                parse_bundle(bundle)
+            });
+            HeadResult::Bundle(Some(Box::new(PreparedBundle { hash, prior, parsed })))
+        }
+    });
+    let mut tools = None;
+    let mut prepared_bundle = None;
+    for item in head {
+        match item {
+            HeadResult::Tools(found) => tools = Some(found),
+            HeadResult::Bundle(found) => prepared_bundle = found,
+        }
+    }
+    let tools = tools.unwrap_or_else(compare_with_path).map_err(WillNotRun::Tool)?;
     if !is_this_releases_checker() {
         return Err(WillNotRun::OtherChecker);
     }
-    let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
-    let hash = bundle_hash(&bundle);
+    let bundle = bundle_read.map_err(WillNotRun::Bundle)?;
+    let PreparedBundle { hash, prior, parsed } = match prepared_bundle {
+        Some(prepared) => *prepared,
+        None => PreparedBundle {
+            hash: bundle_hash(&bundle),
+            prior: None,
+            parsed: None,
+        },
+    };
     telemetry::note(span, "temper.bundle", &hash);
     let reviewer = match inputs.stand_in_passes {
         None => StandInReviewer::default(),
@@ -89,7 +159,23 @@ fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
             StandInReviewer::also_passing(&text).map_err(|_| WillNotRun::StandInList)?
         }
     };
-    let pinned = tools.iter().map(|tool| tool.pinned()).collect();
+    let pinned: Vec<_> = tools.iter().map(|tool| tool.pinned()).collect();
+    // An admitting verdict already journaled under this key that judging again would write is said again instead. A
+    // refusal is judged again, so a tool that failed once is asked again.
+    let key = VerdictKey {
+        bundle: hash.clone(),
+        versions: THIS_RELEASE,
+    };
+    if let Some((record, path)) = prior
+        && would_write_again(&record, inputs.store, &pinned, &reviewer.version())
+    {
+        if !source_whole(inputs.store, &key.bundle) {
+            store_source(inputs.store, &key.bundle, &bundle).map_err(WillNotRun::Store)?;
+        }
+        telemetry::note(span, "temper.verdict", "journaled before");
+        say(&format!("admission: admitted {}: {path}", key.bundle));
+        return Ok(true);
+    }
     let path_of = |name: &str| {
         let found = tools.iter().find(|tool| tool.row.name == name);
         found.map(|tool| tool.path.clone()).unwrap_or_default()
@@ -119,18 +205,34 @@ fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
     );
     tools_for_modules.rust_verify = path_of("rust_verify");
     tools_for_modules.verus_z3 = path_of("verus_z3");
-    let mut module_tools = ModuleBuilder {
-        tools: tools_for_modules,
-        store: inputs.store.to_string(),
-        artefacts: format!("{}/{}", inputs.store, hash),
-        given: Default::default(),
-    };
+    // What Verus and rustc said of the same files before answers for them, under keys made of every pinned tool,
+    // admission's build stamp, and its fixed Verus and rustc arguments.
+    let kept = Some(Kept::for_tools(&pinned));
     let seeds = SeedTools {
         seeds: path_of("seeds"),
     };
+    let mut module_tools = KeptModuleBuilder {
+        builder: ModuleBuilder {
+            tools: tools_for_modules,
+            store: inputs.store.to_string(),
+            artefacts: format!("{}/{}", inputs.store, hash),
+            given: Default::default(),
+        },
+        kept,
+        ready: Default::default(),
+        pending: Default::default(),
+        built: Default::default(),
+        compiled: Default::default(),
+        vacuity: None,
+        seeded: None,
+        solvers: Some(solvers.clone()),
+    };
     let modules: &mut dyn ModuleTools = &mut module_tools;
     let judges = (modules, reviewer, Some(&seeds));
-    let record = verdict_under_the_stand_in(&bundle, (pinned, &solvers), judges);
+    let record = verdict_under_the_stand_in_parsed(&bundle, parsed, (pinned, &solvers), judges);
+    if record.is_admitting() {
+        store_source(inputs.store, &record.key.bundle, &bundle).map_err(WillNotRun::Store)?;
+    }
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),

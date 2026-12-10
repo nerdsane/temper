@@ -108,6 +108,8 @@ pub struct Acceptance {
     token: ProofAccepted,
     obligation: Hash,
     checker: CheckerId,
+    /// The question's text as read, which a proof citing this lemma compares, so its hash only finds it.
+    canonical: String,
 }
 
 pub struct Lemma<'a> {
@@ -145,14 +147,14 @@ pub struct TracedStep {
     pub conclusion: TermId,
 }
 
-/*@ } @*/
-
 #[derive(Default)]
 pub struct Trace {
     pub terms: Terms,
     pub steps: Vec<TracedStep>,
     pub commands_run: u64,
 }
+
+/*@ } @*/
 
 pub fn check(question: &str, proof: &str, lemmas: &[Lemma<'_>]) -> Result<Acceptance, Refusal> {
     check_traced(question, proof, lemmas, &mut Trace::default())
@@ -198,33 +200,17 @@ pub fn check_by(
     trace: &mut Trace,
     most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
-    let hashing = BySha256 { checker: checker.0 };
+    // SHA-256, the table and the depth are what Verus doesn't read; `accept_by` is the rest, proved.
     let outside = GivenLemmas {
         lemmas,
-        hashing: &hashing,
+        hashing: &BySha256 { checker: checker.0 },
     };
-    let Trace {
-        terms,
-        steps,
-        commands_run,
-    } = trace;
     let world = World {
         outside: &outside,
         rows: &RULES,
         top: RECURSION,
     };
-    let earned = run_proof(world, terms, steps, commands_run, question, proof, most_steps)?;
-    let Some(obligation) = Hash::of_hex(earned.named_by.as_str()) else {
-        return Err(Refusal {
-            command: 0,
-            why: Why::ObligationDiffers,
-        });
-    };
-    Ok(Acceptance {
-        token: earned.token,
-        obligation,
-        checker: checker.0,
-    })
+    accept_by(world, question, proof, trace, most_steps)
 }
 
 struct BySha256 {
@@ -251,7 +237,7 @@ impl Hashing for BySha256 {
 /*@ use plain::*; @*/
 /*@ use steps::names_are_ordered; @*/
 /*@ use temper_step::terms::*; @*/
-/*@ use text::{Read, a_list_reads_as_its_items, a_word_reads_as_itself, all_at, are_the_facts_of, is_a_question, lets_are_held, reading_is_ordered, says, shapes_hold_each}; @*/
+/*@ use text::{Read, a_list_reads_as_its_items, a_word_reads_as_itself, all_at, are_the_facts_of, canonical_text, is_a_question, lets_are_held, reading_is_ordered, says, shapes_hold_each}; @*/
 /*@ use vstd::string::*; @*/
 
 /*@ verus! { @*/
@@ -306,11 +292,13 @@ spec fn same_hash(one: Hash, two: Hash) -> bool {
     one.0@ == two.0@
 }
 
-/// This lemma is named by this hash, its question read as this has the hash it says was accepted, and this checker is
-/// the one that accepted it: S-VERIFY-03's stored proof, held under the same obligation hash and checker.
+/// This lemma is named by this hash, its question read as this has the hash it says was accepted and is the text it
+/// says was accepted, and this checker is the one that accepted it: S-VERIFY-03's stored proof, held under the same
+/// obligation hash and checker.
 spec fn lemma_counts<H: Hashing>(hashing: &H, lemma: Lemma<'_>, hash: Seq<char>, canonical: Seq<char>) -> bool {
     &&& hashing.hex_of(lemma.accepted.obligation) == hash
     &&& same_hash(hashing.hash_of(canonical), lemma.accepted.obligation)
+    &&& lemma.accepted.canonical@ == canonical
     &&& lemma.accepted.checker.version@ == hashing.this_checker().version@
     &&& same_hash(lemma.accepted.checker.table, hashing.this_checker().table)
 }
@@ -393,6 +381,7 @@ impl<H: Hashing> Outside for GivenLemmas<'_, '_, H> {
         };
         hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)
             && is_this_checker(self.hashing, &lemma.accepted.checker)
+            && lemma.accepted.canonical.as_str() == canonical
     }
 }
 
@@ -404,12 +393,11 @@ struct World<'l, O> {
 
 struct Earned {
     token: ProofAccepted,
-    /*@ canonical: Ghost<Seq<char>>, @*/
+    canonical: String,
     /*@ ledger: Ghost<Ledger>, @*/
     /*@ facts: Ghost<Seq<TermId>>, @*/
     /*@ read_into: Ghost<Terms>, @*/
     /*@ hash: Ghost<String>, @*/
-    named_by: String,
     /*@ ended_in: Ghost<Terms>, @*/
     /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
 }
@@ -1250,6 +1238,27 @@ fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
     set
 }
 
+/*@
+/// What a run that earned this proved: the question as read is its text, Lean's `accepts` takes the proof of the
+/// question's facts, each lemma it cited counts, and its first line names the hash of the question as read.
+spec fn earned_by<O: Outside>(world: World<'_, O>, question: &str, proof: &str, earned: Earned) -> bool {
+    &&& is_a_question(question, world.top.levels())
+    &&& earned.canonical@ == canonical_text(all_at(question.spec_bytes(), 0, world.top.levels())->0, all_at(question.spec_bytes(), 0, world.top.levels())->0.len() as int)
+    &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@@)
+    &&& are_the_facts_of(earned.facts@, all_at(question.spec_bytes(), 0, world.top.levels())->0, &earned.read_into@)
+    &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t)
+        ==> exists|at: int| 0 <= at < earned.facts@.len() && earned.read_into@.tm(earned.facts@[at]) == t
+    &&& forall|at: int| 0 <= at < earned.facts@.len() ==> is_plain_fact(earned.read_into@.tm(#[trigger] earned.facts@[at]))
+    &&& accepts(earned.ended_in@.sig(), earned.known@, earned.ledger@.said, earned.ledger@.commands)
+    &&& earned.ended_in@.says_only_what_lean_can()
+    &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.ended_in@.sig(), t) == Some(BOOL)
+    &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
+    &&& earned.known@.dom().subset_of(earned.ledger@.told)
+    &&& lemmas_count(world.outside, earned.ledger@.told)
+    &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
+}
+@*/
+
 fn run_proof<'l, O: Outside>(
     world: World<'l, O>,
     terms: &'l mut Terms,
@@ -1264,21 +1273,7 @@ fn run_proof<'l, O: Outside>(
         old(terms).ready(),
         reading_is_ordered(),
     ensures
-        out matches Ok(earned) ==> {
-            &&& is_a_question(question, world.top.levels())
-            &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@@)
-            &&& are_the_facts_of(earned.facts@, all_at(question.spec_bytes(), 0, world.top.levels())->0, &earned.read_into@)
-            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t)
-                ==> exists|at: int| 0 <= at < earned.facts@.len() && earned.read_into@.tm(earned.facts@[at]) == t
-            &&& forall|at: int| 0 <= at < earned.facts@.len() ==> is_plain_fact(earned.read_into@.tm(#[trigger] earned.facts@[at]))
-            &&& accepts(earned.ended_in@.sig(), earned.known@, earned.ledger@.said, earned.ledger@.commands)
-            &&& earned.ended_in@.says_only_what_lean_can()
-            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.ended_in@.sig(), t) == Some(BOOL)
-            &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
-            &&& earned.known@.dom().subset_of(earned.ledger@.told)
-            &&& lemmas_count(world.outside, earned.ledger@.told)
-            &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
-        },
+        out matches Ok(earned) ==> earned_by(world, question, proof, earned),
 @*/ {
     let World { outside, rows, top } = world;
     let read = match read_question_by(top, terms, question) {
@@ -1290,7 +1285,6 @@ fn run_proof<'l, O: Outside>(
         Err(why) => return Err(Refusal { command: 0, why }),
     };
     let hash = outside.obligation(read.canonical.as_str());
-    let named_by = hash.clone();
     /*@
     proof {
         terms.ready_holds();
@@ -1441,15 +1435,55 @@ fn run_proof<'l, O: Outside>(
     @*/
     Ok(Earned {
         token,
-        /*@ canonical: Ghost(read.canonical@), @*/
+        canonical: read.canonical,
         /*@ ledger: run.ledger, @*/
         /*@ facts: Ghost(facts), @*/
         /*@ read_into: Ghost(read_into), @*/
         /*@ hash: Ghost(hash), @*/
-        named_by,
         /*@ ended_in: Ghost(ended_in), @*/
         /*@ known: Ghost(known), @*/
     })
+}
+
+/// A proof of a question, checked in this world. What it accepts holds the question's text as read, and counts as a
+/// lemma for the hash the proof's first line names and that text, under this checker and no other.
+fn accept_by<H: Hashing>(
+    world: World<'_, GivenLemmas<'_, '_, H>>,
+    question: &str,
+    proof: &str,
+    trace: &mut Trace,
+    most_steps: Count,
+) -> Result<Acceptance, Refusal> /*@ named out @*/
+/*@
+    requires
+        old(trace).terms.ready(),
+        reading_is_ordered(),
+    ensures
+        out matches Ok(accepted) ==> exists|earned: Earned| {
+            &&& #[trigger] earned_by(world, question, proof, earned)
+            &&& lemma_counts(world.outside.hashing, Lemma { question, accepted: &accepted }, earned.hash@@, earned.canonical@)
+        },
+@*/ {
+    let hashing = world.outside.hashing;
+    let earned = run_proof(
+        world,
+        &mut trace.terms,
+        &mut trace.steps,
+        &mut trace.commands_run,
+        question,
+        proof,
+        most_steps,
+    )?;
+    /*@ let ghost proved = earned; @*/
+    let obligation = hashing.hash(earned.canonical.as_str());
+    let accepted = Acceptance {
+        token: earned.token,
+        obligation,
+        checker: hashing.checker(),
+        canonical: earned.canonical,
+    };
+    /*@ proof { assert(lemma_counts(hashing, Lemma { question, accepted: &accepted }, proved.hash@@, proved.canonical@)); } @*/
+    Ok(accepted)
 }
 
 /*@ } @*/

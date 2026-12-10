@@ -104,17 +104,21 @@ fn trusting(keys: &str, authority: &str) -> Result<Client, NotAnAuthority> {
 }
 
 /// A TLS server on loopback, rustls's own, that shows the certificate in `{name}.pem` to one connection,
-/// reads one request's head and answers `reply`, then says TLS's last word and closes. It gives what it heard,
-/// or nothing if the handshake did not finish.
-fn tls_far_side(keys: &str, name: &str, reply: &'static str) -> (SocketAddr, thread::JoinHandle<Vec<u8>>) {
+/// reads one request's head and answers `reply`, then says TLS's last word and closes. It gives what it heard
+/// and the key exchange group negotiated, or nothing if the handshake did not finish.
+fn tls_far_side(
+    keys: &str,
+    name: &str,
+    reply: &'static str,
+) -> (SocketAddr, thread::JoinHandle<(Vec<u8>, Option<rustls::NamedGroup>)>) {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(format!("{keys}/{name}.pem"))
         .expect("the script made the certificate")
         .collect::<Result<_, _>>()
         .expect("the certificate reads");
     let key = PrivateKeyDer::from_pem_file(format!("{keys}/{name}-key.pem")).expect("the key reads");
-    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
-        .expect("ring's versions")
+        .expect("aws-lc-rs's versions")
         .with_no_client_auth()
         .with_single_cert(chain, key)
         .expect("a certificate and its key");
@@ -134,22 +138,28 @@ fn tls_far_side(keys: &str, name: &str, reply: &'static str) -> (SocketAddr, thr
                 Ok(count) => heard.extend_from_slice(&bytes[..count]),
             }
         }
+        let kx = stream.conn.negotiated_key_exchange_group().map(|group| group.name());
         if !heard.is_empty() {
             drop(stream.write_all(reply.as_bytes()));
             stream.conn.send_close_notify();
             drop(stream.flush());
         }
-        heard
+        (heard, kx)
     });
     (address, hearing)
 }
 
-/// What a TLS call to that far side comes to, by `client`, and what the far side heard.
-fn over_tls(client: &Client, keys: &str, name: &str) -> (Result<(u16, String), ClientError>, Vec<u8>) {
+/// What a TLS call to that far side comes to, by `client`, what the far side heard, and the negotiated key exchange group.
+fn over_tls(
+    client: &Client,
+    keys: &str,
+    name: &str,
+) -> (Result<(u16, String), ClientError>, Vec<u8>, Option<rustls::NamedGroup>) {
     let (address, hearing) = tls_far_side(keys, name, "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nsealed");
     let target = target(&format!("https://127.0.0.1:{}/over?tls=yes", address.port()));
     let got = body_of(&finished(client.send(&plain_get(&target), BOUNDS)));
-    (got, hearing.join().expect("the far side ends"))
+    let (heard, kx) = hearing.join().expect("the far side ends");
+    (got, heard, kx)
 }
 
 fn body_of(result: &Result<Reply, ClientError>) -> Result<(u16, String), ClientError> {
@@ -238,8 +248,13 @@ fn main() -> ExitCode {
     // ---- TLS, against a server and certificates the client did not make ----
     let keys = std::env::args().nth(1).expect("the script names its certificates' directory");
     let trusted = trusting(&keys, "authority").expect("the authority is one certificate");
-    let (got, heard) = over_tls(&trusted, &keys, "good");
+    let (got, heard, kx) = over_tls(&trusted, &keys, "good");
     expect("an https call to a certificate the operator's authority signed", got == Ok((200, "sealed".to_string())), format!("{got:?}"));
+    expect(
+        "hybrid post-quantum key exchange (X25519MLKEM768) negotiated on TLS 1.3",
+        kx == Some(rustls::NamedGroup::X25519MLKEM768),
+        format!("{kx:?}"),
+    );
     expect(
         "what the far side heard, once its handshake was done",
         heard.starts_with(b"GET /over?tls=yes HTTP/1.1\r\nhost: 127.0.0.1:"),
@@ -252,7 +267,7 @@ fn main() -> ExitCode {
         ("a certificate whose time has ended", trusting(&keys, "authority").expect("one certificate"), "expired", NetError::Certificate(CertificateRefused::Expired)),
     ];
     for (what, by, name, why) in refusals {
-        let (got, heard) = over_tls(&by, &keys, name);
+        let (got, heard, _) = over_tls(&by, &keys, name);
         expect(what, got == Err(ClientError::NotConnected(why)), format!("{got:?}"));
         expect(&format!("{what}: the far side heard no request"), heard.is_empty(), String::from_utf8_lossy(&heard).into_owned());
     }

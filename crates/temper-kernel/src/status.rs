@@ -142,24 +142,19 @@ impl ActorReport {
 pub struct AppServed {
     pub actors: String,
     pub serving: Serving,
-    /// How this life's look at an older life of the node stands for the app, once it was asked for a deploy's answer:
+    /// How this life's wait for an older life of the node stands for the app, once it was asked for a deploy's answer:
     /// none before that (S-EVOLVE-03).
     pub older_life: Option<OlderLife>,
 }
 
-/// How a node's look at an older life of it stands for one app (S-EVOLVE-03): the barrier waits until none is left, so
-/// a status read twice tells a look that goes on from one that is stuck on a few actors.
+/// How a node's wait for an older life of it stands for one app (S-EVOLVE-03): the barrier waits until no write an
+/// older life signed can still land, and until the work open at the latest swap has ended, so a status says which of
+/// the two it waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OlderLife {
-    /// The actors an older life named that this life has not yet read clean or stored, once a listing was taken whole:
-    /// none while it was not.
-    pub left: Option<u64>,
-    /// How many the latest look read held here with their first snapshot on its way, and how many it read still an
-    /// older life's, which it loads: so far, while it is part way through.
-    pub claimed: u64,
-    pub older: u64,
-    /// A look is part way through what is left.
-    pub looking: bool,
+    /// How long until no write an older life of the node signed can still land, in milliseconds: 0 once none can. It is
+    /// one wait for the node's life, the same for every app.
+    pub left_ms: u64,
     /// The actors whose work open at the latest swap has yet to end, which the barrier waits for as well.
     pub older_work: u64,
 }

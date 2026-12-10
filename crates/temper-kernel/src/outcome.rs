@@ -410,6 +410,18 @@ pub fn chain_head_named(ended: CallEnded<'_>) -> Option<Vec<u8>> {
     }
 }
 
+/// The hash of the bundle a found read ran under, if its reply names one: the bundle whose declared starts gave each
+/// field its record never held (S-EVOLVE-02). Nothing else names one.
+pub fn bundle_named(ended: CallEnded<'_>) -> Option<String> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Found { bundle, .. }) => bundle,
+        Ok(HeardRead::Absent { .. } | HeardRead::Refused { .. } | HeardRead::Undecided) | Err(_) => None,
+    }
+}
+
 /// What a machine replies to a read, on the log as it stood in that handler. Record data is in it only as what the
 /// read authorizer minted.
 #[derive(Debug)]
@@ -470,6 +482,9 @@ pub(crate) enum HeardRead<R> {
         fields: BTreeMap<Name, Value>,
         position: u64,
         chain_head: Option<Vec<u8>>,
+        /// The hash of the bundle the read ran under, after the chain head: what gave each field its record never held
+        /// its start (S-EVOLVE-02). A reply from before it was named has none.
+        bundle: Option<String>,
     },
     Absent {
         position: Option<u64>,
@@ -502,10 +517,16 @@ impl HeardRead<Option<TypedRefusal>> {
                 let Value::Record(fields) = read_value(&mut reader)? else {
                     return Err(malformed("a found record's fields"));
                 };
+                let chain_head = head_at_end(&mut reader)?;
+                let bundle = match reader.finished() {
+                    Ok(()) => None,
+                    Err(_) => Some(reader.text()?),
+                };
                 Self::Found {
                     fields: fields.into_entries().into_iter().collect(),
                     position,
-                    chain_head: head_at_end(&mut reader)?,
+                    chain_head,
+                    bundle,
                 }
             }
             b'n' => Self::Absent {
@@ -530,6 +551,10 @@ pub struct ReadRequest {
     pub id: OpaqueId,
     /// Who it reads as, from the credential the authenticator verified.
     pub principal: Principal,
+    /// The position of its app's control log its front read the pointer at, as a write's (`AskedMove::under`): a
+    /// node that serves an earlier deploy is told to read the pointer and answers none, so no read is answered under a
+    /// version before the one its reply names (S-READ-02, S-EVOLVE-02). Zero for none.
+    pub under: u64,
 }
 
 impl ReadRequest {
@@ -538,9 +563,12 @@ impl ReadRequest {
         write(&self.record, &mut out)?;
         write(&self.id, &mut out)?;
         write(&self.principal, &mut out)?;
+        write_u64(self.under, &mut out);
         Ok(out)
     }
 
+    /// Its form gained `under` on 3 December 2026, with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, as `AskedMove`'s is.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
         let mut reader = Reader::over(bytes);
@@ -550,7 +578,13 @@ impl ReadRequest {
         let record = reader.name()?;
         let id = reader.id()?;
         let principal = reader.read()?;
+        let under = reader.number()?;
         reader.finished()?;
-        Ok(Self { record, id, principal })
+        Ok(Self {
+            record,
+            id,
+            principal,
+            under,
+        })
     }
 }

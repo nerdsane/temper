@@ -91,7 +91,7 @@ module shelf_record {
   action shelf_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids)
     any {
-      { nondet k_label = oneOf(Set("a", "b")) nondet k_slots = oneOf(Set(0, 1)) do_put_up(id, { label: k_label, slots: k_slots, }, c) },
+      { nondet k_label = oneOf(Set("a", "b")) nondet k_slots = oneOf(Set(0, 1, 2)) do_put_up(id, { label: k_label, slots: k_slots, }, c) },
       { nondet k_label = oneOf(Set("a", "b")) do_relabel(id, { label: k_label, }, c) },
       { do_retire(id, Nothing, c) },
       { do_swap_spares(id, Nothing, c) },

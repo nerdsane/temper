@@ -2,10 +2,13 @@ pub mod listen;
 pub mod log;
 pub mod net;
 pub mod shared;
+pub mod spool;
 pub mod telemetry;
 
+use std::collections::hash_map::RandomState;
 use std::env;
 use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Write};
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
@@ -125,13 +128,117 @@ impl Lines {
     }
 }
 
-pub fn write_durably(path: &str, text: &str) -> Result<(), IoFailure> {
+/// An advisory OS lock on a single file in a directory, held until dropped, with no way to write bytes through it.
+pub struct ProcessLock {
+    _file: File,
+}
+
+impl ProcessLock {
+    /// Takes an exclusive non-blocking lock on `directory/name`, creating `directory` and the lock file if missing.
+    /// Returns `Ok(None)` if another process already holds the lock.
+    pub fn lock_one_process(directory: &str, name: &str) -> Result<Option<Self>, IoFailure> {
+        fs::create_dir_all(directory).map_err(failed("making the node's data directory"))?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(Path::new(directory).join(name))
+            .map_err(failed("opening the node's lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(failure)) => Err(failed("locking the node")(failure)),
+        }
+    }
+}
+
+/// A suffix distinct across threads, processes and hosts sharing a store: process id and 128 bits from the OS entropy
+/// `RandomState` seeds each thread with (incremented per call, no process-wide static or wall clock).
+pub(crate) fn unique_suffix() -> String {
+    let first = RandomState::new().build_hasher().finish();
+    let second = RandomState::new().build_hasher().finish();
+    format!("{}-{first:016x}{second:016x}", std::process::id())
+}
+
+/// A directory created exclusively for one run under a parent directory and removed when dropped.
+#[derive(Debug)]
+pub struct ScratchDir {
+    path: String,
+}
+
+impl ScratchDir {
+    /// Creates a fresh unique directory `{parent}/{prefix}-<unique>`, retrying if a name collides.
+    pub fn in_directory(parent: &str, prefix: &str) -> Result<Self, IoFailure> {
+        let doing = "making a scratch directory";
+        make_directories(parent)?;
+        for _ in 0..64 {
+            let path = Path::new(parent).join(format!("{prefix}-{}", unique_suffix()));
+            let path = path.to_string_lossy().into_owned();
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(failed(doing)(error)),
+            }
+        }
+        Err(IoFailure {
+            doing,
+            kind: ErrorKind::AlreadyExists,
+        })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Creates a fresh unique directory under the system temp directory, canonicalized and removed when dropped.
+    pub fn in_temp(prefix: &str) -> Result<Self, IoFailure> {
+        let base = env::temp_dir();
+        let base = fs::canonicalize(&base).unwrap_or(base);
+        let mut dir = Self::in_directory(&base.to_string_lossy(), prefix)?;
+        let canonical = fs::canonicalize(&dir.path).map_err(failed("canonicalizing a scratch directory"))?;
+        dir.path = canonical.to_string_lossy().into_owned();
+        Ok(dir)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.path));
+    }
+}
+
+pub fn write_durably(path: &str, text: impl AsRef<[u8]>) -> Result<(), IoFailure> {
     let doing = "writing a file durably";
-    let beside = format!("{path}.partial");
-    let mut file = File::create(&beside).map_err(failed(doing))?;
-    file.write_all(text.as_bytes()).map_err(failed(doing))?;
-    file.sync_all().map_err(failed(doing))?;
-    fs::rename(&beside, path).map_err(failed(doing))?;
+    // Each writer opens its own exclusive partial file (`create_new`, unique across hosts and PID namespaces sharing a
+    // store), so concurrent writers never truncate each other, and removes it if any step fails before rename.
+    let mut opened = None;
+    for _ in 0..64 {
+        let beside = format!("{path}.partial-{}", unique_suffix());
+        match File::create_new(&beside) {
+            Ok(file) => {
+                opened = Some((beside, file));
+                break;
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(failed(doing)(error)),
+        }
+    }
+    let Some((beside, mut file)) = opened else {
+        return Err(IoFailure {
+            doing,
+            kind: ErrorKind::AlreadyExists,
+        });
+    };
+    let written = (|| -> io::Result<()> {
+        file.write_all(text.as_ref())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&beside, path)
+    })();
+    if let Err(error) = written {
+        drop(fs::remove_file(&beside));
+        return Err(failed(doing)(error));
+    }
     let directory = Path::new(path).parent().unwrap_or(Path::new("."));
     File::open(directory)
         .and_then(|directory| directory.sync_all())
@@ -218,6 +325,20 @@ pub fn files_in(directory: &str) -> Result<Vec<String>, IoFailure> {
     Ok(paths)
 }
 
+/// The directories in a directory, by path, in order: how a store of verdicts is walked (temper-stores).
+pub fn directories_in(directory: &str) -> Result<Vec<String>, IoFailure> {
+    let doing = "listing a directory";
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(directory).map_err(failed(doing))? {
+        let path = entry.map_err(failed(doing))?.path();
+        if path.is_dir() {
+            paths.push(path.to_string_lossy().into_owned());
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
 pub fn say(line: &str) {
     let mut out = io::stdout().lock();
     let written = out.write_all(line.as_bytes()).and_then(|()| out.write_all(b"\n"));
@@ -269,6 +390,83 @@ pub fn run_for_bytes(program: &str, args: &[String]) -> Result<FinishedBytes, Io
         code,
         output,
         errors: String::from_utf8_lossy(&errors).into_owned(),
+    })
+}
+
+/// Canonicalizes an existing path on disk. Used only by `proof-gate`.
+pub fn canonical_path(path: &str) -> Result<String, IoFailure> {
+    let canonical = fs::canonicalize(path).map_err(failed("canonicalizing a path"))?;
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+/// Runs `program` with `args` and extra environment variables `settings`, inheriting the rest of the environment.
+/// Used only by `proof-gate export-module`.
+pub fn run_with_env(program: &str, args: &[String], settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {
+    let output = Command::new(program)
+        .args(args)
+        .envs(settings.iter().copied())
+        .output()
+        .map_err(failed("running a program"))?;
+    Ok(Finished {
+        code: output.status.code(),
+        output: String::from_utf8_lossy(&output.stdout).into_owned(),
+        errors: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+/// Resolves `lean_bin` (either a real toolchain's `bin/` or an `elan` shim `bin/`) to the canonical toolchain root
+/// containing `bin/lean`, `bin/leanchecker` and `lib/lean`. Used only by `proof-gate verify-lean-proof`.
+pub fn resolve_lean_toolchain(lean_bin: &str) -> Result<String, String> {
+    let direct = fs::canonicalize(Path::new(lean_bin).join(".."))
+        .map_err(|failure| format!("no Lean toolchain at {lean_bin}: {failure}"))?;
+    if direct.join("lib/lean").is_dir() {
+        return Ok(direct.to_string_lossy().into_owned());
+    }
+    let elan = Path::new(lean_bin).join("elan");
+    if elan.is_file() {
+        let output = Command::new(&elan)
+            .args(["which", "lean"])
+            .output()
+            .map_err(|failure| format!("could not ask elan for Lean's toolchain: {failure}"))?;
+        if output.status.success() {
+            let real_lean = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let root = fs::canonicalize(Path::new(&real_lean).join("../.."))
+                .map_err(|failure| format!("no Lean toolchain at {real_lean}: {failure}"))?;
+            if root.join("lib/lean").is_dir() {
+                return Ok(root.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Err(format!("no Lean toolchain with lib/lean at {lean_bin}"))
+}
+
+/// Runs `program` inside macOS `sandbox-exec` under `profile`, in `work_dir`, with only `settings` in its environment.
+/// Used only by `proof-gate verify-lean-proof`.
+pub fn run_sandboxed_in(
+    work_dir: &str,
+    profile: &str,
+    program: &str,
+    args: &[&str],
+    settings: &[(&str, &str)],
+) -> Result<Finished, String> {
+    let sandbox = Path::new("/usr/bin/sandbox-exec");
+    if !sandbox.exists() {
+        return Err(String::from("no sandbox here: this runs Lean in macOS's sandbox-exec"));
+    }
+    let output = Command::new(sandbox)
+        .arg("-p")
+        .arg(profile)
+        .arg(program)
+        .args(args)
+        .env_clear()
+        .envs(settings.iter().copied())
+        .current_dir(work_dir)
+        .output()
+        .map_err(|failure| format!("could not run {program} in the sandbox: {failure}"))?;
+    Ok(Finished {
+        code: output.status.code(),
+        output: String::from_utf8_lossy(&output.stdout).into_owned(),
+        errors: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }
 

@@ -45,8 +45,20 @@ impl StoreKeys {
         body: &[u8],
         seconds: u64,
     ) -> Option<Vec<(&'static str, String)>> {
+        self.headers_for_hash(method, (host, path_and_query), &sha256(body).hex(), seconds)
+    }
+
+    /// As [`Self::headers`], taking the hex SHA-256 of a body already hashed while streaming, so the body need not be
+    /// buffered in memory to sign the request (S-READ-08).
+    #[must_use]
+    pub fn headers_for_hash(
+        &self,
+        method: Method,
+        (host, path_and_query): (&str, &str),
+        body_hash: &str,
+        seconds: u64,
+    ) -> Option<Vec<(&'static str, String)>> {
         let (day, time) = utc_of(seconds)?;
-        let body_hash = sha256(body).hex();
         let path = path_and_query.split('?').next().unwrap_or("/");
         let signed = "host;x-amz-content-sha256;x-amz-date";
         let canonical = format!(
@@ -68,7 +80,7 @@ impl StoreKeys {
         );
         Some(vec![
             ("x-amz-date", time),
-            ("x-amz-content-sha256", body_hash),
+            ("x-amz-content-sha256", body_hash.to_owned()),
             ("authorization", authorization),
         ])
     }

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# temperd's own storms keep their audit clean on every seed its storm test runs: `temperd-dst soak 400 1000`, the
-# seeds and steps of vendor/temperd/crates/dst/tests/storm.rs (SEEDS, STEPS), built from the vendored tree. The CI job
+# temperd's own storms keep their audit clean and recover on 2,000 seeds of 1,000 steps: `temperd-dst soak 2000 1000`,
+# five times the seeds of vendor/temperd/crates/dst/tests/storm.rs (SEEDS) at its STEPS, built from the vendored tree.
+# 400 seeds missed a recovery that waited less than a peer's clock skew, which 3 seeds in 2,000 reach
+# (t-v2-storm-recover-waits-less-than-skew: seed 567 on main). The CI job
 # since e0a208562a only builds temperd's tests, and from 43b1c2ca94 (14 Nov) to aee7569a7e they did not build at all, so
 # a red in them went unrun for nine days (DST-FINDINGS 290, storm seed 115). This runs the storm itself, so it fails
 # on its first bad seed, and the plants that reopen a temperd fix name it. Then it runs the one storage case no seed has
@@ -20,7 +22,7 @@ run=$(mktemp -d)
 trap 'rm -rf "$run"' EXIT
 dst="$own/release/temperd-dst"
 # The soak writes each failing seed's schedule where it runs, so it runs in a directory of its own.
-(cd "$run" && "$dst" soak 400 1000) >"$run/soak.log" 2>&1
+(cd "$run" && "$dst" soak 2000 1000) >"$run/soak.log" 2>&1
 status=$?
 if [ $status -ne 0 ]; then
   grep -m1 '^seed ' "$run/soak.log" || tail -5 "$run/soak.log"
@@ -28,7 +30,7 @@ if [ $status -ne 0 ]; then
   case $status in 126|127) echo "temperd-storm: the soak could not start (exit $status), so this can't run"; exit 2 ;; esac
   exit 1
 fi
-echo "temperd storm: 400 seeds of 1000 steps, audit clean"
+echo "temperd storm: 2000 seeds of 1000 steps, audit clean"
 # The case no storm seed has reached: after a rollback, a log that lost a commit nothing copied is damage, not SQLite's
 # reset (review of 38570b342f). One test, in a process of its own as temperd's run_tests.py runs each.
 case=a_log_that_lost_frames_nothing_copied_after_a_rollback_is_damage

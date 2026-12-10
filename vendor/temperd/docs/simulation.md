@@ -85,6 +85,12 @@ The storm with two releases keeps those checks and adds that nothing reaches a d
 | `wait-keeps-refused` | A retry starts a fresh send, so this saves only one send's budget, as Model 2 found. |
 | `harness-skips-validate`, `harness-names-one-release`, `audit-no-money`, `audit-no-labels`, `audit-no-clock`, `audit-no-never-ran` | These turn off a check with the code correct, so nothing is left for it to see. A control would plant a product bug with the audit rule on. |
 
+On 1 December 2026 temper-v2 removed `System` from this copy (`VENDORED.md`), and with it 25 plants whose text was only there, `told-before-closed`, `loaded-limit-misses-messaging`, `stopped-call-says-never-ran`, `response-gets-no-budget` and `call-limit-dropped` among them. The run of the 106 plants left, at temper-v2's `82b3b64505`, found the 23 rows above that remain, `two-clusters-wait` and `panic-keeps-the-turn` (no longer hangs, and still not caught), and three more nothing noticed: 78 of the 106 were noticed.
+
+| Bug | Why nothing noticed |
+| --- | --- |
+| `runtime-drops-ready`, `runtime-drops-stop`, `runtime-drops-release` | Only `System` and its real-thread tests read these events of `crates/runtime`, and both are gone. `crates/runtime`'s own real-thread tests read them, and this script runs none of them. |
+
 `call-limit-dropped`, `two-clusters-wait` and `panic-keeps-the-turn` made a test wait until its 300 s limit. `run_tests.py` has no limit, so a gate would hang on them and not fail.
 
 
@@ -104,6 +110,7 @@ A storm draws each kind of choice from its own stream. `Schedule::stream(seed, l
 | `fault` | The faults' values: skew, power-loss seeds, pause and crash choices, time moves. |
 | `limits` | Execution's limits (`exec_tuning_for`). |
 | `net-limits` | Messaging's limits (`messaging_tuning_for`). |
+| `run-limits` | The timer storms' hook limit and timers entry limit (`timers_scenarios::storm_tuning`). |
 | `quiet`, `recover` | The phases after the faults. |
 | `disk` | SQLite's random generator on each node's disk, mixed with the node. |
 

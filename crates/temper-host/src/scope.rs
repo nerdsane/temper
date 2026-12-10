@@ -7,7 +7,10 @@
 //! files under `actors/<name>/`. A scope's key prefix starts the name of every actor in that scope, so
 //! `actors/<prefix>` is what an app's state, and a tenant's, sits under in the bucket.
 
-use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, TenantScope, mint_running};
+use temper_kernel::MachineError;
+use temper_kernel::scope::{
+    ActorId, AppId, AppScope, InputError, RunningScope, ScopeHandle, TenantScope, mint_running,
+};
 use temperd_execution::actor::Ctx;
 use temperd_ownership::actor_prefix;
 
@@ -22,6 +25,22 @@ pub(crate) fn name_under(scope: &RunningScope, to: &str) -> String {
     match scope {
         RunningScope::Actor(actor) => format!("{}{to}", actor.app().app_key_prefix()),
         RunningScope::PlatformLog(tenant) => format!("{}{to}", tenant.tenant_key_prefix()),
+    }
+}
+
+/// The name the runtime holds `to` of another app under, for a message what this handle runs sends there (S-LOG-06).
+/// It sits under the sender's own tenant, so no message leaves it, and a platform log belongs to no app and sends to
+/// none.
+pub(crate) fn name_in_app(
+    scope: &Result<RunningScope, InputError>,
+    app: AppId,
+    to: &ActorId,
+) -> Result<String, MachineError> {
+    match scope {
+        Ok(RunningScope::Actor(actor)) => Ok(actor.app().tenant().message_to(app, to)),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => Err(MachineError(String::from(
+            "only an app's actor sends a message to another app",
+        ))),
     }
 }
 

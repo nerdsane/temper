@@ -72,23 +72,15 @@ impl Handler<Timer<RetryCredit>> for Account {
     }
 }
 
-// Application code on any node, with what the code needs before it can start.
-async fn application(system: System) -> std::result::Result<Empty, CallError> {
-    let reply: Empty = system.actor::<Account>("1").send(Transfer { id: "t7".into(), to: "2".into(), amount: 10 }).await?;
-    let _: Balance = system.actor::<Account>("1").send(Deposit { amount: 1 }).retrying().timeout(Duration::from_secs(1)).await?;
-    Ok(reply)
-}
-
 // The runtime's threads move a handler's future between polls.
 fn must_be_send<T: Send>(_: &T) {}
-fn futures_are_send(account: &mut Account, ctx: &mut Ctx<Account>, system: System) {
+fn futures_are_send(account: &mut Account, ctx: &mut Ctx<Account>) {
     must_be_send(&account.dispatch("m:bank.Credit", Incoming::Body(&[]), ctx));
-    must_be_send(&application(system));
 }
 
 fn main() {
-    let _ = (futures_are_send, application);
-    let builder = System::builder().provide(7_u32).register::<Account>();
+    let _ = futures_are_send;
+    let builder = Builder::default().provide(7_u32).register::<Account>();
     builder.check().unwrap();
     assert_eq!(builder.state_versions().get("account"), Some(&1));
 }

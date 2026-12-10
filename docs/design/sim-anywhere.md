@@ -380,11 +380,13 @@ Three pieces, joined by two byte formats. Nothing else crosses between them.
   "principal": {"kind": "person", "id": "...", "acting_for": null, "agent_kind": "..."},
   "grants": "<hex of the control actor's ControlReply::Grants bytes, as it answered ControlRequest::Grants>",
   "now_ms": 0,
-  "actors": {"<actor name as the authorizer gives it>": "<hex ActorSnapshot bytes>"}
+  "actors": {"<actor name as the authorizer gives it>": "<hex ActorSnapshot bytes>"},
+  "subjects": {"<subject a move names by subject>": "<the id the tenant's log says it goes by>"},
+  "issuer": "<the issuer the caller was verified under, or null>"
 }
 ```
 
-`principal` is the route's resolved caller in temper-ir's JSON form of a principal (`to_json(&Value::Principal(..))`: `kind` is `person` or `agent_for_person`, `agent_kind` only when it has one). `grants` is the control actor's own reply, untouched: the program reads it with `ControlReply::from_bytes` and gives each move `AdoptedGrants { position, grants }.authority_at(<the move's time>)`, as the read route does (`heard_grants_to_serve`). `now_ms` is the route's clock, the snapshot's time 0 for `at_ms`.
+`principal` is the route's resolved caller in temper-ir's JSON form of a principal (`to_json(&Value::Principal(..))`: `kind` is `person` or `agent_for_person`, `agent_kind` only when it has one). `grants` is the control actor's own reply, untouched: the program reads it with `ControlReply::from_bytes` and gives each move `AdoptedGrants { position, grants }.authority_at(<the move's time>)`, as the read route does (`heard_grants_to_serve`). `now_ms` is the route's clock, the snapshot's time 0 for `at_ms`. `subjects` is each person a move's `User` input may name by subject (`{"subject": "<s>"}`, as given, in a literal or among a `one_of` draw's values: `temper_api::drawn::may_be`), found by the route before the program runs by the move route's step (`Subjects`), and counted with the actors against `READS_ONE_SIMULATION_MAKES`. Each run puts the id in place of what it fills (`temper_api::subject_named`, under `issuer`), decides the move on it and shows the input as drawn; a subject that step refuses (`subject_of_another_issuer`, `subject_not_named`) is that move's outcome in that run, a 400 before any step.
 
 The answer is JSON, one of:
 

@@ -39,7 +39,8 @@ module storage_mbt_scenarios {
     .then(all { assert(s.nodes.get(2).local == []), land({ epoch: 2, txid: 1, snapshot: true, log: [] }) })
     .then(all { uploadAck(2), say("uploadAck", 2) })
 
-  // Node 1 evicts, loses power and claims again at the next epoch. It may have lost
+  // Node 1 evicts on its first snapshot, so its close stores no other file. Then it
+  // loses power and claims again at the next epoch. It may have lost
   // commits, so nothing in memory or on disk may let it reuse its file: it must list.
   run restartAfterEvictionTest =
     mbtInit
@@ -50,9 +51,7 @@ module storage_mbt_scenarios {
     .then(land({ epoch: 1, txid: 1, snapshot: true, log: [] }))
     .then(all { uploadAck(1), say("uploadAck", 1) })
     .then(all { finalSnapshot(1), say("finalSnapshot", 1) })
-    .then(land({ epoch: 1, txid: 2, snapshot: true, log: [] }))
-    .then(all { uploadAck(1), say("uploadAck", 1) })
-    .then(all { evictFinish(1), say("evictFinish", 1) })
+    .then(all { assert(s.puts == Set() and s.nodes.get(1).sending == 0), evictFinish(1), say("evictFinish", 1) })
     .then(all { powerLoss(1, 0), say("powerLoss", 1) })
     .then(all { start(1), say("start", 1) })
     .then(all { readClaim(1), say("readClaim", 1) })

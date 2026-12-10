@@ -20,19 +20,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use temper_check::gate::{ModuleStepFailed, ModuleTools};
+use temper_check::gate::{Judged, ModuleStepFailed, ModuleTools, PrecomputedLast, SeedRunner};
 use temper_check::obligation::module_spec::{rust_name, verus_spec_of};
-use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
-use temper_ir::errors::LimitReached;
+use temper_io::{
+    ScratchDir, at_once, make_directories, read_bytes, run_verus_driver, run_with_input, write_durably, write_text,
+};
+use temper_ir::built_from;
+use temper_ir::errors::{LimitReached, SeedStepError};
 use temper_ir::hash::{Hash, bytes_of_hex, sha256};
+use temper_ir::kinds::App;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{
     Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, MODULE_VERUS_RUNS, RECURSION,
 };
 use temper_ir::values::{Name, Type};
+use temper_ir::verdict_record::PinnedTool;
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
+use crate::solvers::Tools;
+use crate::vacuity::vacuity_with;
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The egress adapter's function and the stand-ins of f64's and
@@ -566,7 +573,7 @@ impl Interface {
         let mut declared = Vec::new();
         let calls = match &contract.form {
             // Middleware is pure as a module: it calls nothing, and what it makes the kernel sends.
-            ModuleForm::Pure | ModuleForm::Signing => false,
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => false,
             ModuleForm::Calling { destinations } => {
                 if destinations.is_empty() {
                     return Err(ModuleStepFailed::NoForm(
@@ -1024,10 +1031,10 @@ impl<T: Crosses> Crosses for Option<T> {
 }
 "#;
 
-/// What Verus reads around every module: the one import, trusted because the kernel holds it to a bool whatever the
-/// message. The stand-in of each function of f64's and f32's the source calls follows it.
-const PROOF_PRELUDE: &str = r#"#[verifier::external_body]
-pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
+/// What Verus reads around every module: the one import, held to a bool whatever the message. It has a body and no
+/// `ensures`, so Verus proves it and callers learn nothing of its answer, which needs no trust (`--no-cheating` passes).
+/// The stand-in of each function of f64's and f32's the source calls follows it.
+const PROOF_PRELUDE: &str = r#"pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
 "#;
 
 /// What Verus reads around a calling module besides: the egress adapter's one call function, the one trusted spec S-MODULE-08 names
@@ -1224,6 +1231,9 @@ fn verus_proved_all(output: &str) -> bool {
     results.is_some_and(|results| results.ends_with(" 0 errors") && !results.starts_with("0 verified"))
 }
 
+/// Fixed arguments passed to Verus for every module proof, also included in [`Kept`] keys.
+const VERUS_ARGS: [&str; 1] = ["--crate-type=lib"];
+
 /// Verus over a module's generated file. A run that failed, or could not run, or said anything but that it proved all it
 /// was given, is a refusal and never a warning: nothing where it proved all it was given, and otherwise its refusal, with
 /// all it said.
@@ -1232,7 +1242,8 @@ fn verus_over(
     file: &str,
     directory: &str,
 ) -> Result<Option<(ModuleStepFailed, String)>, ModuleStepFailed> {
-    let args = [file.to_string(), "--crate-type=lib".to_string()];
+    let mut args = vec![file.to_string()];
+    args.extend(VERUS_ARGS.iter().map(ToString::to_string));
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
     let span = temper_io::telemetry::begin("admission.verus");
@@ -1274,29 +1285,66 @@ fn too_large_not_handled(said: &str) -> bool {
     })
 }
 
+fn ensure_scratch<'a>(scratch: &'a mut Option<ScratchDir>, directory: &str) -> Result<&'a str, ModuleStepFailed> {
+    if scratch.is_none() {
+        *scratch =
+            Some(ScratchDir::in_directory(directory, "work").map_err(|failure| could_not_run("admission", &failure))?);
+    }
+    Ok(scratch.as_ref().map_or("", ScratchDir::path))
+}
+
+/// Result of proving one module with Verus: the stand-ins Verus declared and any `Kept` entries to publish once
+/// earlier admission steps pass.
+type ProvedModule = (Vec<StandIn>, Vec<(String, String)>);
+
 /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
-/// source's, until it proves all it was given (decision 197 (a), [`crate::opaque_core`]): the stand-ins it was given, or
-/// its refusal. A run that names one admission gives no stand-in for, or that gives no stand-in it was not given before,
-/// or the last run `MODULE_VERUS_RUNS` allows, ends in a refusal.
+/// source's, until it proves all it was given (decision 197 (a), [`crate::opaque_core`]): the stand-ins it was given
+/// and any `Kept` entries to publish once earlier steps pass, or its refusal. A run that names one admission gives no
+/// stand-in for, or that gives no stand-in it was not given before, or the last run `MODULE_VERUS_RUNS` allows, ends
+/// in a refusal.
+/// What Verus said of a file before, as kept, answers for it; a cache miss writes only to this invocation's private
+/// scratch directory so concurrent admissions on one store can never cross-contaminate `proof.rs` and speculative work
+/// never writes persistent store entries before rules pass.
 fn prove_given(
     contract: &ModuleContract,
     source: &str,
-    (tools, proof_at, directory): (&ModuleToolPaths, &str, &str),
-) -> Result<Vec<StandIn>, ModuleStepFailed> {
+    (tools, scratch_parent, scratch): (&ModuleToolPaths, &str, &mut Option<ScratchDir>),
+    kept: Option<(&Kept, &str)>,
+) -> Result<ProvedModule, ModuleStepFailed> {
     let mut given: BTreeSet<StandIn> = BTreeSet::new();
+    let mut pending_kept: Vec<(String, String)> = Vec::new();
     let runs = MODULE_VERUS_RUNS.value().0;
     for _ in 0..runs {
         let held: Vec<StandIn> = given.iter().cloned().collect();
-        write_text(proof_at, &proof_file_given(contract, source, &held)?)
-            .map_err(|failure| could_not_run("admission", &failure))?;
-        let Some((refused, said)) = verus_over(tools, proof_at, directory)? else {
-            return Ok(held);
+        let file = proof_file_given(contract, source, &held)?;
+        let at = kept.map(|(kept, under)| kept.at(under, "verus", &[&file]));
+        let before = given.len();
+        let remembered = at.as_deref().and_then(read_kept_text);
+        if remembered.as_deref() == Some(PROVED) {
+            return Ok((held, pending_kept));
+        }
+        if let Some(said) = remembered.as_deref().and_then(|text| text.strip_prefix(ASKED)) {
+            given.extend(asked_in(said)?);
+            if given.len() > before {
+                continue;
+            }
+        }
+        let work = ensure_scratch(scratch, scratch_parent)?;
+        let proof_at = format!("{work}/proof.rs");
+        write_text(&proof_at, &file).map_err(|failure| could_not_run("admission", &failure))?;
+        let Some((refused, said)) = verus_over(tools, &proof_at, work)? else {
+            if let Some(at) = at {
+                pending_kept.push((at, PROVED.to_string()));
+            }
+            return Ok((held, pending_kept));
         };
         let asked = asked_in(&said)?;
-        let before = given.len();
         given.extend(asked);
         if given.len() == before {
             return Err(refused);
+        }
+        if let Some(at) = at {
+            pending_kept.push((at, format!("{ASKED}{said}")));
         }
     }
     Err(ModuleStepFailed::Refused {
@@ -1320,7 +1368,25 @@ fn could_not_run(tool: &'static str, failure: &temper_io::IoFailure) -> ModuleSt
 /// `wasm32-unknown-unknown`, whose standard library reaches no host (decision 191 (o)), and the toolchain's own
 /// `wasm-component-ld`, the linker `wasm32-wasip2` builds with, makes the component from the interface. It optimises at
 /// opt-level 3, not for size: a call's fuel counts the WebAssembly instructions it runs against its ceiling, and the
-/// fixed loop in `checks/49-module-build` spends half as many built at 3 as at s.
+/// fixed loop in `checks/49-module-build` spends half as many built at 3 as at s. Overflow checks are on, so an overflow
+/// Verus missed traps, which a call reports as failed, where wasm's wrapping `+`, `-` and `*` would answer a wrong number.
+/// Fixed arguments passed to rustc for every module build, also included in [`Kept`] keys.
+const RUSTC_ARGS: [&str; 13] = [
+    "--edition=2021",
+    "--crate-type=cdylib",
+    "--crate-name=temper_module",
+    "--target=wasm32-unknown-unknown",
+    "-Clinker=wasm-component-ld",
+    "-Copt-level=3",
+    "-Coverflow-checks=on",
+    "-Cpanic=abort",
+    "-Cdebuginfo=0",
+    "-Cstrip=debuginfo",
+    "-Ccodegen-units=1",
+    "-Cmetadata=temper-module",
+    "--cap-lints=allow",
+];
+
 fn build(
     tools: &ModuleToolPaths,
     file: &str,
@@ -1328,21 +1394,7 @@ fn build(
     out: &str,
     directory: &str,
 ) -> Result<(), ModuleStepFailed> {
-    let args = [
-        "--edition=2021",
-        "--crate-type=cdylib",
-        "--crate-name=temper_module",
-        "--target=wasm32-unknown-unknown",
-        "-Clinker=wasm-component-ld",
-        "-Copt-level=3",
-        "-Cpanic=abort",
-        "-Cdebuginfo=0",
-        "-Cstrip=debuginfo",
-        "-Ccodegen-units=1",
-        "-Cmetadata=temper-module",
-        "--cap-lints=allow",
-    ];
-    let mut args: Vec<String> = args.into_iter().map(ToString::to_string).collect();
+    let mut args: Vec<String> = RUSTC_ARGS.into_iter().map(ToString::to_string).collect();
     args.push(format!("--remap-path-prefix={directory}=module"));
     args.push(format!("--extern=verus_builtin_macros={}", tools.verus_macros));
     args.push(format!("-Clink-arg=--component-type={interface}"));
@@ -1361,10 +1413,108 @@ fn build(
     })
 }
 
+/// rustc over a module's generated file and interface, or the component it built of the same two before, as kept.
+/// A cache miss compiles into this invocation's private scratch directory using `out_name` (the exact `<source>.wasm`
+/// basename of `out`, since rustc/wasm-component-ld embeds the output stem into the compiled component) and returns the
+/// bytes alongside the `Kept` path so the caller publishes `Kept` and `out` only after Verus has proved the module.
+fn build_given(
+    tools: &ModuleToolPaths,
+    (built, wit): (&str, &str),
+    (out_name, directory, scratch): (&str, &str, &mut Option<ScratchDir>),
+    kept: Option<(&Kept, &str)>,
+) -> Result<(Vec<u8>, Option<String>), ModuleStepFailed> {
+    let at = kept.map(|(kept, under)| format!("{}.wasm", kept.at(under, "rustc", &[built, wit, out_name])));
+    if let Some(component) = at.as_deref().and_then(read_kept) {
+        return Ok((component, None));
+    }
+    let work = ensure_scratch(scratch, directory)?;
+    let (build_at, interface_at, scratch_out) = (
+        format!("{work}/module.rs"),
+        format!("{work}/module.wit"),
+        format!("{work}/{out_name}"),
+    );
+    write_text(&build_at, built).map_err(|failure| could_not_run("admission", &failure))?;
+    write_text(&interface_at, wit).map_err(|failure| could_not_run("admission", &failure))?;
+    build(tools, &build_at, &interface_at, &scratch_out, work)?;
+    let component = read_bytes(&scratch_out).map_err(|failure| could_not_run("admission", &failure))?;
+    Ok((component, at))
+}
+
+/// What Verus and rustc said before of a module's files, kept under the store by everything that decides it: each file's
+/// own text, the pinned tools' hashes, and admission's own program, whose hash covers the arguments and preludes it hands
+/// them. One file and one toolchain give one answer wherever they ran (S-VERIFY-07), so what is kept is what running
+/// again would say. Nothing of a host is in a key, so a store any host reads may hold it. A proof, the stand-ins a run
+/// asked for and a build are kept; a refusal is asked again, so a tool that failed once is run again.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    /// Every pinned tool's name, version and hash, and admission's own hash: what every key is made under.
+    pub under: String,
+}
+
+/// What is kept of a run of Verus's that proved all it was given.
+const PROVED: &str = "proved";
+
+/// What opens what is kept of a run of Verus's that asked for stand-ins, before all it said.
+const ASKED: &str = "asked\n";
+
+impl Kept {
+    /// Builds the cache key prefix from every pinned tool, this build's stamp, and the fixed Verus and rustc arguments.
+    /// Every generated prelude line is already inside each cached file's own hashed text.
+    pub fn for_tools(pinned: &[PinnedTool]) -> Self {
+        let mut lines: Vec<String> = pinned
+            .iter()
+            .map(|tool| format!("{} {} {}", tool.name, tool.version, tool.sha256))
+            .collect();
+        lines.push(format!("admission {}", built_from::said()));
+        lines.push(format!("verus {}", VERUS_ARGS.join(" ")));
+        lines.push(format!("rustc {}", RUSTC_ARGS.join(" ")));
+        lines.push("kept-v1".to_string());
+        Self {
+            under: lines.join("\n"),
+        }
+    }
+
+    /// Where what `tool` said of these texts is kept, under the directory `under`.
+    fn at(&self, under: &str, tool: &str, texts: &[&str]) -> String {
+        let mut keyed = format!("{tool}\n{}\n", self.under);
+        for text in texts {
+            keyed.push_str(&format!("{}\n{text}", text.len()));
+        }
+        format!("{under}/{}", sha256(keyed.as_bytes()).hex())
+    }
+
+    /// Keeps it whole or not at all. A store that can't take it runs the tool again next time.
+    fn keep(at: &str, bytes: impl AsRef<[u8]>) {
+        let directory = at.rsplit_once('/').map_or(".", |(directory, _)| directory);
+        let _kept = make_directories(directory)
+            .and_then(|()| write_durably(at, bytes))
+            .is_ok();
+    }
+}
+
+/// Reads one kept entry from the store, if present.
+fn read_kept(at: &str) -> Option<Vec<u8>> {
+    read_bytes(at).ok()
+}
+
+/// Reads one kept UTF-8 text entry from the store, if present.
+fn read_kept_text(at: &str) -> Option<String> {
+    read_kept(at).and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// The file name under a module's directory for this contract's built component: `<source_hash_hex>.wasm`.
+fn built_module_file_name(contract: &ModuleContract) -> String {
+    let source: String = contract.source_hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{source}.wasm")
+}
+
 /// Where a store keeps what it built of one module (S-MODULE-03). A store is its app's, so this is by app and source.
 pub fn built_module_path(store: &str, contract: &ModuleContract) -> String {
-    let source: String = contract.source_hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{}/{source}.wasm", built_module_directory(store, contract))
+    format!(
+        "{}/{}",
+        built_module_directory(store, contract),
+        built_module_file_name(contract)
+    )
 }
 
 /// Where a module's builds are kept under the store, with the files its tools read.
@@ -1388,47 +1538,471 @@ fn on_one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
 }
 
-impl ModuleTools for ModuleBuilder {
+/// A pre-compiled module artefact held in memory until `compile_for_a_node` publishes it in module order.
+type CompiledArtefact = (String, String, Vec<u8>);
+
+enum AheadLane {
+    Vacuity,
+    RulesAndProve,
+    BuildAndSeed,
+}
+
+enum RulesOrProve {
+    Rules,
+    Prove(usize),
+}
+
+enum RulesOrProveDone {
+    Rules(Box<Judged>),
+    Proved(usize, Result<ProvedModule, ModuleStepFailed>),
+}
+
+enum BuiltModule {
+    /// Generating `build_file` or `interface_file` failed before tools ran.
+    PrepFailed(ModuleStepFailed),
+    /// `rustc` (or writing its scratch files) failed; Verus refusal still takes precedence.
+    BuildFailed(ModuleStepFailed),
+    /// `rustc` succeeded in memory (with optional `Kept` path to publish after Verus) and `module_compile` ran on it.
+    Built {
+        component: Vec<u8>,
+        keep_at: Option<String>,
+        compiled: Result<CompiledArtefact, ModuleStepFailed>,
+    },
+}
+
+/// Verified and compiled module state held strictly in memory after `ahead` until `prove_and_build` runs after
+/// `rules` and `over_the_parent` pass.
+#[derive(Clone, Debug)]
+pub struct PendingPublish {
+    given: Vec<StandIn>,
+    verus_kept: Vec<(String, String)>,
+    component: Vec<u8>,
+    rustc_kept: Option<String>,
+    compiled: Result<CompiledArtefact, ModuleStepFailed>,
+}
+
+enum AheadLaneDone {
+    Vacuity(Result<Vec<String>, SeedStepError>),
+    RulesAndProved {
+        rules: Option<Box<Judged>>,
+        proved: Vec<Result<ProvedModule, ModuleStepFailed>>,
+    },
+    BuiltAndSeeded {
+        built: Vec<BuiltModule>,
+        seeded: Option<Result<Vec<String>, SeedStepError>>,
+    },
+}
+
+enum ModuleTask {
+    Proved(Result<ProvedModule, ModuleStepFailed>),
+    Built(Result<(Vec<u8>, Option<String>), ModuleStepFailed>),
+}
+
+/// A [`ModuleBuilder`] that answers from what Verus and rustc said before of the same files, as kept under its store.
+#[derive(Clone, Debug)]
+pub struct KeptModuleBuilder {
+    pub builder: ModuleBuilder,
+    /// None where admission could not read its own program, which every key is made under: then nothing is kept.
+    pub kept: Option<Kept>,
+    /// What each module came to when all were proved and built at once, by its name, with the source it was handed.
+    pub ready: BTreeMap<String, (String, Result<(), ModuleStepFailed>)>,
+    /// Deferred `Kept`, `out`, and compiled artefact payloads held in memory until `prove_and_build` runs after
+    /// `rules` and evolution pass, so a rules refusal writes zero persistent files under `--store`.
+    pub pending: BTreeMap<String, PendingPublish>,
+    /// The exact component bytes built by this invocation for each module, by name, so `compile_for_a_node` never reads
+    /// a shared `out` path that a concurrent admission on the same store could overwrite.
+    pub built: BTreeMap<String, Vec<u8>>,
+    /// Artefacts pre-compiled in parallel during `ahead`, published to `self.builder.artefacts` only when
+    /// `compile_for_a_node` reaches each module in order.
+    pub compiled: BTreeMap<String, Result<CompiledArtefact, ModuleStepFailed>>,
+    /// Vacuity result computed beside the modules during `ahead`, consumed by the last step if every module passes.
+    pub vacuity: Option<Result<Vec<String>, SeedStepError>>,
+    /// Seed result computed beside Verus and vacuity once all modules compiled in memory, consumed by the last step only
+    /// if every module proof, review, and vacuity check passes.
+    pub seeded: Option<Result<Vec<String>, SeedStepError>>,
+    /// The solvers the vacuity step asks for inputs of an action past the budget, if admission has them.
+    pub solvers: Option<Tools>,
+}
+
+/// Runs `rustc` and `module_compile` for one module in private scratch directories under `builder.store` without
+/// creating `store/modules/<name>` or writing `Kept`, `out`, or `.artefact`, so the caller publishes them only after
+/// rules and Verus have passed.
+fn build_and_compile_in_memory(
+    builder: &ModuleBuilder,
+    kept: Option<&Kept>,
+    contract: &ModuleContract,
+    source: &str,
+) -> BuiltModule {
+    let built = match build_file(contract, source) {
+        Ok(text) => text,
+        Err(why) => return BuiltModule::PrepFailed(why),
+    };
+    let interface = match interface_file(contract) {
+        Ok(text) => text,
+        Err(why) => return BuiltModule::PrepFailed(why),
+    };
+    let directory = built_module_directory(&builder.store, contract);
+    let out_name = built_module_file_name(contract);
+    let kept = kept.map(|kept| (kept, format!("{directory}/kept")));
+    let kept = kept.as_ref().map(|(kept, under)| (*kept, under.as_str()));
+    let mut scratch = None;
+    let (component, keep_at) = match build_given(
+        &builder.tools,
+        (&built, &interface),
+        (&out_name, &builder.store, &mut scratch),
+        kept,
+    ) {
+        Ok(done) => done,
+        Err(why) => return BuiltModule::BuildFailed(why),
+    };
+    let compiled = builder.compile_wasm_to_memory(contract, Some(&component), &builder.store);
+    BuiltModule::Built {
+        component,
+        keep_at,
+        compiled,
+    }
+}
+
+/// Runs the gate's seed runner on the in-memory compiled artefacts if every declared module compiled cleanly.
+fn precompute_seeds(
+    app: &App,
+    modules: &[(&ModuleContract, &str)],
+    built: &[BuiltModule],
+    run_seeds: &SeedRunner<'_>,
+) -> Option<Result<Vec<String>, SeedStepError>> {
+    if modules.len() != app.module_contracts.len() || built.len() != modules.len() {
+        return None;
+    }
+    let mut lines: Vec<(String, &[u8])> = Vec::with_capacity(modules.len());
+    for ((contract, _), item) in modules.iter().zip(built.iter()) {
+        let BuiltModule::Built {
+            compiled: Ok((hash, _, held)),
+            ..
+        } = item
+        else {
+            return None;
+        };
+        lines.push((format!("{} {hash}", contract.name.as_str()), held.as_slice()));
+    }
+    let refs: Vec<(&str, &[u8])> = lines.iter().map(|(line, bytes)| (line.as_str(), *bytes)).collect();
+    run_seeds(app, &refs)
+}
+
+impl KeptModuleBuilder {
+    /// Runs `rule_step` (when provided), Verus proofs (LPT-ordered, largest source first), `rustc` + `module_compile`
+    /// (LPT-ordered, followed immediately by read-only `run_seeds`), and parallel per-set `vacuity_with` concurrently
+    /// without shared mutable state (`checks/48-scope`). Zero persistent files (`Kept`, `out`, `.artefact`) are
+    /// written during this call.
+    fn run_ahead(
+        &mut self,
+        app: &App,
+        modules: &[(&ModuleContract, &str)],
+        run_seeds: &SeedRunner<'_>,
+        rule_step: Option<&(dyn Fn(&App) -> Judged + Sync)>,
+    ) -> Option<Judged> {
+        self.builder.given.clear();
+        self.ready.clear();
+        self.pending.clear();
+        self.built.clear();
+        self.compiled.clear();
+        self.vacuity = None;
+        self.seeded = None;
+
+        // Longest-processing-time-first ordering so the largest modules (`deploy`, `box_gate`) start immediately.
+        let mut by_size: Vec<usize> = (0..modules.len()).collect();
+        by_size.sort_by(|&a, &b| {
+            let len_a = modules.get(a).map_or(0, |(_, src)| src.len());
+            let len_b = modules.get(b).map_or(0, |(_, src)| src.len());
+            len_b.cmp(&len_a).then_with(|| a.cmp(&b))
+        });
+
+        let (builder, kept, solvers) = (&self.builder, self.kept.as_ref(), self.solvers.as_ref());
+        let lanes = [AheadLane::RulesAndProve, AheadLane::BuildAndSeed, AheadLane::Vacuity];
+        let done = at_once(&lanes, |lane| match lane {
+            AheadLane::Vacuity => {
+                let mut span = temper_io::telemetry::begin("admission.vacuity");
+                let result = vacuity_with(app, solvers);
+                if result.is_err() {
+                    temper_io::telemetry::failed(&mut span);
+                }
+                drop(span);
+                AheadLaneDone::Vacuity(result)
+            }
+            AheadLane::RulesAndProve => {
+                let mut tasks = Vec::with_capacity(modules.len().saturating_add(1));
+                if rule_step.is_some() {
+                    tasks.push(RulesOrProve::Rules);
+                }
+                for &idx in &by_size {
+                    tasks.push(RulesOrProve::Prove(idx));
+                }
+                let results = at_once(&tasks, |task| match *task {
+                    RulesOrProve::Rules => {
+                        let judged =
+                            rule_step.map_or_else(|| Judged::past_the_rules(Vec::new(), Vec::new()), |run| run(app));
+                        RulesOrProveDone::Rules(Box::new(judged))
+                    }
+                    RulesOrProve::Prove(idx) => {
+                        let Some(&(contract, source)) = modules.get(idx) else {
+                            return RulesOrProveDone::Proved(idx, Err(ModuleStepFailed::NoTools));
+                        };
+                        let directory = built_module_directory(&builder.store, contract);
+                        let kept = kept.map(|kept| (kept, format!("{directory}/kept")));
+                        let kept = kept.as_ref().map(|(kept, under)| (*kept, under.as_str()));
+                        let mut scratch = None;
+                        let proved =
+                            prove_given(contract, source, (&builder.tools, &builder.store, &mut scratch), kept);
+                        RulesOrProveDone::Proved(idx, proved)
+                    }
+                });
+                let mut rules = None;
+                let mut slots: Vec<Option<Result<ProvedModule, ModuleStepFailed>>> =
+                    (0..modules.len()).map(|_| None).collect();
+                for item in results {
+                    match item {
+                        RulesOrProveDone::Rules(judged) => rules = Some(judged),
+                        RulesOrProveDone::Proved(idx, res) => {
+                            if let Some(slot) = slots.get_mut(idx) {
+                                *slot = Some(res);
+                            }
+                        }
+                    }
+                }
+                let proved = slots
+                    .into_iter()
+                    .map(|slot| slot.unwrap_or(Err(ModuleStepFailed::NoTools)))
+                    .collect();
+                AheadLaneDone::RulesAndProved { rules, proved }
+            }
+            AheadLane::BuildAndSeed => {
+                let built_ordered = at_once(&by_size, |&idx| {
+                    let Some(&(contract, source)) = modules.get(idx) else {
+                        return (idx, BuiltModule::BuildFailed(ModuleStepFailed::NoTools));
+                    };
+                    (idx, build_and_compile_in_memory(builder, kept, contract, source))
+                });
+                let mut slots: Vec<Option<BuiltModule>> = (0..modules.len()).map(|_| None).collect();
+                for (idx, item) in built_ordered {
+                    if let Some(slot) = slots.get_mut(idx) {
+                        *slot = Some(item);
+                    }
+                }
+                let built: Vec<BuiltModule> = slots
+                    .into_iter()
+                    .map(|slot| slot.unwrap_or(BuiltModule::BuildFailed(ModuleStepFailed::NoTools)))
+                    .collect();
+                let seeded = precompute_seeds(app, modules, &built, run_seeds);
+                AheadLaneDone::BuiltAndSeeded { built, seeded }
+            }
+        });
+
+        let (mut rules_judged, mut proved_all, mut built_all, mut seeded) = (None, Vec::new(), Vec::new(), None);
+        for lane in done {
+            match lane {
+                AheadLaneDone::Vacuity(result) => self.vacuity = Some(result),
+                AheadLaneDone::RulesAndProved { rules, proved } => {
+                    rules_judged = rules;
+                    proved_all = proved;
+                }
+                AheadLaneDone::BuiltAndSeeded { built, seeded: s } => {
+                    built_all = built;
+                    seeded = s;
+                }
+            }
+        }
+        let mut all_modules_ok = proved_all.len() == modules.len() && built_all.len() == modules.len();
+        for (&(contract, source), (proved, built_item)) in modules.iter().zip(proved_all.into_iter().zip(built_all)) {
+            let name = contract.name.as_str().to_string();
+            let source = source.to_string();
+            match (built_item, proved) {
+                (BuiltModule::PrepFailed(why), _) | (_, Err(why)) | (BuiltModule::BuildFailed(why), Ok(_)) => {
+                    all_modules_ok = false;
+                    self.ready.insert(name, (source, Err(why)));
+                }
+                (
+                    BuiltModule::Built {
+                        component,
+                        keep_at,
+                        compiled,
+                    },
+                    Ok((given, verus_kept)),
+                ) => {
+                    if compiled.is_err() {
+                        all_modules_ok = false;
+                    }
+                    self.pending.insert(
+                        name.clone(),
+                        PendingPublish {
+                            given,
+                            verus_kept,
+                            component,
+                            rustc_kept: keep_at,
+                            compiled,
+                        },
+                    );
+                    self.ready.insert(name, (source, Ok(())));
+                }
+            }
+        }
+        if all_modules_ok {
+            self.seeded = seeded;
+        }
+        rules_judged.map(|judged| *judged)
+    }
+}
+
+impl ModuleTools for KeptModuleBuilder {
+    fn ahead(&mut self, app: &App, modules: &[(&ModuleContract, &str)], run_seeds: &SeedRunner<'_>) {
+        self.run_ahead(app, modules, run_seeds, None);
+    }
+
+    fn ahead_with_rules(
+        &mut self,
+        app: &App,
+        modules: &[(&ModuleContract, &str)],
+        run_seeds: &SeedRunner<'_>,
+        rule_step: &(dyn Fn(&App) -> Judged + Sync),
+    ) -> Judged {
+        self.run_ahead(app, modules, run_seeds, Some(rule_step))
+            .unwrap_or_else(|| rule_step(app))
+    }
+
+    fn take_precomputed(&mut self) -> PrecomputedLast {
+        PrecomputedLast {
+            vacuity: self.vacuity.take(),
+            seeds: self.seeded.take(),
+        }
+    }
+
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
+        let name = contract.name.as_str();
+        match self.ready.remove(name) {
+            Some((ready, came_to)) if ready == source => {
+                came_to?;
+                if let Some(pending) = self.pending.remove(name) {
+                    for (at, text) in pending.verus_kept {
+                        Kept::keep(&at, text);
+                    }
+                    if let Some(at) = pending.rustc_kept {
+                        Kept::keep(&at, &pending.component);
+                    }
+                    let directory = built_module_directory(&self.builder.store, contract);
+                    let out = built_module_path(&self.builder.store, contract);
+                    make_directories(&directory)
+                        .and_then(|()| write_durably(&out, &pending.component))
+                        .map_err(|failure| could_not_run("admission", &failure))?;
+                    self.builder.given.insert(out, pending.given);
+                    self.built.insert(name.to_string(), pending.component);
+                    self.compiled.insert(name.to_string(), pending.compiled);
+                }
+                Ok(())
+            }
+            _ => {
+                let component = self
+                    .builder
+                    .prove_and_build_kept(contract, source, self.kept.as_ref())?;
+                self.built.insert(name.to_string(), component);
+                Ok(())
+            }
+        }
+    }
+
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
+        if let Some(precompiled) = self.compiled.remove(contract.name.as_str()) {
+            let (hash, hex, held) = precompiled?;
+            self.builder.publish_artefact(&hash, &hex)?;
+            return Ok((hash, held));
+        }
+        let wasm = self.built.get(contract.name.as_str()).map(Vec::as_slice);
+        self.builder.compile_wasm_for_a_node(contract, wasm)
+    }
+
+    fn trusted_calls(&self, contract: &ModuleContract, source: &str) -> Vec<String> {
+        self.builder.trusted_calls(contract, source)
+    }
+}
+
+impl ModuleBuilder {
+    fn prove_and_build_kept(
+        &mut self,
+        contract: &ModuleContract,
+        source: &str,
+        kept: Option<&Kept>,
+    ) -> Result<Vec<u8>, ModuleStepFailed> {
         let _span = temper_io::telemetry::begin("admission.module");
         let tools = &self.tools;
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
         let out = built_module_path(&self.store, contract);
+        let out_name = built_module_file_name(contract);
         let directory = built_module_directory(&self.store, contract);
-        let could_not = |failure: temper_io::IoFailure| could_not_run("admission", &failure);
-        let scratch = format!("{directory}/work");
-        make_directories(&scratch).map_err(could_not)?;
-        let (proof_at, build_at, interface_at) = (
-            format!("{scratch}/proof.rs"),
-            format!("{scratch}/module.rs"),
-            format!("{scratch}/module.wit"),
-        );
-        write_text(&build_at, &built).map_err(could_not)?;
-        write_text(&interface_at, &interface).map_err(could_not)?;
-        let given = prove_given(contract, source, (tools, &proof_at, &scratch))?;
-        build(tools, &build_at, &interface_at, &out, &scratch)?;
+        let kept = kept.map(|kept| (kept, format!("{directory}/kept")));
+        let kept = kept.as_ref().map(|(kept, under)| (*kept, under.as_str()));
+        // Prove (Verus) and build (rustc) concurrently, each in its own private scratch directory; check Verus's
+        // result first so a refused module never writes `Kept` or `out` and reports the exact same refusal.
+        let tasks = [0u8, 1u8];
+        let results = at_once(&tasks, |&task| {
+            let mut scratch = None;
+            if task == 0 {
+                ModuleTask::Proved(prove_given(contract, source, (tools, &directory, &mut scratch), kept))
+            } else {
+                ModuleTask::Built(build_given(
+                    tools,
+                    (&built, &interface),
+                    (&out_name, &directory, &mut scratch),
+                    kept,
+                ))
+            }
+        });
+        let mut proved = None;
+        let mut built_wasm = None;
+        for result in results {
+            match result {
+                ModuleTask::Proved(done) => proved = Some(done),
+                ModuleTask::Built(done) => built_wasm = Some(done),
+            }
+        }
+        let (given, verus_kept) = proved.unwrap_or(Err(ModuleStepFailed::NoTools))?;
+        let (component, keep_at) = built_wasm.unwrap_or(Err(ModuleStepFailed::NoTools))?;
+        for (at, text) in verus_kept {
+            Kept::keep(&at, text);
+        }
+        if let Some(at) = keep_at {
+            Kept::keep(&at, &component);
+        }
+        make_directories(&directory).map_err(|failure| could_not_run("admission", &failure))?;
+        write_durably(&out, &component).map_err(|failure| could_not_run("admission", &failure))?;
         self.given.insert(out, given);
-        Ok(())
+        Ok(component)
     }
 
-    /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
-    /// runs beside the verdict under its own hash and prints that hash, which the verdict names, then those bytes in hex.
-    /// A node loads nothing that does not come to it (C-15), and admission reads no file back (S-VERIFY-07): it takes the
-    /// bytes the tool printed, if they are what that hash names, only to pipe them to the seed program
-    /// (`crate::vacuity::seeds_of`), so the seeds run the module a node that loads this verdict would.
-    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
-        let built = built_module_path(&self.store, contract);
-        make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
-        let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
+    fn compile_wasm_to_memory(
+        &self,
+        contract: &ModuleContract,
+        wasm: Option<&[u8]>,
+        scratch_parent: &str,
+    ) -> Result<CompiledArtefact, ModuleStepFailed> {
+        let scratch = ScratchDir::in_directory(scratch_parent, "compile")
+            .map_err(|failure| could_not_run("admission", &failure))?;
+        let built = match wasm {
+            Some(bytes) => {
+                let at = format!("{}/{}", scratch.path(), built_module_file_name(contract));
+                write_durably(&at, bytes).map_err(|failure| could_not_run("admission", &failure))?;
+                at
+            }
+            None => built_module_path(&self.store, contract),
+        };
+        let (tools, args) = (&self.tools, ["artefact".to_string(), built, scratch.path().to_string()]);
         let span = temper_io::telemetry::begin("admission.module_compile");
         let finished = run_with_input(&tools.module_compile, &args, "")
             .map_err(|failure| could_not_run("the module compiler", &failure))?;
         drop(span);
         let mut printed = finished.output.lines();
         let hash = printed.next().unwrap_or_default().trim().to_string();
-        let bytes = printed.next().and_then(|hex| bytes_of_hex(hex.trim()));
-        let held = bytes.filter(|bytes| sha256(bytes).hex() == hash);
+        let held = printed.next().map(str::trim).and_then(|hex| {
+            let bytes = bytes_of_hex(hex)?;
+            (sha256(&bytes).hex() == hash).then_some((hex.to_string(), bytes))
+        });
         let refused = |said: String| ModuleStepFailed::Refused {
             tool: "the module compiler",
             would_not: "compile it",
@@ -1437,8 +2011,40 @@ impl ModuleTools for ModuleBuilder {
         if finished.code != Some(0) || Hash::of_hex(&hash).is_none() {
             return Err(refused(on_one_line(&hash)));
         }
-        let held = held.ok_or_else(|| refused(format!("{hash}, and no artefact of that hash after it")))?;
+        let (hex, held) = held.ok_or_else(|| refused(format!("{hash}, and no artefact of that hash after it")))?;
+        Ok((hash, hex, held))
+    }
+
+    fn publish_artefact(&self, hash: &str, hex: &str) -> Result<(), ModuleStepFailed> {
+        make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
+        let artefact = format!("{}/{hash}.artefact", self.artefacts);
+        write_durably(&artefact, hex).map_err(|failure| could_not_run("admission", &failure))
+    }
+
+    fn compile_wasm_for_a_node(
+        &self,
+        contract: &ModuleContract,
+        wasm: Option<&[u8]>,
+    ) -> Result<(String, Vec<u8>), ModuleStepFailed> {
+        let directory = built_module_directory(&self.store, contract);
+        let (hash, hex, held) = self.compile_wasm_to_memory(contract, wasm, &directory)?;
+        self.publish_artefact(&hash, &hex)?;
         Ok((hash, held))
+    }
+}
+
+impl ModuleTools for ModuleBuilder {
+    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
+        self.prove_and_build_kept(contract, source, None).map(|_| ())
+    }
+
+    /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
+    /// runs beside the verdict under its own hash and prints that hash, which the verdict names, then those bytes in hex.
+    /// A node loads nothing that does not come to it (C-15), and admission reads no file back (S-VERIFY-07): it takes the
+    /// bytes the tool printed, if they are what that hash names, only to pipe them to the seed program
+    /// (`crate::vacuity::seeds_of`), so the seeds run the module a node that loads this verdict would.
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
+        self.compile_wasm_for_a_node(contract, None)
     }
 
     fn trusted_calls(&self, contract: &ModuleContract, source: &str) -> Vec<String> {

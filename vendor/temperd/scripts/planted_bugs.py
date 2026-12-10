@@ -148,21 +148,22 @@ BUGS = [
 """),
     ]),
     ("Reuse", "reuse-after-other-owner", "Reuse ignores claims since the eviction", [
-        (CORE, "marker.is_some_and(|e| e.checked_add(1) == Some(a.epoch))", "marker.is_some()"),
+        (CORE, "marker.is_some_and(|evicted| evicted.checked_add(1) == Some(epoch))", "{\n        let _ = epoch;\n        marker.is_some()\n    }"),
     ]),
     ("Capturer", "read-past-commit-mark", "The capturer reads frames with no commit after them", [
         (DB, "self.mark = wal.committed();", "self.mark = wal.frames.len();"),
     ]),
     ("Capturer", "checkpoint-uncopied", "A checkpoint runs on frames not yet copied", [
-        (DB, "if !self.reading || self.captured < self.mark || self.read_wal().salts != self.salts {",
-         "if !self.reading || self.read_wal().salts != self.salts {"),
+        (DB, "if !self.reading || self.captured < self.mark {\n            return Ok(false);",
+         "if !self.reading {\n            return Ok(false);"),
     ]),
     ("Capturer", "checkpoint-after-reset", "A checkpoint runs after the log was reset under the reader", [
-        (DB, "if !self.reading || self.captured < self.mark || self.read_wal().salts != self.salts {",
-         "if !self.reading || self.captured < self.mark {"),
+        (DB, "        let wal = self.read_wal();\n        if wal.salts != self.salts {\n            return Ok(false);\n        }\n",
+         "        let wal = self.read_wal();\n"),
     ]),
     ("Capturer", "ignore-wal-reset", "The capturer keeps its position across a log reset", [
-        (DB, "        if wal.salts != self.salts {\n            self.captured = 0;\n        }\n", ""),
+        (DB, "            self.copied_before = wal.salts.is_some().then_some(self.captured);\n            self.captured = 0;\n",
+         "            self.copied_before = wal.salts.is_some().then_some(self.captured);\n"),
     ]),
     ("Capturer", "keep-oldest-page", "A file keeps a page's oldest version", [
         (DB, "pages.insert(f.page, page);", "pages.entry(f.page).or_insert(page);"),
@@ -408,6 +409,7 @@ def main():
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--soak", type=int, default=5000)
     p.add_argument("--only", nargs="*")
+    p.add_argument("--check-patterns", action="store_true", help="only check that each patch's text still matches, which says nothing about whether it compiles")
     args = p.parse_args()
     args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -418,6 +420,9 @@ def main():
             replace((ROOT / name).read_text(), old, "", f"{slug}: {name}")
     for name, old, _ in HARNESS:
         replace((ROOT / name).read_text(), old, "", name)
+    if args.check_patterns:
+        print(f"all {len(chosen)} patches match; only a run shows that they compile")
+        return
     schedule = traces(args.work)
     print("traces:", {k: len(v) for k, v in schedule.items()}, flush=True)
 

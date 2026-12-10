@@ -144,12 +144,14 @@ const NOT_READ_FOR_PUBLISHING: [&str; 7] = [
 /// of its tools, which the lock pins by admission's own source tree, so it ships from the same release (decision 122).
 const ADMISSION: &str = "temper-admission";
 const SEEDS: &str = "temper-seeds";
-const SHIPPED: [(&str, &str); 4] = [
+const SHIPPED: [(&str, &str); 5] = [
     (ADMISSION, ADMISSION),
     ("temper-serve", "temper-serve"),
     ("temper-sim", SEEDS),
     // The one program serve runs, beside it (C-15, S-READ-10).
     ("temper-sim-app", "temper-sim-app"),
+    // What put.sh runs to keep each stored app at a version the release coming in reads (t-v2-ir-bump-keeps-stores-readable).
+    ("temper-stores", "temper-stores"),
 ];
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;

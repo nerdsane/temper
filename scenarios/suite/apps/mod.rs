@@ -26,6 +26,7 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::control::CONTROL_ACTOR;
@@ -77,11 +78,28 @@ const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
 /// The waits' text: the authored part of checks/status-timers/waits.qnt, its marked part left for the generator as
 /// relay.qnt's is, which checks/49-status-timers holds byte for byte to that file's.
 const WAITS: &str = include_str!("waits.qnt");
+/// The waits app's verifying modules' sources.
+const HMAC_VERIFY_SOURCE: &str = include_str!("hmac_verify.rs");
+const TOKEN_VERIFY_SOURCE: &str = include_str!("token_verify.rs");
 /// What the production admission program journals on the waits' bundle.
 const WAITS_VERDICT: &str = include_str!("waits.verdict");
+/// What admission compiles of the waits app's verifying modules.
+const HMAC_VERIFY_ARTEFACT: &str = include_str!("hmac_verify.artefact");
+const TOKEN_VERIFY_ARTEFACT: &str = include_str!("token_verify.artefact");
+/// The webhooks app's text: Stripe, Tensorlake Svix/Standard Webhooks, and sealed-boundary probe verifying middleware.
+const WEBHOOKS: &str = include_str!("webhooks.qnt");
+const STRIPE_VERIFY_SOURCE: &str = include_str!("stripe_verify.rs");
+const SVIX_VERIFY_SOURCE: &str = include_str!("svix_verify.rs");
+const PROBE_VERIFY_SOURCE: &str = include_str!("probe_verify.rs");
+const WEBHOOKS_VERDICT: &str = include_str!("webhooks.verdict");
+const STRIPE_VERIFY_ARTEFACT: &str = include_str!("stripe_verify.artefact");
+const SVIX_VERIFY_ARTEFACT: &str = include_str!("svix_verify.artefact");
+const PROBE_VERIFY_ARTEFACT: &str = include_str!("probe_verify.artefact");
 /// Waits that hold notes, child records in each wait's own actor (scenarios/lists' in_parts.rs), loaded under the waits'
 /// verdict as an edited waits app is ([`pens`]).
 const PENS: &str = include_str!("pens.qnt");
+/// The first version of the shelves ([`shelves`]), which a version adds a field to.
+const SHELVES: &str = include_str!("shelves.qnt");
 /// The first version of a person's own app (scenarios/lists/evolved_module.rs): the counter, whose people may also
 /// propose and deploy.
 const HELD_FIRST: &str = include_str!("held-first.qnt");
@@ -102,6 +120,9 @@ const PAGER_OVER_HELD_VERDICT: &str = include_str!("pager-over-held.verdict");
 /// on it.
 const FILER: &str = include_str!("filer.qnt");
 const FILER_VERDICT: &str = include_str!("filer.verdict");
+/// The founders' text, whose Founder records give and take the role founder by the library's follow-on
+/// (scenarios/roles_from_records).
+const FOUNDERS: &str = include_str!("founders.qnt");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -137,14 +158,137 @@ pub fn belfry() -> Result<Loaded, String> {
     loaded(("belfry.qnt", BELFRY), &[], (BELFRY_VERDICT, &[]))
 }
 
-/// The waits, through the one generator and the one loader.
+/// The waits and its verifying modules' sources, one bundle, through the one generator and the one loader.
 pub fn waits() -> Result<Loaded, String> {
-    loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
+    loaded(
+        ("waits.qnt", WAITS),
+        &[
+            ("hmac_verify.rs", HMAC_VERIFY_SOURCE),
+            ("token_verify.rs", TOKEN_VERIFY_SOURCE),
+        ],
+        (
+            WAITS_VERDICT,
+            &[
+                ("hmac_verify", HMAC_VERIFY_ARTEFACT),
+                ("token_verify", TOKEN_VERIFY_ARTEFACT),
+            ],
+        ),
+    )
+}
+
+/// The webhooks app (Stripe, Svix, and probe verifying middleware), through the one generator and the one loader.
+pub fn webhooks() -> Result<Loaded, String> {
+    loaded(
+        ("webhooks.qnt", WEBHOOKS),
+        &[
+            ("stripe_verify.rs", STRIPE_VERIFY_SOURCE),
+            ("svix_verify.rs", SVIX_VERIFY_SOURCE),
+            ("probe_verify.rs", PROBE_VERIFY_SOURCE),
+        ],
+        (
+            WEBHOOKS_VERDICT,
+            &[
+                ("stripe_verify", STRIPE_VERIFY_ARTEFACT),
+                ("svix_verify", SVIX_VERIFY_ARTEFACT),
+                ("probe_verify", PROBE_VERIFY_ARTEFACT),
+            ],
+        ),
+    )
 }
 
 /// The waits that hold notes, through the one generator and the one loader, under the waits' verdict ([`edited`]).
 pub fn pens() -> Result<Loaded, String> {
     edited(("waits.qnt", PENS, &waits()?), |text| Some(text.to_owned()))
+}
+
+/// The shelves' first version, through the one generator and the one loader, under the waits' verdict ([`edited`]).
+pub fn shelves() -> Result<Loaded, String> {
+    edited(("shelves.qnt", SHELVES, &waits()?), |text| Some(text.to_owned()))
+}
+
+/// The shelves' second version, over the first: a book gains `grade`, indexed, which starts at 7 on a book already
+/// there and is its score on a book put since. Every person still reads every book; an agent reads one whose grade is 7
+/// or more, and none whose grade is over 8, so its reads turn on the new field by a permit and by a forbid.
+pub fn shelves_graded() -> Result<Loaded, String> {
+    graded_from("7", &shelves()?)
+}
+
+/// The shelves' third version, over the second, which it differs from only in what `grade` starts at: 9, so a book
+/// that holds no grade is over 8 and the forbid keeps it from an agent.
+pub fn shelves_regraded() -> Result<Loaded, String> {
+    graded_from("9", &shelves_graded()?)
+}
+
+/// The shelves' version over the first whose books gain `worth`, with no initial value, so a book put before it holds
+/// none, and whose person may read a book's worth alone: a single read of a book that holds no worth is refused
+/// (scenarios/lists/totals.rs). No read statement has a condition.
+pub fn shelves_worth() -> Result<Loaded, String> {
+    const ONLY_WORTH: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Book", fields: OnlyFields(["worth"]) }), when: Always },"#;
+    let version = edited(("shelves.qnt", SHELVES, &waits()?), |text| {
+        [BOOK_ROW, BOOK_PUT, BOOK_READS]
+            .iter()
+            .all(|line| text.contains(line))
+            .then(|| {
+                text.replacen(
+                    BOOK_ROW,
+                    "type Row = { status: BookStatus, title: str, score: int, worth: int }",
+                    1,
+                )
+                .replacen(BOOK_PUT, "title: i.title, score: i.score, worth: i.score }", 1)
+                .replacen(BOOK_READS, ONLY_WORTH, 1)
+            })
+    })?;
+    compared_with(version, &shelves()?)
+}
+
+/// The lines of the shelves' first version their later versions edit: a book's row, its put's next row, and the
+/// statement that lets a person read every book.
+const BOOK_ROW: &str = "type Row = { status: BookStatus, title: str, score: int }";
+const BOOK_PUT: &str = "title: i.title, score: i.score }";
+const BOOK_READS: &str =
+    r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Book", fields: AllFields }), when: Always },"#;
+
+/// The shelves with a book's `grade`, starting at `start`, as the version admission compared with `before`.
+fn graded_from(start: &str, before: &Loaded) -> Result<Loaded, String> {
+    const MOVES: &str = r#"pure val moves: List[MoveDecl[BookStatus]] = [{ name: "put", from: FirstMove }]"#;
+    const AGENTS_READ: &str = r#"
+    { decide: Permit, who: CallerAgent, what: ReadsOf({ record: "Book", fields: AllFields }), when: WhenHolds("is_graded") },
+    { decide: Forbid, who: CallerAgent, what: ReadsOf({ record: "Book", fields: AllFields }), when: WhenHolds("is_top") },"#;
+    let marks = format!(
+        r#"{MOVES}
+  pure val marks: List[Mark] = [Indexed("grade")]
+  pure val initial: {{ grade: int }} = {{ grade: {start} }}
+
+  pure def is_graded(t: Row, c: Ctx): bool = t.grade >= 7
+  pure def is_top(t: Row, c: Ctx): bool = t.grade > 8"#
+    );
+    let version = edited(("shelves.qnt", SHELVES, &waits()?), |text| {
+        [BOOK_ROW, MOVES, BOOK_PUT, BOOK_READS]
+            .iter()
+            .all(|line| text.contains(line))
+            .then(|| {
+                text.replacen(
+                    BOOK_ROW,
+                    "type Row = { status: BookStatus, title: str, score: int, grade: int }",
+                    1,
+                )
+                .replacen(MOVES, &marks, 1)
+                .replacen(BOOK_PUT, "title: i.title, score: i.score, grade: i.score }", 1)
+                .replacen(BOOK_READS, &format!("{BOOK_READS}{AGENTS_READ}"), 1)
+            })
+    })?;
+    compared_with(version, before)
+}
+
+/// This version of the shelves, as the version admission compared with `before`.
+fn compared_with(mut version: Loaded, before: &Loaded) -> Result<Loaded, String> {
+    let mut record = VerdictRecord::read(&version.journaled.1).ok_or("an edited shelves' verdict is no record")?;
+    record.compared_with = Some(before.hash.clone());
+    let text = record
+        .text()
+        .map_err(|why| format!("an edited shelves' verdict has no text: {why:?}"))?;
+    version.journaled = (record.key.file_name(), text);
+    Ok(version)
 }
 
 /// The filer, through the one generator and the one loader.
@@ -169,25 +313,124 @@ pub fn album() -> Result<Loaded, String> {
     })
 }
 
-/// The waits app with its text edited by `edit`, as [`edited`] makes it.
+/// The filer bringing in (scenarios/files/imported.rs): the filer with `bring_in` on its doc, an import
+/// (Sources::Imported) that takes the doc's file as stored bytes beside its times, permitted to a person as the doc's
+/// own upload is. A doc then has two moves that take stored bytes, so each upload names its own (S-READ-08, task
+/// t-v2-blobs U1).
+pub fn filer_bringing_in() -> Result<Loaded, String> {
+    let edits: [(&str, &str); 5] = [
+        (
+            "type AttachIn = { file: Blob }",
+            "type AttachIn = { file: Blob }\n  type BringInIn = { file: Blob, first_at: Time, last_at: Time, entered_at: Time }",
+        ),
+        (
+            r#"[{ name: "attach", from: FirstMove }]"#,
+            r#"[{ name: "attach", from: FirstMove }, { name: "bring_in", from: Imported }]"#,
+        ),
+        (
+            r#"KeyStoredBytes({ move: "attach", key: "file" }),"#,
+            r#"KeyStoredBytes({ move: "attach", key: "file" }),
+    KeyStoredBytes({ move: "bring_in", key: "file" }),"#,
+        ),
+        (
+            "pure def attach_guard(i: AttachIn, c: Ctx): bool = true",
+            "pure def attach_guard(i: AttachIn, c: Ctx): bool = true
+  pure def bring_in_guard(i: BringInIn, c: Ctx): bool = true
+  pure def bring_in_apply(i: BringInIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Filed, file: i.file }, follow: [] }",
+        ),
+        (
+            r#"MovesOf({ record: "Doc", moves: ["attach"] })"#,
+            r#"MovesOf({ record: "Doc", moves: ["attach", "bring_in"] })"#,
+        ),
+    ];
+    edited(("filer.qnt", FILER, &filer()?), |text| {
+        edits.iter().try_fold(text.to_owned(), |text, (find, put)| {
+            text.contains(find).then(|| text.replacen(find, put, 1))
+        })
+    })
+}
+
+/// The large filer (scenarios/files/stream.rs): the filer with no `BlobSizeLimit` on `Doc` (so `Doc` uses the default
+/// `BLOB_SIZE_CEILING`, as Katagami apps such as Australia, together do) and an explicit 256 KiB `BlobSizeLimit` on
+/// `Note` (4x `REQUEST_BODY.under(Caps::Small)`, so streaming past `REQUEST_BODY` and refusing past `BlobSizeLimit`
+/// are both tested under `Caps::Small`, task t-v2-blob-upload-streams).
+pub fn large_filer() -> Result<Loaded, String> {
+    const DOC_LIMIT: &str = "    BlobSizeLimit({ record: \"Doc\", field: \"file\", bytes: 65536 }),\n";
+    const NOTE_LIMIT: &str = "BlobSizeLimit({ record: \"Note\", field: \"file\", bytes: 65536 }),";
+    const NOTE_LARGE: &str = "BlobSizeLimit({ record: \"Note\", field: \"file\", bytes: 262144 }),";
+    edited(("filer.qnt", FILER, &filer()?), |text| {
+        (text.contains(DOC_LIMIT) && text.contains(NOTE_LIMIT))
+            .then(|| text.replacen(DOC_LIMIT, "", 1).replacen(NOTE_LIMIT, NOTE_LARGE, 1))
+    })
+}
+
+/// The counter with its `bump` permitted to the app itself too (`CallerApp`), for work with no person behind it (S-AUTH-07).
+/// app_scope's an_app_permits_only_itself_as_the_app asks its door of that permit.
+pub fn counter_bumped_by_the_app() -> Result<Loaded, String> {
+    const PEOPLE: &str = r#"{ decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start", "bump", "stop"] }), when: Always },"#;
+    const THE_APP: &str = r#"
+    { decide: Permit, who: CallerApp, what: MovesOf({ record: "Counter", moves: ["bump"] }), when: Always },"#;
+    edited(("counter.qnt", COUNTER, &counter()?), |text| {
+        text.contains(PEOPLE)
+            .then(|| text.replacen(PEOPLE, &format!("{PEOPLE}{THE_APP}"), 1))
+    })
+}
+
+/// The waits app with its text edited by `edit`, as [`edited`] makes it, beside its verifying modules' sources and
+/// compiled artefacts, which the edit leaves as they are.
 pub fn waits_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
-    edited(("waits.qnt", WAITS, &waits()?), edit)
+    let base = waits()?;
+    let sources = [
+        ("hmac_verify.rs", HMAC_VERIFY_SOURCE),
+        ("token_verify.rs", TOKEN_VERIFY_SOURCE),
+    ];
+    let edited = edited_beside(("waits.qnt", WAITS, &base), &sources, edit)?;
+    Ok(Loaded {
+        artefacts: base.artefacts,
+        ..edited
+    })
+}
+
+/// The keyed app with its text edited by `edit`, as [`edited`] makes it, beside its two modules' sources (plus
+/// `token_verify.rs` for scenarios that add an inbound verifying route beside `api`), keeping its artefacts.
+pub fn keyed_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
+    let base = keyed()?;
+    let sources = [
+        ("keyed.rs", KEYED_SOURCE),
+        ("bearer.rs", BEARER_SOURCE),
+        ("token_verify.rs", TOKEN_VERIFY_SOURCE),
+    ];
+    let edited = edited_beside(("keyed.qnt", KEYED, &base), &sources, edit)?;
+    Ok(Loaded {
+        artefacts: base.artefacts,
+        ..edited
+    })
 }
 
 /// An app of one file, its text edited by `edit`, with the record admission journals on it: the base's own record on
 /// this bundle, storing what the one loader makes of the edited text, so a node serves it as it serves the base. For a
 /// scenario whose app needs a statement the base lacks, such as one that lets its person read its proposals.
-pub fn edited(
+pub fn edited(spec: (&str, &str, &Loaded), edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
+    edited_beside(spec, &[], edit)
+}
+
+/// As [`edited`], with the app's module sources beside its edited text in the bundle, as [`loaded`] puts them.
+fn edited_beside(
     (path, text, base): (&str, &str, &Loaded),
+    sources: &[(&str, &str)],
     edit: impl Fn(&str) -> Option<String>,
 ) -> Result<Loaded, String> {
     let text = edit(text).ok_or_else(|| format!("{path}'s text has no line the edit looks for"))?;
     let written =
         generate_marked_part(&text).map_err(|why| format!("the generator refused the edited {path}: {why:?}"))?;
-    let files = vec![BundleFile {
+    let mut files = vec![BundleFile {
         path: path.to_owned(),
         text: written,
     }];
+    files.extend(sources.iter().map(|(source, text)| BundleFile {
+        path: (*source).to_owned(),
+        text: (*text).to_owned(),
+    }));
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
@@ -202,6 +445,9 @@ pub fn edited(
         .map_err(|why| format!("the edited {path}'s IR has no bytes: {why:?}"))?;
     record.key.bundle = hash.clone();
     record.stored = Some(ir.as_slice().to_vec());
+    if sources.is_empty() {
+        record.modules.clear();
+    }
     let journaled = record
         .text()
         .map_err(|why| format!("the edited {path}'s record has no text: {why:?}"))?;
@@ -221,6 +467,32 @@ pub fn pager() -> Result<Loaded, String> {
         &[("pager.rs", PAGER_SOURCE)],
         (PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]),
     )
+}
+
+/// The pager with its text edited by `edit`, as [`edited`] makes it, beside its module's source, which the edit leaves as
+/// it is, so the artefact [`pager`] holds for it stays its own. For a scenario whose pager needs a door the pager's lacks,
+/// such as a longer deadline.
+pub fn pager_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
+    let base = pager()?;
+    let edited = edited_beside(("pager.qnt", PAGER, &base), &[("pager.rs", PAGER_SOURCE)], edit)?;
+    Ok(Loaded {
+        artefacts: base.artefacts,
+        ..edited
+    })
+}
+
+/// The pager whose door to keeper.declared.example waits 30 s instead of 5 s, for the held run's pause
+/// (scenarios/migrate/originates.rs): a hold was answered up to 6.4 s after the first call was heard (job
+/// v2-k1-timers-held-20261201T220749Z-8173), and a call answered 3.5 s late inside the pager's 5 s, which counts from
+/// before the call connects, ended unanswered (job v2-k1-timers-held-20261201T220750Z-9669), so no first reply fits
+/// between the hold's answer and that deadline. The policy invariant judges its commits as its own table.
+pub fn pager_waiting_longer() -> Result<Loaded, String> {
+    const KEEPER_DEADLINE: &str = "deadline: seconds(5)";
+    const LONGER: &str = "deadline: seconds(30)";
+    pager_edited(|text| {
+        text.contains(KEEPER_DEADLINE)
+            .then(|| text.replacen(KEEPER_DEADLINE, LONGER, 1))
+    })
 }
 
 /// The keyed app and its two modules' sources, one bundle, through the one generator and the one loader.
@@ -270,10 +542,130 @@ pub fn owned_kinds_counter() -> Result<Loaded, String> {
     })
 }
 
+/// The crew (scenarios/agent_cap's an_agent_moves_only_by_the_roles_it_was_hired_for): the guarded counter whose person
+/// starts it, whose bump a holder of the role `bumper` makes and whose stop a holder of `stopper` makes, and whose
+/// records a holder of `watcher` reads, a role that names no move. Its agent kind `fixer` is declared, and no statement
+/// names it. The policy judge holds its moves to it (inv_policy.rs, `CREW`), so it is here, where the suite may reach it.
+pub fn crew() -> Result<Loaded, String> {
+    const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
+    const CREW_ROLES: &str = r#"pure val roles: List[str] = ["stopper", "bumper", "watcher"]
+  pure val agent_kinds: List[str] = ["fixer"]"#;
+    const PERSON_MOVES: &str = r#"{ decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start", "bump"] }), when: Always },"#;
+    const PERSON_STARTS: &str = r#"{ decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },
+    { decide: Permit, who: HasRole("bumper"), what: MovesOf({ record: "Counter", moves: ["bump"] }), when: Always },"#;
+    const READS: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Counter", fields: AllFields }), when: Always },"#;
+    const WATCHER_READS: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Counter", fields: AllFields }), when: Always },
+    { decide: Permit, who: HasRole("watcher"), what: ReadsOf({ record: "Counter", fields: AllFields }), when: Always },"#;
+    edited(("guarded.qnt", GUARDED, &guarded()?), |text| {
+        (text.contains(ROLES) && text.contains(PERSON_MOVES) && text.contains(READS)).then(|| {
+            text.replacen(ROLES, CREW_ROLES, 1)
+                .replacen(PERSON_MOVES, PERSON_STARTS, 1)
+                .replacen(READS, WATCHER_READS, 1)
+        })
+    })
+}
+
+/// The plain counter (scenarios/agent_cap's an_agent_moves_only_by_the_roles_it_was_hired_for): the guarded counter with
+/// no roles, its stop permitted to no one, its start permitted to a person and to an agent of the kind `fixer`, and its
+/// bump to a person and to any agent acting for one. No grant of a role can reach it, so a capped caller moves in it
+/// only by its kind's permit: start, never bump (focus-temper-v2, a Forum post). The policy judge holds its
+/// moves to it (inv_policy.rs, `PLAIN`).
+pub fn plain() -> Result<Loaded, String> {
+    const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
+    const PLAIN_ROLES: &str = r#"pure val roles: List[str] = []
+  pure val agent_kinds: List[str] = ["fixer"]"#;
+    const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
+    const FIXER_STARTS: &str = r#"{ decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },
+    { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Counter", moves: ["bump"] }), when: Always },"#;
+    edited(("guarded.qnt", GUARDED, &guarded()?), |text| {
+        (text.contains(ROLES) && text.contains(STOPPER))
+            .then(|| text.replacen(ROLES, PLAIN_ROLES, 1).replacen(STOPPER, FIXER_STARTS, 1))
+    })
+}
+
+/// The founders (`founders.qnt`): an owner's papers, which only an owner or a founder reads, and Founder records that give
+/// and take the role founder by the library's follow-on (S-POLICY-03), under the guarded counter's record as admission
+/// journals it, as [`edited`] makes one. roles_from_records' a_role_follows_its_record installs it, and the policy judge
+/// holds its moves to it (inv_policy.rs, `FOUNDERS`), so it is here, where the suite may reach it.
+pub fn founders() -> Result<Loaded, String> {
+    edited(("founders.qnt", FOUNDERS, &guarded()?), |text| Some(text.to_owned()))
+}
+
 /// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
 /// the one generator and the one loader, which the evolved module's scenario deploys its second over.
 pub fn held_first() -> Result<Loaded, String> {
     loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
+}
+
+/// The second version of a person's own app over held-first.qnt's counter (scenarios/converters): a counter gains
+/// `doubled`, which starts at 0, and a converter from the first version's bundle, declared in its Quint text as an
+/// author writes one, takes a counter the first version last wrote to `doubled` twice its count. The converter's
+/// `from_version` is the first version's hash as the one loader reads a hash's text, so what the kernel gets of it is
+/// what the loader makes (DST-FINDINGS 196). Its person may also read a counter.
+pub fn held_converted() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { phase: Phase, count: int }";
+    const RECORD: &str = r#"pure val record: RecordDecl = { name: "Counter", status: "phase" }"#;
+    const START: &str = "next: { phase: Counting, count: i.from_count }";
+    const STATEMENTS: &str = "pure val statements: List[Statement] = [";
+    // Its person may read a counter, which held-first never lets anyone: a statement of reads, after its others, so its
+    // statements of moves are held-first's, in their places.
+    const LAST: &str = "{ decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
+    const READS: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Counter", fields: AllFields }), when: Always },"#;
+    let first = held_first()?;
+    let converter = format!(
+        r#"pure val converters: List[ConverterDecl] = [
+    {{ record: "Counter", from_version: "{}", by: "counter_from_first" }},
+  ]
+  {STATEMENTS}"#,
+        first.hash
+    );
+    let mut version = edited(("held-first.qnt", HELD_FIRST, &first), |text| {
+        [ROW, RECORD, START, STATEMENTS, LAST].iter().all(|line| text.contains(line)).then(|| {
+            text.replacen(
+                ROW,
+                "type Row = { phase: Phase, count: int, doubled: int }\n  type OldRow = { phase: Phase, count: int }",
+                1,
+            )
+            .replacen(
+                RECORD,
+                &format!(
+                    "{RECORD}\n  pure val initial: {{ doubled: int }} = {{ doubled: 0 }}\n  pure def counter_from_first(old: OldRow): Row = {{ phase: old.phase, count: old.count, doubled: old.count + old.count }}"
+                ),
+                1,
+            )
+            .replacen(
+                START,
+                "next: { phase: Counting, count: i.from_count, doubled: i.from_count + i.from_count }",
+                1,
+            )
+            .replacen(STATEMENTS, &converter, 1)
+            .replacen(LAST, &format!("{LAST}\n    {READS}"), 1)
+        })
+    })?;
+    let mut record =
+        VerdictRecord::read(&version.journaled.1).ok_or("the converting counter's verdict is no record")?;
+    record.compared_with = Some(first.hash.clone());
+    let text = record
+        .text()
+        .map_err(|why| format!("the converting counter's verdict has no text: {why:?}"))?;
+    version.journaled = (record.key.file_name(), text);
+    Ok(version)
+}
+
+/// held-first.qnt with one statement more, after its statement on proposals, that lets its person read its counters, as
+/// [`edited`] makes it: for a scenario whose person reads a counter at the front (scenarios/status/older_life_late_write.rs).
+pub fn held_first_read() -> Result<Loaded, String> {
+    edited(("held-first.qnt", HELD_FIRST, &held_first()?), held_first_with_reads)
+}
+
+/// held-first.qnt's text with the statement [`held_first_read`] adds, or none if it has no statement on proposals.
+#[must_use]
+pub fn held_first_with_reads(text: &str) -> Option<String> {
+    const PROPOSALS: &str =
+        "{ decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
+    const READS: &str = "{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: \"Counter\", fields: AllFields }), when: Always },";
+    let with = format!("{PROPOSALS}\n    {READS}");
+    text.contains(PROPOSALS).then(|| text.replacen(PROPOSALS, &with, 1))
 }
 
 /// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
@@ -424,6 +816,18 @@ pub fn journal_as(at: &str, place: &str, bundle: &str, (name, text): (&str, &str
             text: text.to_owned(),
         });
     });
+}
+
+/// Every file admission journaled on this bundle in this app's place in the store at `at`, taken out of that store, as a
+/// door that can't read the store finds none of them: each its name and its text, to journal again ([`journal_as`]).
+pub fn withdrawn(at: &str, place: &str, bundle: &str) -> Vec<(String, String)> {
+    JOURNALED.with_borrow_mut(|journaled| {
+        let (gone, kept): (Vec<Journal>, Vec<Journal>) = journaled
+            .drain(..)
+            .partition(|file| file.at == at && file.place == place && file.bundle == bundle);
+        *journaled = kept;
+        gone.into_iter().map(|file| (file.name, file.text)).collect()
+    })
 }
 
 /// Every file admission journaled on this bundle in this app's place in the store at `at`, each its name and its text.
@@ -579,6 +983,9 @@ pub fn a_move(
         trace_context: format!("trace of {key}").into_bytes(),
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let body = request
         .to_bytes()

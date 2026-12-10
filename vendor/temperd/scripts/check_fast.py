@@ -48,7 +48,6 @@ echo forms=$forms; [ "$forms" = 15 ]"""
 LINTS = (f"{' '.join(['cargo', 'determinism', 'check', *CRATES, '--all-targets'])} && "
          f"{' '.join(['cargo', 'determinism', 'check', *ACTOR_CRATES])} && cargo determinism check && {FORMS}")
 BUILD_TIMED = """cargo test -p temperd-runtime --test real_threads --test messaging --test tonic_behaviour --test node_start --test node_listing --profile timed --locked --no-run &&
-cargo test -p temperd --test transfer --test design_example --test memory_store --profile timed --locked --no-run &&
 cargo test -p temperd-testing --test outside --profile timed --locked --no-run &&
 cargo test -p temperd-postgres --test statements --test faults --profile timed --locked --no-run"""
 PHASES = [

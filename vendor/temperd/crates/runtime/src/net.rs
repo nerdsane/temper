@@ -62,10 +62,11 @@ const STREAM_WINDOW: u32 = 4 * 1024 * 1024 + ENVELOPE_BYTES as u32;
 /// This allows the 10,000 a peer may have waiting.
 const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 
-/// The S3 client's crates turn on a second provider of cryptography in `rustls`, which then cannot
-/// choose one by itself. Only the first call in a process does anything.
-pub fn use_ring() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+/// Installs `aws-lc-rs` (with hybrid post-quantum `X25519MLKEM768` preferred in TLS 1.3) as the
+/// process-wide `rustls` crypto provider when multiple providers are compiled into the workspace.
+/// Only the first call in a process does anything.
+pub fn use_aws_lc() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 /// PEM files. The authority is the only one this node trusts, for what it connects to and for what
@@ -190,7 +191,7 @@ impl Transport {
         queued: Arc<AtomicU64>,
         queue_limit: u64,
     ) -> io::Result<Self> {
-        use_ring();
+        use_aws_lc();
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.threads.max(1))
             .thread_name(format!("temperd-net-{node}"))

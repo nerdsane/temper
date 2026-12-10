@@ -13,7 +13,7 @@ use crate::errors::SeedStepError;
 use crate::hash::{Hash, bytes_of_hex, hex_of};
 use crate::kinds::App;
 use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION, SEEDS_PAST_THE_SET};
-use crate::values::{Name, Text};
+use crate::values::{Name, OpaqueId, Text, Value};
 
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on: from one, as many as
 /// `SEEDS_AT_ADMISSION` says.
@@ -21,27 +21,42 @@ pub fn seed_set() -> Vec<u64> {
     (1..=SEEDS_AT_ADMISSION.value().0).collect()
 }
 
+/// How the seed program's one line begins when its steady-input check, run before the seeds, did not pass: the rest of
+/// the line is why, and it runs no seed (t-temper-v2-steady-input-dst).
+pub const STEADY_SAID: &str = "temper-seeds: steady: ";
+
 /// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
-/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
-/// a run with that fault off, and says nothing of it, so the step fails.
-pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
+/// another node taking over, messages between actors arriving late, twice or lost, disk corruption, failed door listings,
+/// rolling upgrades, and a second version deployed mid-run. A seed set that reached none of one is a run with that fault
+/// off, and says nothing of it, so the step fails.
+pub const FAULTS_TO_REACH: [(&str, &str); 9] = [
     ("a log holder crashing", "CrashRestart"),
     ("another node taking over", "Takeover"),
     ("a message arriving late", "MessageDelayed"),
     ("a message arriving twice", "MessageDuplicated"),
+    ("a message lost in transit", "MessageLost"),
+    ("a node's disk corrupted", "DiskCorrupted"),
+    ("a door's listing failing", "ListingsFail"),
+    ("a rolling upgrade", "RollingUpgrade"),
+    (
+        "nodes adopting a second version deployed mid-run",
+        "SecondVersionCommits",
+    ),
 ];
 
-/// The fault the seed set must also reach when the app makes an outside call, as the seed program counts it: a step of
-/// such a call failing by the outside world's seed, so that the call fails, times out or comes back unknown.
-pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 1] = [(
-    "an outside call failing, timing out or coming back unknown",
-    "OutsideStepFailed",
-)];
+/// The faults the seed set must also reach when the app makes an outside call, as the seed program counts them: a step
+/// of such a call failing by the outside world's seed, and a destination answering past a module call's deadline.
+pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 2] = [
+    (
+        "an outside call failing, timing out or coming back unknown",
+        "OutsideStepFailed",
+    ),
+    ("a destination answering slowly", "DestinationsSlow"),
+];
 
 /// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
-/// more than the seeds checked.
-pub const FAULTS_NOT_RUN: [&str; 1] =
-    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
+/// more than the seeds checked. Empty now that every listed fault class and mid-run 2nd-version deploy run in the set.
+pub const FAULTS_NOT_RUN: [&str; 0] = [];
 
 /// How one seed ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +262,21 @@ pub struct SeedModule {
     pub bytes: Vec<u8>,
 }
 
+/// A bundle's source-mode input to `temper-seeds`: hash, stripped source bytes, and compiled modules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedBundleInput {
+    pub bundle: String,
+    pub bytes: Vec<u8>,
+    pub modules: Vec<SeedModule>,
+}
+
+const BUNDLE_PREFIX: &str = "bundle ";
+/// How a line of the seed program's input that holds one steady-input start begins.
+const STEADY_PREFIX: &str = "steady:";
+
+/// One asked move of a steady-input start, as admission's explorer reached it: its record type, action, record and input.
+pub type SteadyAsked = (Name, Name, OpaqueId, Vec<(String, Value)>);
+
 impl SeedInput {
     /// The input for this app of this bundle, or `None` if the app has no canonical bytes.
     pub fn of(bundle: &str, app: &App) -> Option<String> {
@@ -255,10 +285,66 @@ impl SeedInput {
         Some(format!("{bundle}\n{}\n", hex_of(bytes.as_slice())))
     }
 
+    /// The input carrying the bundle's own source bytes (stripped of `parent/` evidence, matching `bundle_hash`), so
+    /// `temper-seeds` loads through `temper-load` without stored binary `App` IR.
+    pub fn of_bundle(bundle: &str, raw_bundle: &[u8]) -> String {
+        let stripped = crate::bundle::split(raw_bundle).bundle;
+        format!("{bundle}\n{BUNDLE_PREFIX}{}\n", hex_of(&stripped))
+    }
+
     /// The line one module of the app adds after it.
     pub fn module(one: &SeedModule) -> String {
         let (module, named) = (one.module.as_str(), one.named.hex());
         format!("{module} {named} {}\n", hex_of(&one.bytes))
+    }
+
+    /// The line one steady-input start adds: `steady`, then for each asked move its record type, action, record, and its
+    /// input's keys and values, each as the IR's canonical bytes in hex. None for a key that is no name, or a value with
+    /// no canonical bytes.
+    pub fn steady(start: &[SteadyAsked]) -> Option<String> {
+        let depth = || DepthLeft::of(RECURSION);
+        let mut line = String::from(STEADY_PREFIX);
+        for (set, action, record, input) in start {
+            let keys: Option<Vec<Name>> = input.iter().map(|(key, _)| Name::parse(key).ok()).collect();
+            let values: Vec<Value> = input.iter().map(|(_, value)| value.clone()).collect();
+            let keys = value_to_ir_bytes(&keys?, depth(), depth()).ok()?;
+            let values = value_to_ir_bytes(&values, depth(), depth()).ok()?;
+            let (set, action, record) = (set.as_str(), action.as_str(), record.as_str());
+            let (keys, values) = (hex_of(keys.as_slice()), hex_of(values.as_slice()));
+            line.push_str(&format!(" {set} {action} {record} {keys} {values}"));
+        }
+        line.push('\n');
+        Some(line)
+    }
+
+    /// The steady-input starts the input holds, each as its line gave it, or why one does not read.
+    pub fn steady_starts(text: &str) -> Result<Vec<Vec<SteadyAsked>>, SeedStepError> {
+        text.lines()
+            .filter(|line| is_steady(line))
+            .map(|line| steady_of(line).ok_or(SeedStepError::InputPastTheApp))
+            .collect()
+    }
+
+    /// If the input carries raw bundle source bytes (`bundle <hex>`), returns `Ok(Some(input))`;
+    /// otherwise returns `Ok(None)` so the caller can fall back to legacy [`Self::read`].
+    pub fn read_bundle(text: &str) -> Result<Option<SeedBundleInput>, SeedStepError> {
+        let mut lines = text.lines();
+        let bundle = lines
+            .next()
+            .filter(|hash| !hash.is_empty())
+            .ok_or(SeedStepError::InputNoHash)?;
+        let line = lines.next().ok_or(SeedStepError::InputNoApp)?;
+        let Some(hex) = line.strip_prefix(BUNDLE_PREFIX) else {
+            return Ok(None);
+        };
+        let modules: Option<Vec<SeedModule>> = lines.filter(|line| !is_steady(line)).map(module_of).collect();
+        let modules = modules.ok_or(SeedStepError::InputPastTheApp)?;
+        let bytes = bytes_of_hex(hex).ok_or(SeedStepError::InputAppNotHex)?;
+        Ok(Some(SeedBundleInput {
+            bundle: bundle.to_string(),
+            bytes,
+            modules,
+        }))
     }
 
     /// The bundle's hash, its app and its modules, read back, or why they do not read.
@@ -269,12 +355,37 @@ impl SeedInput {
             .filter(|hash| !hash.is_empty())
             .ok_or(SeedStepError::InputNoHash)?;
         let hex = lines.next().ok_or(SeedStepError::InputNoApp)?;
-        let modules: Option<Vec<SeedModule>> = lines.map(module_of).collect();
+        let modules: Option<Vec<SeedModule>> = lines.filter(|line| !is_steady(line)).map(module_of).collect();
         let modules = modules.ok_or(SeedStepError::InputPastTheApp)?;
         let bytes = bytes_of_hex(hex).ok_or(SeedStepError::InputAppNotHex)?;
         let app = from_ir_bytes::<App>(&bytes, DepthLeft::of(RECURSION)).map_err(SeedStepError::InputApp)?;
         Ok((bundle.to_string(), app, modules))
     }
+}
+
+/// Whether a line of the seed program's input holds a steady-input start.
+fn is_steady(line: &str) -> bool {
+    line == STEADY_PREFIX || line.starts_with(&format!("{STEADY_PREFIX} "))
+}
+
+/// The asked moves of a steady-input start's line, or nothing if the line is not one.
+fn steady_of(line: &str) -> Option<Vec<SteadyAsked>> {
+    let depth = || DepthLeft::of(RECURSION);
+    let mut words = line.split(' ').skip(1);
+    let mut start = Vec::new();
+    while let Some(set) = words.next() {
+        let (action, record) = (words.next()?, words.next()?);
+        let (keys, values) = (words.next()?, words.next()?);
+        let keys = from_ir_bytes::<Vec<Name>>(&bytes_of_hex(keys)?, depth()).ok()?;
+        let values = from_ir_bytes::<Vec<Value>>(&bytes_of_hex(values)?, depth()).ok()?;
+        if keys.len() != values.len() {
+            return None;
+        }
+        let input = keys.iter().map(|key| key.as_str().to_string()).zip(values).collect();
+        let record = OpaqueId::new(record.to_string());
+        start.push((Name::parse(set).ok()?, Name::parse(action).ok()?, record, input));
+    }
+    Some(start)
 }
 
 /// A module line of the seed program's input, or nothing if the line is not one. Every line past the app is one, so

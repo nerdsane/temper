@@ -1,6 +1,7 @@
 # A canary: the storm's setup makes the install path's mark itself, so an ask it made under it would enter a node
-# while the faults are held. The guard must fail it: the mark is made once, in install.
-# expect: decision 207: of_the_install_path is named once, at scenarios/suite/storm.rs install; it is named at scenarios/suite/storm.rs install, scenarios/suite/storm.rs set_up_before_the_faults
+# while the faults are held. The guard must fail it: the mark is made only in install and in a_held_setup_move (the
+# held start of a scenario's written setup moves, focus's (a) ruling on decision 207, a Forum post).
+# expect: decision 207: of_the_install_path is named once, at scenarios/suite/storm.rs a_held_setup_move, scenarios/suite/storm.rs install; it is named at scenarios/suite/storm.rs a_held_setup_move, scenarios/suite/storm.rs install, scenarios/suite/storm.rs set_up_before_the_faults
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
 index 85f79700a..22b601b9f 100644
 --- a/scenarios/suite/storm.rs

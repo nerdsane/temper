@@ -2,7 +2,7 @@
 use super::exec::{ExecTuning, HookMode, JobKind, Op, SimActor};
 use super::{Call, Cluster, Ended, IoId, Operation, Schedule, Step, Tuning, stream_seed};
 use temperd_execution::core::Stage;
-use temperd_ownership::{LEASE_MS, OwnerLookup, owner_key};
+use temperd_ownership::{LEASE_MS, OwnerLookup, lease_key, owner_key};
 use temperd_storage::names::parse_key;
 
 mod execution;
@@ -20,7 +20,8 @@ pub use messaging::{
 pub use swarm::{ExecKind, Kind, MessagingKind, StormKind, Swarm, TimerKind, WakeKind};
 pub use tours::{
     evict_and_reuse, listing_gap, pipeline_tour, read_during_check, restart_after_eviction,
-    superseded_owner, tour,
+    spill_onto_a_reset_log, startup_foreign, startup_recovers, startup_refused, superseded_owner,
+    tour,
 };
 
 /// Claim `actor` on `node` and run all I/O to completion.
@@ -633,8 +634,9 @@ fn recover(c: &mut Cluster, rng: &mut Schedule, mut next_call: u64) -> Result<()
             if tries > 12 {
                 return Err(format!("{actor} never became available"));
             }
-            // A skewed clock can leave a dead peer's lease looking live for a while.
-            c.step(Step::Advance(c.timing().lease_ms))?;
+            // A skewed clock can leave a dead peer's lease looking live for a while: as long as the farthest skew any
+            // machine has had, past the lease itself (t-v2-storm-recover-waits-less-than-skew).
+            c.step(Step::Advance(c.timing().lease_ms + c.widest_skew_ms()))?;
             c.step(Step::Timer(LAST_NODE))?;
             c.drain(rng)?;
             if !c.live(LAST_NODE) {

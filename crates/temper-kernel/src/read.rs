@@ -82,6 +82,30 @@ impl UnderPolicy {
     pub const fn authority(&self) -> &Authority {
         &self.authority
     }
+
+    /// A policy handle prepared for repeated reads of `record` by `caller` at `at` (S-POLICY-02, S-READ-02).
+    /// Every row still passes through [`AuthorizedRead::mint`] and this authorizer's [`Authorizer::readable`].
+    pub(crate) fn for_list(&self, record: &Name, caller: &Principal, at: ReadAt<'_>) -> Option<Self> {
+        if !self.authority.lets_act(caller) {
+            return None;
+        }
+        let template = ReadRequest::for_record(
+            caller,
+            at.cause,
+            at.now.clone(),
+            RequestResource {
+                record: record.clone(),
+                id: OpaqueId::new(String::new()),
+                fields: BTreeMap::new(),
+            },
+            &self.authority,
+        );
+        let authorizer = self.authorizer.for_list(&template)?;
+        Some(Self {
+            authorizer,
+            authority: self.authority.clone(),
+        })
+    }
 }
 
 /// One record's stored value at a named position of its actor's log, which the authorizer may be asked about.
@@ -169,6 +193,9 @@ impl AuthorizedRead {
                 why: String::from("no host has handed this machine an authorizer"),
             };
         };
+        if !under.authority.lets_act(caller) {
+            return Minted::Refused;
+        }
         let StoredRecord {
             record,
             id,
@@ -226,6 +253,9 @@ impl AuthorizedRead {
 
 /// What decided a read the authorizer refused this caller, which is all its refusal may say of it (S-POLICY-06).
 pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
+    if !under.authority.lets_act(caller) {
+        return DecidedBy::NoStatement;
+    }
     let resource = RequestResource {
         record: stored.record,
         id: stored.id,
@@ -273,6 +303,9 @@ pub(crate) fn read_of_nothing(
     let Some(under) = under else {
         return ReadOfNothing::MayHear;
     };
+    if !under.authority.lets_act(caller) {
+        return ReadOfNothing::Refused;
+    }
     let asked = request_of_nothing(record, id, caller, at, under);
     match under.authorizer.of_nothing().authorizer().readable(&asked) {
         ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
@@ -288,6 +321,9 @@ pub(crate) fn decided_read_of_nothing(
     at: ReadAt<'_>,
     under: &UnderPolicy,
 ) -> DecidedBy {
+    if !under.authority.lets_act(caller) {
+        return DecidedBy::NoStatement;
+    }
     let asked = request_of_nothing(record, id, caller, at, under);
     under.authorizer.of_nothing().authorizer().read_decided_by(&asked)
 }

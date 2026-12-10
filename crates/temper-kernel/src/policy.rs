@@ -47,19 +47,40 @@ impl Authority {
         Self { grants }
     }
 
+    /// Whether this caller may act here at all: an anonymous caller never acts under an app's policy (S-AUTH-02,
+    /// S-POLICY-11; share links act as ordinary verified principals with grants).
+    pub fn lets_act(&self, who: &Principal) -> bool {
+        !matches!(who.kind(), CallerKind::Anonymous)
+    }
+
     /// What this caller may read of an app's policy sheet (S-POLICY-08), from the record of the verdict the app is
-    /// served under: all of it, for its approver, and otherwise what anyone holding its id may read, each action it
-    /// publishes with its shape (S-TENANT-02). No statement can say more yet: `docs/NOT-WIRED.md`.
-    pub fn sheet_for<'a>(&self, who: &Principal, record: &'a VerdictRecord) -> &'a [String] {
-        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Approver);
-        if self
-            .grants
-            .iter()
-            .any(|grant| grant.holder == *who.id() && gives_all(grant))
-        {
+    /// served under: all of it, for whoever holds its approver's grants by the policy step's own rule
+    /// ([`holds_the_grants_of`]), and otherwise what anyone holding its id may read, each action it publishes with its
+    /// shape (S-TENANT-02). No statement can say more yet: `docs/NOT-WIRED.md`.
+    /// A caller whose credential caps its roles (`only_roles`, S-AUTH-08) reads only that: the approver's grant is no
+    /// role, so no cap names it, and a cap only narrows, so it fails closed.
+    pub fn sheet_for<'a>(
+        &self,
+        who: &Principal,
+        only_roles: Option<&[Name]>,
+        record: &'a VerdictRecord,
+    ) -> &'a [String] {
+        if self.sees_whole_sheet(who, only_roles) {
             return &record.sheet;
         }
         &record.published
+    }
+
+    /// Whether this principal reads the app's whole sheet, which only an approver acting with all its roles does; anyone
+    /// else reads what the app publishes (S-TENANT-02).
+    pub fn sees_whole_sheet(&self, who: &Principal, only_roles: Option<&[Name]>) -> bool {
+        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Approver);
+        let holder = holds_the_grants_of(who);
+        only_roles.is_none()
+            && self
+                .grants
+                .iter()
+                .any(|grant| Some(&grant.holder) == holder && gives_all(grant))
     }
 
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else, and they are
@@ -85,21 +106,31 @@ impl Authority {
             groups,
             roles,
             owner: false,
+            only_roles: None,
         }
     }
+}
+
+/// The principal of a move, capped by the roles its credential claims (S-AUTH-08): whoever presented a cap, person or
+/// agent, on a binding that requires one. A read builds its principal uncapped, reading as its subject in its one app;
+/// capping reads too is building [`ReadRequest`]'s principal through this, which the authorizer already honours.
+fn capped(mut principal: RequestPrincipal, only_roles: Option<&[Name]>) -> RequestPrincipal {
+    principal.only_roles = only_roles.map(<[Name]>::to_vec);
+    principal
 }
 
 /// Whose grants this principal holds at the authorizer. An agent acting for a person holds that person's roles and groups, and
 /// none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
 /// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
-/// The app's control actor reads its maker by this too, so an agent for the maker brings its first bundle (B1).
+/// The app's control actor reads its maker by this too, so an agent for the maker brings its first bundle (B1). An
+/// anonymous caller shares its id with every other, so a grant held by that id gives none of them anything: they hold
+/// only what a link or everyone does (S-POLICY-11).
 pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
         CallerKind::AgentForPerson => who.person(),
-        CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => {
-            Some(who.id())
-        }
+        CallerKind::Anonymous => None,
+        CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Hook => Some(who.id()),
     }
 }
 
@@ -123,6 +154,10 @@ pub struct RequestPrincipal {
     /// authorizer still reads it, for the frozen scenarios and fixtures that build a request by hand, and it goes with them
     /// (run/unit-notes/new-dst-design.md's deletion row).
     pub owner: bool,
+    /// The roles a caller's credential claims (S-AUTH-08), which narrow what its permits count by: only one naming a
+    /// role it holds and claims, or an agent's kind its binding lists; never one to a caller's kind, an imported app, a
+    /// group or the owners. Forbids apply as always. None is no cap.
+    pub only_roles: Option<Vec<Name>>,
 }
 
 /// The one place record data sits in a request.
@@ -171,6 +206,13 @@ impl PolicyRequest {
         authority: &Authority,
     ) -> Self {
         Self::on_fields(one, action, fields, authority)
+    }
+
+    /// The same request, asked by an agent hired for only these roles, if it is one (S-AUTH-08).
+    #[must_use]
+    pub fn capped(mut self, only_roles: Option<&[Name]>) -> Self {
+        self.principal = capped(self.principal, only_roles);
+        self
     }
 
     fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
@@ -324,7 +366,7 @@ pub enum DecidedBy {
         statement: String,
         on_condition: bool,
     },
-    /// No statement permits it, so there is none to name.
+    /// No statement permits it, or none may (`Authority::lets_act`), so there is none to name.
     NoStatement,
     /// The policy could not decide.
     Undecided,
@@ -351,6 +393,16 @@ pub trait Authorizer: Debug + Send {
     /// the record's type declares. This authorizer can write nothing: a move's records go through the authorizer itself (S-AUTH-04).
     /// It comes as a machine holds its authorizer, in `commit.rs` (decision 99).
     fn of_nothing(&self) -> StatelessAuthorizer<'_>;
+    /// An authorizer prepared for repeated reads of one record type by one caller at one time (S-POLICY-02, S-READ-02).
+    /// Must return identical [`ReadAnswer`]s to [`Self::readable`] for every request, including missing-field
+    /// intersections, budget limits, and engine errors. None keeps calling this authorizer directly. It has no default, so an
+    /// authorizer that wraps another says whether it passes the inner authorizer's on: a wrapper without it lost the list
+    /// authorizer in production and asked Cedar of every row (9 December 2026).
+    fn for_list(&self, template: &ReadRequest) -> Option<alloc::boxed::Box<dyn Authorizer>>;
+    /// An authorizer that authorizes only this bundle's declared conversions for `MoveMachine::conversions` (S-EVOLVE-02),
+    /// typed separately from app moves so no action name collides with conversion authorization. No default, as with
+    /// [`Self::for_list`].
+    fn for_conversion(&self) -> Option<alloc::boxed::Box<dyn Authorizer>>;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no

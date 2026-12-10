@@ -20,8 +20,15 @@ module timer_firing_scenarios {
     .expect(safety and s.saved.rows.get(1).retries == 0 and s.saved.rows.get(1).attempt == 1 and s.saved.rows.get(1).deadline == 2)
   run f3RetryFiresAgainTest = f3FailureSpendsRetryTest.then(learn).then(tick).then(startTimer(1))
     .expect(safety and s.cur.attempt == 1).then(succeed).expect(safety and s.saved.fired == Set(1))
+  // A give-up keeps the row, due now, so the actor hears of it in a run of its own.
   run f3LastFailureGivesUpTest = init.then(setAndStore(1, 1, 1, 0)).then(tick).then(startTimer(1)).then(failRun).then(retryRun(1))
-    .expect(safety and s.saved.rows.get(1).gen == 0 and s.saved.gaveUp == Set(1))
+    .expect(safety and s.saved.rows.get(1).gen == 1 and s.saved.rows.get(1).deadline == 1 and s.saved.gaveUp == Set(1))
+  run f3GiveUpRunEndsTheTimerTest = f3LastFailureGivesUpTest.then(startTimer(1)).expect(safety and s.cur.attempt == 0)
+    .then(succeed).expect(safety and s.saved.rows.get(1).gen == 0 and s.saved.fired == Set())
+  // A failed give-up run spends nothing and waits for the backoff.
+  run f3FailedGiveUpWaitsTest = f3LastFailureGivesUpTest.then(startTimer(1)).then(failRun).then(retryRun(1))
+    .expect(safety and s.saved.rows.get(1).gen == 1 and s.saved.rows.get(1).retries == 0
+      and s.saved.rows.get(1).attempt == 0 and s.saved.rows.get(1).deadline == 2)
   // F4: a crash during the handler fires it again and spends nothing.
   run f4CrashSpendsNoRetryTest = init.then(setAndStore(1, 1, 1, 1)).then(tick).then(startTimer(1)).then(crash)
     .expect(safety and s.saved.rows.get(1).retries == 1)
@@ -69,6 +76,8 @@ module timer_firing_scenarios {
   run ctlDeleteAtStartTest = initMut("DELETE_AT_START").then(setAndStore(1, 1, 1, 0)).then(tick).then(startTimer(1)).then(crash).expect(not(noTimerLost))
   run ctlSpendAtStartTest = initMut("SPEND_AT_START").then(setAndStore(1, 1, 1, 1)).then(tick).then(startTimer(1)).then(crash).expect(not(retriesAccountedFor))
   run ctlNoRetrySpendTest = initMut("NO_RETRY_SPEND").then(setAndStore(1, 1, 1, 1)).then(tick).then(startTimer(1)).then(failRun).then(retryRun(1)).expect(not(retriesAccountedFor))
+  run ctlDeleteOnGiveUpTest = initMut("DELETE_ON_GIVE_UP").then(setAndStore(1, 1, 1, 0)).then(tick).then(startTimer(1)).then(failRun).then(retryRun(1))
+    .then(store).expect(not(noTimerLost))
   run ctlRetryForeverTest = initMut("RETRY_FOREVER").then(setAndStore(1, 1, 1, 0)).then(tick).then(startTimer(1)).then(failRun).then(retryRun(1)).expect(not(retriesBounded))
   run ctlNoBackoffTest = initMut("NO_BACKOFF").then(setAndStore(1, 1, 1, 1)).then(tick).then(startTimer(1)).then(failRun).then(retryRun(1)).expect(not(retryWaitsForBackoff))
   run ctlKeepFailedWritesTest = initMut("KEEP_FAILED_WRITES").then(setAndStore(1, 1, 1, 1)).then(send(2)).then(startMessage).then(handlerSet(2, 3, 0)).then(failRun).expect(not(failedWritesUndone))

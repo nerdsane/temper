@@ -1136,7 +1136,7 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, 
 /// serves what the release before admitted (S-EVOLVE-04). Any other is refused by its number. A release that moves
 /// `IR_VERSION` on writes the reader of the one it leaves behind (`before`), or does not build.
 pub const READS: &[IrVersion] = &[IR_VERSION, IrVersion(before::VERSION)];
-const _: () = assert!(before::VERSION + 1 == IR_VERSION.0);
+const _: [(); 1] = [(); if before::VERSION + 1 == IR_VERSION.0 { 1 } else { 0 }];
 
 /// Why stored bytes were not read as an app.
 #[derive(Debug)]

@@ -215,10 +215,10 @@ fn loops_here(input: i64) -> i64 {
 }
 
 /// The instructions one call of [`LOOPS`] spends on the node's engine as admission builds it, at opt-level 3. Built at
-/// opt-level s, as admission did until 25 November 2026, it spent 73796. The fuel a module spends is what its call's
-/// ceiling counts, so this number is which modules fit. It pins the instructions, not the level: a level that builds
-/// this loop to the same code passes too.
-const LOOPS_FUEL: u64 = 36920;
+/// opt-level s, as admission did until 25 November 2026, it spent 73796, and built with overflow checks off, as it did
+/// until 7 December 2026, 36920. The fuel a module spends is what its call's ceiling counts, so this number is which
+/// modules fit. It pins the instructions, not the level: a level that builds this loop to the same code passes too.
+const LOOPS_FUEL: u64 = 36954;
 
 /// A module's work spends the instructions admission's build of it spends, answering what the same Rust gives here: the
 /// pinned rustc and engine make the count one number, which moves only when how admission builds a module or how the

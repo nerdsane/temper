@@ -5,14 +5,14 @@
 # (checks/dst-guards/runtime-canary.sh).
 # expect-panic: getrandom drew from the machine where the determinism SDK draws from a seed
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index 00cd27fdb..de7f3cdf4 100644
+index 6cc2698d1a..72a1c206b6 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -3194,6 +3194,7 @@ impl<M: MakesMachine> Sim<M> {
+@@ -3603,6 +3603,7 @@ impl<M: MakesMachine> Sim<M> {
      /// here is a second look that passes at once within that life of the node.
      pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
          self.refuse_while_held("Sim::call", actor, body)?;
 +        let _drawn = temper_egress::vault::drawn_on_this_host();
-         let up = self.up().first().copied();
-         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
-         let from = up.filter(|_| lost).unwrap_or(from);
+         self.call_in(from, (actor, body), None, scenario)
+     }
+ 

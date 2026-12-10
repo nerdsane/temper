@@ -20,6 +20,10 @@
 //! its sender gave name. Its receiver decides it as any first move, so on a record that is there it is
 //! refused and writes nothing, and a make if missing that hears so goes on by the path its sender declared for applied.
 //!
+//! A grant's follow-on is a message too (S-IR-04): it goes to the app's control actor, which decides it as a change of
+//! the app's grants under the key its sender's commit stored ([`GrantCopy`]), and answers it as any receiver does, so its
+//! sender takes the path it declared for that end (S-POLICY-03).
+//!
 //! What other units build on this: a message's receiver is the id it names, since no message yet reaches a child of
 //! another actor's group, and a message to another app and a module are not delivered here (S-WORK-06, S-MODULE-11),
 //! so their follow-ons wait in their commit. An outside call goes by [`effects`](crate::effects).
@@ -39,11 +43,14 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
+use super::checkpoint::CheckpointForm;
 use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
+use crate::caller::CauseStanding;
 use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
+use crate::control::{CONTROL_ACTOR, GrantAsked};
 use crate::dedup::{Settled, minted_id, outcome_key};
 use crate::log::{
     Reader, malformed, put_bytes, put_text, read_follow_on, read_value, write, write_follow_on, write_value,
@@ -68,6 +75,7 @@ const fn is_work(follow_on: &Planned<Value>) -> bool {
             | Planned::GiveUp { .. }
             | Planned::Make { .. }
             | Planned::MakeMinted { .. }
+            | Planned::Grant { .. }
     )
 }
 
@@ -89,6 +97,8 @@ pub(in crate::commit) struct Pending {
     /// That commit's time, from which a message's bound is counted.
     at: Time,
     principal: Principal,
+    /// Whether that commit's cause may change an app itself (S-AUTH-02), which a grant it asks is decided under.
+    standing: CauseStanding,
     trace_context: Vec<u8>,
     control_position: u64,
 }
@@ -107,11 +117,12 @@ impl Pending {
         write(&self.principal, out)?;
         put_bytes(&self.trace_context, out)?;
         write_u64(self.control_position, out);
-        Ok(())
+        self.standing.put(out)
     }
 
-    /// Reads the form [`Self::put`] writes.
-    pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    /// Reads the form [`Self::put`] writes, or, from a checkpoint of the form before (`Before`), the one it wrote
+    /// before the standing, whose cause reads as one that may not change apps.
+    pub(super) fn read(reader: &mut Reader<'_>, form: CheckpointForm) -> Result<Self, InputError> {
         Ok(Self {
             position: reader.number()?,
             step: reader.number()?,
@@ -123,6 +134,10 @@ impl Pending {
             principal: reader.read()?,
             trace_context: reader.bytes()?,
             control_position: reader.number()?,
+            standing: match form {
+                CheckpointForm::Ours => CauseStanding::read(reader)?,
+                CheckpointForm::Before => CauseStanding::MayNot,
+            },
         })
     }
 
@@ -157,8 +172,41 @@ impl Pending {
     const fn is_message(&self) -> bool {
         matches!(
             self.follow_on,
-            Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. }
+            Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. } | Planned::Grant { .. }
         )
+    }
+
+    /// The grant a grant's follow-on asks its app's control actor to give or take, if its holder is a user, as the
+    /// library's type has it (S-IR-04), and its scope one record: the text of its id, or the id itself.
+    fn grant_asked(&self) -> Option<(bool, GrantAsked)> {
+        let Planned::Grant {
+            gives,
+            holder: Value::User(holder),
+            what,
+            scope,
+            expiry,
+            budget,
+            ..
+        } = &self.follow_on
+        else {
+            return None;
+        };
+        let scope = match scope {
+            None => None,
+            Some(Value::Id { id, .. }) => Some(Value::Text(String::from(id.as_str()).into())),
+            Some(text @ Value::Text(_)) => Some(text.clone()),
+            Some(_) => return None,
+        };
+        Some((
+            *gives,
+            GrantAsked {
+                holder: holder.clone(),
+                gives: what.clone(),
+                scope,
+                expiry: expiry.clone(),
+                budget: budget.clone(),
+            },
+        ))
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
@@ -176,31 +224,30 @@ impl Pending {
             trace_context: self.trace_context.clone(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: self.standing,
+            asked: None,
         }
     }
 
     /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
     fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        let Some((set, to)) = self.receiver() else {
-            return Ok(None);
-        };
-        let asks = match &self.follow_on {
-            // A make is its type's initial action, asked of the record its id names: on a record that is there it is
-            // refused as any first move there is, writing nothing, and its sender reads that by its own commit. Either
-            // moves a record of the type its id is of, whose action it names (S-IR-05).
-            Planned::Message { action, input, .. } | Planned::Make { action, input, .. } => {
-                Asks::Move(Box::new(self.move_of((set.clone(), action.clone()), to.clone(), input)))
-            }
-            Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
-            // Pending work holds a minted make as the make to its minted id (`as_it_goes`), so none goes as this.
-            Planned::Intent { .. }
-            | Planned::ToOtherApp { .. }
-            | Planned::ArmTimer { .. }
-            | Planned::CancelTimer { .. }
-            | Planned::OutsideCall { .. }
-            | Planned::ModuleCall { .. }
-            | Planned::Grant { .. }
-            | Planned::MakeMinted { .. } => return Ok(None),
+        let asks = if let Planned::Grant { .. } = &self.follow_on {
+            let Some((gives, grant)) = self.grant_asked() else {
+                return Ok(None);
+            };
+            Asks::Grant(Box::new(GrantAsks {
+                gives,
+                grant,
+                principal: self.principal.clone(),
+                standing: self.standing,
+                trace_context: self.trace_context.clone(),
+            }))
+        } else {
+            let Some((set, to)) = self.receiver() else {
+                return Ok(None);
+            };
+            self.asks_of(set, to)?
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
             return Ok(None);
@@ -219,6 +266,31 @@ impl Pending {
             asks,
         };
         Ok(Some(copy.to_bytes()?))
+    }
+
+    /// What a copy of this message asks of the record it goes to.
+    fn asks_of(&self, set: &Name, to: &OpaqueId) -> Result<Asks, MachineError> {
+        Ok(match &self.follow_on {
+            // A make is its type's initial action, asked of the record its id names: on a record that is there it is
+            // refused as any first move there is, writing nothing, and its sender reads that by its own commit. Either
+            // moves a record of the type its id is of, whose action it names (S-IR-05).
+            Planned::Message { action, input, .. } | Planned::Make { action, input, .. } => {
+                Asks::Move(Box::new(self.move_of((set.clone(), action.clone()), to.clone(), input)))
+            }
+            Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
+            // Pending work holds a minted make as the make to its minted id (`as_it_goes`), so none goes as this, and a
+            // grant goes to the control actor, never to a record.
+            Planned::Intent { .. }
+            | Planned::ToOtherApp { .. }
+            | Planned::ArmTimer { .. }
+            | Planned::CancelTimer { .. }
+            | Planned::OutsideCall { .. }
+            | Planned::ModuleCall { .. }
+            | Planned::Grant { .. }
+            | Planned::MakeMinted { .. } => {
+                return Err(MachineError(String::from("only a message to a record asks a record")));
+            }
+        })
     }
 }
 
@@ -245,6 +317,20 @@ enum Asks {
     Move(Box<MoveRequest>),
     /// To give up this value of a unique key, for the actor that sent it (S-COMMIT-04). It runs no action of the app's.
     GiveUp(Slot),
+    /// Of the app's control actor: to give this grant, or take it, for the move of this principal that asked it (S-IR-04).
+    Grant(Box<GrantAsks>),
+}
+
+/// What a grant's copy asks of the app's control actor.
+struct GrantAsks {
+    gives: bool,
+    grant: GrantAsked,
+    principal: Principal,
+    /// Whether that move's cause may change an app itself: the control actor decides the grant as that cause's direct
+    /// change would be (S-AUTH-02, S-POLICY-09).
+    standing: CauseStanding,
+    /// The trace of the move that asked it, which the control actor's commit of it joins.
+    trace_context: Vec<u8>,
 }
 
 impl Copy {
@@ -265,6 +351,14 @@ impl Copy {
             Asks::GiveUp(slot) => {
                 out.push(b'u');
                 put_bytes(&slot.0, &mut out)?;
+            }
+            Asks::Grant(asks) => {
+                out.push(b'g');
+                out.push(u8::from(asks.gives));
+                asks.grant.write(&mut out)?;
+                write_value(&Value::Principal(asks.principal.clone()), &mut out)?;
+                asks.standing.put(&mut out)?;
+                put_bytes(&asks.trace_context, &mut out)?;
             }
         }
         Ok(out)
@@ -288,6 +382,38 @@ impl Copy {
         let asks = match reader.byte()? {
             b'm' => Asks::Move(Box::new(MoveRequest::from_bytes(&reader.bytes()?)?)),
             b'u' => Asks::GiveUp(Slot(reader.bytes()?)),
+            b'g' => {
+                let gives = match reader.byte()? {
+                    0 => false,
+                    1 => true,
+                    _ => {
+                        return Err(InputError::Malformed {
+                            reading: "whether a grant's copy gives",
+                        }
+                        .into());
+                    }
+                };
+                let grant = GrantAsked::read(&mut reader)?;
+                let Value::Principal(principal) = read_value(&mut reader)? else {
+                    return Err(InputError::Malformed {
+                        reading: "whose move a grant's copy is",
+                    }
+                    .into());
+                };
+                // A copy a build before the standing sent ends here: its cause reads as one that may not change apps.
+                let (standing, trace_context) = if reader.finished().is_ok() {
+                    (CauseStanding::MayNot, Vec::new())
+                } else {
+                    (CauseStanding::read(&mut reader)?, reader.bytes()?)
+                };
+                Asks::Grant(Box::new(GrantAsks {
+                    gives,
+                    grant,
+                    principal,
+                    standing,
+                    trace_context,
+                }))
+            }
             _ => {
                 return Err(malformed("what a copy of a message asks").into());
             }
@@ -398,6 +524,7 @@ impl LogSoFar {
                     of_type: own.record.clone(),
                     at: commit.commit_time.clone(),
                     principal: commit.principal.clone(),
+                    standing: commit.standing,
                     trace_context: commit.trace_context.clone(),
                     control_position: commit.control_position,
                 },
@@ -456,7 +583,7 @@ impl LogSoFar {
         for one in self.pending.values() {
             next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
         }
-        if self.effects.waits() || self.calls.first().is_some() {
+        if self.has_outside_work() {
             let again = now_ms.saturating_add(EFFECT_WAKE_AFTER.value().0);
             next = next.min(self.wake_due.filter(|due| *due > now_ms).unwrap_or(again));
         }
@@ -478,8 +605,12 @@ impl MoveMachine {
         self.own_name.as_deref().unwrap_or(me)
     }
 
-    /// The name a send reaches this message's receiver by: what the actor names for its type and id, as on a node.
+    /// The name a send reaches this message's receiver by: what the actor names for its type and id, as on a node. A
+    /// grant's goes to the control actor only when it names what a grant needs, as its copy does.
     fn receiver_name(&self, message: &Pending) -> Option<String> {
+        if let Planned::Grant { .. } = message.follow_on {
+            return message.grant_asked().map(|_| String::from(CONTROL_ACTOR));
+        }
         let (record, id) = message.receiver()?;
         Some(name_to_send_to(self.table.app(), record, id))
     }
@@ -535,15 +666,15 @@ impl MoveMachine {
     /// the run's own commit left it. That commit may ask more work, an intent, a message, an outside call or a module call,
     /// and set a wake-up for it, which a wake-up worked out before the run would take back (DST findings 225).
     fn wake_for_what_is_left(&self, now_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-        let after = LogSoFar::read(self.table.app(), txn)?;
-        let left = after.has_work_pending() || after.effects.waits() || after.calls.first().is_some();
+        let after = self.log_so_far(txn)?;
+        let left = after.has_work_pending() || after.has_outside_work();
         set_wake(left.then_some(now_ms), txn)
     }
 
     /// The host has spent the wake-up's retries on a run that failed. No intent or message is ended by that, so with any
     /// pending the wake-up goes back, a wait later.
     pub(super) fn wake_gave_up(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
+        let log = self.log_so_far(txn)?;
         if !log.has_work_pending() {
             return self.on_wake(txn);
         }
@@ -589,13 +720,13 @@ impl MoveMachine {
                 (paths, *if_missing)
             }
             Planned::GiveUp { .. } => (&no_paths, false),
+            Planned::Grant { paths, .. } => (paths, false),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
             | Planned::ArmTimer { .. }
             | Planned::CancelTimer { .. }
             | Planned::OutsideCall { .. }
-            | Planned::ModuleCall { .. }
-            | Planned::Grant { .. } => return Err(MachineError(String::from("only a message ends as a message"))),
+            | Planned::ModuleCall { .. } => return Err(MachineError(String::from("only a message ends as a message"))),
         };
         let path = match &ended {
             MessageEnded::Applied => &paths.applied,
@@ -647,13 +778,13 @@ impl MoveMachine {
     /// failure to decide it commits nothing and says nothing, so it is never taken for a refusal.
     pub(super) fn receive(&mut self, bytes: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let copy = Copy::from_bytes(bytes)?;
-        let log = LogSoFar::read(self.table.app(), txn)?;
+        let log = self.log_so_far(txn)?;
         let now = log.commit_time(txn.now());
         let too_late = ms_of(&now)? >= ms_of(&copy.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0);
         if too_late || self.serving.control_position < copy.control_position {
             return Ok(Vec::new());
         }
-        let ended = match log.answering(&copy.key, &now)? {
+        let ended = match log.answering(&copy.key, &now, txn)? {
             Some(entry) => match &entry.settled {
                 Settled::Applied => MessageEnded::Applied,
                 Settled::Refused(reason) => MessageEnded::Refused { reason: reason.clone() },
@@ -670,6 +801,8 @@ impl MoveMachine {
                     self.commit_claim_fact(log.next_position, &log, how, fact, txn)?;
                     MessageEnded::Applied
                 }
+                // A grant's copy goes to the control actor alone, which decides it there ([`GrantCopy`]).
+                Asks::Grant(_) => return Ok(Vec::new()),
                 Asks::Move(request) => {
                     // The receiver's move reads the record that sent it, as this kernel wrote it in the copy.
                     let carried = Carried {
@@ -705,7 +838,7 @@ impl MoveMachine {
     /// a commit a lost tail once held at that position, finds nothing. The next message to that receiver goes now.
     pub(super) fn hear(&mut self, bytes: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let answer = Answer::from_bytes(bytes)?;
-        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        let mut log = self.log_so_far(txn)?;
         let place = (answer.outcome.sent_at, answer.outcome.step);
         let ended = log.pending.get(&place);
         if !ended.is_some_and(|one| one.is_message() && one.key == answer.key) {
@@ -727,10 +860,78 @@ impl MoveMachine {
                 .transpose()?
                 .flatten()
         };
-        if let Some((to, body)) = next {
+        // While its app is held (S-EVOLVE-15) the next waits in the log, and goes from the wake-up once the app is served.
+        if let Some((to, body)) = next.filter(|_| !self.held) {
             txn.send(&to, message.position, body)?;
         }
         self.end_message(log, &message, answer.outcome.ended, txn)?;
         Ok(Vec::new())
+    }
+}
+
+/// A grant's follow-on as a copy of it reaches the app's control actor (S-IR-04): the grant it asks given or taken, for
+/// whose move, under the key its sender's commit stored, which the control actor's commit of it stores in turn, so a
+/// copy sent again is answered from that commit (S-COMMIT-03).
+pub(crate) struct GrantCopy {
+    pub(crate) key: CommitKey,
+    pub(crate) gives: bool,
+    pub(crate) grant: GrantAsked,
+    pub(crate) principal: Principal,
+    pub(crate) standing: CauseStanding,
+    pub(crate) trace_context: Vec<u8>,
+    from: String,
+    sent_at: u64,
+    step: u64,
+    at: Time,
+}
+
+impl GrantCopy {
+    /// The grant these bytes ask, if they are a copy of a message that asks one.
+    pub(crate) fn of(bytes: &[u8]) -> Result<Option<Self>, MachineError> {
+        if bytes.first() != Some(&b'd') {
+            return Ok(None);
+        }
+        let copy = Copy::from_bytes(bytes)?;
+        let Asks::Grant(asks) = copy.asks else {
+            return Ok(None);
+        };
+        let GrantAsks {
+            gives,
+            grant,
+            principal,
+            standing,
+            trace_context,
+        } = *asks;
+        Ok(Some(Self {
+            key: copy.key,
+            gives,
+            grant,
+            principal,
+            standing,
+            trace_context,
+            from: copy.from,
+            sent_at: copy.sent_at,
+            step: copy.step,
+            at: copy.at,
+        }))
+    }
+
+    /// Is it past the bound its sender's copies keep, at this time? Then it is dropped unanswered, as any receiver drops
+    /// one, and its sender's message ends unknown.
+    pub(crate) fn too_late(&self, now: &Time) -> Result<bool, MachineError> {
+        Ok(ms_of(now)? >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0))
+    }
+
+    /// How its control actor decided it, on its way back to the actor that sent it: to whom, under which id, and what.
+    pub(crate) fn answer(&self, ended: MessageEnded) -> Result<(String, u64, Vec<u8>), MachineError> {
+        let answer = Answer {
+            key: self.key.clone(),
+            outcome: MessageOutcome {
+                sent_at: self.sent_at,
+                step: self.step,
+                ended,
+            },
+        };
+        Ok((self.from.clone(), self.sent_at, answer.to_bytes()?))
     }
 }

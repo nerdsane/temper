@@ -116,6 +116,7 @@ FIELDS = {
     "reuse": "epoch view",
     "ship": FILE,
     "final_snapshot": FILE,
+    "final_skipped": "",
     "land": FILE,
     "drop": FILE,
     "retry": FILE,
@@ -368,6 +369,10 @@ def storage_journals(args, work):
     events, i = find(journals, "ack")
     prior = [e for e in events[:i] if not (e["kind"] == "land" and e["epoch"] == events[i]["epoch"] and e["txid"] == events[i]["txid"])]
     controls.append(("durable-before-the-object-landed", prior, events[i]))
+    # A close that stored no final snapshot though commits followed the newest one.
+    events, i = find(journals, "final_snapshot")
+    wrong = {"kind": "final_skipped", "node": events[i]["node"], "step": events[i]["step"]}
+    controls.append(("close-without-its-final-snapshot", events[:i], wrong))
     STORAGE.rejects_at(work / "storage-controls", controls)
     print(f"Quint rejected all {len(controls)} false storage journals.", flush=True)
 

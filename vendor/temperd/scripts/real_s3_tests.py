@@ -25,7 +25,6 @@ binaries never hold a real credential. Only `direct`'s tests do, and they write 
 
     --include big          Objects and actors of 128 and 240 MiB. Costs transfer, memory and time.
     --include paced-load   One paced load with a node killed. Thousands of requests.
-    --include bank         apps/bank-actor end to end, with --bank-transfers transfers.
 
 `--list` prints all of that and every test left out with its reason (cost, injected faults, or an answer that wouldn't come from
 S3), with no network and no credentials. A test in a file that nobody has classified isn't run, and fails the run.
@@ -61,7 +60,6 @@ import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 import xml.etree.ElementTree as ET
 
@@ -478,52 +476,6 @@ def classification(exes):
     return unclassified, gone
 
 
-def run_bank(run, proxy_url, transfers, env, target):
-    """apps/bank-actor end to end, with `run_e2e.py`'s verdicts, through the proxy."""
-    began = time.time()
-    before = run.proxy.total()
-    here = ROOT / "apps" / "bank-actor"
-    built = subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4"], cwd=here, env=env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    if built.returncode:
-        run.results.append(("bank", "build", "FAILED", time.time() - began, 0, False))
-        print(built.stderr)
-        return
-    sys.path.insert(0, str(here))
-    import run_e2e
-
-    class ThroughProxy(run_e2e.Started):
-        def __init__(self, out):
-            super().__init__(0, out)
-            self.endpoint = proxy_url
-
-        def container_up(self):
-            pass
-
-    out = run.out / "bank"
-    out.mkdir()
-    exe = str(target / "release" / "bank-actor")
-    args = SimpleNamespace(sabotage="none", accounts=100, transfers=transfers, seed=1, port=0, victim=run_e2e.VICTIM,
-                           call_timeout_ms=run_e2e.CALL_TIMEOUT_MS, out=str(out))
-    started = ThroughProxy(out)
-    began = time.time()
-    verdict, ok = "no verdict", False
-    try:
-        subprocess.run([exe, "certs", "--dir", str(started.scratch / "tls"),
-                        "--nodes", ",".join(map(str, run_e2e.FIRST_NODES + run_e2e.NEW_NODES))], check=True)
-        verdicts = run_e2e.run(args, started, exe, out)
-        red = [name for name, passed in verdicts.lines if not passed]
-        ok = verdicts.all_passed()
-        verdict = "passed" if ok else f"FAILED: {red}"
-    except SystemExit as e:
-        verdict = f"FAILED: {e}"
-    finally:
-        started.remove()
-    run.results.append(("bank", f"{transfers} transfers, one node killed", verdict, time.time() - began,
-                        run.proxy.total() - before, ok))
-    print(f"{clock()}  bank       {verdict}", flush=True)
-
-
 def print_list():
     print("Runs by default:\n\n  direct    crates/s3/tests/real_s3_contract.rs, every test, with no proxy")
     print(f"  contract  crates/s3/tests/real_s3.rs {CONTRACT_TEST}, then {len(ATTACKS)} sabotaged runs")
@@ -534,7 +486,6 @@ def print_list():
     for option, names in OPTIONS.items():
         print(f"\n  {option}:")
         print("\n".join(f"    {name}" for name in names))
-    print("\n  bank:\n    apps/bank-actor/run_e2e.py's run, on a release build")
     print("\nLeft out, and why:")
     for file, tests in UNSUITED.items():
         for name, why in tests.items():
@@ -584,7 +535,7 @@ def write_summary(path, ctx):
         lines += [""]
     lines += ["## Left out on purpose", "", "| Test | Why |", "| --- | --- |"]
     lines += [f"| `{file}::{name}` | {why} |" for file, tests in UNSUITED.items() for name, why in tests.items()]
-    not_included = [o for o in (*OPTIONS, "bank") if o not in args.include]
+    not_included = [o for o in OPTIONS if o not in args.include]
     lines += ["", f"Not asked for with `--include`: {', '.join(not_included) or 'none'}.", "",
               "## Read before trusting this", "",
               "- Everything but `direct` went through a proxy in Python with a new connection per request, so no time here is S3's.",
@@ -602,9 +553,7 @@ def main():
     parser.add_argument("--prefix", help="required. Everything goes under a fresh folder inside this")
     parser.add_argument("--endpoint", help="another server instead of s3.<region>.amazonaws.com, such as a LocalStack")
     parser.add_argument("--out", help="where the summary and logs go. A new folder under the target directory if not given")
-    parser.add_argument("--include", action="append", default=[], choices=[*OPTIONS, "bank"], help="what's left out unless asked for")
-    parser.add_argument("--bank-transfers", type=int, default=1000,
-                        help="below about 500 the load can end before the kill, and the kill's verdict fails for that reason")
+    parser.add_argument("--include", action="append", default=[], choices=[*OPTIONS], help="what's left out unless asked for")
     parser.add_argument("--filter", default="", help="run only the tests with this text in their names")
     parser.add_argument("--keep", action="store_true", help="leave the run's objects in the bucket")
     parser.add_argument("--proxy-port", type=int, default=45790, help="built into the tests, so a change rebuilds them")
@@ -714,8 +663,6 @@ def main():
                 for name in OPTIONS[option]:
                     if args.filter in name:
                         run.test(option, exes[FILE_OF_OPTION[option]], name, env, limit=3600)
-        if "bank" in args.include:
-            run_bank(run, proxy_url, args.bank_transfers, env, target)
     except BaseException as e:
         ctx["stopped"] = f"{type(e).__name__}: {e}"
         print(f"stopped early: {ctx['stopped']}", file=sys.stderr)

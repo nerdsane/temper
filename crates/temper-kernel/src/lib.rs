@@ -50,7 +50,7 @@ pub mod status;
 use alloc::{string::String, vec::Vec};
 
 use crate::policy::AuthorizerFactory;
-use crate::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
+use crate::scope::{ActorId, ActorScope, AppId, InputError, RunningScope, ScopeHandle};
 use crate::start::{NotRecovered, ReadAnswer, StartFailure, StartRead, StoreSaid};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
@@ -80,6 +80,15 @@ pub trait Txn {
     /// which the host sends under this machine's own scope. `Err` means it was not written, so the run fails as it
     /// would for a row (decision 164 (v)).
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError>;
+    /// A message to `to` of another app of this machine's tenant, leaving with this transaction's changes or not at
+    /// all (S-LOG-06). The host names it under this machine's own tenant, so no message leaves the tenant. A
+    /// transaction that sends to no other app keeps this refusal.
+    fn send_to_app(&mut self, app: AppId, to: &ActorId, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
+        let _ = (app, to, id, body);
+        Err(MachineError(String::from(
+            "this transaction sends no message to another app",
+        )))
+    }
     /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
@@ -101,6 +110,11 @@ pub enum NodeRow {
     Counts,
     /// The deploy of a bundle with converters, as eight bytes, which a background pass follows.
     Pass,
+    /// A hold or serve of the app, as eight bytes, which a pass takes to every actor of it before it is answered
+    /// (S-EVOLVE-15).
+    Settle,
+    /// The last hold or serve of the app whose pass has reached every actor of it from this node, as eight bytes.
+    Settled,
     /// This actor's start hook waits for its app's pointer.
     Waiting,
     /// This actor's start hook waits for its app's grants: what names it to its node, whose program asks for them once.
@@ -257,6 +271,11 @@ pub trait ActorMachine {
     }
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
+    /// Whether this due timer waits because its node holds its app held (S-EVOLVE-15), in which case it is set again
+    /// for later and nothing fires. A machine no one holds runs each timer it is given.
+    fn waits_while_held(&mut self, _timer: &DueTimer, _txn: &mut impl OnNode) -> Result<bool, MachineError> {
+        Ok(false)
+    }
     /// What each move its last run committed did to its record, taken by the host once that run returns: told with the
     /// run's commit once the runtime confirms it, and never if the run failed (S-OBSERVE-03). It is no part of the
     /// transaction, so a move can ask nothing of the outside by it. A machine that commits no move tells none.

@@ -436,6 +436,9 @@ pub struct Messaging {
     leases_incoming: Vec<Shown>,
     counts: Counts,
     stopped: bool,
+    /// The first actor this node tried itself though it can't run its type, and no record or slot here named it. A
+    /// sender without the type skips its own node (`models/actor_deploy.qnt`'s `ownSkipped`), so `validate` fails on it.
+    tried_without_the_type: Option<String>,
     reached: Reached<Probe>,
     out: Vec<Effect>,
 }
@@ -481,6 +484,7 @@ impl Messaging {
                 refusal_limit_ended: 0,
             },
             stopped: false,
+            tried_without_the_type: None,
             reached: Reached::new(),
             out: vec![],
         }
@@ -936,6 +940,10 @@ impl Messaging {
             y.may_wait,
             y.wake,
         );
+        if own.is_none() && !held_here && self.lacks(&actor, &[], true).is_some() {
+            self.tried_without_the_type
+                .get_or_insert_with(|| actor.clone());
+        }
         self.set_stage(
             sequence,
             Stage::Waiting {
@@ -1067,6 +1075,7 @@ impl Messaging {
         }
     }
     fn completed(&mut self, now: Now, id: RequestId, response: Response) {
+        let response = response.unless_refused();
         let Some((_, read)) = self.reads.remove(&id) else {
             return;
         };

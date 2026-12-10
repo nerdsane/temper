@@ -9,8 +9,8 @@
 //!
 //! A credential is a compact ES256 JWS. Its header names the key by `kid`, among the keys its binding holds, and
 //! its claims are `iss`, `aud`, `sub` and `exp`, in seconds, with `client_id` for a program acting for the
-//! subject and `agent_kind` for the agent type apps read. A caller's kind and its marks come from the binding it
-//! verified against, never from a claim.
+//! subject, `agent_kind` for the agent type apps read and `only_roles` for the roles an agent was hired for. A caller's
+//! kind and its marks come from the binding it verified against, never from a claim, and `only_roles` only takes away.
 //!
 //! A principal id is a keyed digest of issuer, subject and how many times that person has been erased, under the
 //! tenant's identity key, so a read needs no record (S-AUTH-01). The key table has no shell yet (see `keys.rs`),
@@ -24,16 +24,17 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
+use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 use crate::commit::{PlatformPosition, platform_principal};
 use crate::keys::hex_of;
-use crate::log::{put_bytes, put_text};
+use crate::log::{Reader, put_bytes, put_text};
 use crate::platform::{
-    CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
-    field, field_in, is_set, tenant_in,
+    CLUSTER_LOG, Fields, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position,
+    app_in, cause_standing, field, field_in, is_set, tenant_in,
 };
 use crate::presentation::{Presented, presented_in};
 use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
@@ -42,7 +43,7 @@ use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
 const AUTHORIZATION: &str = "authorization";
 const TENANT_HEADER: &str = "x-tenant-id";
 /// The id every anonymous caller shares: being one tells no one from another.
-const ANONYMOUS: &str = "anonymous";
+pub(crate) const ANONYMOUS: &str = "anonymous";
 /// What each digest here is about, so no two kinds of thing can share one.
 const PERSON_DIGEST: &str = "person";
 const AGENT_DIGEST: &str = "agent";
@@ -81,15 +82,70 @@ pub enum ActsIn {
     Platform,
 }
 
+/*@ data { @*/
+
+/// Whether a move's cause may change an app itself, by the binding its credential verified against (S-AUTH-02,
+/// `platform::cause_standing`): what a grant its move's follow-on gives or takes is decided under, as that cause's
+/// direct change would be (S-POLICY-09). A commit keeps it beside its principal, and every move a commit's follow-on
+/// makes carries its commit's. A cause written before log schema 7 kept none, and is read as one that may not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CauseStanding {
+    MayChangeApps,
+    MayNot,
+}
+
+/*@ } @*/
+
+impl CauseStanding {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::MayChangeApps => "may_change_apps",
+            Self::MayNot => "may_not",
+        }
+    }
+
+    /// Its stored form: its word.
+    pub(crate) fn put(self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_text(self.word(), out)
+    }
+
+    /// The form [`Self::put`] writes, and nothing else.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Self::of_word(&reader.text()?)
+    }
+
+    /// Its form as a value, where a form ends in values of more than one kind.
+    pub(crate) fn as_value(self) -> Value {
+        Value::Text(String::from(self.word()).into())
+    }
+
+    /// The standing a word names, and no other word.
+    pub(crate) fn of_word(word: &str) -> Result<Self, InputError> {
+        match word {
+            "may_change_apps" => Ok(Self::MayChangeApps),
+            "may_not" => Ok(Self::MayNot),
+            _ => Err(InputError::Malformed {
+                reading: "a cause's standing",
+            }),
+        }
+    }
+}
+
 /// Who is calling, as verification found. Only this file makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedCaller {
     pub principal: Principal,
     pub acts_in: ActsIn,
+    /// Whether it may change an app itself, by the binding it verified under (S-AUTH-02).
+    pub standing: CauseStanding,
     /// The pair it verified against. The platform issuer's caller and an anonymous one have none.
     pub verified_under: Option<IssuerAudience>,
     /// The agent type apps read, if a verified claim named one its binding's list holds (S-AUTH-08).
     pub agent_kind: Option<Name>,
+    /// The only roles this caller's moves may be permitted by through its person's grants, if its credential says them
+    /// on a binding that requires a cap (S-AUTH-08). None is no cap: a binding that requires none. Its reads are its
+    /// subject's whatever this says.
+    pub only_roles: Option<Vec<Name>>,
     /// How far verifying read each platform log.
     pub read: Vec<PlatformPosition>,
     /// What an identity record for this caller's person is made from. A caller with no person has none.
@@ -143,6 +199,9 @@ pub enum CallerRefusal {
     BoundToAnotherApp,
     /// It carries no credential and called under no declared route or link grant.
     NoDeclaredRoute,
+    /// Its cap claim and its binding disagree: a credential that says no cap on a binding that requires one, or one that
+    /// claims a role the binding doesn't let it claim, or one that says a cap on a binding that requires none (S-AUTH-08).
+    CapClaim,
 }
 
 /// What verification answers: a store outage is neither a good credential nor a bad one (S-AUTH-02).
@@ -230,11 +289,14 @@ struct HeardOfTheTenant {
     ended_at: u64,
 }
 
-/// A tenant's log's answer of a fact, and when on the node's monotonic clock the ask it answered was sent, which its
-/// window counts from (decision 210).
+/// A tenant's log's answer of a fact, when on the node's monotonic clock the ask it answered was sent, which its window
+/// counts from (decision 210), the position of that log it was read at, and whether the node has asked it again ahead
+/// of its window's end (`NodeClaims::ask_ahead`).
 struct HeardFact {
     reply: Vec<u8>,
     heard_ms: u64,
+    at: u64,
+    asked_ahead: bool,
 }
 
 impl Scoped for HeardOfTheTenant {
@@ -286,8 +348,26 @@ impl NodeClaims {
         let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
         match PlatformReply::from_bytes(reply) {
             Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
-                let reply = reply.to_vec();
-                kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
+                // An answer read earlier than the one kept, or read at the same position by an ask sent earlier, is
+                // older: an ask asked ahead can be answered after a newer one was heard, and is not kept over it.
+                let at = at(&read).unwrap_or_default();
+                let newer = kept
+                    .replies
+                    .get(body)
+                    .is_none_or(|kept| (at, heard_ms) >= (kept.at, kept.heard_ms));
+                if newer {
+                    let reply = reply.to_vec();
+                    let asked_ahead = false;
+                    kept.replies.insert(
+                        body.to_vec(),
+                        HeardFact {
+                            reply,
+                            heard_ms,
+                            at,
+                            asked_ahead,
+                        },
+                    );
+                }
             }
             Ok(PlatformReply::Applied { position, .. }) => {
                 kept.ended_at = kept.ended_at.max(position);
@@ -310,6 +390,29 @@ impl NodeClaims {
             Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => {}
         }
         self.tenants.insert(&tenant, kept);
+    }
+
+    /// Whether the node should ask this fact again now, ahead of its kept answer's window's end, so no request finds it
+    /// past the window and waits for the ask: only a fact `is_a_fact_ask` names, kept here, whose ask `due` says was
+    /// sent long enough ago, and only once for each answer heard, which this marks asked. The node sends that ask and
+    /// hands its answer to `heard`, with when it sent it, as any other. Its window is unchanged: `reply_to` answers
+    /// from the kept answer only within it, whether or not the ask ahead was answered.
+    pub fn ask_ahead(&mut self, actor: &str, body: &[u8], due: impl Fn(u64) -> bool) -> bool {
+        let Some(tenant) = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten() else {
+            return false;
+        };
+        let Some(fact) = self
+            .tenants
+            .get_mut(&tenant)
+            .and_then(|kept| kept.replies.get_mut(body))
+        else {
+            return false;
+        };
+        if fact.asked_ahead || !due(fact.heard_ms) {
+            return false;
+        }
+        fact.asked_ahead = true;
+        true
     }
 
     /// The tenant whose log this is, as a claim kept here names it, by the handle the kernel mints from that claim.
@@ -405,6 +508,36 @@ impl Reading {
     }
 }
 
+/// The roles a caller's moves are capped to, from what its credential claims and what its binding says of caps
+/// (S-AUTH-08), or a refusal where the two disagree: a cap fails closed, so a claim is never read as no cap. On a binding
+/// that requires a cap, every credential says one, whoever signed it, person or agent, and each role it claims is one
+/// the binding lets a credential claim; none is, if it lists none. A claim on a binding that requires none is refused.
+fn capped(bound: &Bound, claimed: Option<Vec<Name>>) -> Result<Option<Vec<Name>>, CallerRefusal> {
+    match (bound.cap_required, claimed) {
+        (true, Some(roles)) if roles.iter().all(|role| bound.claimable_roles.contains(role)) => Ok(Some(roles)),
+        (false, None) => Ok(None),
+        (true, _) | (false, Some(_)) => Err(CallerRefusal::CapClaim),
+    }
+}
+
+/// The names a binding's list field holds, such as its agent kinds or the roles a credential may claim: none if it
+/// holds no list, and an item that is no name counts for none.
+fn names_in(fact: &Fields, word: &str) -> Vec<Name> {
+    let Some(Value::List(items)) = field_in(fact, word) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            if let Value::Text(text) = item {
+                Name::parse(text).ok()
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The tenant a pair turned out to be bound in, and what its binding says of who this caller is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Bound {
@@ -412,6 +545,10 @@ struct Bound {
     log: String,
     signs_people_in: bool,
     agent_kinds: Vec<Name>,
+    cap_required: bool,
+    claimable_roles: Vec<Name>,
+    /// The binding as the tenant's log holds it, which says whether its callers may change an app (S-AUTH-02).
+    binding: Fields,
 }
 
 /// What the ask being waited on was.
@@ -462,6 +599,26 @@ impl Authenticator {
         Self { root }
     }
 
+    /// AEAD-seals opaque list cursor bytes under a domain-separated subkey derived from the cluster root key, bound
+    /// to `aad` (e.g. `(actors, set)`), with a deterministic synthetic nonce so DST traces remain reproducible and
+    /// clients never observe plaintext record ids or withheld `$orderby` values (S-READ-02).
+    #[must_use]
+    pub fn seal_cursor(&self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
+        crate::seal::seal_deterministic(
+            &self.root,
+            b"temper-list-cursor:",
+            b"temper-list-cursor-nonce:",
+            aad,
+            plain,
+        )
+    }
+
+    /// Opens a list cursor sealed by [`Self::seal_cursor`] under the same cluster root key and `aad`.
+    #[must_use]
+    pub fn open_cursor(&self, aad: &[u8], token: &[u8]) -> Option<Vec<u8>> {
+        crate::seal::open_deterministic(&self.root, b"temper-list-cursor:", aad, token)
+    }
+
     /// The first step of verifying what arrived, at this time on this node's clock.
     pub fn begin(&self, arrival: &Arrival, now_ms: u64) -> Verifying {
         let authorizations = values_of(arrival, AUTHORIZATION);
@@ -510,11 +667,14 @@ impl Authenticator {
         let Ok(id) = OpaqueId::parse(ANONYMOUS) else {
             return UNAVAILABLE;
         };
+        let principal = Principal::verified(CallerKind::Anonymous, id, None);
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
-            principal: Principal::verified(CallerKind::Anonymous, id, None),
+            standing: cause_standing(&principal, false, None, None),
+            principal,
             acts_in: ActsIn::Tenant(owner),
             verified_under: None,
             agent_kind: None,
+            only_roles: None,
             read: Vec::new(),
             identity: None,
         })))
@@ -583,10 +743,12 @@ impl Authenticator {
             return UNAVAILABLE;
         };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            standing: cause_standing(&principal, false, None, None),
             principal,
             acts_in: ActsIn::Platform,
             verified_under: None,
             agent_kind: None,
+            only_roles: None,
             read: reading.read,
             identity: None,
         })))
@@ -630,21 +792,14 @@ impl Authenticator {
         {
             return refused(CallerRefusal::BoundToAnotherApp);
         }
-        let mut agent_kinds = Vec::new();
-        if let Some(Value::List(kinds)) = field_in(fact, field::AGENT_KINDS) {
-            for kind in kinds {
-                if let Value::Text(text) = kind
-                    && let Ok(name) = Name::parse(text)
-                {
-                    agent_kinds.push(name);
-                }
-            }
-        }
         let bound = Bound {
             tenant,
             log,
             signs_people_in: is_set(fact, field::SIGNS_PEOPLE_IN),
-            agent_kinds,
+            agent_kinds: names_in(fact, field::AGENT_KINDS),
+            cap_required: is_set(fact, field::CAP_REQUIRED),
+            claimable_roles: names_in(fact, field::CLAIMABLE_ROLES),
+            binding: fact.clone(),
         };
         self.ask_standing(reading, bound, 0)
     }
@@ -701,6 +856,10 @@ impl Authenticator {
         } else {
             Some(&shown.audience)
         });
+        let only_roles = match capped(&bound, shown.only_roles.clone()) {
+            Ok(only_roles) => only_roles,
+            Err(refusal) => return refused(refusal),
+        };
         let agent_kind = agent.and(shown.agent_kind.as_ref()).and_then(|claimed| {
             bound
                 .agent_kinds
@@ -725,10 +884,12 @@ impl Authenticator {
             audience: shown.audience,
         };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            standing: cause_standing(&principal, true, Some(&bound.binding), only_roles.as_deref()),
             principal,
             acts_in: ActsIn::Tenant(bound.tenant),
             verified_under: Some(pair),
             agent_kind,
+            only_roles,
             read: reading.read,
             identity: Some(PersonBehind {
                 tenant: bound.tenant,

@@ -5,7 +5,8 @@
 use super::exec::{Op, SimActor, TimerPayload};
 use super::replay::{self, TimerImage};
 use super::{Activation, BTreeMap, BTreeSet, Cluster, IoId, Operation, Response};
-use temperd_ownership::bucket_segment;
+use temperd_execution::core::{Chosen, Stage, Turn, View};
+use temperd_ownership::{Effect, Process, bucket_segment};
 use temperd_storage::db::TimerRow;
 
 const MINUTE_MS: u64 = 60_000;
@@ -61,6 +62,45 @@ enum LastTurn {
     Timer,
 }
 
+/// An actor whose run failed at its size cap, until a commit writes, a restore takes it to before that run's commit,
+/// or its process loses it. It outlives an activation. The core gives messages turns with all the actor owes itself,
+/// which counts here as a timer's.
+#[derive(Debug)]
+struct AtItsCap {
+    epoch: u64,
+    /// The commit its run failed at. Only a commit past it wrote anything.
+    seq: u64,
+    /// Whose run ended last with no write. The core's own choice is judged from its report (`Execution::cap_choice`).
+    last: LastTurn,
+    seen: Seen,
+    /// Ownership unloaded or routed the actor on this process since the mark was set. The core drops its own mark at
+    /// most unloads and at a route while claiming (core.rs `fence`, `route`), which the audit can't tell apart from the
+    /// unloads where it keeps it (RED.md), so only a mark with neither since is one the core must hold too.
+    left: bool,
+}
+
+/// What an actor's core said of its load after the last step.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    stage: Option<Stage>,
+    held: bool,
+}
+
+impl Seen {
+    fn of(v: &View) -> Self {
+        Self {
+            stage: Some(v.stage),
+            held: v.activation.is_some(),
+        }
+    }
+}
+
+impl LastTurn {
+    const fn of(message: bool) -> Self {
+        if message { Self::Message } else { Self::Timer }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TimerAudit {
     /// Wake entries the bucket holds, by key.
@@ -84,6 +124,7 @@ pub struct TimerAudit {
     /// How many firings of each setting have failed, and when each attempt first did.
     failures: BTreeMap<u64, (u32, BTreeMap<u32, u64>)>,
     last_turn: BTreeMap<(String, u64), LastTurn>,
+    at_its_cap: BTreeMap<(Process, String), AtItsCap>,
     /// What each actor's core said before the step now running: a due timer, waiting messages.
     before_step: BTreeMap<(u64, String), (bool, bool)>,
     /// A wall clock was moved, so differences between two clock reads say nothing.
@@ -105,6 +146,12 @@ pub struct TimerAudit {
 impl TimerAudit {
     fn reject(&mut self, violation: String) {
         self.pending.push(violation);
+    }
+    /// This actor is at its size cap, and its last turn was its own.
+    fn owes_a_message_its_turn(&self, a: &Activation) -> bool {
+        self.at_its_cap
+            .get(&(a.holder, a.actor.clone()))
+            .is_some_and(|mark| mark.last == LastTurn::Timer)
     }
     /// A program names the settings it may make.
     pub(super) fn note_program(&mut self, message: u64, program: &[Op]) {
@@ -194,6 +241,13 @@ impl TimerAudit {
 }
 
 impl<A: SimActor> Cluster<A> {
+    /// A wake entry an earlier run of the cluster left in the bucket before any node boots is stored, as one this run
+    /// put is, so a restorable timer it covers is covered.
+    pub(super) fn timers_preloaded(&mut self, key: &str) {
+        if parse_wake_key(key).is_some() {
+            self.audit.timers.stored.insert(key.to_owned());
+        }
+    }
     /// Run every rule that one applied bucket request can break.
     pub(super) fn timers_applied(
         &mut self,
@@ -352,6 +406,13 @@ impl<A: SimActor> Cluster<A> {
                 }
             }
         }
+        if let Some(process) = self.nodes.get(&node).map(|h| h.node.process()) {
+            for ((holder, actor), mark) in &mut self.audit.timers.at_its_cap {
+                if *holder == process {
+                    mark.seen = core.view(actor).as_ref().map(Seen::of).unwrap_or_default();
+                }
+            }
+        }
         for (actor, due, mail) in seen {
             self.audit
                 .timers
@@ -385,6 +446,9 @@ impl<A: SimActor> Cluster<A> {
                 .is_some_and(|v| v.let_by_pace);
             if let_by_pace {
                 self.coverage.insert("a timer's pace let a message by");
+            } else if self.audit.timers.owes_a_message_its_turn(activation) {
+                self.coverage
+                    .insert("a message took its turn at the size cap before a due timer");
             } else {
                 self.audit.timers.reject(format!(
                     "two messages ran in a row on {} while a timer was due",
@@ -397,7 +461,8 @@ impl<A: SimActor> Cluster<A> {
         }
         self.audit.timers.last_turn.insert(key, turn);
     }
-    /// A message starts. No retry run may be waiting, and it has to be a message's turn.
+    /// A message starts. No retry run may be waiting, unless the actor is at its size cap and its last turn there was
+    /// its own, and it has to be a message's turn.
     pub(super) fn audit_turns_message(&mut self, node: u64, actor: &str) -> Result<(), String> {
         let activation = self
             .nodes
@@ -413,9 +478,14 @@ impl<A: SimActor> Cluster<A> {
                 .get(&key)
                 .is_some_and(|set| !set.is_empty())
             {
-                self.audit
-                    .timers
-                    .reject(format!("a message started on {actor} ahead of a retry run"));
+                if self.audit.timers.owes_a_message_its_turn(&a) {
+                    self.coverage
+                        .insert("a message took its turn at the size cap before a retry run");
+                } else {
+                    self.audit
+                        .timers
+                        .reject(format!("a message started on {actor} ahead of a retry run"));
+                }
             }
             self.turns(node, &a, LastTurn::Message);
         }
@@ -597,6 +667,187 @@ impl<A: SimActor> Cluster<A> {
                 .insert(setting, (activation.actor.clone(), activation.epoch));
         }
     }
+    /// A run started on an actor at its size cap. The core's report of its choice says what waited before it chose:
+    /// after the actor's own turn, a waiting message goes ahead of a retry, reconcile or cleanup run. `started` is the
+    /// run the harness saw start, so a report naming another run, or one that wasn't waiting, fails on its own.
+    /// With no report, a run that started on an actor whose mark the core must hold too, and which the core still has
+    /// open, fails: the core reports a choice for every run it starts while marked (core.rs `try_start`).
+    pub(super) fn audit_cap_choice(&mut self, node: u64, actor: &str, started: Chosen) {
+        let Some(h) = self.nodes.get(&node) else {
+            return;
+        };
+        let core = h.node.engine().map(|engine| engine.execution());
+        let Some(choice) = core.and_then(|c| c.cap_choice(actor)) else {
+            let open = core.and_then(|c| c.view(actor)).is_some_and(|v| v.run_open);
+            let key = (h.node.process(), actor.to_owned());
+            let marked = self
+                .audit
+                .timers
+                .at_its_cap
+                .get(&key)
+                .is_some_and(|mark| !mark.left);
+            if open && marked {
+                self.audit.timers.reject(format!(
+                    "a run started on {actor} at its size cap and the core reported no choice"
+                ));
+            }
+            return;
+        };
+        self.coverage
+            .insert("a run started at the size cap with the core's report of its choice");
+        let was_waiting = match choice.chosen {
+            Chosen::Message => choice.waiting > 0,
+            Chosen::Timer => choice.timer_due,
+            Chosen::Retry => choice.retry,
+            Chosen::Reconcile => choice.reconcile,
+            Chosen::Cleanup => choice.cleanup,
+        };
+        if choice.chosen != started || !was_waiting {
+            self.audit.timers.reject(format!(
+                "the core reported choosing a run it could not have taken at the size cap: {started:?} started on \
+                 {actor}, and the report says {choice:?}"
+            ));
+            return;
+        }
+        let waited = choice.waiting > 0;
+        let library = match choice.chosen {
+            Chosen::Retry => Some("retry"),
+            Chosen::Reconcile => Some("reconcile"),
+            Chosen::Cleanup => Some("cleanup"),
+            Chosen::Message | Chosen::Timer => None,
+        };
+        if choice.last == Turn::Timer && waited {
+            if let Some(kind) = library {
+                self.audit.timers.reject(format!(
+                    "a {kind} run started on {actor} at its size cap ahead of a waiting message"
+                ));
+            } else if choice.chosen == Chosen::Message {
+                let owed = [
+                    (
+                        choice.retry,
+                        "a waiting message was chosen at the size cap ahead of a retry run",
+                    ),
+                    (
+                        choice.reconcile,
+                        "a waiting message was chosen at the size cap ahead of a reconcile run",
+                    ),
+                    (
+                        choice.cleanup,
+                        "a waiting message was chosen at the size cap ahead of a cleanup run",
+                    ),
+                ];
+                for &(waits, label) in &owed {
+                    if waits {
+                        self.coverage.insert(label);
+                    }
+                }
+                if choice.accepted_rebuilding
+                    && (choice.retry || choice.reconcile || choice.cleanup)
+                {
+                    self.coverage.insert(
+                        "a message accepted while rebuilding was chosen at the size cap ahead of a library run",
+                    );
+                }
+            }
+        }
+        if choice.last == Turn::Message && waited {
+            match choice.chosen {
+                Chosen::Retry => {
+                    self.coverage
+                        .insert("a retry run went ahead of a second message at the size cap");
+                }
+                Chosen::Timer => {
+                    self.coverage
+                        .insert("a due timer went ahead of a second message at the size cap");
+                }
+                _ => {}
+            }
+        }
+    }
+    /// The run an actor had open committed or rolled back. `seq` is its newest commit, and storage said whether the
+    /// run was rolled back at its size cap.
+    pub(super) fn cap_turn_ended(
+        &mut self,
+        a: &Activation,
+        message: bool,
+        seq: u64,
+        at_its_cap: bool,
+    ) {
+        let key = (a.holder, a.actor.clone());
+        let marks = &mut self.audit.timers.at_its_cap;
+        if at_its_cap {
+            let mark = AtItsCap {
+                epoch: a.epoch,
+                seq,
+                last: LastTurn::of(message),
+                seen: Seen {
+                    held: true,
+                    ..Seen::default()
+                },
+                left: false,
+            };
+            marks.insert(key, mark);
+        } else if marks.get(&key).is_some_and(|mark| seq > mark.seq) {
+            marks.remove(&key);
+        } else if let Some(mark) = marks.get_mut(&key) {
+            mark.last = LastTurn::of(message);
+        }
+    }
+    /// A restore took this actor's database on this node to the commit storage says it holds. A mark belongs to the
+    /// commit its run failed at, so a restore to before that commit ends it, as it does in the core.
+    pub(super) fn cap_restored(&mut self, node: u64, actor: &str) {
+        let Some(h) = self.nodes.get(&node) else {
+            return;
+        };
+        let seq = h.node.status(actor).committed_seq;
+        let key = (h.node.process(), actor.to_owned());
+        let marks = &mut self.audit.timers.at_its_cap;
+        if marks.get(&key).is_some_and(|mark| seq < mark.seq) {
+            marks.remove(&key);
+        }
+    }
+    /// Ownership decided this. A mark goes with the actor, unless its storage failed or a claim of it did.
+    pub(super) fn cap_owner(&mut self, process: Process, effect: &Effect) {
+        let marks = &mut self.audit.timers.at_its_cap;
+        let mut lost = None;
+        match effect {
+            Effect::Restore(a) => {
+                let key = (process, a.actor.clone());
+                if let Some(mark) = marks.get_mut(&key) {
+                    mark.seen.held = true;
+                    // Each claim takes the next epoch, so past that one another claim came between.
+                    let next = a.epoch <= mark.epoch.saturating_add(1);
+                    mark.epoch = a.epoch;
+                    lost = (!next).then_some(key);
+                }
+            }
+            Effect::Route { actor, .. } => {
+                let key = (process, actor.clone());
+                if let Some(mark) = marks.get_mut(&key) {
+                    mark.left = true;
+                }
+                let claiming = |mark: &AtItsCap| mark.seen.stage == Some(Stage::Claiming);
+                lost = marks.get(&key).is_some_and(claiming).then_some(key);
+            }
+            Effect::Unload { actor, reason } => {
+                let key = (process, actor.clone());
+                if let Some(mark) = marks.get_mut(&key) {
+                    mark.left = true;
+                }
+                if let Some(mark) = marks.get_mut(&key)
+                    && std::mem::take(&mut mark.seen.held)
+                    && reason != "storage failed"
+                {
+                    lost = Some(key);
+                }
+            }
+            Effect::Stopped(_) => marks.retain(|(holder, _), _| *holder != process),
+            _ => {}
+        }
+        if let Some(key) = lost {
+            marks.remove(&key);
+        }
+    }
     /// A retry run started, so it is no longer waiting.
     pub(super) fn retry_started(&mut self, activation: &Activation, name: &str) {
         if let Some(set) = self
@@ -750,5 +1001,168 @@ impl<A: SimActor> Cluster<A> {
             .restorable
             .get(&bucket_segment(actor))
             .map(|r| &r.image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::exec::Op;
+    use super::super::timers_scenarios::{send, set_timer, settle, start};
+    use super::super::{Cluster, Ended, Step};
+    use temperd_execution::engine::Input as EngineInput;
+
+    const A: &str = "account-42";
+
+    /// The actor's first message runs `first`, and its second fails at a size cap small enough for a test.
+    fn at_its_cap(first: Op) -> Result<Cluster, String> {
+        let mut c = Cluster::new();
+        c.config.max_db_bytes = 256 << 10;
+        c.config.sqlite_max_db_bytes = 4 << 20;
+        start(&mut c, &[1])?;
+        send(&mut c, 1, A, 1, vec![first])?;
+        settle(&mut c)?;
+        send(&mut c, 1, A, 2, vec![Op::Spill])?;
+        settle(&mut c)?;
+        assert!(c.coverage.contains("an actor waited at its size cap"));
+        Ok(c)
+    }
+    fn wall(c: &Cluster) -> u64 {
+        c.nodes.get(&1).map_or(0, |h| h.now().wall_ms)
+    }
+    fn pass(c: &mut Cluster, look: bool) -> Result<(), String> {
+        c.step(Step::Advance(500))?;
+        if look {
+            c.step(Step::Timer(1))?;
+        }
+        settle(c)
+    }
+    fn until(c: &mut Cluster, reached: &str) -> Result<(), String> {
+        for _ in 0..60 {
+            if c.coverage.contains(reached) {
+                return Ok(());
+            }
+            pass(c, true)?;
+        }
+        Err(format!("30 s went by without {reached}"))
+    }
+    /// Asks the same read again after each refusal, as a caller does, until one is accepted, and returns its ID.
+    fn read(c: &mut Cluster, from: u64, look: bool) -> Result<u64, String> {
+        for id in from..from + 60 {
+            send(c, 1, A, id, vec![Op::Read])?;
+            if c.audit.call(id).and_then(crate::Call::ended) != Some(Ended::Refused) {
+                settle(c)?;
+                return Ok(id);
+            }
+            pass(c, look)?;
+        }
+        Err("30 s of reads were all refused".into())
+    }
+    fn replied(c: &Cluster, id: u64) -> bool {
+        c.audit.call(id).and_then(crate::Call::ended) == Some(Ended::Reply)
+    }
+    fn retry_waits(c: &Cluster) -> bool {
+        let engine = c.nodes.get(&1).and_then(|h| h.node.engine());
+        engine
+            .and_then(|e| e.execution().view(A))
+            .is_some_and(|v| v.retry_pending)
+    }
+    /// A timer's firing fails while its actor is at the cap, and a read refused in the wait after it goes first.
+    fn a_read_before_the_retry_run() -> Result<(Cluster, u64), String> {
+        let mut c = at_its_cap(Op::SetTimer {
+            name: "t".into(),
+            deadline_ms: 10_000,
+            retries: 3,
+            setting: 11,
+            fail: 1,
+            then: vec![],
+        })?;
+        assert!(wall(&c) < 10_000, "the timer is due later");
+        until(&mut c, "a firing failed")?;
+        assert!(retry_waits(&c));
+        let id = read(&mut c, 100, true)?;
+        assert!(id > 100, "a read was refused first");
+        Ok((c, id))
+    }
+    /// A read, a cleanup and then a read again take the turns of an actor at its cap, with a timer due at the last.
+    fn a_read_before_the_due_timer() -> Result<(Cluster, u64), String> {
+        let mut c = at_its_cap(set_timer("t", 10_000, 3, 11))?;
+        let first = read(&mut c, 100, true)?;
+        assert!(replied(&c, first));
+        assert!(wall(&c) < 10_000, "the timer is due later");
+        let entry = format!("wake/1970-01-01/00/00/{A}/9-9");
+        c.engine_step(
+            1,
+            EngineInput::Wake {
+                actor: A.into(),
+                entry,
+            },
+        )?;
+        until(&mut c, "a cleanup ended in a read-only ticket")?;
+        assert!(
+            wall(&c) < 10_000,
+            "the timer is due in the wait after the cleanup"
+        );
+        let id = read(&mut c, 200, true)?;
+        assert!(wall(&c) > 10_000, "the timer is due");
+        Ok((c, id))
+    }
+
+    #[test]
+    fn a_message_takes_its_turn_at_the_cap_before_a_retry_run() {
+        let (mut c, id) = a_read_before_the_retry_run().unwrap();
+        assert!(replied(&c, id));
+        assert!(retry_waits(&c), "the retry run is still to come");
+        until(&mut c, "a retry run ran").unwrap();
+    }
+
+    #[test]
+    fn a_message_takes_its_turn_at_the_cap_before_a_due_timer() {
+        let (mut c, id) = a_read_before_the_due_timer().unwrap();
+        assert!(replied(&c, id));
+        assert!(!c.coverage.contains("a timer fired"));
+        until(&mut c, "a timer fired").unwrap();
+    }
+
+    /// The core never starts this second message, so this says it did, as the harness does when one starts.
+    #[test]
+    fn two_messages_at_the_cap_ahead_of_a_retry_run_are_rejected() {
+        let (mut c, _) = a_read_before_the_retry_run().unwrap();
+        assert!(
+            c.coverage
+                .contains("a message took its turn at the size cap before a retry run")
+        );
+        let said = c.audit_turns_message(1, A).unwrap_err();
+        assert_eq!(
+            said,
+            format!("a message started on {A} ahead of a retry run")
+        );
+    }
+
+    #[test]
+    fn two_messages_at_the_cap_ahead_of_a_due_timer_are_rejected() {
+        let (mut c, _) = a_read_before_the_due_timer().unwrap();
+        assert!(
+            c.coverage
+                .contains("a message took its turn at the size cap before a due timer")
+        );
+        let said = c.audit_turns_message(1, A).unwrap_err();
+        assert_eq!(
+            said,
+            format!("two messages ran in a row on {A} while a timer was due")
+        );
+    }
+
+    /// A message comes as the wait after another message's turn ends, with a retry run still to come. The node's
+    /// timers aren't looked at first, so the message is there when the core chooses.
+    #[test]
+    fn a_retry_run_goes_before_a_second_message_at_the_cap() {
+        let (mut c, _) = a_read_before_the_retry_run().unwrap();
+        for _ in 0..14 {
+            pass(&mut c, true).unwrap();
+        }
+        assert!(retry_waits(&c));
+        let id = read(&mut c, 300, false).unwrap();
+        assert!(c.coverage.contains("a retry run ran"));
+        assert!(replied(&c, id));
     }
 }

@@ -96,7 +96,7 @@ FAULTS = [
 """)],
      ["a_stuck_entry_put_holds_its_own_actor_and_no_other"]),
     ("messages-first", "A message never gives way to a due timer",
-     [(EXECUTION, """                (false, true) if s.last_turn == Turn::Timer => RunKind::Message,
+     [(EXECUTION, """                (false, true) if last_turn == Turn::Timer => RunKind::Message,
                 (false, true) => RunKind::Timer,
 """, """                (false, true) => RunKind::Message,
 """)],

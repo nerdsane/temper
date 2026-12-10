@@ -99,7 +99,16 @@ fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
     })
 }
 
-pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
+/// Whether a spec's `// temper:generated` part must be what this build's generator writes. A spec being admitted must
+/// (`Fresh`). One already admitted, whose bytes its bundle hash pins, is read as it was admitted (`Admitted`), so a
+/// change to the generator does not unload every app admitted before it (t-temper-v2-serve-load-generated-part).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Fresh,
+    Admitted,
+}
+
+pub fn read_spec(text: &str, reading: Reading) -> Result<SpecRead, Refusal> {
     let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
     let file_spec = parse(text)?;
     let program = index_with_library(&builtin_spec, &library_spec, &file_spec, text)?;
@@ -119,6 +128,9 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
                 module.name,
             ));
         };
+        if reading == Reading::Admitted {
+            continue;
+        }
         let expected = generated_part(&program, index)?;
         if text.get(marked.start..marked.end) != Some(expected.as_str()) {
             return Err(Refusal {

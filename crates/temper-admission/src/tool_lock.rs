@@ -15,7 +15,7 @@
 use core::fmt;
 
 use temper_check::checker::hash::sha256;
-use temper_io::{IoFailure, find_on_path, read_bytes};
+use temper_io::{IoFailure, at_once, find_on_path, read_bytes};
 use temper_ir::built_from::{StampIn, own_stamp, stamp_in};
 use temper_ir::verdict_record::PinnedTool;
 
@@ -284,30 +284,32 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
 }
 
 /// Compares each of admission's tools with what the search path resolves to, and what admission runs beside Verus with
-/// what is there.
+/// what is there, hashing every tool in parallel while reporting the first refusal in `LOCK` order.
 pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
-    let rows = LOCK.iter().filter(|row| row.used_by == UsedBy::Admission);
-    let mut resolved: Vec<Resolved> = rows
-        .map(|row| {
-            let (directory, path) = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-            let mut found = compare(row, path)?;
-            found.directory = directory;
-            Ok(found)
-        })
-        .collect::<Result<_, _>>()?;
-    let verus = resolved
+    let mut located: Vec<(&LockedTool, Option<(String, String)>)> = LOCK
         .iter()
-        .find(|one| one.row.name == "verus")
-        .map(|one| one.directory.clone());
+        .filter(|row| row.used_by == UsedBy::Admission)
+        .map(|row| (row, find_on_path(&program_of(row))))
+        .collect();
+    let verus = located
+        .iter()
+        .find(|(row, _)| row.name == "verus")
+        .and_then(|(_, found)| found.as_ref().map(|(directory, _)| directory.clone()));
     for row in LOCK {
         if let UsedBy::BesideVerus(file) = row.used_by {
-            let beside = verus.clone().ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-            let mut found = compare(row, format!("{beside}/{file}"))?;
-            found.directory = beside;
-            resolved.push(found);
+            let found = verus
+                .as_ref()
+                .map(|beside| (beside.clone(), format!("{beside}/{file}")));
+            located.push((row, found));
         }
     }
-    Ok(resolved)
+    let checked = at_once(&located, |(row, found)| {
+        let (directory, path) = found.as_ref().ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+        let mut resolved = compare(row, path.clone())?;
+        resolved.directory = directory.clone();
+        Ok(resolved)
+    });
+    checked.into_iter().collect()
 }
 
 /// Compares one tool a check was told the path of.

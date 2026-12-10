@@ -19,6 +19,7 @@
 
 crate temper-ir core
 crate temper-step core
+crate temper-load core
 crate temper-check core
 crate temper-kernel core
 crate temper-quint core
@@ -47,6 +48,10 @@ uses temper-policy cedar-policy-core
 crate temper-io kernel os
 crate temper-serve kernel runtime
 crate temper-admission kernel
+# A node's store of verdicts across an IR bump (t-v2-ir-bump-keeps-stores-readable): a program put.sh runs, which writes
+# each stored app again at its release's IR version in the same verdict file, and says which a release can't read. It
+# links no admission and no serving crate.
+crate temper-stores kernel
 crate temper-bundle kernel
 # An app source outside the node (decision 190): a program that resolves a ref in a local git directory to one commit and
 # its bundle's bytes, running git through the I/O crate. No node links it (C-06, SPEC section 17).
@@ -64,7 +69,9 @@ crate temper-sim harness runtime
 # the far side's TLS server and its certificates, made by rcgen. ring sits below both, and the simulator never calls
 # its randomness: its provider's secure_random and key exchange are the seed's, and rcgen signs with Ed25519.
 uses temper-sim rustls rcgen
-crate temper-scenarios harness entry
+# A scenario reads the Config the simulator's nodes run (temperd_execution::Config::of_a_node), so its bounds follow
+# the runtime's own limits and never a copy of them (v2-kernel's review condition, a Forum post).
+crate temper-scenarios harness entry runtime
 
 crate temper-v2 tool
 

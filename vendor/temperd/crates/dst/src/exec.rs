@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use temper_sdk::determinism::scope;
 use temperd_execution::actor::{Actor, Ctx, Release, Shared, Timer};
-use temperd_execution::core::Stage;
+use temperd_execution::core::{Chosen, Stage};
 use temperd_execution::engine::{Done, Engine, Input as EngineInput, Output, Work};
 use temperd_execution::run::{self, Finished, Panicked};
 use temperd_execution::{
@@ -422,6 +422,10 @@ pub struct ExecTuning {
     /// How often the elected scanner lists what is due. By default, what the release runtime has.
     #[serde(default)]
     pub scan_ms: Option<u64>,
+    /// An entry PUT unconfirmed after this long fails its run. By default, what the release runtime
+    /// has. Left out of a step's text when unset, so a run that never sets it keeps its trace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_limit_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
@@ -452,6 +456,7 @@ impl Default for ExecTuning {
             scanner: false,
             wake_limit: None,
             scan_ms: None,
+            entry_limit_ms: None,
             seam: false,
             start_after_snapshot: false,
             waits_for_its_lease: false,
@@ -479,6 +484,9 @@ impl ExecTuning {
                 scan_ms: self
                     .scan_ms
                     .unwrap_or(temperd_timers::Config::default().scan_ms),
+                entry_limit_ms: self
+                    .entry_limit_ms
+                    .unwrap_or(temperd_timers::Config::default().entry_limit_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
@@ -647,6 +655,9 @@ pub(super) struct Exec<A: SimActor> {
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
     library: BTreeMap<u64, LibraryRun>,
+    /// This process's ownership said `Stopped`, so no run starts here again (t-v2-at-cap-start-after-stop) and no
+    /// storage request leaves (t-v2-storage-sends-after-stopped). Set where every node's ownership effects arrive.
+    pub(super) stopped: bool,
 }
 impl<A: SimActor> Default for Exec<A> {
     fn default() -> Self {
@@ -669,6 +680,7 @@ impl<A: SimActor> Default for Exec<A> {
             nothing_due: BTreeSet::new(),
             library: BTreeMap::new(),
             names: BTreeMap::new(),
+            stopped: false,
         }
     }
 }
@@ -1453,6 +1465,21 @@ impl<A: SimActor> Cluster<A> {
                 _ => {}
             }
         }
+        // A run its core no longer has open says nothing of turns.
+        let turn_ended = match &done {
+            Done::Committed { seq, .. } => Some((*seq, false)),
+            Done::RolledBack {
+                seq, at_its_cap, ..
+            } => Some((*seq, *at_its_cap)),
+            _ => None,
+        }
+        .zip(h.exec.finishing.get(&work))
+        .filter(|(_, f)| {
+            let core = h.node.engine().map(Engine::execution);
+            let view = core.and_then(|core| core.view(&f.activation.actor));
+            view.is_some_and(|v| v.run_open && v.activation.as_ref() == Some(&f.activation))
+        })
+        .map(|(ended, f)| (ended, f.activation.clone(), f.message.is_some()));
         match &done {
             // The next handler may start in this very step, so it needs its instance back.
             Done::Committed { .. } | Done::Built { .. } => {
@@ -1481,6 +1508,9 @@ impl<A: SimActor> Cluster<A> {
             }),
             _ => None,
         };
+        if let Some(((seq, at_its_cap), activation, message)) = turn_ended {
+            self.cap_turn_ended(&activation, message, seq, at_its_cap);
+        }
         // What a journal says about this result.
         let opened = matches!(
             &done,
@@ -1522,6 +1552,7 @@ impl<A: SimActor> Cluster<A> {
             self.journal_change_opened(node, work, program, firing.as_deref(), reconcile);
         }
         if let Some(actor) = restored {
+            self.cap_restored(node, &actor);
             self.journal_restored(node, &actor)?;
         }
         if let Some((activation, name, setting, now_ms)) = failed_firing
@@ -1562,7 +1593,20 @@ impl<A: SimActor> Cluster<A> {
                     self.process(node, vec![NodeOutput::Send(id, op)])?;
                     self.journal_sent(node, id);
                 }
-                Output::Work(work) => self.carry_out(node, work)?,
+                Output::Work(work) => {
+                    let h = self.nodes.get(&node).ok_or("node not booted")?;
+                    if h.exec.stopped
+                        && matches!(
+                            work,
+                            Work::Start { .. }
+                                | Work::StartTimer { .. }
+                                | Work::StartLibrary { .. }
+                        )
+                    {
+                        return Err(format!("node {node} started a run after it stopped"));
+                    }
+                    self.carry_out(node, work)?;
+                }
                 Output::Reply { message, outcome } => {
                     let h = self.nodes.get(&node).ok_or("node not booted")?;
                     if matches!(outcome, Outcome::Unknown(_))
@@ -1624,6 +1668,8 @@ impl<A: SimActor> Cluster<A> {
                         }
                         other => other,
                     };
+                    let process = h.node.process();
+                    self.cap_owner(process, &effect);
                     if let Effect::Evicted(a) | Effect::HandedOff(a) = &effect {
                         gone.push(a.actor.clone());
                     }
@@ -1828,7 +1874,10 @@ impl<A: SimActor> Cluster<A> {
                 work,
                 activation,
                 now_ms,
-            } => return self.start_timer(node, work, activation, now_ms),
+            } => {
+                self.audit_cap_choice(node, &activation.actor, Chosen::Timer);
+                return self.start_timer(node, work, activation, now_ms);
+            }
             Work::StartLibrary {
                 work,
                 activation,
@@ -1839,6 +1888,11 @@ impl<A: SimActor> Cluster<A> {
                 let retrying = match &run {
                     LibraryRun::Retry(firing) => Some(firing.name.clone()),
                     _ => None,
+                };
+                let started = match &run {
+                    LibraryRun::Retry(_) => Chosen::Retry,
+                    LibraryRun::Reconcile => Chosen::Reconcile,
+                    LibraryRun::Cleanup { .. } => Chosen::Cleanup,
                 };
                 h.exec.library.insert(work, run.clone());
                 self.coverage.insert(match &run {
@@ -1854,6 +1908,7 @@ impl<A: SimActor> Cluster<A> {
                         slot,
                     },
                 );
+                self.audit_cap_choice(node, &activation.actor, started);
                 if let Some(name) = retrying {
                     self.retry_started(&activation, &name);
                 }
@@ -1965,6 +2020,7 @@ impl<A: SimActor> Cluster<A> {
         let id = message.id;
         let slot = h.local.slot(&actor)?;
         self.audit_turns_message(node, &actor)?;
+        self.audit_cap_choice(node, &actor, Chosen::Message);
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // What the audit needs before the handler can change anything.
         let saved = if A::WRITES_PROGRAMS {

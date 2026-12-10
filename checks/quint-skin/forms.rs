@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
 };
@@ -593,6 +594,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>,
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     let mut notes = Rows::default();
     notes.rows.insert(log_key(0), sending.to_row().map_err(|why| why.0)?);
@@ -735,6 +737,9 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let mut desks = Rows::default();
     let mut desk = with_authorizer(table.clone(), serving.clone());
@@ -1185,12 +1190,13 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures);
     let read = |path: &str| fs::read_to_string(dir.join(path));
-    let (Ok(spec), Ok(operators), Ok(shop), Ok(score), Ok(charge)) = (
+    let (Ok(spec), Ok(operators), Ok(shop), Ok(score), Ok(charge), Ok(paid_verify)) = (
         read("forms/forms.qnt"),
         read("forms/operators.qnt"),
         read("shop/shop.qnt"),
         read("shop/score.rs"),
         read("shop/charge.rs"),
+        read("shop/paid_verify.rs"),
     ) else {
         eprintln!("quint-forms: the fixtures are not there");
         return ExitCode::from(2);
@@ -1204,7 +1210,15 @@ fn main() -> ExitCode {
     };
     let mut broken = Vec::new();
     the_forms(&table, &mut broken);
-    let shop_ir = load(&[file("shop.qnt", &shop), file("score.rs", &score), file("charge.rs", &charge)], &CEILINGS)
+    let shop_ir = load(
+        &[
+            file("shop.qnt", &shop),
+            file("score.rs", &score),
+            file("charge.rs", &charge),
+            file("paid_verify.rs", &paid_verify),
+        ],
+        &CEILINGS,
+    )
         .map(|admitted| admitted.ir)
         .ok();
     match load(&[file("operators.qnt", &operators)], &CEILINGS) {
@@ -1263,7 +1277,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let not_a_hash = shop.replacen(hash, "zz", 1);
-    let files = [file("shop.qnt", &not_a_hash), file("score.rs", &score), file("charge.rs", &charge)];
+    let files = [
+        file("shop.qnt", &not_a_hash),
+        file("score.rs", &score),
+        file("charge.rs", &charge),
+        file("paid_verify.rs", &paid_verify),
+    ];
     match load(&files, &CEILINGS) {
         Err(LoadRefusal::Spec(refusal)) if refusal.reason == Reason::NotAHash => {}
         other => broken.push(format!("a module's hash that is no hash: {:?}", other.map(|_| "it loads"))),

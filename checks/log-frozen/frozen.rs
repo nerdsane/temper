@@ -9,13 +9,15 @@
 //! - Each frozen row of this build's `LOG_SCHEMA_VERSION` reads as a commit at the position its key names, and that commit
 //!   writes back to the frozen bytes byte for byte. So a build that reads its own version in another form, or writes it in
 //!   another form, is found.
-//! - Each frozen row of the version before, `LOG_SCHEMA_BEFORE`, reads through that version's own reader as a commit at
-//!   the position its key names that holds no record moved, which the version before did not keep, and written in this
-//!   build's form it reads back as the same commit. So a node upgraded in place reads what the release before wrote
+//! - Each frozen row of the two versions before, `LOG_SCHEMA_BEFORE` and `LOG_SCHEMA_TWO_BEFORE`, reads through that
+//!   version's own reader as a commit at the position its key names whose cause may not change apps, which neither
+//!   kept, and of version 5 that holds no record moved, which it did not keep, and written in this build's form it reads
+//!   back as the same commit. So a node upgraded in place reads what the release before wrote
 //!   (S-EVOLVE-04), and a build that reads that version as its own is found, since its rows lack what this one holds.
 //! - Each frozen row of any other version is refused, so a build that reads an older version as its own is found.
 //!   (Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Schema 6 adds the moved record for siblings' timers,
-//!   S-WORK-01, and production holds schema-5 logs; every version but those two is still refused.)
+//!   S-WORK-01, and production holds schema-5 logs. Schema 7 adds a cause's standing, S-POLICY-09, and the window is a
+//!   build's own version and the two before it, focus a Forum post; every version outside it is refused.)
 //! - This build's version has frozen rows, and every file here is a frozen file with rows in it.
 //! - Every refusal a kernel move can journal is held by some frozen row of this build's version. A refusal no frozen row of
 //!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
@@ -45,9 +47,10 @@ use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{CommitRecord, RefusedFor, WrittenRecord};
 use temper_kernel::control::{AdmissionOutcome, HELD_BEFORE, admission_in};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_TWO_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -187,29 +190,39 @@ fn frozen_files(broken: &mut Vec<String>) -> Vec<(String, String, Vec<Row>)> {
 }
 
 /// Each frozen row of this build's version reads as a commit at its own position that writes back to its bytes, each of
-/// the version before reads as a commit at its own position with no record moved that reads back the same from this
-/// build's form, each of another version is refused, and this build's version has some.
+/// the two versions before reads as a commit at its own position, its cause one that may not change apps and, of
+/// version 5, with no record moved, that reads back the same from this build's form, each of another version is
+/// refused, and this build's version and each of the two before have some.
 fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
     let ours = String::from_utf8_lossy(LOG_SCHEMA_VERSION).into_owned();
-    let before = String::from_utf8_lossy(LOG_SCHEMA_BEFORE).into_owned();
+    // The window: this build's version and the two before it, each older one read through its own reader. Neither
+    // kept a cause's standing, and version 5 kept no record moved either.
+    let older = [(LOG_SCHEMA_BEFORE, true), (LOG_SCHEMA_TWO_BEFORE, false)]
+        .map(|(version, kept_moved)| (String::from_utf8_lossy(version).into_owned(), kept_moved));
     let mut of_ours = 0_usize;
-    let mut of_before = 0_usize;
+    let mut of_older = [0_usize; 2];
     let mut moved_of_ours = 0_usize;
     for (file, version, rows) in frozen_files(broken) {
         for (key, value) in rows {
             let shown = format!("{file}: {}", String::from_utf8_lossy(&key));
             let read = CommitRecord::from_row(&value);
-            if version == before {
-                of_before += 1;
+            if let Some(at) = older.iter().position(|(older, _)| *older == version) {
+                of_older[at] += 1;
+                let kept_moved = older[at].1;
                 match read {
                     Err(why) => broken.push(format!(
-                        "the frozen row {shown} of schema version {version}, the one before this build's, does not read \
-                         in this build: {}. A node upgraded in place reads the logs the release before wrote",
+                        "the frozen row {shown} of schema version {version}, in the window before this build's, does not \
+                         read in this build: {}. A node upgraded in place reads the logs the releases before wrote",
                         why.0
                     )),
-                    Ok(commit) if commit.moved.is_some() => broken.push(format!(
+                    Ok(commit) if !kept_moved && commit.moved.is_some() => broken.push(format!(
                         "the frozen row {shown} of schema version {version} reads in this build as a commit with a \
-                         record moved, which that version never kept: it was read as this build's form"
+                         record moved, which that version never kept: it was read as a later form"
+                    )),
+                    Ok(commit) if commit.standing != CauseStanding::MayNot => broken.push(format!(
+                        "the frozen row {shown} of schema version {version} reads in this build as a commit whose cause \
+                         is {:?}, which that version never kept: its cause reads as one that may not change apps",
+                        commit.standing
                     )),
                     Ok(commit) if log_key(commit.position) != key => broken.push(format!(
                         "the frozen row {shown} of schema version {version} reads in this build as the commit at position {}",
@@ -273,8 +286,10 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
             "{FROZEN} keeps no frozen row of this build's schema version {ours} with a record moved: --freeze-moved writes one"
         ));
     }
-    if of_before == 0 {
-        broken.push(format!("{FROZEN} keeps no frozen row of schema version {before}, the one before this build's"));
+    for ((version, _), count) in older.iter().zip(of_older) {
+        if count == 0 {
+            broken.push(format!("{FROZEN} keeps no frozen row of schema version {version}, in the window before this build's"));
+        }
     }
 }
 
@@ -306,10 +321,13 @@ fn form(reason: &RefusedFor) -> &'static str {
         RefusedFor::NoKey => "no key",
         RefusedFor::KeyConflict => "key conflict",
         RefusedFor::RecordMoved => "record moved",
+        RefusedFor::AppHeld => "app held",
     }
 }
 
-/// One of each refusal `form` names, in its order.
+/// One of each refusal `form` names that a kernel move can journal, in its order. A held app's (`AppHeld`) is not: only
+/// a caller's request is refused for it, and a refused request commits nothing (S-COMMIT-02), so no row holds it. A
+/// change that journals it is a new form, and moves the version.
 fn one_of_each() -> Vec<RefusedFor> {
     let sentence = || Sentence("a sentence".to_owned().into());
     vec![

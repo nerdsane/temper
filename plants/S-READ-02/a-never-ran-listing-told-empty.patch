@@ -1,0 +1,20 @@
+check: a_storm_holds_every_invariant
+invariant: a_done_answer_is_of_a_heard_reply
+by: v2-gack-seed100
+seeds: 1 33 34
+why: S-READ-02, t-v2-door-2xx-from-a-heard-reply: the door tells a listing whose call to the index ended with no reply (it never ran, its handler failed, or the reply was lost) as 200 with no rows, where it must be told 503 unavailable. Every 2xx the door tells must come from a reply it heard; a behind index may list fewer rows, but only in a reply. Probe 67527c3c9e passed lists_match_single_reads, both list catch-ups (0-31) and the storm (0-7) on 1 Dec, so no check caught it then.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index f30c168abf..41932ff8f4 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -4372,7 +4372,8 @@ impl Api {
+                 }
+             }
+             Some(Ok(ListReply::Refused { code, named })) => refused_naming(Status::Malformed, &code, &named),
+-            Some(Err(_)) | None => unavailable(),
++            None => answer(Status::Done, &[("rows", String::from("[]")), ("several_actors", String::from("true"))]),
++            Some(Err(_)) => unavailable(),
+         };
+         done(under_bundle(answered, &listing.bundle))
+     }

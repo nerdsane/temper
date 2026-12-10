@@ -43,13 +43,15 @@ const MACHINE_FILE: &str = "crates/temper-kernel/src/commit.rs";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 /// The lines that may set or cancel a seam timer, wherever in that file they stand: the two that follow a commit's
 /// own `timer_changes`, the one that puts a row back at the due time its log holds, and the actor's one wake-up behind
-/// pending work (decision 99), and the wake-up that asks a claim's holder again (decision 101).
-const MACHINE_LINES: [&str; 5] = [
+/// pending work (decision 99), the wake-up that asks a claim's holder again (decision 101), and the look again at a due
+/// timer of an app held (S-EVOLVE-15, task t-v2-unserved-app-holds-timers).
+const MACHINE_LINES: [&str; 6] = [
     "txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;",
     "TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,",
     "return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());",
     "txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;",
     "txn.set_timer(&format!(\"claim-{at}\"), deadline_ms, fires, fire_retries())?;",
+    "txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries())?;",
 ];
 const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",

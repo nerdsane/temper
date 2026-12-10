@@ -43,9 +43,35 @@
 //! check = "a_node_adopts_a_deploy_while_it_settles_an_older_life"
 //! covers = ["S-EVOLVE-03"]
 //! route = "dst"
+//!
+//! The fence a restarted node waits out before its first deploy answer (`temper_ir::limits::
+//! older_life_uploads_land_within_ms`, 240 s from its life's start) holds that answer alone. Rita's bar (cue
+//! a Forum post): a new version is live and taking writes within 1 s of its commit, and two of Arni Ops' outages
+//! on 30 November were adoption waiting on the older life. Two checks share one run. Each sets up the same app and one
+//! counter, kills every node and boots the control actor's alone, and two leases later,
+//! well inside the fence, deploys the second version. The deploy's answer must say `nodes_confirmed: false`, so the
+//! fence still stands; then, at once, one bump of the counter, an actor of the older life, is sent at a front. The bump
+//! must be answered done under the deployed version's bundle, the app's status must say it is adopted through the
+//! deploy's position, and the deploy asked again after both must still say `nodes_confirmed: false`: all of it came
+//! while the fence stood. Past the fence, or a deploy not answered at a position, says "nothing tested" and fails.
+//!
+//! - `a_deploy_during_the_fence_takes_a_write_before_its_answer`: the bump within `ADOPT_WITHIN_MS` of the deploy's
+//!   answer, the window the check above gives a swap, a sixth of the fence. A swap that waited on the fence fails it.
+//! - `a_deploy_during_the_fence_takes_a_write_within_a_second`: Rita's bar, `LIVE_WITHIN_MS`. It is red at f40d61572d
+//!   on most seeds and is so with no fence at all (scenarios/status/RED.md): a write sent as a deploy is answered takes
+//!   up to about 5 s on any node, restarted or not, which is no wait on the older life.
+//!
+//! check = "a_deploy_during_the_fence_takes_a_write_before_its_answer"
+//! covers = ["S-EVOLVE-03"]
+//! route = "dst"
+//!
+//! check = "a_deploy_during_the_fence_takes_a_write_within_a_second"
+//! covers = ["S-EVOLVE-03"]
+//! route = "dst"
 
 use temper_api::ApiAnswer;
 use temper_host::pointers::board_key;
+use temper_ir::limits::older_life_uploads_land_within_ms;
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::NodeRow;
 use temper_kernel::control::ControlReply;
@@ -80,6 +106,11 @@ const ASK_EVERY_MS: u64 = 2_000;
 const ADOPT_WITHIN_MS: u64 = 40_000;
 /// How many times a request is asked again a lease later while no try was told an end.
 const ASKS: usize = 8;
+/// How long after a deploy's answer a write under it must be answered done, on the run's clock: Rita's bar (cue
+/// a Forum post), a new version live and taking writes within 1 s of its commit.
+const LIVE_WITHIN_MS: u64 = 1_000;
+/// The counter the fence's scenario bumps.
+const FENCE_COUNTER: &str = "fence-0";
 
 pub fn a_node_adopts_a_deploy_while_it_settles_an_older_life(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -90,7 +121,19 @@ pub fn a_node_adopts_a_deploy_while_it_settles_an_older_life(seed: u64) -> Endin
     run.ended(failure)
 }
 
-fn adopted(run: &mut Run) -> Result<(), Failure> {
+/// What the person's app is once its first version is deployed: who they are, its id, where it lives, its bundles' path,
+/// and its two versions.
+struct AtFirst {
+    person: (Issuer, String),
+    app_id: String,
+    place: Place,
+    bundles: String,
+    second: Loaded,
+}
+
+/// With the seed's faults stopped, the run's first tenant's person makes an app of their own and deploys its first
+/// version, its second admitted to deploy later.
+fn at_its_first_version(run: &mut Run, (name, readable): (&str, &str)) -> Result<AtFirst, Failure> {
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
     let (first, second) = versions().map_err(|why| failed(run, why))?;
@@ -102,12 +145,8 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
         return Err(failed(run, "nothing tested: the run made no tenant".to_owned()));
     };
     let person = (made.issuer.clone(), person_of(0, &made.tenant));
-    let app = to_an_end(
-        run,
-        &person,
-        ("/apps", "older-life-app"),
-        r#"{"readable_name":"older-life"}"#,
-    )?;
+    let body = format!(r#"{{"readable_name":"{readable}"}}"#);
+    let app = to_an_end(run, &person, ("/apps", name), &body)?;
     let Some(app_id) = app
         .as_ref()
         .filter(|app| front::done(app))
@@ -130,7 +169,7 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     let place = Place { tenant, app };
     let bundles = format!("/apps/{app_id}/bundles");
     apps::admit(&run.front.store, &place.actor(""), &first);
-    let deployed = to_an_end(run, &person, (&bundles, "older-life-first"), &first.written)?;
+    let deployed = to_an_end(run, &person, (&bundles, &format!("{name}-first")), &first.written)?;
     if !deployed.as_ref().is_some_and(front::done) {
         return Err(failed(
             run,
@@ -141,7 +180,23 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     run.judge.served.push((place.control(), first.hash.clone()));
+    Ok(AtFirst {
+        person,
+        app_id,
+        place,
+        bundles,
+        second,
+    })
+}
 
+fn adopted(run: &mut Run) -> Result<(), Failure> {
+    let AtFirst {
+        person,
+        app_id,
+        place,
+        bundles,
+        second,
+    } = at_its_first_version(run, ("older-life-app", "older-life"))?;
     let mut started: usize = 0;
     for at in 0..RECORDS {
         let path = apps::move_path(&app_id, "Counter", &format!("older-{at}"), "start");
@@ -214,6 +269,9 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
                 answers.join(","),
                 seen(run, place)
             );
+            if let Some(said) = kept.and_then(|kept| super::others_up(run, kept)) {
+                return Err(failed(run, said));
+            }
             return Ok(());
         }
         if waited_ms >= ADOPT_WITHIN_MS {
@@ -239,6 +297,148 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
         let again = to_an_end(run, &person, (&bundles, key), &second.written)?;
         answers.push(again.as_ref().map_or_else(|| "none".to_owned(), confirmed));
     }
+}
+
+pub fn a_deploy_during_the_fence_takes_a_write_before_its_answer(seed: u64) -> Ending {
+    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let failure = during_the_fence(&mut run, ADOPT_WITHIN_MS).err();
+    run.ended(failure)
+}
+
+pub fn a_deploy_during_the_fence_takes_a_write_within_a_second(seed: u64) -> Ending {
+    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let failure = during_the_fence(&mut run, LIVE_WITHIN_MS).err();
+    run.ended(failure)
+}
+
+/// A deploy while a restarted node's fence stands, and a bump sent as its answer comes: done under the deployed
+/// version within `within_ms` of the answer, the app's status adopted through it within twice that, and the deploy's
+/// answer, asked again after both, still waiting on the fence.
+fn during_the_fence(run: &mut Run, within_ms: u64) -> Result<(), Failure> {
+    let AtFirst {
+        person,
+        app_id,
+        place,
+        bundles,
+        second,
+    } = at_its_first_version(run, ("fence-app", "fence"))?;
+    let start = apps::move_path(&app_id, "Counter", FENCE_COUNTER, "start");
+    let started = to_an_end(run, &person, (&start, "fence-start"), r#"{"from_count":0}"#)?;
+    if !started.as_ref().is_some_and(front::done) {
+        let said = format!(
+            "nothing tested: its counter's start was told {}",
+            told(started.as_ref())
+        );
+        return Err(failed(run, said));
+    }
+
+    // Every node dies; the control actor's node boots alone, so the app and its counter are an older life's.
+    let every = run.swarm.nodes.clone();
+    let Some(kept) = holder(run, &place.control()).or_else(|| every.first().copied()) else {
+        return Err(failed(run, "nothing tested: the run has no node".to_owned()));
+    };
+    for node in every.iter().copied().filter(|node| *node != kept) {
+        run.apply(Step::Crash(node))?;
+    }
+    run.apply(Step::Crash(kept))?;
+    run.apply(Step::Boot(kept))?;
+    let booted_ms = run.sim.world().elapsed_ms();
+    let lease_ms = run.sim.lease_ms();
+    run.sim.pass(lease_ms.saturating_mul(2), &every, &mut run.judge)?;
+
+    apps::admit(&run.front.store, &place.actor(""), &second);
+    let Some(answer) = to_an_end(run, &person, (&bundles, "fence-second"), &second.written)? else {
+        let said = format!("nothing tested: its second version's deploy was told no end in {ASKS} asks");
+        return Err(failed(run, said));
+    };
+    let Some(position) = front::done(&answer)
+        .then(|| front::number(&answer, "position"))
+        .flatten()
+    else {
+        let said = format!(
+            "nothing tested: its second version's deploy was told {}",
+            told(Some(&answer))
+        );
+        return Err(failed(run, said));
+    };
+    run.judge.served.push((place.control(), second.hash.clone()));
+    let deployed_ms = run.sim.world().elapsed_ms();
+    let fence_ms = older_life_uploads_land_within_ms();
+    if confirmed(&answer) != "false" || deployed_ms.saturating_sub(booted_ms) >= fence_ms {
+        let said = format!(
+            "nothing tested: the deploy was answered {} ms after node {kept} booted, nodes_confirmed {}, so the \
+             {fence_ms} ms fence was not standing",
+            deployed_ms.saturating_sub(booted_ms),
+            confirmed(&answer)
+        );
+        return Err(failed(run, said));
+    }
+
+    let bump = apps::move_path(&app_id, "Counter", FENCE_COUNTER, "bump");
+    let (issuer, subject) = person.clone();
+    let signed = move |now_ms: u64| {
+        let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+        front::post(&bump, "fence-bump", Some(&credential), r#"{"amount":1}"#)
+    };
+    let wrote = run.at_a_front(To::Any, None, Box::new(signed))?;
+    let wrote_ms = run.sim.world().elapsed_ms().saturating_sub(deployed_ms);
+    let under = wrote.as_ref().and_then(|wrote| front::said(wrote, "bundle"));
+    let read = read_status(run, &format!("/status/{app_id}"))?;
+    let read_ms = run.sim.world().elapsed_ms().saturating_sub(deployed_ms);
+    let through = read
+        .as_ref()
+        .filter(|read| front::done(read))
+        .and_then(|read| front::number(read, "adopted_through"));
+    eprintln!(
+        "note: seed {}: deploy {position} answered {} ms into node {kept}'s life; its bump answered {wrote_ms} ms \
+         after, run under bundle {under:?} (the deploy's is {}); /status {read_ms} ms after said adopted_through \
+         {through:?}",
+        run.swarm.seed,
+        deployed_ms.saturating_sub(booted_ms),
+        second.hash
+    );
+    let done = wrote.as_ref().is_some_and(front::done);
+    if !done || wrote_ms > within_ms || under.as_deref() != Some(second.hash.as_str()) {
+        let said = format!(
+            "a write under deploy {position}, sent as its answer came while node {kept}'s {fence_ms} ms fence stood, \
+             was told {} {wrote_ms} ms after the answer, run under bundle {under:?}: not live and taking writes within \
+             {within_ms} ms of its commit. S-EVOLVE-03: only the deploy's answer waits on the older life; {}",
+            told(wrote.as_ref()),
+            seen(run, place)
+        );
+        return Err(failed(run, said));
+    }
+    // Twice Rita's 1 s (cue a Forum post), not a limit of its own: the bump comes within 1 s of the deploy's answer and
+    // the status read, a second request after it, gets its own 1 s.
+    if through.is_none_or(|at| at < position) || read_ms > within_ms.saturating_mul(2) {
+        let said = format!(
+            "the app's status, read {read_ms} ms after deploy {position} was answered while node {kept}'s fence stood, \
+             said adopted_through {through:?} ({}). S-EVOLVE-03: only the deploy's answer waits on the older life",
+            told(read.as_ref())
+        );
+        return Err(failed(run, said));
+    }
+    // The fence still stands: what came above came without it.
+    let again = to_an_end(run, &person, (&bundles, "fence-second"), &second.written)?;
+    let still = again.as_ref().map_or_else(|| "none".to_owned(), confirmed);
+    if still != "false" {
+        let said = format!(
+            "nothing tested: deploy {position}, asked again {} ms after its answer, said nodes_confirmed {still}, so \
+             the fence may have passed before the write",
+            run.sim.world().elapsed_ms().saturating_sub(deployed_ms)
+        );
+        return Err(failed(run, said));
+    }
+    if let Some(said) = super::others_up(run, kept) {
+        return Err(failed(run, said));
+    }
+    Ok(())
 }
 
 /// A GET of the app's status at any front, as the platform, by the client's tries: its answer.

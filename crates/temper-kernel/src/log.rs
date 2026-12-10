@@ -13,7 +13,8 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::limits::{
-    Amount, CHECKPOINT_ROOM, Caps, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS,
+    Amount, CHECKPOINT_AFTER_COMMITS, CHECKPOINT_ROOM, COMPACT_WATERMARK, Caps, DepthLeft, FORM_DEPTH,
+    INDEX_CHECKPOINT_AFTER, POSITION_DIGITS,
 };
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
@@ -23,20 +24,26 @@ use crate::{MachineError, Row, Txn};
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A build writes this one
 /// alone. Every actor's log holds this form, a kernel-run actor's and a platform log's too, and what else a change
 /// needs goes in it.
-pub const LOG_SCHEMA_VERSION: &[u8] = b"6";
+pub const LOG_SCHEMA_VERSION: &[u8] = b"7";
 
-/// The version before it, which a build reads through that version's own reader and never as its own, so a node
-/// upgraded in place reads the logs the release before wrote (S-EVOLVE-04): version 5's row is version 6's without the
-/// record its move was on. A row of any other version is refused by its number.
-pub const LOG_SCHEMA_BEFORE: &[u8] = b"5";
+/// A build reads its own version and the two before it, each through that version's own reader and never as its own,
+/// so a node upgraded in place reads the logs the releases before wrote (S-EVOLVE-04), as the IR's window is ruled
+/// (focus, a Forum post). A row of any other version is refused by its number. Version 6's row is version
+/// 7's without its cause's standing, and version 5's is version 6's without the record its move was on.
+pub const LOG_SCHEMA_BEFORE: &[u8] = b"6";
 
-/// Which of the two versions a build reads a row was written in.
+/// The version two before this build's, the oldest it reads ([`LOG_SCHEMA_BEFORE`]).
+pub const LOG_SCHEMA_TWO_BEFORE: &[u8] = b"5";
+
+/// Which of the versions a build reads a row was written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SchemaRead {
     /// [`LOG_SCHEMA_VERSION`], this build's.
     Ours,
     /// [`LOG_SCHEMA_BEFORE`].
-    Before,
+    OneBefore,
+    /// [`LOG_SCHEMA_TWO_BEFORE`].
+    TwoBefore,
 }
 
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
@@ -287,6 +294,8 @@ pub(crate) struct SinceCheckpoint {
     pub(crate) entries: u64,
     /// Those commits' rows, in bytes, which is what the runtime's cap on an actor's database counts.
     pub(crate) bytes: u64,
+    /// Those commits, each of which every move folds again (`CHECKPOINT_AFTER_COMMITS`).
+    pub(crate) commits: u64,
 }
 
 /// Whether an actor's next commit is to be a checkpoint (S-LOG-10, S-READ-04): none has been written, or the commits
@@ -294,24 +303,56 @@ pub(crate) struct SinceCheckpoint {
 /// (`holds`), which bounds what a start folds, or the latest checkpoint row's bytes (`checkpoint_bytes`), which bounds
 /// the database. Entries alone let the bytes run away when the records that move are the largest: on 27 November an
 /// index's 13.4 MB checkpoint was followed by 240 MB of copies of 120-300 KiB records before 10 times its entries were
-/// written, and its database reached the cap (`ACTOR_DATABASE`). Each commit takes out the log before the latest
-/// checkpoint, so the log holds at most about 1 + 10 checkpoints and its last commit, by both measures.
+/// written, and its database reached the cap (`ACTOR_DATABASE`). Each checkpoint takes out the log before it, so the
+/// log holds at most about 1 + 10 checkpoints and its last commit, by both measures. Below
+/// `CHECKPOINT_ROOM` it is due too once `CHECKPOINT_AFTER_COMMITS` commits follow the latest, since every move folds
+/// them all, and a large checkpoint's ten times otherwise lets a busy actor's moves slow past its callers.
 ///
 /// It is due as well once the latest checkpoint and the commits after it reach `CHECKPOINT_ROOM`, half of
-/// `ACTOR_DATABASE`, whatever the checkpoint's size: a checkpoint larger than a 1 + 10th of the cap would otherwise let
-/// its log fill the database before ten times it were written. `caps` is the profile its node runs under.
+/// `ACTOR_DATABASE`, while the latest checkpoint itself is below `CHECKPOINT_ROOM`: a checkpoint larger than a 1 + 10th
+/// of the cap would otherwise let its log fill the database before ten times it were written. Once a checkpoint itself
+/// reaches `CHECKPOINT_ROOM`, firing on every subsequent commit with `since == 0` would rewrite the entire checkpoint on
+/// every feed; instead, deltas accumulate until `since` is non-empty and either the 10x ratio, `COMPACT_WATERMARK`
+/// (`7/8` of `ACTOR_DATABASE`), or shrink-compaction (live logical state dropped below half of `checkpoint_bytes` or
+/// half of `CHECKPOINT_ROOM`) is reached, at which point the checkpoint compacts in place inside one transaction.
+/// `caps` is the profile its node runs under.
+/// When `checkpoint_bytes >= room`, `shrink_live` carries `(estimated_live_bytes, has_strippable)` from the index
+/// view: if `estimated_live_bytes * 2 < checkpoint_bytes` and either `has_strippable` is true (a pre-TOAST checkpoint
+/// with fields ready to strip on Feed #1) or deltas have arrived since the checkpoint (`since > 0`), triggers an
+/// immediate in-place shrink-compaction without looping once strippable fields are gone.
 pub(crate) fn checkpoint_due(
     caps: Caps,
     latest: Option<u64>,
     holds: u64,
     checkpoint_bytes: u64,
     since: SinceCheckpoint,
+    shrink_live: Option<(u64, bool)>,
 ) -> bool {
+    if latest.is_none() {
+        return true;
+    }
     let after = INDEX_CHECKPOINT_AFTER.value().get();
-    latest.is_none()
-        || since.entries >= holds.saturating_mul(after)
+    let room = CHECKPOINT_ROOM.under(caps).value().0;
+    if checkpoint_bytes < room {
+        return since.commits >= CHECKPOINT_AFTER_COMMITS.value().get()
+            || since.entries >= holds.saturating_mul(after)
+            || since.bytes >= checkpoint_bytes.saturating_mul(after)
+            || checkpoint_bytes.saturating_add(since.bytes) >= room;
+    }
+    let has_deltas = since.entries > 0 || since.bytes > 0;
+    if let Some((live, has_strippable)) = shrink_live
+        && (has_strippable || has_deltas)
+        && live.saturating_add(live) < checkpoint_bytes
+    {
+        return true;
+    }
+    if !has_deltas {
+        return false;
+    }
+    let watermark = COMPACT_WATERMARK.under(caps).value().0;
+    since.entries >= holds.saturating_mul(after)
         || since.bytes >= checkpoint_bytes.saturating_mul(after)
-        || checkpoint_bytes.saturating_add(since.bytes) >= CHECKPOINT_ROOM.under(caps).value().0
+        || checkpoint_bytes.saturating_add(since.bytes) >= watermark
 }
 
 /// The key of the commit row at this position of the actor's log.
@@ -415,6 +456,16 @@ impl<'a> Reader<'a> {
         Self { bytes, at: 0 }
     }
 
+    /// Where the next byte it reads is in its input.
+    pub(crate) const fn at(&self) -> usize {
+        self.at
+    }
+
+    /// Whether the reader has consumed every byte of its input.
+    pub(crate) const fn at_end(&self) -> bool {
+        self.at == self.bytes.len()
+    }
+
     /// Refuses what is left over, so one row or request has one form.
     pub(crate) fn finished(&self) -> Result<(), InputError> {
         if self.at == self.bytes.len() {
@@ -424,24 +475,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Reads what [`put_schema_version`] writes, or the version before it, and says which; any other version is
-    /// refused. The row must start with one of those two as they are written, and the length that goes first keeps a
-    /// longer version out.
+    /// Reads what [`put_schema_version`] writes, or one of the two versions before it, and says which; any other
+    /// version is refused. The row must start with one of those three as they are written, and the length that goes
+    /// first keeps a longer version out.
     pub(crate) fn schema_version(&mut self) -> Result<SchemaRead, InputError> {
-        let mut ours = Vec::new();
-        put_schema_version(&mut ours)?;
-        let mut before = Vec::new();
-        put_bytes(LOG_SCHEMA_BEFORE, &mut before)?;
         let rest = self.bytes.get(self.at..).unwrap_or_default();
-        let (read, len) = if rest.starts_with(&ours) {
-            (SchemaRead::Ours, ours.len())
-        } else if rest.starts_with(&before) {
-            (SchemaRead::Before, before.len())
-        } else {
-            return Err(malformed("a commit row's schema version"));
-        };
-        self.at = self.at.saturating_add(len);
-        Ok(read)
+        for (version, read) in [
+            (LOG_SCHEMA_VERSION, SchemaRead::Ours),
+            (LOG_SCHEMA_BEFORE, SchemaRead::OneBefore),
+            (LOG_SCHEMA_TWO_BEFORE, SchemaRead::TwoBefore),
+        ] {
+            let mut written = Vec::new();
+            put_bytes(version, &mut written)?;
+            if rest.starts_with(&written) {
+                self.at = self.at.saturating_add(written.len());
+                return Ok(read);
+            }
+        }
+        Err(malformed("a commit row's schema version"))
     }
 
     /// The value whose form comes next, by its own decoder, or the refusal of any other bytes.

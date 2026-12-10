@@ -39,13 +39,21 @@ const NOT_ON_A_NODE: [&str; 2] = ["temper-admission", "temper-simulate"];
 /// The crate whose binary is a node, from which every crate a node links is reached.
 const THE_NODE: &str = "temper-serve";
 /// The core crates, which hold what the machine is made of and serve nothing themselves.
-const THE_CORE: [&str; 5] = ["temper-ir", "temper-step", "temper-check", "temper-quint", "temper-quint-parser"];
+const THE_CORE: [&str; 6] = [
+    "temper-ir",
+    "temper-step",
+    "temper-load",
+    "temper-check",
+    "temper-quint",
+    "temper-quint-parser",
+];
 
 /// Who may build what. A constructor shim, `fn Type::Variant(..)`, is the compiler's own.
 const ONLY_BUILT_IN: [(&str, &[&str]); 3] = [
     ("AuthorizedRead {", &["read::mint"]),
-    // A simulation's record, as its run left it from an actor's snapshot (S-READ-10, R1 of S-READ-01).
-    ("StoredRecord {", &["commit::stored", "of_a_simulation"]),
+    // A simulation's record, as its run left it from an actor's snapshot (S-READ-10, R1 of S-READ-01),
+    // and an index's fold of its log (`IndexView::stored`, S-READ-04).
+    ("StoredRecord {", &["commit::stored", "commit::index::stored", "of_a_simulation"]),
     ("ReadReply::Found(", &["outcome::of", "ReadReply::Found"]),
 ];
 

@@ -16,6 +16,7 @@ use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::{Count, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving, WrittenRecord,
 };
@@ -307,6 +308,7 @@ impl Asking<'_> {
             module_journal: Vec::new(),
             egress_journal: Vec::new(),
             moved: None,
+            standing: CauseStanding::MayChangeApps,
         }
     }
 }

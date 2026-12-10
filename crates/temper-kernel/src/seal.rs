@@ -66,3 +66,64 @@ pub fn open(key: &KeyMaterial, nonce: &Nonce, bound: &[u8], sealed: &[u8]) -> Op
     let opened = cipher_under(key).decrypt_inout_detached((&nonce.0).into(), bound, buffer, &Tag::from(*tag));
     opened.is_ok().then_some(plain)
 }
+
+/// Derives a domain-separated subkey from `root` and `domain`.
+fn derive_subkey(root: &KeyMaterial, domain: &[u8]) -> KeyMaterial {
+    let mut material = Vec::with_capacity(domain.len().saturating_add(root.0.len()));
+    material.extend_from_slice(domain);
+    material.extend_from_slice(&root.0);
+    KeyMaterial(sha256(&material).0)
+}
+
+/// Derives a deterministic synthetic nonce (SIV-style) from `subkey`, `domain`, length-prefixed `bound`, and `plain`.
+fn synthetic_nonce(subkey: &KeyMaterial, domain: &[u8], bound: &[u8], plain: &[u8]) -> Nonce {
+    let mut material = Vec::with_capacity(
+        domain
+            .len()
+            .saturating_add(subkey.0.len())
+            .saturating_add(size_of::<u64>())
+            .saturating_add(bound.len())
+            .saturating_add(plain.len()),
+    );
+    material.extend_from_slice(domain);
+    material.extend_from_slice(&subkey.0);
+    material.extend_from_slice(&u64::try_from(bound.len()).unwrap_or(u64::MAX).to_le_bytes());
+    material.extend_from_slice(bound);
+    material.extend_from_slice(plain);
+    let digest = sha256(&material).0;
+    let mut nonce = [0_u8; size_of::<NonceBytes>()];
+    if let Some((first, _)) = digest.split_first_chunk::<{ size_of::<NonceBytes>() }>() {
+        nonce = *first;
+    }
+    Nonce(nonce)
+}
+
+/// AEAD-seals `plain` under a subkey derived from `root` + `key_domain`, bound to `bound`, using a deterministic
+/// synthetic nonce (`nonce_domain`). Output layout: `nonce (12B) || ciphertext || tag (16B)`.
+#[must_use]
+pub(crate) fn seal_deterministic(
+    root: &KeyMaterial,
+    key_domain: &[u8],
+    nonce_domain: &[u8],
+    bound: &[u8],
+    plain: &[u8],
+) -> Vec<u8> {
+    let subkey = derive_subkey(root, key_domain);
+    let nonce = synthetic_nonce(&subkey, nonce_domain, bound, plain);
+    let sealed = seal(&subkey, &nonce, bound, plain);
+    if sealed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(nonce.0.len().saturating_add(sealed.len()));
+    out.extend_from_slice(&nonce.0);
+    out.extend_from_slice(&sealed);
+    out
+}
+
+/// Opens a token produced by [`seal_deterministic`] under the same `root`, `key_domain`, and `bound`.
+#[must_use]
+pub(crate) fn open_deterministic(root: &KeyMaterial, key_domain: &[u8], bound: &[u8], token: &[u8]) -> Option<Vec<u8>> {
+    let (nonce_bytes, sealed) = token.split_first_chunk::<{ size_of::<NonceBytes>() }>()?;
+    let subkey = derive_subkey(root, key_domain);
+    open(&subkey, &Nonce(*nonce_bytes), bound, sealed)
+}

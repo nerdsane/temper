@@ -1,5 +1,9 @@
 # adoption-held: what ran
 
+This run predates t-v2-adoption-model-per-app-look (30 November), which took out the sixth fix,
+`the_swap_waits_on_no_look_at_the_older_life`, and its property `no_look_holds_a_swap`: since main 6e8dc77158 a look waits
+on no ask or swap. Its counts are of the model before that.
+
 At `8be83d74cf` (branch `v2-host/adopt-fix`), on warm-9, job `v2-kernel-1795861737-39518` (submit log
 `v2-kernel-20261128T102852Z-39509`), `--threads=8`. Each size is a complete search (BFS, exhaustive).
 

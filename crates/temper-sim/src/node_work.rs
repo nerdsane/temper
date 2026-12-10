@@ -31,7 +31,7 @@ use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{Caps, Count};
 use temper_ir::values::Name;
 use temper_ir::views::View;
-use temper_kernel::commit::index::StoredAt;
+use temper_kernel::commit::index::{INDEX_ACTOR, StoredAt};
 use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::{ModuleEnded, RunStopped};
 use temper_kernel::platform::CLUSTER_LOG;
@@ -60,8 +60,9 @@ struct Desk {
     runs: Vec<ModuleRun>,
     /// Which module calls this node has begun, each as it began, whether or not it ended.
     began: Vec<ModuleRun>,
-    /// The listings of the store this node's work has asked for and the run has not answered yet, by ticket.
-    to_list: Vec<(u64, String)>,
+    /// The listings of the store this node's work has asked for and the run has not answered yet, by ticket:
+    /// `(ticket, index, under)`.
+    to_list: Vec<(u64, String, String)>,
     /// What each listing found, by ticket, until the work reads it.
     listed: BTreeMap<u64, Option<Vec<(String, StoredAt)>>>,
     /// What this node's work has said for whoever runs the node, in order, since it was last asked.
@@ -180,13 +181,23 @@ impl OutsideIo for DeskIo {
     /// As serve's node lists its store: the run answers it from its bucket as this node sees it, after the turn that
     /// asked ([`NodesWork::listings_asked`]).
     fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>> {
-        let (io, prefix, mut ticket) = (self.clone(), prefix.to_owned(), None);
+        let index = format!("{prefix}{INDEX_ACTOR}");
+        self.files_for_named_index(prefix, &index, prefix)
+    }
+
+    fn files_for_named_index(
+        &self,
+        _app_prefix: &str,
+        index: &str,
+        under: &str,
+    ) -> Going<Option<Vec<(String, StoredAt)>>> {
+        let (io, index, under, mut ticket) = (self.clone(), index.to_owned(), under.to_owned(), None);
         Box::pin(std::future::poll_fn(move |_| {
             let mut desk = io.desk();
             let ticket = *ticket.get_or_insert_with(|| {
                 let ticket = desk.next_ticket;
                 desk.next_ticket = ticket.saturating_add(1);
-                desk.to_list.push((ticket, prefix.clone()));
+                desk.to_list.push((ticket, index.clone(), under.clone()));
                 ticket
             });
             desk.listed.remove(&ticket).map_or(Poll::Pending, Poll::Ready)
@@ -242,6 +253,8 @@ pub(crate) struct Reach<'a> {
     /// What this node's life finds in the run's store as it runs, and that store: the node's program finds such an app's
     /// work by these (`temper_host::node_task::OutsideWork`).
     pub(crate) finding: Option<(FoundIn, FoundBundles)>,
+    /// IR bundle cache and store for per-record index discovery even before module loading (`finding`) is enabled.
+    pub(crate) bundles: Option<(FoundBundles, temper_host::BundleStore)>,
     /// The vault this life of the node keeps, if the run tells its nodes of one (`Options::vault`), which a call that
     /// asks for a key reads.
     pub(crate) vault: Option<NodeVault>,
@@ -363,6 +376,7 @@ impl NodesWork {
         let begins = OutsideBegins {
             apps,
             finding: reach.finding.clone().map(|(found_in, found)| (found, found_in)),
+            bundles: reach.bundles.clone(),
             clock: host.deadline_clock(),
             jitter: temper_host::Jitter::of_a_life(&root, node, life),
             held: outside::Held {
@@ -432,8 +446,9 @@ impl NodesWork {
         }
     }
 
-    /// The listings of the store this node's work has asked for since it was last asked, by ticket.
-    pub(crate) fn listings_asked(&mut self, node: u64) -> Vec<(u64, String)> {
+    /// The listings of the store this node's work has asked for since it was last asked, by ticket:
+    /// `(ticket, index, under)`.
+    pub(crate) fn listings_asked(&mut self, node: u64) -> Vec<(u64, String, String)> {
         self.on
             .get_mut(&node)
             .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().to_list))

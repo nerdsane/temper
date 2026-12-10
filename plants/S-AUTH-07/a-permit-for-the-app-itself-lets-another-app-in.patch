@@ -1,0 +1,30 @@
+check: an_app_permits_only_itself_as_the_app
+line: a bump by another app of its tenant
+why: S-AUTH-07: a policy that permits a move to CallerApp lets in the app itself and no other app of its tenant or another; here the Caller(App) statement compiles to `principal is Platform::App` alone again, so the door answers Permit to another app's principal and the scenario's second ask fails.
+by: v2-roles-plant
+
+diff --git a/crates/temper-policy/src/statements.rs b/crates/temper-policy/src/statements.rs
+index 5030ce0dff..ca836a5871 100644
+--- a/crates/temper-policy/src/statements.rs
++++ b/crates/temper-policy/src/statements.rs
+@@ -446,16 +446,10 @@ pub fn policy_of(
+         // The app itself, and no other app of its tenant or another (S-AUTH-07): another app is named by its import.
+         // A door that serves no app's scope knows no app as itself, so its permit lets no one in and its forbid holds
+         // for every app.
+-        Who::Caller(CallerKind::App) => match (itself, statement.decision) {
+-            (Some(itself), _) => cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, itself).into()),
+-            (None, Decision::Permit) => {
+-                says = Some(cedar::Expr::val(false));
+-                cedar::PrincipalConstraint::is_entity_type(types.of_kind(CallerKind::App).clone().into())
+-            }
+-            (None, Decision::Forbid) => {
+-                cedar::PrincipalConstraint::is_entity_type(types.of_kind(CallerKind::App).clone().into())
+-            }
+-        },
++        Who::Caller(CallerKind::App) => {
++            let _ = itself;
++            cedar::PrincipalConstraint::is_entity_type(types.of_kind(CallerKind::App).clone().into())
++        }
+         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
+         Who::AgentOfKind(kind) => match statement.decision {
+             Decision::Permit => cedar::PrincipalConstraint::is_in(types.agent_kind(kind).into()),

@@ -69,7 +69,6 @@ Not in the gate, so nothing runs these unless you do:
 | Seed sweeps | `temperd-dst soak`, `soak-execution`, `soak-messaging`, `scripts/actor_soak.py` | After changing a storm or a core. |
 | LocalStack | `scripts/localstack_tests.py --contract --test localstack --test localstack_faults --test localstack_size --test localstack_load --out DIR` | After changing anything that talks to the store. |
 | Postgres | `scripts/postgres_tests.py --smoke` starts a Postgres 16 container, connects once and removes it. `scripts/postgres_tests.py --test [PKG/]FILE ... --out DIR` runs test files against it, one test per process. | After changing anything that talks to Postgres, or the runner. Needs Docker. |
-| The bank, end to end | `apps/bank-actor/run_e2e.py`, `apps/bank-actor/run_machines.py` | Before a merge that changes the runtime, Messaging or the Actor API. |
 | Real S3 | `scripts/real_s3_tests.py` | Has never run. Don't run it without the owner's word. |
 
 ## What a result does and doesn't show

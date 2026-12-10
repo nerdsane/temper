@@ -153,12 +153,16 @@ def rules_of(crate, copy, target, known):
     return known[crate]
 
 
+class WalkFailed(Exception):
+    """One tie's walk failed, with the exit code it stops on and why: `judge_walks` runs every walk before it stops."""
+
+
 def judge_walk(tie, crate, rules, copy, target, tie_target, known):
     """One tie's model's own source against the production code it names. It is built where it stands, since it needs
     our crates."""
     for rule in rules:
         if rule not in rules_of(crate, copy, target, known):
-            stop(1, f"{WALKS}: {rule} is no rule of {crate}")
+            raise WalkFailed(1, f"{WALKS}: {rule} is no rule of {crate}")
     manifest = Path("models") / tie / "Cargo.toml"
     package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
     built = subprocess.run(
@@ -168,14 +172,14 @@ def judge_walk(tie, crate, rules, copy, target, tie_target, known):
         text=True,
     )
     if built.returncode != 0:
-        stop(2, f"{tie} does not build:\n{built.stderr}")
+        raise WalkFailed(2, f"{tie} does not build:\n{built.stderr}")
     try:
         out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
     except subprocess.TimeoutExpired:
-        stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
+        raise WalkFailed(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
     print(out.stdout.strip(), flush=True)
     if out.returncode != 0:
-        stop(1 if out.returncode == 1 else 2, f"the {crate} model and the production code {tie} walks differ")
+        raise WalkFailed(1 if out.returncode == 1 else 2, f"the {crate} model and the production code {tie} walks differ")
 
 
 def judge_walks(copy, target, tie_target, known):
@@ -183,13 +187,22 @@ def judge_walks(copy, target, tie_target, known):
     rows = [line for line in WALKS.read_text().splitlines() if line.strip() and not line.startswith("#")]
     if not rows:
         stop(2, f"{WALKS} names no tie")
-    walked = 0
+    walked, failed = 0, []
     for row in rows:
         tie, crate, named = [field.strip() for field in row.split("|")]
         rules = named.split()
         reads = package_reads(Path("models") / tie, model_folder(crate))
-        once(f"walk {row}", reads, lambda: judge_walk(tie, crate, rules, copy, target, tie_target, known))
+        # Every tie walks, whatever one before it said, so one red says nothing of the next (a failed walk is not kept).
+        try:
+            once(f"walk {row}", reads, lambda: judge_walk(tie, crate, rules, copy, target, tie_target, known))
+        except WalkFailed as why:
+            code, words = why.args
+            print(f"79-models-of-the-rest: {words}", file=sys.stderr, flush=True)
+            failed.append((code, tie))
         walked += len(rules)
+    if failed:
+        code = 1 if any(code == 1 for code, _ in failed) else 2
+        stop(code, f"{len(failed)} of {len(rows)} ties' walks failed, each said above: {', '.join(tie for _, tie in failed)}")
     print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the production code", flush=True)
 
 
@@ -224,8 +237,8 @@ class Unsaid(Exception):
 
 
 def model_folder(crate):
-    """Where a row's model stands in the tree: under models/kernel/stateright, or isolation beside the kernel's models."""
-    return MODELS.parent.parent / "isolation" if crate == "../isolation" else MODELS / crate
+    """Where a row's model stands in the tree: under models/kernel/stateright, or, named with ../, beside the kernel's models."""
+    return MODELS.parent.parent / crate.removeprefix("../") if crate.startswith("../") else MODELS / crate
 
 
 def reads_of(folder, seen):
@@ -353,7 +366,11 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "stateright"
         shutil.copytree(MODELS, copy)
-        shutil.copytree(MODELS.parent.parent / "isolation", Path(scratch) / "isolation")
+        for beside in sorted({row.split("|")[0].strip() for row in rows if row.startswith("../")}):
+            shutil.copytree(model_folder(beside), (copy / beside).resolve())
+        # A model beside the kernel's names ../kernel/stateright/small, so that is where the copy stands for it too.
+        (Path(scratch) / "kernel").mkdir()
+        (Path(scratch) / "kernel" / "stateright").symlink_to(copy)
         for row in rows:
             crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
             reads = package_reads(model_folder(crate))

@@ -410,6 +410,7 @@ impl Timers {
         self.send(now, Operation::delete(entry), Pending::Delete);
     }
     fn completed(&mut self, now: Now, id: RequestId, response: Response) {
+        let response = response.unless_refused();
         let Some((_, pending)) = self.pending.remove(&id) else {
             return;
         };

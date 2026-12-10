@@ -13,13 +13,29 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/agent_cap/mod.rs"]
+mod agent_cap;
 #[path = "../../../scenarios/app_scope/mod.rs"]
 mod app_scope;
+#[path = "../../../scenarios/armed_timer_upgrade/mod.rs"]
+mod armed_timer_upgrade;
+#[path = "../../../scenarios/at_cap/mod.rs"]
+mod at_cap;
 #[path = "../../../scenarios/authorize_turns/mod.rs"]
 mod authorize_turns;
+#[path = "../../../scenarios/bad_input/mod.rs"]
+mod bad_input;
+#[path = "../../../scenarios/cap_follow_on/mod.rs"]
+mod cap_follow_on;
+#[path = "../../../scenarios/cap_marks/mod.rs"]
+mod cap_marks;
+#[path = "../../../scenarios/cap_turns/mod.rs"]
+mod cap_turns;
 mod client;
 #[path = "../../../scenarios/clock/mod.rs"]
 mod clock;
+#[path = "../../../scenarios/converters/mod.rs"]
+mod converters;
 #[path = "../../../scenarios/draws/mod.rs"]
 mod draws;
 #[path = "../../../scenarios/files/mod.rs"]
@@ -40,12 +56,26 @@ mod lists;
 mod migrate;
 #[path = "../../../scenarios/one_trace/mod.rs"]
 mod one_trace;
+#[path = "../../../scenarios/policy_input/mod.rs"]
+mod policy_input;
+#[path = "../../../scenarios/roles_bound_pass/mod.rs"]
+mod roles_bound_pass;
+#[path = "../../../scenarios/roles_crash/mod.rs"]
+mod roles_crash;
+#[path = "../../../scenarios/roles_from_records/mod.rs"]
+mod roles_from_records;
+#[path = "../../../scenarios/roles_in_order/mod.rs"]
+mod roles_in_order;
+#[path = "../../../scenarios/roles_refused/mod.rs"]
+mod roles_refused;
 #[path = "../../../scenarios/simulate/mod.rs"]
 mod simulate;
 #[path = "../../../scenarios/status/mod.rs"]
 mod status;
 #[path = "../../../scenarios/suite/mod.rs"]
 mod suite;
+#[path = "../../../scenarios/supervise/mod.rs"]
+mod supervise;
 #[path = "../../../scenarios/taken_up/mod.rs"]
 mod taken_up;
 #[path = "../../../scenarios/telemetry/mod.rs"]
@@ -54,6 +84,8 @@ mod telemetry;
 mod timers;
 #[path = "../../../scenarios/upgrade/mod.rs"]
 mod upgrade;
+#[path = "../../../scenarios/upgrade_standing/mod.rs"]
+mod upgrade_standing;
 #[path = "../../../scenarios/wake_once/mod.rs"]
 mod wake_once;
 
@@ -109,6 +141,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(status::SCENARIOS)
         .chain(draws::SCENARIOS)
         .chain(leases::SCENARIOS)
+        .chain(supervise::SCENARIOS)
         .chain(clock::SCENARIOS)
         .chain(timers::SCENARIOS)
         .chain(migrate::SCENARIOS)
@@ -120,9 +153,24 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(telemetry::SCENARIOS)
         .chain(app_scope::SCENARIOS)
         .chain(one_trace::SCENARIOS)
+        .chain(converters::SCENARIOS)
         .chain(simulate::SCENARIOS)
         .chain(wake_once::SCENARIOS)
         .chain(authorize_turns::SCENARIOS)
+        .chain(bad_input::SCENARIOS)
+        .chain(policy_input::SCENARIOS)
+        .chain(roles_from_records::SCENARIOS)
+        .chain(roles_crash::SCENARIOS)
+        .chain(armed_timer_upgrade::SCENARIOS)
+        .chain(agent_cap::SCENARIOS)
+        .chain(cap_follow_on::SCENARIOS)
+        .chain(roles_bound_pass::SCENARIOS)
+        .chain(roles_refused::SCENARIOS)
+        .chain(roles_in_order::SCENARIOS)
+        .chain(upgrade_standing::SCENARIOS)
+        .chain(at_cap::SCENARIOS)
+        .chain(cap_marks::SCENARIOS)
+        .chain(cap_turns::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

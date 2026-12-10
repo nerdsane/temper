@@ -221,12 +221,12 @@ fn request_of(body: &[u8]) -> Option<MoveRequest> {
 }
 
 /// Whether two moves are one write as S-COMMIT-03 tells writes apart under one key: by the action (its record's type and
-/// its name), the record, the params as sent, and the principal.
+/// its name), the record, the params as asked (`MoveRequest::asked`, or as sent where it says none), and the principal.
 fn one_write(one: &MoveRequest, other: &MoveRequest) -> bool {
     one.set == other.set
         && one.action == other.action
         && one.record == other.record
-        && one.input == other.input
+        && one.asked.as_ref().unwrap_or(&one.input) == other.asked.as_ref().unwrap_or(&other.input)
         && one.principal == other.principal
 }
 

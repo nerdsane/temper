@@ -9,23 +9,88 @@
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::sync::{Mutex, OnceLock};
 
+use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::hash::bundle_hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::integration::{Integration, Reach};
-use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, AppChange, Decision, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::seed_answer::{SeedModule, SeedRun};
+use temper_ir::verdict_record::{Basis, ModuleReviews, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::commit::Serving;
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_wasm::NamedArtefact;
 
 use crate::clients::{Asks, Clients, Shape};
 use crate::outside::Outside;
-use crate::{FaultKind, ModulesOfApp, Options, OutsideWork, Scenario, Sim, runtime_name};
+use crate::{BundleStore, FaultKind, ModulesOfApp, Options, OutsideWork, Scenario, Sim, runtime_name};
 
 /// What the faults' count calls a step of an outside call that failed by the outside world's seed: a name, a
 /// connection or a read, so that the call failed, timed out or came back unknown.
 pub const OUTSIDE_STEP_FAILED: &str = "OutsideStepFailed";
+
+/// What the faults' count calls commits applied under the second bundle deployed mid-run through the real control actor
+/// and `BundleStore` path (S-EVOLVE-03).
+pub const SECOND_VERSION_COMMITS: &str = "SecondVersionCommits";
+
+/// In-process bundle store registry for seed runs, keyed by run store tag and bundle hash, so nodes fetch and decode
+/// the mid-run deployed `v2` bundle through production's real `BundleStore` path.
+static SEED_STORES: OnceLock<Mutex<BTreeMap<String, BTreeMap<String, Vec<u8>>>>> = OnceLock::new();
+
+fn read_seed_bundle(at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    let map = SEED_STORES.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.get(at)?.get(bundle).cloned()
+}
+
+struct StoreGuard(String);
+
+impl Drop for StoreGuard {
+    fn drop(&mut self) {
+        if let Some(map) = SEED_STORES.get() {
+            let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.remove(&self.0);
+        }
+    }
+}
+
+/// Deterministic 64-hex bundle hash for the mid-run second version of `v1_hash`.
+#[must_use]
+pub fn second_bundle_hash(v1_hash: &str) -> String {
+    let mut input = Vec::from(b"seed-v2:".as_slice());
+    input.extend_from_slice(v1_hash.as_bytes());
+    bundle_hash(&input)
+}
+
+/// Deciding verdict record text admitting `v2_hash` over `v1_hash` under `THIS_RELEASE`, for `ControlRequest::EndAdmission`.
+#[must_use]
+pub fn seed_verdict_text(v2_hash: &str, v1_hash: &str) -> String {
+    let record = VerdictRecord {
+        key: VerdictKey {
+            bundle: v2_hash.to_string(),
+            versions: THIS_RELEASE,
+        },
+        refused_at: None,
+        rules: Vec::new(),
+        log_positions: Vec::new(),
+        compared_with: Some(v1_hash.to_string()),
+        basis: Basis {
+            trusted_base: vec!["seed-run".to_string()],
+            not_yet_proven: vec!["none".to_string()],
+            ..Basis::default()
+        },
+        sheet: Vec::new(),
+        published: Vec::new(),
+        stored: None,
+        review: ModuleReviews::default(),
+        modules: Vec::new(),
+    };
+    record.deciding().text().unwrap_or_default()
+}
 
 /// The outside world a seed's run reaches, if its app declares a destination or has a module, whose calls a node's
 /// outside work runs: each endpoint's host named to an address of its own, which answers every request with a plain
@@ -94,6 +159,14 @@ pub fn every_move_permitted(mut app: App) -> App {
     });
     let every: Vec<Statement> = every.collect();
     app.policy.statements.extend(every);
+    for change in [AppChange::Propose, AppChange::Deploy] {
+        app.policy.statements.push(Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(change),
+            condition: None,
+        });
+    }
     app
 }
 
@@ -127,20 +200,64 @@ pub fn modules_of(app: &App, compiled: &[SeedModule]) -> Vec<ModulesOfApp> {
     }]
 }
 
-/// One seed's run of what these clients ask and check, its nodes holding this and these modules, with each fault kind's
-/// landings.
+/// One seed's run of what these clients ask and check, its nodes holding `v1` and resolving `v2` through a real
+/// `BundleStore`, with each fault kind's landings.
 pub fn run_seed<A: Asks + Debug, C: Scenario>(
     seed: u64,
     (bundle, modules): (HeldBundle, Vec<ModulesOfApp>),
+    second: Option<(&str, &App)>,
     outside: Option<OutsideWork>,
     run: &mut Clients<A, C>,
     commits: impl Fn(&C) -> u64,
 ) -> (SeedRun, BTreeMap<FaultKind, u64>, u64) {
     let world = outside.as_ref().map(|work| work.world.clone());
+    let has_destinations = outside.as_ref().is_some_and(|work| {
+        work.integrations
+            .iter()
+            .any(|integration| matches!(integration, Integration::Destination(_)))
+    });
+    let faults: Vec<FaultKind> = FaultKind::ALL
+        .into_iter()
+        .filter(|kind| has_destinations || *kind != FaultKind::DestinationsSlow)
+        .collect();
+    let mut rates = vec![
+        (FaultKind::MessageLost, 60),
+        (FaultKind::DiskCorrupted, 40),
+        (FaultKind::ListingsFail, 40),
+        (FaultKind::RollingUpgrade, 30),
+    ];
+    if has_destinations {
+        rates.push((FaultKind::DestinationsSlow, 40));
+    }
+    let (_store_guard, store) = match second {
+        Some((v2_hash, v2_app)) => {
+            let at = format!("seed-{seed}-{}-{v2_hash}", bundle.serving().bundle);
+            let stored_v2 = value_to_ir_bytes(v2_app, DepthLeft::of(RECURSION), DepthLeft::of(RECURSION))
+                .map(|ir| ir.as_slice().to_vec())
+                .unwrap_or_default();
+            let mut entries = BTreeMap::new();
+            entries.insert(v2_hash.to_string(), stored_v2);
+            let map = SEED_STORES.get_or_init(|| Mutex::new(BTreeMap::new()));
+            map.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(at.clone(), entries);
+            (
+                Some(StoreGuard(at.clone())),
+                Some(BundleStore {
+                    at,
+                    read: read_seed_bundle,
+                }),
+            )
+        }
+        None => (None, None),
+    };
     let options = Options {
         steps: STEPS_PER_SEED,
         work_between_faults: WORK_BETWEEN_FAULTS,
+        faults,
+        rates,
         bundle: Some(bundle),
+        store,
         modules,
         outside,
         ..Options::default()
@@ -186,7 +303,11 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
 }
 
 /// Each fault kind's landings over these runs, every kind named, by the simulator's name.
-pub fn landed_over(runs: &[BTreeMap<FaultKind, u64>], outside_faults: Option<u64>) -> Vec<(String, u64)> {
+pub fn landed_over(
+    runs: &[BTreeMap<FaultKind, u64>],
+    outside_faults: Option<u64>,
+    second_version_commits: u64,
+) -> Vec<(String, u64)> {
     let mut landed: Vec<(String, u64)> = FaultKind::ALL
         .iter()
         .map(|kind| {
@@ -197,5 +318,6 @@ pub fn landed_over(runs: &[BTreeMap<FaultKind, u64>], outside_faults: Option<u64
     if let Some(faults) = outside_faults {
         landed.push((OUTSIDE_STEP_FAILED.to_string(), faults));
     }
+    landed.push((SECOND_VERSION_COMMITS.to_string(), second_version_commits));
     landed
 }

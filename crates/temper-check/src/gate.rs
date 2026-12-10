@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use temper_ir::bundle::bundle_of_files;
-use temper_ir::encoding::{IR_VERSION, IrVersion, READS, value_to_ir_bytes};
-use temper_ir::errors::LimitReached;
+use temper_ir::encoding::{IR_VERSION, IrVersion, value_to_ir_bytes};
+use temper_ir::errors::{LimitReached, SeedStepError};
 use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
@@ -13,7 +13,7 @@ use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::policy::{Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::TimerWhen;
-use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::Name;
 use temper_ir::verdict_record::{
     Basis, COMPARED_WITH, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview,
@@ -27,9 +27,10 @@ use temper_step::interpret::{
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::evolution::{NOT_CHECKED, compare};
-use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load, with_kits};
-pub use crate::loader::{PARENT, REPLACED};
-use crate::loader_checks::Ceilings;
+use crate::loader::{
+    Admitted, BundleFile, BundleLoadError, LoadRefusal, load_bundle_text, load_verified_source, with_kits,
+};
+pub use crate::loader::{PARENT, REPLACED, files_of_bundle};
 use crate::loader_checks::raising::a_move_that_raises;
 use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
 
@@ -47,7 +48,6 @@ pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVI
 const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
 const NO_MODULE_TOOLS: &str = "no prover or toolchain was named to run, so this step can't run";
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
-const THE_SPEC: &str = "spec.qnt";
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
 pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position";
@@ -59,48 +59,15 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(bundle)
 }
 
-/// A bundle's files, in the one bundle form the install checks read, or its whole text as its one spec.
-pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
-    let one_spec = || {
-        alloc::vec![BundleFile {
-            path: THE_SPEC.to_string(),
-            text: text.to_string(),
-        }]
-    };
-    let mut rest = text;
-    let mut files = Vec::new();
-    while !rest.is_empty() {
-        match temper_ir::bundle::one_file(rest) {
-            Some((file, after)) => {
-                files.push(file);
-                rest = after;
-            }
-            None if files.is_empty() => return Some(one_spec()),
-            None => return None,
-        }
-    }
-    Some(if files.is_empty() { one_spec() } else { files })
-}
-
 type Loaded = (Admitted, Vec<BundleFile>, Option<String>);
 
 fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
-    let mut files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
-    let named = match files.iter().position(|file| is_the_parent(&file.path)) {
-        None => None,
-        Some(at) => {
-            let hash = files.remove(at).text;
-            Hash::of_hex(&hash)
-                .filter(|named| named.hex() == hash)
-                .ok_or(NotLoaded::NoParentHash)?;
-            Some(hash)
-        }
-    };
-    let ceilings = Ceilings {
-        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
-    };
-    let admitted = load(&files, &ceilings).map_err(NotLoaded::Refused)?;
-    Ok((admitted, files, named))
+    load_bundle_text(bundle).map_err(|why| match why {
+        BundleLoadError::NotText => NotLoaded::NotText,
+        BundleLoadError::NotABundle => NotLoaded::NotABundle,
+        BundleLoadError::NoParentHash => NotLoaded::NoParentHash,
+        BundleLoadError::Refused(refusal) => NotLoaded::Refused(refusal),
+    })
 }
 
 /// A bundle as it was given, read as admission reads it: split from the files of the version it replaces, given under
@@ -109,6 +76,14 @@ fn read_given(given: &[u8]) -> Result<(Loaded, Option<Vec<u8>>), NotLoaded> {
     let temper_ir::bundle::Split { bundle, replaced } = temper_ir::bundle::split(given);
     let text = core::str::from_utf8(&bundle).map_err(|_| NotLoaded::NotText)?;
     Ok((load_bundle(text)?, replaced))
+}
+
+/// The result of admission's parse step, kept opaque so callers can run parsing concurrently with tool locking.
+pub struct ParsedBundle(Result<(Loaded, Option<Vec<u8>>), NotLoaded>);
+
+/// Parses a bundle as admission's first step does, for passing to [`judge_parsed_with_modules`].
+pub fn parse_bundle(bundle: &[u8]) -> ParsedBundle {
+    ParsedBundle(read_given(bundle))
 }
 
 /// The app the one loader makes of a bundle as it was given, as admission reads it, for anyone who replays what
@@ -167,18 +142,24 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
         }
         (Some(named), Some(replaced)) => (named, replaced),
     };
-    // The version it replaces was hashed by the release that admitted it: this one or, on a cluster upgraded in place,
-    // the one before (S-EVOLVE-04), each at its own encoding version.
+    // The version it replaces was hashed by the release that admitted it, at that release's encoding version, which
+    // its pointer still names after any number of bumps (temper-stores re-stores its app under the same hash). The
+    // version is only the hash's first eight bytes (`bytes_under`), so a match at any version binds these files to that
+    // hash as surely as one at this version.
     let hashed = |version: &IrVersion| temper_ir::hash::bundle_hash_under(*version, replaced);
-    if !READS.iter().any(|version| hashed(version) == named) {
+    if !(1..=IR_VERSION.0)
+        .rev()
+        .any(|version| hashed(&IrVersion(version)) == named)
+    {
         let given = temper_ir::hash::bundle_hash(replaced);
         return Err(NotOverStored(format!(
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
         )));
     }
     let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
-    let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
-    let Some(Ok((admitted, ..))) = loaded else {
+    // Its hash pins the bytes admission read, so its spec's generated part is read as admitted, not regenerated by
+    // this build: a version admitted before the generator changed loads as it was (043098c3f).
+    let Ok(admitted) = load_verified_source(named, replaced) else {
         // A version written under the release before (S-EVOLVE-04) is Quint against that release's library, which
         // today's loader may not parse (integration-pieces changed Destination and Secret). Rita, 27 Nov 2026 ("edit
         // freely like v1"): the new version is admitted over it, valid on its own, with nothing compared.
@@ -189,7 +170,7 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
             "the version it replaces, {named}, does not load through the one loader"
         )));
     };
-    Ok(Some((Some(admitted.ir), hash)))
+    Ok(Some((Some(admitted), hash)))
 }
 
 pub struct Judged {
@@ -204,6 +185,8 @@ pub struct Judged {
     pub compiled: Vec<(String, Vec<u8>)>,
     pub trusted: Vec<String>,
     pub compared_with: Option<String>,
+    /// What a rule's proof assumes the kernel does, each fact once, as the record's basis names it.
+    pub kernel_facts: Vec<String>,
 }
 
 impl Judged {
@@ -232,6 +215,7 @@ impl Judged {
             compiled: Vec::new(),
             trusted: Vec::new(),
             compared_with: None,
+            kernel_facts: Vec::new(),
         }
     }
 }
@@ -256,16 +240,52 @@ fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged
 }
 
-fn judge_loaded(
+pub type VacuityAnswer = Result<Vec<String>, SeedStepError>;
+
+/// Read-only seed runner passed from the gate into [`ModuleTools::ahead`] so module builds and seed simulation share
+/// one source of truth for the bundle hash and seed program.
+pub type SeedRunner<'a> = dyn Fn(&App, &[(&str, &[u8])]) -> Option<VacuityAnswer> + Sync + 'a;
+
+/// Answers for the last step that [`ModuleTools::ahead`] already computed beside the module proofs.
+#[derive(Default)]
+pub struct PrecomputedLast {
+    pub vacuity: Option<VacuityAnswer>,
+    pub seeds: Option<VacuityAnswer>,
+}
+
+enum RuleStep<'a, F> {
+    Once(F),
+    Sync(&'a (dyn Fn(&App) -> Judged + Sync)),
+}
+
+fn judge_loaded<F: FnOnce(&App) -> Judged>(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
-    rule_step: impl FnOnce(&App) -> Judged,
-    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep),
+    rule_step: RuleStep<'_, F>,
+    (steps, run_seeds, last_step): (
+        ModuleSteps<'_>,
+        &SeedRunner<'_>,
+        impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
+    ),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
-    let judged = rule_step(app);
+    let (prepared, judged, ran_ahead) = match rule_step {
+        RuleStep::Once(run_rules) => (None, run_rules(app), false),
+        RuleStep::Sync(run_rules) if !app.module_contracts.is_empty() => match prepare_modules(app, sources) {
+            Ok(prepared) => {
+                let ahead: Vec<(&ModuleContract, &str)> = prepared
+                    .iter()
+                    .map(|(contract, _, _, built)| (*contract, built.as_str()))
+                    .collect();
+                let judged = steps.tools.ahead_with_rules(app, &ahead, run_seeds, run_rules);
+                (Some(Ok(prepared)), judged, true)
+            }
+            Err(failed) => (Some(Err(failed)), run_rules(app), false),
+        },
+        RuleStep::Sync(run_rules) => (None, run_rules(app), false),
+    };
     if judged.refused_at.is_some() {
         return judged;
     }
@@ -280,27 +300,33 @@ fn judge_loaded(
     if judged.refused_at.is_some() {
         return judged;
     }
-    let judged = if app.module_contracts.is_empty() {
-        judged
+    let (judged, precomputed) = if app.module_contracts.is_empty() {
+        (judged, PrecomputedLast::default())
     } else {
         let Judged {
             rules,
             bounds,
             compared_with,
+            kernel_facts,
             ..
         } = judged;
-        let module_step = judge_modules(app, sources, steps);
-        Judged {
-            rules,
-            bounds,
-            compared_with,
-            ..module_step
-        }
+        let prepared = prepared.unwrap_or_else(|| prepare_modules(app, sources));
+        let (module_step, precomputed) = judge_modules_prepared(app, prepared, steps, run_seeds, ran_ahead);
+        (
+            Judged {
+                rules,
+                bounds,
+                compared_with,
+                kernel_facts,
+                ..module_step
+            },
+            precomputed,
+        )
     };
     if judged.refused_at.is_some() {
         return judged;
     }
-    let last = last_step(app, &judged.compiled);
+    let last = last_step(app, &judged.compiled, precomputed);
     after_the_last(judged, last)
 }
 
@@ -332,8 +358,6 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, NotO
 }
 
 const OVER_CONVERTERS: &str = "the version this replaces declares converters, and the kernel converts a record only by the served version's converter from the version that last wrote it, so a record those converters had not yet taken reaches this version unconverted";
-
-const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet (DST-FINDINGS 196), so the records it would take are read unconverted";
 
 const ADMITTED_AS_CHANGED: &str = "admitted as it changes the version it replaces (Rita, 27 Nov 2026: agents edit apps freely, approval comes later), with what changed";
 
@@ -589,11 +613,16 @@ fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
 }
 
 fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
-    let Judged { rules, mut bounds, .. } = judged;
+    let Judged {
+        rules,
+        mut bounds,
+        kernel_facts,
+        ..
+    } = judged;
     // Rita, 27 Nov 2026 ("edit freely like v1"): a version valid on its own goes live over the version it replaces,
     // refused for nothing it changes and held for no one. What the evolution step finds is written in the verdict.
     // That includes a change whose stored records this version can't read soundly (a field's type changed with no
-    // converter, a status or type dropped, a type regrouped or given a unique key, a converter that does not run yet):
+    // converter, a status or type dropped, a type regrouped or given a unique key):
     // it is admitted, and those records may read wrongly or go to Quarantine until approval or migration lands.
     let mut changed = not_additive(parent.app, app);
     if let Err(NotOverStored(why)) = compared_with(app, parent) {
@@ -602,9 +631,6 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     }
     if !parent.app.converters.is_empty() {
         changed.push(OVER_CONVERTERS.to_string());
-    }
-    for converter in &app.converters {
-        changed.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
     }
     changed.extend(moves_off_a_final_status(parent.app, app));
     if app.rules != parent.app.rules {
@@ -626,6 +652,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     bounds.push(format!("{COMPARED_WITH}{}: {why}", hex_of(parent.hash)));
     Judged {
         compared_with: Some(hex_of(parent.hash)),
+        kernel_facts,
         ..Judged::past_the_rules(rules, bounds)
     }
 }
@@ -786,33 +813,60 @@ fn on_one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
 }
 
-fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> Judged {
+type PreparedModule<'a> = (&'a ModuleContract, &'a str, String, String);
+
+/// Pre-validates every module's source, review hash, and kits in memory before starting parallel proof/build/vacuity
+/// work, so broken bundles refuse immediately without wasting tool invocations.
+fn prepare_modules<'a>(app: &'a App, sources: &'a [BundleFile]) -> Result<Vec<PreparedModule<'a>>, String> {
+    let mut prepared = Vec::with_capacity(app.module_contracts.len());
+    for contract in &app.module_contracts {
+        let name = contract.name.as_str();
+        let Some(source) = source_named(contract, sources) else {
+            return Err(format!("{MODULES}: {name}: the bundle holds no source of it"));
+        };
+        let Some(input_hash) = review_input_hash(contract, source) else {
+            return Err(format!("{MODULES}: {name}: its contract has no bytes to review"));
+        };
+        // What is proved and built is the source with its kits pasted in; the review reads what the author wrote.
+        let built = with_kits(source, sources).map_err(|why| format!("{MODULES}: {name}: {why}"))?;
+        prepared.push((contract, source, input_hash, built));
+    }
+    Ok(prepared)
+}
+
+fn judge_modules_prepared(
+    app: &App,
+    prepared: Result<Vec<PreparedModule<'_>>, String>,
+    steps: ModuleSteps<'_>,
+    run_seeds: &SeedRunner<'_>,
+    ran_ahead: bool,
+) -> (Judged, PrecomputedLast) {
     let ModuleSteps {
         tools,
         mut reviewer,
         stored,
     } = steps;
+    let prepared = match prepared {
+        Ok(prepared) => prepared,
+        Err(why) => return (Judged::stopped_at(MODULES, why), PrecomputedLast::default()),
+    };
     let mut asks = Vec::new();
     let (mut compiled, mut held) = (Vec::new(), Vec::new());
     let mut trusted = Vec::new();
-    for contract in &app.module_contracts {
+    if !ran_ahead {
+        let ahead: Vec<(&ModuleContract, &str)> = prepared
+            .iter()
+            .map(|(contract, _, _, built)| (*contract, built.as_str()))
+            .collect();
+        tools.ahead(app, &ahead, run_seeds);
+    }
+    for (contract, source, input_hash, built) in prepared {
         let name = contract.name.as_str();
-        let Some(source) = source_named(contract, sources) else {
-            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: the bundle holds no source of it"));
-        };
-        let Some(input_hash) = review_input_hash(contract, source) else {
-            return Judged::stopped_at(
-                MODULES,
-                format!("{MODULES}: {name}: its contract has no bytes to review"),
-            );
-        };
-        // What is proved and built is the source with its kits pasted in; the review reads what the author wrote.
-        let built = match with_kits(source, sources) {
-            Ok(built) => built,
-            Err(why) => return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {why}")),
-        };
         if let Err(why) = tools.prove_and_build(contract, &built) {
-            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+            return (
+                Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string()))),
+                PrecomputedLast::default(),
+            );
         }
         match tools.compile_for_a_node(contract) {
             Ok((hash, bytes)) => {
@@ -821,7 +875,10 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
                 trusted.extend(tools.trusted_calls(contract, &built));
             }
             Err(why) => {
-                return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+                return (
+                    Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string()))),
+                    PrecomputedLast::default(),
+                );
             }
         }
         let answer = stored
@@ -897,18 +954,27 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
-    Judged {
-        refused_at,
-        rules: Vec::new(),
-        bounds: Vec::new(),
-        steps_not_run,
-        admitted: None,
-        review,
-        modules,
-        compiled,
-        trusted,
-        compared_with: None,
-    }
+    let precomputed = if refused_at.is_none() {
+        tools.take_precomputed()
+    } else {
+        PrecomputedLast::default()
+    };
+    (
+        Judged {
+            refused_at,
+            rules: Vec::new(),
+            bounds: Vec::new(),
+            steps_not_run,
+            admitted: None,
+            review,
+            modules,
+            compiled,
+            trusted,
+            compared_with: None,
+            kernel_facts: Vec::new(),
+        },
+        precomputed,
+    )
 }
 
 fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
@@ -927,14 +993,14 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
-/// The last step is told each module line the module step wrote, `<name> <hash>`, with what was compiled under it.
-pub fn judge_with_modules(
-    bundle: &[u8],
-    rule_step: impl FnOnce(&App) -> Judged,
+fn judge_parsed_inner<F: FnOnce(&App) -> Judged>(
+    parsed: ParsedBundle,
+    rule_step: RuleStep<'_, F>,
     steps: ModuleSteps<'_>,
-    last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
+    run_seeds: &SeedRunner<'_>,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
 ) -> Judged {
-    match read_given(bundle) {
+    match parsed.0 {
         Err(not) => Judged::stopped_at(PARSE, not.said()),
         Ok(((admitted, sources, named), replaced)) => {
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
@@ -946,7 +1012,12 @@ pub fn judge_with_modules(
             let parent = replaced
                 .as_ref()
                 .and_then(|(app, hash)| app.as_ref().map(|app| Parent { app, hash }));
-            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            let mut judged = judge_loaded(
+                (&admitted.ir, parent.as_ref()),
+                &sources,
+                rule_step,
+                (steps, run_seeds, last_step),
+            );
             if let Some((None, hash)) = &replaced
                 && judged.refused_at.is_none()
             {
@@ -964,6 +1035,37 @@ pub fn judge_with_modules(
     }
 }
 
+/// The last step is told each module line the module step wrote, `<name> <hash>`, with what was compiled under it, and
+/// any vacuity or seed results already computed while modules ran.
+pub fn judge_with_modules(
+    bundle: &[u8],
+    rule_step: impl FnOnce(&App) -> Judged,
+    steps: ModuleSteps<'_>,
+    run_seeds: &SeedRunner<'_>,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
+) -> Judged {
+    judge_parsed_inner(
+        parse_bundle(bundle),
+        RuleStep::Once(rule_step),
+        steps,
+        run_seeds,
+        last_step,
+    )
+}
+
+/// Same as [`judge_with_modules`], taking an already-parsed bundle and a `Sync` rule step so module proofs, builds,
+/// vacuity, and seeds can overlap with rule verification while preserving refusal precedence and deferring all store
+/// writes until rules pass.
+pub fn judge_parsed_with_modules(
+    parsed: ParsedBundle,
+    rule_step: &(dyn Fn(&App) -> Judged + Sync),
+    steps: ModuleSteps<'_>,
+    run_seeds: &SeedRunner<'_>,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
+) -> Judged {
+    judge_parsed_inner::<fn(&App) -> Judged>(parsed, RuleStep::Sync(rule_step), steps, run_seeds, last_step)
+}
+
 pub fn judge(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
@@ -974,7 +1076,9 @@ pub fn judge(
         reviewer: None,
         stored: &[],
     };
-    judge_with_modules(bundle, rule_step, steps, last_step)
+    judge_with_modules(bundle, rule_step, steps, &|_, _| None, |app, modules, _| {
+        last_step(app, modules)
+    })
 }
 
 /// The rules' step with no solver and no explorer named: an app with a rule stops there, and one with none goes past it.
@@ -1021,7 +1125,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
             pinned_tools,
             trusted_base,
             not_yet_proven: list(&NOT_YET_PROVEN),
-            kernel_facts: Vec::new(),
+            kernel_facts: judged.kernel_facts,
             bounds: judged.bounds,
             steps_not_run: judged.steps_not_run,
         },
@@ -1116,6 +1220,29 @@ impl From<LimitReached> for ModuleStepFailed {
 }
 
 pub trait ModuleTools {
+    /// Told, before the first, the app and each module this step will prove and build, with what it will be handed of
+    /// each, plus the gate's read-only seed runner: tools may start on them all at once, and may run the app's vacuity
+    /// and seed checks beside them, so long as each call after answers as it would have alone.
+    fn ahead(&mut self, _app: &App, _modules: &[(&ModuleContract, &str)], _run_seeds: &SeedRunner<'_>) {}
+    /// Like [`Self::ahead`], also running `rule_step` concurrently while deferring all store writes (`Kept`, `out`,
+    /// `.artefact`) until `prove_and_build` / `compile_for_a_node` run after `rule_step` passes.
+    fn ahead_with_rules(
+        &mut self,
+        app: &App,
+        modules: &[(&ModuleContract, &str)],
+        run_seeds: &SeedRunner<'_>,
+        rule_step: &(dyn Fn(&App) -> Judged + Sync),
+    ) -> Judged {
+        let judged = rule_step(app);
+        if judged.refused_at.is_none() && !modules.is_empty() {
+            self.ahead(app, modules, run_seeds);
+        }
+        judged
+    }
+    /// Last-step answers if [`Self::ahead`] already ran them for this app.
+    fn take_precomputed(&mut self) -> PrecomputedLast {
+        PrecomputedLast::default()
+    }
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
     /// What was compiled of this module for a node: the hash its verdict names it by, and the bytes under that hash.
     fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
@@ -1133,6 +1260,8 @@ pub struct ModuleSteps<'a> {
 }
 
 pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
-    let judged = judge_with_modules(bundle, without_tools, steps, |_, _| LastStep::default());
+    let judged = judge_with_modules(bundle, without_tools, steps, &|_, _| None, |_, _, _| {
+        LastStep::default()
+    });
     verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }

@@ -178,6 +178,86 @@ theorem eval_print (hgood : namesAreGood ls = true) :
 
 end
 
+/-- Two distinct literal leaves of the same sort evaluate to distinct values in `modelOf`. -/
+theorem distinctPair_holds {ls : List Leaf} {values : Assignment} {env : Checker.Env (modelOf ls values)}
+    (hgood : namesAreGood ls = true) {a b : Leaf} (ha : a ∈ ls) (hb : b ∈ ls)
+    {f : Checker.Term} (hf : distinctPair a b = some f) :
+    Checker.Holds (modelOf ls values) env f := by
+  unfold distinctPair at hf
+  split at hf
+  · rename_i hcond
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hcond
+    obtain ⟨hkind, hne⟩ := hcond
+    simp only [Option.some.injEq] at hf
+    subst hf
+    simp only [Checker.Holds, Checker.eval_not, Checker.eval_eq,
+      eval_leaf hgood ha, eval_leaf hgood hb]
+    have hval : a.value values ≠ b.value values := by
+      cases a <;> cases b <;> simp [sameLiteralKind] at hkind
+      · intro heq; simp [Leaf.value] at heq; exact hne (congrArg Leaf.text heq)
+      · intro heq; simp [Leaf.value] at heq; exact hne (congrArg Leaf.status heq)
+      · intro heq; simp [Leaf.value] at heq; exact hne (congrArg Leaf.recordId heq)
+    show (!decide (a.value values = b.value values)) = true
+    simp [hval]
+  · simp at hf
+
+theorem mem_dedupLeaves {k : Leaf} : ∀ {ls : List Leaf}, k ∈ dedupLeaves ls → k ∈ ls
+  | [], h => by simp [dedupLeaves] at h
+  | l :: rest, h => by
+      simp only [dedupLeaves] at h
+      split at h
+      · exact List.mem_cons_of_mem l (mem_dedupLeaves h)
+      · rcases List.mem_cons.1 h with rfl | htail
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem l (mem_dedupLeaves htail)
+
+theorem distinctPairsFrom_hold {ls : List Leaf} {values : Assignment} {env : Checker.Env (modelOf ls values)}
+    (hgood : namesAreGood ls = true) :
+    ∀ {ks : List Leaf}, (∀ k ∈ ks, k ∈ ls) →
+      ∀ f ∈ distinctPairsFrom ks, Checker.Holds (modelOf ls values) env f
+  | [], _, _, hf => by simp [distinctPairsFrom] at hf
+  | a :: rest, hsub, f, hf => by
+      simp only [distinctPairsFrom, List.mem_append, List.mem_filterMap] at hf
+      rcases hf with ⟨b, hb, hpair⟩ | htail
+      · exact distinctPair_holds hgood (hsub a (by simp)) (hsub b (by simp [hb])) hpair
+      · exact distinctPairsFrom_hold hgood (fun k hk => hsub k (by simp [hk])) f htail
+
+theorem distinctLiterals_hold {ls : List Leaf} {values : Assignment} {env : Checker.Env (modelOf ls values)}
+    (hgood : namesAreGood ls = true) :
+    ∀ f ∈ distinctLiterals ls, Checker.Holds (modelOf ls values) env f :=
+  distinctPairsFrom_hold hgood (fun _ hk => mem_dedupLeaves hk)
+
+/-- **A proof using distinctness of distinct literals means the question is valid.** -/
+theorem accepted_proof_with_distinct_means_valid {q : Question} {sig : Checker.Signature}
+    {fact : Checker.Term} {commands : List Checker.Command}
+    (hprinted : printQuestion q = some (sig, fact))
+    (haccepted : Checker.accepts sig [] (distinctLiterals (leaves q) ++ [.not fact]) commands = true) :
+    q.Valid := by
+  intro values
+  simp only [printQuestion] at hprinted
+  split at hprinted
+  · rename_i hgood
+    simp only [Option.some.injEq, Prod.mk.injEq] at hprinted
+    obtain ⟨rfl, rfl⟩ := hprinted
+    have hclaim := Checker.accepted_proof_means_the_claim_holds (known := [])
+      (givens := distinctLiterals (leaves q)) (by simp)
+      (by simpa using haccepted) (modelOf (leaves q) values) (modelOf (leaves q) values).someEnv
+      (modelOf (leaves q) values).someEnv_sorted (distinctLiterals_hold hgood)
+    rw [Checker.Holds, eval_print hgood q (fun _ h => h)] at hclaim
+    exact hclaim
+  · simp at hprinted
+
+/-- **Accepted proofs (with distinctness of distinct literals) mean the rule holds on every run.** -/
+theorem accepted_proofs_with_distinct_mean_the_rule_holds {app : Translation.App}
+    {rule : Translation.Rule} {questions : List Question}
+    (htranslated : Translation.questionsFor app rule = some questions)
+    (hproved : ∀ q ∈ questions, ∃ sig fact commands, printQuestion q = some (sig, fact) ∧
+      Checker.accepts sig [] (distinctLiterals (leaves q) ++ [.not fact]) commands = true) :
+    rule.HoldsOnEveryRun app :=
+  Translation.valid_questions_mean_the_rule_holds app rule questions htranslated fun q hq => by
+    obtain ⟨_, _, _, hprinted, haccepted⟩ := hproved q hq
+    exact accepted_proof_with_distinct_means_valid hprinted haccepted
+
 /-- **A proof the checker accepts means the question is valid.** The checker's refutation of a question's
 negation, over what `printQuestion` declares, means no assignment makes the question false. The checker's
 meaning and the translation's meet here. -/

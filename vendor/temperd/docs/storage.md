@@ -93,7 +93,7 @@ Each state has a field `s.mut`, fixed at the start. `NONE` is the protocol. Any 
 | --- | --- |
 | `scripts/storage_models.py` | Scenarios, `plan_restore` against the model's restore, and each race under TLC. With the rules each race has no violation. With one rule removed each reports one. In `check.sh`. |
 | `scripts/storage_conformance.py` | Both directions between Rust and the models. In `check.sh`. |
-| `scripts/storage_controls.py` | Removes each rule and requires unscripted random search to find the violation. Not in `check.sh`. |
+| `scripts/storage_controls.py` | Removes each rule and counts how many of N random samples break its property; a control counts as reached at 5 or more hits in a run. Report-only. Not in `check.sh`. |
 | `scripts/storage_refinement.py` | Replays Model 2 runs through `ownership.qnt`. Not in `check.sh`. |
 | `scripts/planted_bugs.py` | Plants bugs in scratch copies and records what notices. Not in `check.sh`. |
 | `scripts/ltx_reference.py` | Gives change files to the reference LTX tools and SQLite. Needs Go and the network. Not in `check.sh`. |
@@ -160,7 +160,7 @@ temperd-dst capture-storage SEED|evict|restart|gap|superseded|read-during-check 
 temperd-dst capture-pipeline SEED SCHEDULE.json OBSERVATIONS.json
 ```
 
-A journal fails on the first fact the model does not allow or whose values differ. The negative controls are 5 false storage journals, 6 false pipeline journals, and 3 journals of real runs with an injected defect and the audit recording only. Each must be rejected.
+A journal fails on the first fact the model does not allow or whose values differ. The negative controls are 6 false storage journals, 6 false pipeline journals, and 3 journals of real runs with an injected defect and the audit recording only. Each must be rejected.
 
 Four kinds of fact can be no-ops in the pipeline model. The landing or failure of a retry copy the model no longer holds changes nothing. A checkpoint with nothing to copy changes nothing, but must still be allowed. SQLite can restart a log the model holds as empty, because installing an actor writes frames the model does not have.
 
@@ -172,7 +172,7 @@ Measured on November 4, 2026, with change files in LTX. `scripts/check.sh` passe
 | --- | --- |
 | Scenarios | 55 in Model 2 and 27 in Model 1 pass. `plan_restore` matched the model on 2,050 listings. |
 | TLC races | 5 scripts, each checked in every order: replaced owner (6,046 distinct states), listing gap (423), dead claimant (109,176), claim after its sender died (20,709), local reuse (1,988,216). No violation. 6 rule removals each report one. |
-| Rule-removal search | 22 of 28 found by unscripted search within 120 s. Not found: `APPLY_ACROSS_GAP` (2 properties), `REBUILD_ON_RETRY`, `REUSE_AFTER_POWER_LOSS`, `DELETE_OLD_EPOCHS`, `STALE_LISTING`. Each has a scripted failure, and TLC also catches the removals of `APPLY_ACROSS_GAP` and `REUSE_AFTER_POWER_LOSS`. |
+| Rule-removal search | Since 1 December, `storage_controls.py` counts the samples of 4,000 (16,000 for `linearizable`) that break each property, seed 11, on the models of the change that added the count: 23 of 28 reached, with 5 or more hits. `STALE_LISTING` breaks in 7 with `takeoverStep` (1 with `simulationStep`). `LIST_BEFORE_CLAIM` breaks its 2 properties in 82 samples with `takeoverStep`, against 0 with `simulationStep` since the close rule (1 before it). `SKIP_CHECK`'s `linearizable` breaks in 15 of 16,000 with `simulationStep` (19 before the close rule, 5 with `takeoverStep`). No hits with either step: `APPLY_ACROSS_GAP` (2 properties), `REBUILD_ON_RETRY`, `REUSE_AFTER_POWER_LOSS`, `DELETE_OLD_EPOCHS`, as before the close rule. Each has a scripted failure, and TLC also catches the removals of `APPLY_ACROSS_GAP` and `REUSE_AFTER_POWER_LOSS`. |
 | Replay through `ownership.qnt` | 200 traces, 8,749 storage steps, 481 listed restores and 5 reuses. Every step accepted. 13 replays stopped at a claim landing after its sender died, which `ownership.qnt` cannot express. A disagreeing state was rejected. |
 | Written tests | 33 in `storage.rs`, 19 in `actor_db.rs`, 30 in `ownership.rs`, 11 in `ltx_vectors.rs`, plus crate unit tests. |
 | Storms | 400 seeds of 1,000 steps in `check.sh`. Soak: 5,000 seeds, 2,218,269 steps, audit clean, all 21 paths reached. The format before LTX took 2,219,862 steps. The difference comes from `snapshot_bytes`, which now counts compressed bytes, so byte-triggered snapshots come later. With that trigger off in both builds, 400 seeds gave the same steps, files, pages and path counts (177,762 steps, 3,608 files). |

@@ -10,6 +10,7 @@
 // - The hint is never stale, because Rust's is updated in the step that commits.
 // - With both waiting and nothing run yet, the timer goes first, as Rust chooses.
 // - A timer handler does no writes of its own, and each setting's firings are fixed when it is set.
+// - A give-up run succeeds, as the test actor's on_give_up does.
 module timer_firing_mbt {
   import timer_firing.* from "./timer_firing"
 
@@ -46,9 +47,9 @@ module timer_firing_mbt {
     all { s.cur.kind == "message", handlerSet(k, d, n), f <= n + 1,
       driver' = { ...quiet, name: "handlerSet", k: k, d: d, n: n, fail: f }, fates' = fates.put(s.nextGen, f) },
     all { s.cur.kind == "message", handlerCancel(k), driver' = { ...quiet, name: "handlerCancel", k: k }, keep },
-    all { s.cur.kind == "message" or (s.cur.kind == "timer" and s.cur.attempt >= fate(s.cur.gen)), succeed,
+    all { s.cur.kind == "message" or (s.cur.kind == "timer" and (s.cur.giveUp or s.cur.attempt >= fate(s.cur.gen))), succeed,
       driver' = { ...quiet, name: "succeed", k: s.cur.name, m: if (s.cur.kind == "message") s.cur.name else 0 }, keep },
-    all { s.cur.kind == "message" or (s.cur.kind == "timer" and s.cur.attempt < fate(s.cur.gen)), failRun,
+    all { s.cur.kind == "message" or (s.cur.kind == "timer" and not(s.cur.giveUp) and s.cur.attempt < fate(s.cur.gen)), failRun,
       driver' = { ...quiet, name: "failRun", k: s.cur.name, m: if (s.cur.kind == "message") s.cur.name else 0 }, keep },
   }
 

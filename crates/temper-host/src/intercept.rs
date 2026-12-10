@@ -11,7 +11,7 @@
 use temper_api::shell::AskEnded;
 use temper_ir::values::Name;
 use temper_ir::views::{Shown, View};
-use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, fails_at_its_start};
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
@@ -90,7 +90,7 @@ pub fn intercept<M: MakesMachine>(
 }
 
 /// One caller's ask of an actor through this node's request handler, as a node's shell asks it, the one `temper-serve` and the
-/// simulator both run: an actor of an app this node found as it ran has that app's grants asked first, if this life's
+/// simulator both run: an actor's own app, and no other, has its grants asked first, if this life's
 /// following says to (S-POLICY-04); then the bucket's listing of the actor's files, unless this life of the node has
 /// seen one of them already, and [`intercept`] say what comes of it. On an actor with no files, what leaves nothing
 /// gets its answer with no claim, and a listing that failed is no answer, so nothing is said to be absent
@@ -111,7 +111,7 @@ pub async fn handle_request<M: MakesMachine, N: InterceptIo>(
         }
     };
     if let Ok(running) = &running
-        && let Some(ask) = grants.before_asking(running, now_ms)
+        && let Some(ask) = grants.before_asking(running, now_ms, request.map(ToldStep::span))
     {
         adopt_grants(io, grants, &ask).await;
         stage("intercept.policy", now_ms);
@@ -126,7 +126,24 @@ pub async fn handle_request<M: MakesMachine, N: InterceptIo>(
     };
     let named = scope_names(&running);
     let on_board = |key: &[u8]| io.board_get(key);
-    let ended = match intercept::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
+    let mut at = intercept::<M>(given, running.clone(), (listed, on_board), body, (now_ms, io.mono_ms()));
+    // An actor with no files whose node has yet to adopt its app's pointer would be taken up only for its start to read
+    // that pointer, and a take-up stores the actor's first files, whatever it is asked: so the interceptor asks the app's
+    // control actor for the pointer itself and looks again under it, and what it can answer then takes nothing up (a
+    // production app, 10 December: each node life's first reads of missing ids left actors with files, which every pass
+    // took up). The reply has passed the reply check, so it is durable, and it moves no row of the board: the node adopts
+    // its pointer as ever. What the interceptor cannot answer still goes to the actor.
+    if matches!(at, Intercept::ToTheActor)
+        && listed == Some(false)
+        && let Some((key, pointer)) = pointer_asked(io, &running).await
+    {
+        let on_board = |asked: &[u8]| io.board_get(asked).or_else(|| (asked == key).then(|| pointer.clone()));
+        let again = intercept::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms()));
+        if matches!(again, Intercept::Answered(_)) {
+            at = again;
+        }
+    }
+    let ended = match at {
         Intercept::ToTheActor => io.hand_on(actor, body.to_vec()).await,
         Intercept::Answered(reply) => AskEnded::Replied(reply),
         Intercept::ListingFailed => {
@@ -155,6 +172,27 @@ pub async fn handle_request<M: MakesMachine, N: InterceptIo>(
         step.tell_the_ask(body, at, io.woke(actor, at), |view| io.tell(view));
     }
     ended
+}
+
+/// The board's key for this actor's app's pointer and the pointer its control actor gives when asked, if this node has
+/// none on its board: none for a control actor, which reads its own log, or for a control actor that gave none.
+async fn pointer_asked<N: InterceptIo>(
+    io: &N,
+    running: &Result<RunningScope, InputError>,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let Ok(held @ RunningScope::Actor(actor)) = running else {
+        return None;
+    };
+    let key = board_key(held, NodeRow::Pointer)?;
+    if actor.scope().actor().as_str() == CONTROL_ACTOR || io.board_get(&key).is_some() {
+        return None;
+    }
+    let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
+    let AskEnded::Replied(reply) = io.hand_on(&control, ControlRequest::Pointer.to_bytes().ok()?).await else {
+        return None;
+    };
+    let named = ControlReply::from_bytes(&reply).ok()?.pointer_named().is_some();
+    named.then_some((key, reply))
 }
 
 /// Tells the node's telemetry this of the actor, as a view: the tenant and app its scope names, and no text of the ask
@@ -186,13 +224,11 @@ fn scope_names(running: &Result<RunningScope, InputError>) -> (Option<Name>, Opt
     }
 }
 
-/// What a node's shell asks before it answers a request (S-POLICY-04): each ask `NodeGrants::before_a_request` says,
-/// each reply adopted.
-pub async fn before_a_request<N: NodeIo>(io: &N, grants: &NodeGrants) {
-    for ask in grants.before_a_request(io.now_ms()) {
-        adopt_grants(io, grants, &ask).await;
-    }
-}
+/// What a node's shell asks before it answers a request, whatever app it names: nothing. Each app's grants are asked
+/// at interception, before an ask of one of that app's actors ([`handle_request`], `NodeGrants::before_asking`), so a
+/// request waits on its own app's control actor and on no other's (S-POLICY-04, S-TENANT-05). Serve no longer calls
+/// this; the simulator's `Sim::before_a_request` still does, and its call goes when crates/temper-sim may change.
+pub async fn before_a_request<N: NodeIo>(_io: &N, _grants: &NodeGrants) {}
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer, its window counted from the ask
 /// (decision 210), so the clock is read before it is sent.

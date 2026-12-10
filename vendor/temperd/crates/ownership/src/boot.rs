@@ -65,6 +65,8 @@ impl Raise {
     }
     /// Take the response to the last request.
     pub fn step(&mut self, response: Response) -> Next {
+        // A boot number is raised before any check, and a refusal here only costs a try, as a failure does.
+        let response = response.unless_refused();
         match self.writing.take() {
             None => self.read_ended(response),
             Some(boot) => self.write_ended(boot, response),

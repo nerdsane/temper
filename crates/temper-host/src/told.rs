@@ -18,8 +18,10 @@
 use temper_ir::values::{Name, OpaqueId};
 use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::commit::index::ListAsked;
+use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::moved::MoveTold;
 use temper_kernel::outcome::ReadRequest;
+use temper_kernel::platform::PlatformRequest;
 use temper_kernel::status::{Missed, MissesHeard};
 use temperd_execution::core::CommitTimes;
 pub use temperd_execution::core::WakeTimes;
@@ -79,6 +81,12 @@ impl ToldStep {
         Self::new(trace, parent, own, None)
     }
 
+    /// This step's own span: for a request's step, the request's.
+    #[must_use]
+    pub const fn span(&self) -> SpanId {
+        self.own
+    }
+
     /// A step inside this one: a call of a module's run, its parent the run's span.
     #[must_use]
     pub fn child(&self, named: (&str, &str, &str, u64)) -> Self {
@@ -97,13 +105,29 @@ impl ToldStep {
     /// status.
     /// Its path is not told: it can hold a record's id, which a move's span tells only as that move's.
     pub fn tell_a_request(&self, at: (u64, u64), (method, status): (&str, u16), tell: impl FnOnce(&View<'_>)) {
+        self.tell_request_as("request", at, (method, status), tell);
+    }
+
+    /// Tells a request that parked in a long-poll wait (`$events` or `/status?after=`) distinctly as `wait`, so
+    /// intentional idle waiting is never conflated with active request latency.
+    pub fn tell_a_wait(&self, at: (u64, u64), (method, status): (&str, u16), tell: impl FnOnce(&View<'_>)) {
+        self.tell_request_as("wait", at, (method, status), tell);
+    }
+
+    fn tell_request_as(
+        &self,
+        what: &'static str,
+        at: (u64, u64),
+        (method, status): (&str, u16),
+        tell: impl FnOnce(&View<'_>),
+    ) {
         let method = OpaqueId::new(method.to_owned());
         let fields = [
             ("http.method", Shown::Id(&method)),
             ("http.status_code", Shown::Number(u64::from(status))),
             ("success", Shown::Flag(status < 500)),
         ];
-        self.tell("request", at, &fields, tell);
+        self.tell(what, at, &fields, tell);
     }
 
     /// Tells this stage of this step, inside it, from `start_ms` to `end_ms` on the node's wall clock: its span drawn
@@ -127,12 +151,16 @@ impl ToldStep {
     }
 
     /// Tells this ask, from when the egress adapter took it to when it ended, as a `read` named by what it reads (a record or a
-    /// list) or an `actor.ask` of anything else, with each stage of the wake of its actor it set off inside it, however
+    /// list) or an `actor.ask` of anything else, `asked` the kernel's word for what a platform log or a control actor was
+    /// asked (never what the ask carries, S-DOOR-09), with each stage of the wake of its actor it set off inside it, however
     /// short: `woke`, its actor's latest here, which its node hands out once, to the ask it began in (`Woken::told_within`),
     /// so an ask that came to an actor already awake, or already waking, tells none of that wake (B-06).
     pub fn tell_the_ask(&self, body: &[u8], at: (u64, u64), woke: Option<WakeTimes>, mut tell: impl FnMut(&View<'_>)) {
         let read = read_of(body).and_then(|which| Name::parse(which).ok());
-        let named: Vec<_> = read.iter().map(|which| ("name", Shown::Name(which))).collect();
+        let asked = asked_of(body).and_then(|word| Name::parse(word).ok());
+        let named: Vec<_> = (read.iter().map(|which| ("name", Shown::Name(which))))
+            .chain(asked.iter().map(|word| ("asked", Shown::Name(word))))
+            .collect();
         self.tell(if read.is_some() { "read" } else { "actor.ask" }, at, &named, &mut tell);
         if let Some(woke) = woke {
             let edges = [woke.claim_ms, woke.claimed_ms, woke.restored_ms, woke.ready_ms];
@@ -226,6 +254,12 @@ fn read_of(body: &[u8]) -> Option<&'static str> {
         .or_else(|| ListAsked::from_bytes(body).is_ok().then_some("list"))
 }
 
+/// What a platform log was asked, by its action's word, or that a control actor was asked.
+fn asked_of(body: &[u8]) -> Option<&'static str> {
+    (PlatformRequest::from_bytes(body).ok().map(|asked| asked.action.word()))
+        .or_else(|| ControlRequest::from_bytes(body).is_ok().then_some(CONTROL_ACTOR))
+}
+
 /// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`, with a span
 /// inside it for each stage of its commit that took time (`times`, from the engine; none when it has none).
 pub fn tell_moves(
@@ -263,7 +297,14 @@ pub fn tell_moves(
             // span, for monitors that order a record's moves.
             ("factory.transition_ms", Shown::Number(told.commit_ms)),
         ]);
-        step.tell(MOVED, (told.commit_ms, now_ms), &fields, &mut tell);
+        // End at the runtime's own confirmation timestamp when present so node-work dequeue lag cannot inflate the
+        // move's duration; clamp to commit_ms so clock skew never produces end < start.
+        let end_ms = if times.confirmed_ms > 0 {
+            times.confirmed_ms.max(told.commit_ms)
+        } else {
+            now_ms
+        };
+        step.tell(MOVED, (told.commit_ms, end_ms), &fields, &mut tell);
         if times.started_ms > 0 {
             // Each stage inside the move's own span, which starts at the move's now: the handler's run began there,
             // whatever the engine read when it asked for the run.

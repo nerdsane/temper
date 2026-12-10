@@ -26,6 +26,7 @@ use temper_ir::kinds::Sentence;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, Authorizer};
@@ -372,6 +373,9 @@ impl<M: ActorMachine> World<M> {
             trace_context: vec![],
             platform_positions: vec![],
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         self.machine.handle(&asked.to_bytes()?, &mut self.rows)
     }
@@ -390,6 +394,7 @@ impl<M: ActorMachine> World<M> {
             record: name(of),
             id: id(record_id),
             principal: person(who),
+            under: 0,
         };
         let before = self.rows.0.clone();
         let reply = self.machine.handle(&asked.to_bytes()?, &mut self.rows)?;

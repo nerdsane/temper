@@ -1,0 +1,20 @@
+check: a_deploy_during_the_fence_takes_a_write_before_its_answer
+line: only the deploy's answer waits on the older life
+by: v2-evolve-B-code
+why: S-EVOLVE-03 and Rita's bar (cue a Forum post): a new version is live and taking writes within 1 s of its commit, and only a deploy's answer waits on a restarted node's older life. The patch has a node adopt a pointer past the first it adopts in this life only once the fence it waits out for its answers has passed (older_life_ends_ms, 240 s from its life's start), as Arni Ops' outages of 30 November had adoption wait on the older life's look. A deploy two leases after the restart is then not swapped in, so a bump sent as its answer comes runs under the older version, or is not answered while the fence stands.
+
+diff --git a/crates/temper-host/src/pointers.rs b/crates/temper-host/src/pointers.rs
+index 517e18b2e8..42f3d6870f 100644
+--- a/crates/temper-host/src/pointers.rs
++++ b/crates/temper-host/src/pointers.rs
+@@ -601,7 +601,9 @@ impl Pointers {
+                 let took_ms = now_ms.saturating_sub(since.unwrap_or(now_ms));
+                 let read = reply.map(ControlReply::from_bytes).transpose()?;
+                 let named = read.as_ref().and_then(ControlReply::pointer_named);
+-                if let (Some(body), Some((_, position))) = (reply, named) {
++                if let (Some(body), Some((_, position))) = (reply, named)
++                    && (on.adopted.is_none() || now_ms >= self.older_life_ends_ms.unwrap_or_default())
++                {
+                     on.adopt(&app, body, position, work);
+                     // A position ahead of a read begun after it was heard was never committed: nothing is owed.
+                     if on.wants > on.adopted && on.wants <= wanted {

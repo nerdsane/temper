@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# A node's stored apps across an IR bump (t-v2-ir-bump-keeps-stores-readable), with the production program put.sh runs,
+# temper-stores, over a node's stores laid out from scenarios/upgrade's IR 20 freeze (<app's key prefix>/<bundle>/):
+# every verdict there is one this release reads (`readable`, exit 0); `restore` writes each that stores an app again at
+# this release's IR version with no other line of it changed, and says each; a second `restore` writes nothing, every
+# byte as it was; and a verdict whose app is stored at a version two back is named by `readable` (exit 1) and left as it
+# is by `restore`, which still exits 0. scenarios/upgrade (vi) holds that each verdict written again serves the same
+# app. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-EVOLVE-04"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-stores", "scenarios/upgrade/ir20/ir20.freeze", "version:python3", ".cargo"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+command -v python3 >/dev/null || { echo "stores-across-a-bump: python3 is not here, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-stores || exit 2
+stores_program=${CARGO_TARGET_DIR:-target}/debug/temper-stores
+stores=$work/stores
+broken=0
+broken() { echo "stores-across-a-bump: $*"; broken=1; }
+
+# The freeze's journal as a node's stores hold it: each file admission journaled, under its app's place and its bundle.
+python3 -I - scenarios/upgrade/ir20/ir20.freeze "$stores" <<'EOF' || exit 2
+import os, sys
+for line in open(sys.argv[1]):
+    words = line.rstrip("\n").split(" ")
+    if words[0] != "journal" or len(words) != 6:
+        continue
+    place, name, text = (bytes.fromhex(words[i]).decode() for i in (2, 4, 5))
+    os.makedirs(os.path.join(sys.argv[2], place, words[3]), exist_ok=True)
+    with open(os.path.join(sys.argv[2], place, words[3], name), "w") as out:
+        out.write(text)
+EOF
+verdicts() { find "$stores" -name '*.verdict' | sort; }
+storing=$(grep -l '^stored ' $(verdicts) | wc -l)
+[ "$storing" -gt 0 ] || { echo "stores-across-a-bump: the freeze journaled no verdict that stores an app, so this tested nothing"; exit 2; }
+sums() { find "$stores" -type f -name '*.verdict' -exec sha256sum {} + | sort; }
+
+"$stores_program" readable "$stores" >"$work/said" || broken "readable named verdicts of the freeze this release reads: $(cat "$work/said")"
+cp -R "$stores" "$work/before"
+"$stores_program" restore "$stores" >"$work/said"
+code=$?
+written=$(grep -c '^restored ' "$work/said")
+[ "$code" = 0 ] && [ "$written" = "$storing" ] ||
+    broken "restore exited $code and wrote $written of the $storing verdicts that store an app: $(grep -v '^restored ' "$work/said")"
+for verdict in $(cd "$work/before" && find . -name '*.verdict'); do
+    stored=$(grep -c '^stored ' "$stores/$verdict")
+    if [ "$stored" = 1 ] && cmp -s "$work/before/$verdict" "$stores/$verdict"; then
+        broken "restore left $verdict's stored app at IR 20"
+    fi
+    cmp -s <(grep -v '^stored ' "$work/before/$verdict") <(grep -v '^stored ' "$stores/$verdict") ||
+        broken "restore changed $verdict past its stored app's line"
+done
+at=$(sums)
+"$stores_program" restore "$stores" >"$work/said" && [ ! -s "$work/said" ] && [ "$(sums)" = "$at" ] ||
+    broken "a second restore wrote again: $(cat "$work/said")"
+"$stores_program" readable "$stores" >"$work/said" || broken "readable named verdicts restore wrote: $(cat "$work/said")"
+
+# One verdict's app stored two versions back: named, and left.
+aged=$(grep -l '^stored ' $(verdicts) | head -1)
+version=$(sed -n 's/^stored \(.\{16\}\).*/\1/p' "$aged")
+two_back=$(printf '%016x' $((16#$version - 2)))
+sed -i.was "s/^stored $version/stored $two_back/" "$aged" && rm -f "$aged.was"
+at=$(sums)
+"$stores_program" readable "$stores" >"$work/said"
+code=$?
+[ "$code" = 1 ] && grep -q "^$aged .*at IR $((16#$two_back))" "$work/said" && [ "$(wc -l <"$work/said")" = 1 ] ||
+    broken "readable exited $code over a verdict stored at IR $((16#$two_back)), saying: $(cat "$work/said")"
+"$stores_program" restore "$stores" >"$work/said"
+code=$?
+[ "$code" = 0 ] && grep -q "^left $aged " "$work/said" && [ "$(sums)" = "$at" ] ||
+    broken "restore exited $code over a verdict stored at IR $((16#$two_back)), or wrote: $(cat "$work/said")"
+"$stores_program" restore >/dev/null
+[ $? = 2 ] || broken "temper-stores told no stores did not exit 2"
+
+[ "$broken" = 0 ] && echo "stores-across-a-bump: $storing verdicts written again at this release's version and kept"
+exit "$broken"

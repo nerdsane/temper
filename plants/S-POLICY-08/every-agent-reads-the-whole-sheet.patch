@@ -1,0 +1,19 @@
+check: 49-sheet-acts-as
+line: an agent acting for henry, who holds no grant read Some(Whole) of the sheet, but holds the grants to read Published
+by: v2-gack-seed100
+why: S-POLICY-08's non-disclosure line (idea by v2-sheet-grants, a Forum post): sheet_for gives the whole sheet to any agent acting for a person, whatever that person holds, so agents acting for henry, dave, frank or grace read past the published part.
+
+diff --git a/crates/temper-kernel/src/policy.rs b/crates/temper-kernel/src/policy.rs
+index 91e50e5be..10b68dc87 100644
+--- a/crates/temper-kernel/src/policy.rs
++++ b/crates/temper-kernel/src/policy.rs
+@@ -172,6 +172,9 @@ impl Authority {
+         only_roles: Option<&[Name]>,
+         record: &'a VerdictRecord,
+     ) -> &'a [String] {
++        if who.kind() == CallerKind::AgentForPerson {
++            return &record.sheet;
++        }
+         let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Approver);
+         let holder = holds_the_grants_of(who);
+         if only_roles.is_none()

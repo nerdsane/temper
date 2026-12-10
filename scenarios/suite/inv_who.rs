@@ -16,7 +16,10 @@
 //!   an anonymous caller for no one. No request is of the app kind, which no credential yields.
 //! - (b) A request's person is the one its caller was verified as. Each try at a node's front that asked this commit's
 //!   move, under its key, of this actor shows what its shell asked to verify its caller: the tenant's log asked the
-//!   standing of a person (`ReadStanding`), or the cluster's log answered the platform issuer's keys. The commit's person
+//!   standing of a person (`ReadStanding`), or the cluster's log answered the platform issuer's keys. An ask is part of
+//!   that verifying only when the route that made it says it was made for the caller (`Heard::asked_for`): the same ask
+//!   of a person's standing is how a route finds who a person the request names by subject is (a give's holder, or a
+//!   record's `User` input), and where it falls among the try's asks never says which. The commit's person
 //!   (`Principal::person`, the one a person is, or an agent acts for) is that person, in an actor of that log's tenant;
 //!   or, for the platform's issuer, the commit is the platform's.
 //! - (b, kept) Where no try of it shows its verifying, its node decided under an answer it kept, which decision 200
@@ -67,6 +70,9 @@
 //!   kept past such an end is not seen;
 //! - a decision under a kept binding (`ReadBinding`) or a kept app (`ReadApp`), which production keeps within the same
 //!   window: (b, kept) holds only a person's standing;
+//! - a decision under a standing its node never kept: (b, kept) counts each found standing a shell of that node took
+//!   as kept, and a lookup of a person by subject for one request alone (`temper_api::Asking::for_the_request_alone`)
+//!   is kept by no node, while `Heard::asked_for` names it as it names a give's lookup, which a node keeps;
 //! - a request to a control actor (a deploy, a grant, a key's write) or to a platform log, held to (a) alone and counted
 //!   apart, since neither is a move a shell asks (`asked_move`), so a tenant's credential acting as the platform there,
 //!   where the platform kind holds its built-in permits, is not seen; an app's maker is S-TENANT-09's;
@@ -114,6 +120,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_api::AskedFor;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::asked::AskedMove;
@@ -185,8 +192,7 @@ struct WhoSoFar {
 type WhoRows = Vec<((Vec<u8>, Vec<u8>), CommitRecord)>;
 
 /// What a try's shell asked to verify its caller, as far as its finished asks show: who it verified, and whether it has
-/// asked anything else since, after which no ask of the platform logs is its caller's verifying (a route may then ask the
-/// standing of another person, as a grant by subject does).
+/// asked anything not for its caller since (`Heard::asked_for`), after which its verifying is over.
 #[derive(Clone, Debug, Default)]
 struct Verifying {
     verified: Option<Verified>,
@@ -836,8 +842,11 @@ impl WhoSoFar {
 
     /// Each of the client's asks finished since the last look: which try asked which move of which actor, and what each
     /// try's shell asked to verify its caller. A shell asks one ask at a time, so a try's asks end in the order it made
-    /// them: its verifying asks of the platform logs first, the last standing it asked being whom it verified (one asked
-    /// again at a later count of erasures replaces the one before), until it asks anything else.
+    /// them: those it made for its caller (`Heard::asked_for`) first, the last standing among them being whom it
+    /// verified (one asked again at a later count of erasures replaces the one before), until it asks anything not for
+    /// its caller. Which asks are for its caller is the route's word, never their order: where its node decided its
+    /// caller under an answer it kept, the try's first ask of a person's standing may be a lookup of another person the
+    /// request names by subject.
     fn hear(&mut self, heard: &[Heard]) {
         for one in heard.get(self.heard_read..).unwrap_or_default() {
             let Some(at) = one.front_try else { continue };
@@ -962,10 +971,14 @@ impl WhoSoFar {
     }
 }
 
-/// What this finished ask of a try's shell says of its caller's verifying: `None` if it is no verifying ask; `Some` of
+/// What this finished ask of a try's shell says of its caller's verifying: `None` if it is no verifying ask, which is
+/// any its shell did not make for its caller (`Heard::asked_for`), a lookup of a person by subject among them; `Some` of
 /// whom it verified if it found that: a person's standing in a tenant's log, or the platform issuer's keys in the
 /// cluster's log; and `Some(None)` for a verifying ask that says neither, such as whose a pair is or the binding.
 fn verifying_ask(heard: &Heard) -> Option<Option<Verified>> {
+    if heard.asked_for != AskedFor::TheCaller {
+        return None;
+    }
     let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
     let found = match &heard.ended {
         Some(Event::Answered { reply, .. }) => match PlatformReply::from_bytes(reply) {

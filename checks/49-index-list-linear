@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# An index's cold reload (`IndexView::read`) and filtered list/count (`run_list`) scale linearly (O(N log N)), not
+# quadratically (O(N^2)), with the number of indexed records, while returning identical rows, totals, cursors, ordering,
+# and events across cold reloads (S-READ-02, S-READ-04).
+# covers = ["S-READ-02", "S-READ-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/index-list-linear", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked \
+    -p temper-ir -p temper-step -p temper-kernel -p temper-policy --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_policy"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "index-list-linear: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -O -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/index-list-linear/check.rs || exit 2
+"$built/check"

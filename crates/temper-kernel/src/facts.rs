@@ -26,9 +26,9 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
 use crate::commit::index::word as index_word;
 use crate::control::{
-    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
-    HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
-    PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
+    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLD, HOLDER,
+    HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, ON_HOLD, OWNERSHIP, PARENT, PENDING_DECISION, PERSON,
+    POINTER, PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -255,30 +255,49 @@ pub(crate) struct AgentKinds(Vec<Name>);
 
 impl AgentKinds {
     pub(crate) fn of(value: &Value) -> Result<Self, PlatformRefusal> {
-        let refused = || bad_input("this input must be a list of agent types");
-        let Value::List(kinds) = value else {
-            return Err(refused());
-        };
-        if !is_a_kind_list(value) {
-            return Err(refused());
-        }
-        let one = |kind: &Value| {
-            let Value::Text(text) = kind else {
-                return None;
-            };
-            Name::parse(text).ok()
-        };
-        kinds
-            .iter()
-            .map(one)
-            .collect::<Option<Vec<_>>>()
-            .map(Self)
-            .ok_or_else(refused)
+        names_of(value, "this input must be a list of agent types").map(Self)
     }
 
     fn value(&self) -> Value {
-        Value::List(self.0.iter().map(|kind| Value::Text(kind.as_str().into())).collect())
+        listed_names(&self.0)
     }
+}
+
+/// The roles a binding lets a credential's cap claim (S-AUTH-08), a list kept apart from its agent kinds: none if it
+/// holds no list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimableRoles(Vec<Name>);
+
+impl ClaimableRoles {
+    pub(crate) fn of(value: &Value) -> Result<Self, PlatformRefusal> {
+        names_of(value, "this input must be a list of roles").map(Self)
+    }
+
+    fn value(&self) -> Value {
+        listed_names(&self.0)
+    }
+}
+
+/// A list of names, as a request says it, or this refusal.
+fn names_of(value: &Value, refusal: &str) -> Result<Vec<Name>, PlatformRefusal> {
+    let refused = || bad_input(refusal);
+    let Value::List(names) = value else {
+        return Err(refused());
+    };
+    if !is_a_kind_list(value) {
+        return Err(refused());
+    }
+    let one = |name: &Value| {
+        let Value::Text(text) = name else {
+            return None;
+        };
+        Name::parse(text).ok()
+    };
+    names.iter().map(one).collect::<Option<Vec<_>>>().ok_or_else(refused)
+}
+
+fn listed_names(names: &[Name]) -> Value {
+    Value::List(names.iter().map(|name| Value::Text(name.as_str().into())).collect())
 }
 
 /// A bundle's content hash, which is what a bundle is known by (S-VERIFY-02).
@@ -413,6 +432,11 @@ pub(crate) struct Binding {
     pub(crate) signs_people_in: bool,
     pub(crate) manages_apps: bool,
     pub(crate) agent_kinds: Option<AgentKinds>,
+    /// That every credential verified against it says its cap, and the roles a cap may claim (S-AUTH-08). Off and none
+    /// unless a bind or `set_cap` set them, and a binding without them writes no such fields, so its row is as it was
+    /// before they existed.
+    pub(crate) cap_required: bool,
+    pub(crate) claimable_roles: Option<ClaimableRoles>,
     pub(crate) app: Option<AppId>,
 }
 
@@ -427,6 +451,10 @@ impl Binding {
             signs_people_in: is_set(fields, field::SIGNS_PEOPLE_IN),
             manages_apps: is_set(fields, field::MANAGES_APPS),
             agent_kinds: field_in(fields, field::AGENT_KINDS).map(AgentKinds::of).transpose()?,
+            cap_required: is_set(fields, field::CAP_REQUIRED),
+            claimable_roles: field_in(fields, field::CLAIMABLE_ROLES)
+                .map(ClaimableRoles::of)
+                .transpose()?,
             app: app.transpose()?,
         })
     }
@@ -562,6 +590,11 @@ pub(crate) enum Fact {
         bundle: BundleHash,
         parent: Parent,
     },
+    /// The app held at this position of its control actor's log, or served again (S-EVOLVE-15).
+    Hold {
+        at: u64,
+        held: bool,
+    },
     PendingDecision {
         at: u64,
         asked: Asked,
@@ -583,6 +616,12 @@ pub(crate) enum Fact {
         actor: OpaqueId,
         epoch: u64,
         txid: u64,
+    },
+    /// The highest log position of a same-root actor observed completely with zero matching rows on a per-record-type
+    /// index, so `X-Temper-Min-Position` does not stall on parent-without-child commits (S-LOG-03).
+    IndexReached {
+        actor: OpaqueId,
+        position: u64,
     },
     /// The latest checkpoint an index's commit names: the position of a commit that holds every copy and every actor's
     /// place, as the index stood there (S-READ-04).
@@ -713,6 +752,10 @@ impl Fact {
                     (PARENT, Value::Text(parent.text().into())),
                 ])?,
             ),
+            Self::Hold { at, held } => {
+                let fields = fields_of([(ON_HOLD, Value::Bool(*held))])?;
+                (HOLD, id_of_position(*at)?, fields)
+            }
             Self::PendingDecision { at, asked, record } => {
                 let what = match asked {
                     Asked::Move { action } => (ASKED_MOVE, Value::Text(action.as_str().into())),
@@ -743,6 +786,11 @@ impl Fact {
                     (index_word::EPOCH, number(*epoch)),
                     (index_word::TXID, number(*txid)),
                 ])?,
+            ),
+            Self::IndexReached { actor, position } => (
+                index_word::REACHED,
+                actor.clone(),
+                fields_of([(index_word::ACTOR, text_of(actor)), (index_word::AT, number(*position))])?,
             ),
             Self::IndexCheckpoint { at } => (
                 index_word::CHECKPOINT,
@@ -801,6 +849,12 @@ impl Binding {
         ])?;
         if let Some(kinds) = &self.agent_kinds {
             fields.insert(word_of(field::AGENT_KINDS)?, kinds.value());
+        }
+        if self.cap_required {
+            fields.insert(word_of(field::CAP_REQUIRED)?, Value::Bool(true));
+        }
+        if let Some(roles) = &self.claimable_roles {
+            fields.insert(word_of(field::CLAIMABLE_ROLES)?, roles.value());
         }
         if let Some(app) = self.app {
             fields.insert(word_of(field::APP)?, app_value(app));

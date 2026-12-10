@@ -3,10 +3,16 @@ line: a pinned ref naming a branch, not a commit's id was answered
 why: 6785d12cbe's own rule (decision 190) taken back: names_a_pin takes any last word for the id, so a branch or a short id, which can move or be ambiguous, is journaled as a pin.
 
 diff --git a/crates/temper-api/src/source.rs b/crates/temper-api/src/source.rs
-index 31ac3495ed..1629a848ed 100644
+index 7480b6594..1629a848e 100644
 --- a/crates/temper-api/src/source.rs
 +++ b/crates/temper-api/src/source.rs
-@@ -17,14 +17,12 @@ pub fn names_a_pin(source: &str) -> bool {
+@@ -1,5 +1,4 @@
+ use temper_ir::hash::bundle_hash;
+-use temper_ir::limits::is_a_whole_commit_id;
+ 
+ pub const CLAIMED_BUNDLE_HEADER: &str = "x-temper-claimed-bundle";
+ pub const CLAIMED_HASH_DIFFERS: &str = "claimed_hash_differs";
+@@ -18,14 +17,12 @@ pub fn names_a_pin(source: &str) -> bool {
      let [kind, locator, path, id] = parts.as_slice() else {
          return false;
      };
@@ -16,7 +22,7 @@ index 31ac3495ed..1629a848ed 100644
          && kind.bytes().all(kind_letter)
          && !locator.is_empty()
          && !path.is_empty()
--        && matches!(id.len(), 40 | 64)
+-        && u64::try_from(id.len()).is_ok_and(is_a_whole_commit_id)
 -        && id.bytes().all(lower_hex)
 +        && !id.is_empty()
          && source.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')

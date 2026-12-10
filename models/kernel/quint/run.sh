@@ -40,9 +40,9 @@ case "$model" in
     ;;
   timers)
     deadlock=on
-    constants=('NODE_NAMES={"n1","n2"}' CRASHES=1 STEALS=1 TIME_LIMIT=2 FIRE_RETRIES=1)
+    constants=('NODE_NAMES={"n1","n2"}' CRASHES=1 STEALS=1 TIME_LIMIT=2 FIRE_RETRIES=1 HOLD_FROM=0 SERVE_AT=0)
     invariant="a_fire_applies_once a_cancelled_or_replaced_timer_never_fires a_replace_leaves_one_timer_live"
-    invariant+=" no_fire_before_its_due_time a_give_up_is_recorded_after_every_retry"
+    invariant+=" no_fire_before_its_due_time a_give_up_is_recorded_after_every_retry no_fire_while_held"
     ;;
   *) echo "no model named $model" >&2; exit 2 ;;
 esac

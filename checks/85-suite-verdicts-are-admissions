@@ -30,7 +30,7 @@
 # evolved module scenario's, pager.qnt and its module over held-first.qnt) is its spec, its modules' sources if any, and a `parent` file naming that version's hash,
 # one bundle as its author proposes it, and admission is given that version's files under `parent/`, as an
 # operator gives them, so what the evolution step says of it over that version is admission's to say. A held
-# record or artefact no app here names fails too.
+# record or artefact no app here names fails too, and so does a run that compares no replay of a seed with admission's.
 #
 # Exit 1 means a held record is not what admission journals, and exit 2 means this could not run, as it can't where the
 # pinned tools are not.
@@ -44,7 +44,7 @@ dir=scenarios/suite/apps
 # the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the first version of the evolved
 # module scenario's own app (scenarios/lists/evolved_module.rs), by the name its held record goes by, its author's file and its
 # modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "belfry $dir/belfry.qnt" "pager-over-held $dir/pager.qnt $dir/pager.rs over=held-first")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt $dir/hmac_verify.rs $dir/token_verify.rs" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "belfry $dir/belfry.qnt" "pager-over-held $dir/pager.qnt $dir/pager.rs over=held-first" "webhooks $dir/webhooks.qnt $dir/stripe_verify.rs $dir/svix_verify.rs $dir/probe_verify.rs")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
@@ -88,6 +88,7 @@ fail() {
 }
 
 names=()
+replays=0
 for app in "${apps[@]}"; do
     read -r name authored sources <<<"$app"
     names+=("$name.verdict")
@@ -143,11 +144,17 @@ for app in "${apps[@]}"; do
     if [ -n "$sources" ]; then
         calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+ takeovers [0-9]+$' "${journaled[0]}" |
             awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
-        [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
-            fail "$authored: its record does not name eight seeds passing with the module calls they ran, one at least ($calls): $last"
+        if grep -qE 'PureModule|CallingModule' "$authored"; then
+            [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
+                fail "$authored: its record does not name eight seeds passing with the module calls they ran, one at least ($calls): $last"
+        else
+            [ "${calls%% *}" = 8 ] ||
+                fail "$authored: its record does not name eight seeds passing ($calls): $last"
+        fi
         # Anyone replays a seed of it from its bundle and its verdict, modules and all, as admission ran it.
         held="$(grep '^bound seeds: seed 1 ' "${journaled[0]}" | sed 's/^bound seeds: //')"
         again="$("$built/seed_input" "$bundle" "${journaled[0]}" | "$seeds/temper-seeds" --seed 1 | grep '^seed 1 ')"
+        [ -z "$held" ] || [ -z "$again" ] || replays=$((replays + 1))
         [ -n "$held" ] && [ "$again" = "$held" ] || fail "$authored: seed 1 replayed from its bundle and verdict gave $again, and admission's run gave $held"
     fi
     if [ ! -f "$dir/$name.verdict" ]; then
@@ -191,6 +198,7 @@ for app in "${apps[@]}"; do
         fi
     done
 done
+[ "$replays" != 0 ] || fail "no replay of a seed was compared with admission's run of it"
 for held in "$dir"/*.verdict "$dir"/*.artefact; do
     [ -e "$held" ] || continue
     case " ${names[*]} " in

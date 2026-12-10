@@ -58,18 +58,32 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures).join("shop");
     let read = |name: &str| fs::read_to_string(dir.join(name));
-    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+    let (Ok(spec), Ok(score), Ok(charge), Ok(paid_verify)) =
+        (read("shop.qnt"), read("score.rs"), read("charge.rs"), read("paid_verify.rs"))
+    else {
         eprintln!("one-loader: the whole-form fixture is not there");
         return ExitCode::from(2);
     };
     let mut broken = Vec::new();
-    let bundle = vec![file("shop.qnt", &spec), file("score.rs", &score), file("charge.rs", &charge)];
+    let bundle = vec![
+        file("shop.qnt", &spec),
+        file("score.rs", &score),
+        file("charge.rs", &charge),
+        file("paid_verify.rs", &paid_verify),
+    ];
     let with = |extra: BundleFile| {
         let mut files = bundle.clone();
         files.push(extra);
         files
     };
-    let spec_is = |text: String| vec![file("shop.qnt", &text), file("score.rs", &score), file("charge.rs", &charge)];
+    let spec_is = |text: String| {
+        vec![
+            file("shop.qnt", &text),
+            file("score.rs", &score),
+            file("charge.rs", &charge),
+            file("paid_verify.rs", &paid_verify),
+        ]
+    };
 
     match load(&bundle, &CEILINGS) {
         Ok(admitted) => whole_bundle(&admitted, &spec, &mut broken),
@@ -149,11 +163,11 @@ fn main() -> ExitCode {
         Err(refusal) => broken.push(format!("a pasted record has no marked part to write: {refusal:?}")),
     }
 
-    // A move under the name of the kernel's own commits, which its log would read as the kernel's.
-    let kernel_name = spec.replace("change_item", "kernel_commit").replace("Change_item", "Kernel_commit");
+    // A field under the name of the kernel's index source metadata, which collides with FED_FROM on copies.
+    let kernel_name = spec.replace("nick", "kernel_commit");
     match load(&spec_is(kernel_name), &CEILINGS) {
-        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::DeclaresKernelName(name), .. })) if name.as_str() == "kernel_commit" => {}
-        other => broken.push(format!("an app declaring kernel_commit: {}", said(&other))),
+        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::FieldTakesKernelName(name), .. })) if name.as_str() == "kernel_commit" => {}
+        other => broken.push(format!("an app declaring a field named kernel_commit: {}", said(&other))),
     }
 
     // A caller whose kind is unknown reads false for every kind, so a condition that reads one must not get such a
@@ -238,10 +252,14 @@ fn admission_reads_through_the_loader(shop: &str, broken: &mut Vec<String>) {
         broken.push(format!("admission stops at this before its second step on a bundle the one loader takes: {past_the_loader}"));
     }
     // Only `check_app` refuses this: the skin takes the name, and the file is a whole bundle.
-    let kernel_name = small.replace("flip", "kernel_commit").replace("Flip", "Kernel_commit");
+    let kernel_name = small.replacen(
+        "type Row = { status: Status }",
+        "type Row = { status: Status, kernel_commit: int }",
+        1,
+    );
     match generate_marked_part(&kernel_name) {
-        Ok(kernel_name) => stops_at_the_loader("an app declaring kernel_commit", &kernel_name, "DeclaresKernelName", broken),
-        Err(refusal) => broken.push(format!("the app declaring kernel_commit has no marked part to write: {refusal:?}")),
+        Ok(kernel_name) => stops_at_the_loader("an app declaring a field named kernel_commit", &kernel_name, "FieldTakesKernelName", broken),
+        Err(refusal) => broken.push(format!("the app declaring a field named kernel_commit has no marked part to write: {refusal:?}")),
     }
     // Quint takes `all { }` in a guard, and the skin keeps it for the wrapper: the refusal says what to write instead.
     let joined = small.replacen(

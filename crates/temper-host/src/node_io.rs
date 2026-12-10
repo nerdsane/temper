@@ -69,6 +69,17 @@ pub trait OutsideIo: NodeIo {
     /// as its own reads list them, or none if the store did not answer all of it
     /// (`crate::node_task::files_for_the_index`).
     fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>>;
+    /// Each actor under `under` that the node's store holds files of, with its newest file's place, when this node
+    /// holds `index` (`crate::node_task::files_for_named_index`). Defaults to `files_for_the_index(app_prefix)` for
+    /// hosts that list an app's actors under one prefix.
+    fn files_for_named_index(
+        &self,
+        app_prefix: &str,
+        _index: &str,
+        _under: &str,
+    ) -> Going<Option<Vec<(String, StoredAt)>>> {
+        self.files_for_the_index(app_prefix)
+    }
     /// A module call of this actor begins, for whoever watches the node: one that never ends, as its node went down or it
     /// still waits on a destination, began all the same. Nothing decides by it.
     fn began_a_run(&self, _actor: &str, _module: &Name) {}

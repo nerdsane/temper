@@ -27,6 +27,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Count, Milliseconds, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::effects::EffectAsk;
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -115,6 +116,9 @@ fn move_by_ann(
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let asked = request.to_bytes().map_err(|why| format!("{set} {id}: {why:?}"))?;
     let body = AskedOfASet { set: name(set), asked }

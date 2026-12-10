@@ -23,7 +23,7 @@ use temper_quint::library::TEXT as LIBRARY;
 use temper_quint::lower_app::{APP_FORMS, RECORD_FORMS};
 use temper_quint::program::{Program, TypeDeclared, walk};
 use temper_quint::shape::in_marked_part;
-use temper_quint::{Reason, Refusal, Source, SpecRead, builtin_names, builtin_tree, builtins, read_spec, write_generated};
+use temper_quint::{Reason, Refusal, Reading, Source, SpecRead, builtin_names, builtin_tree, builtins, read_spec, write_generated};
 use temper_quint_parser::{DeclarationKind, Definition, Expr, ExprKind, Span, parse};
 
 /// The library's types each of whose constructors is a thing a declaration holds in a list.
@@ -91,7 +91,7 @@ fn judge(fixtures: &Path) -> Result<Vec<String>, String> {
 fn judge_one(path: &Path, listed: &BTreeSet<String>, seen: &mut BTreeSet<String>) -> Result<Vec<String>, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let shown = path.display();
-    let base = read_spec(&text).map_err(|refusal| format!("the whole-form fixture {shown} is refused: {refusal:?}"))?;
+    let base = read_spec(&text, Reading::Fresh).map_err(|refusal| format!("the whole-form fixture {shown} is refused: {refusal:?}"))?;
     let spec = parse(&text).map_err(|e| format!("the whole-form fixture {shown} does not parse: {e:?}"))?;
 
     let mut edits = Vec::new();
@@ -310,7 +310,7 @@ fn try_one(text: &str, base: &SpecRead, edit: &Edit, told: &mut Told) -> Result<
         Ok(written) => written,
         Err(refusal) => return refused(refusal, told),
     };
-    match read_spec(&written) {
+    match read_spec(&written, Reading::Fresh) {
         Ok(read) if read == *base => {
             told.same.push(format!("{}: the fixture reads the same with or without it, so nothing reads it", edit.what));
             Ok(())
