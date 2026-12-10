@@ -24,7 +24,7 @@ Each count is `../pending-work`'s at the same size: the three new properties rea
 | Rule | Size | What fails | Steps | States searched |
 |---|---|---|---:|---:|
 | `only_a_logged_move_removes_pending_work` | `default` | `no_work_leaves_with_nothing_journaled` | 1 | 58 |
-| `a_move_on_pending_work_passes_the_door` | `default` | `no_move_on_pending_work_was_forbidden` | 1 | 197 |
+| `a_move_on_pending_work_requires_authorization` | `default` | `no_move_on_pending_work_was_forbidden` | 1 | 197 |
 | `a_retry_keeps_its_key` | `default` | `every_attempt_of_a_call_has_one_key` | 2 | 680 |
 | `a_retry_never_fires_a_timer_early` | `default` | `no_timer_fires_before_its_time` | 1 | 111 |
 | `a_retry_is_refused_past_its_bound` | `default` | `no_retry_goes_past_its_bound` | 2 | 794 |
@@ -50,7 +50,7 @@ Each count is `../pending-work`'s at the same size: the three new properties rea
 | `a-cancel-ends-the-work-done` | `default` | NOT CAUGHT | `each_move_ends_its_work_as_it_says` (1) |
 | `a-fail-ends-cancelled` | `default` | NOT CAUGHT | `each_move_ends_its_work_as_it_says` (1) |
 | `bound-refused-only-for-calls` | `default` | `no_retry_goes_past_its_bound` (2) | the same (2) |
-| `the-door-skips-retries` | `default` | `no_move_on_pending_work_was_forbidden` (1) | the same (1) |
+| `the-authorizer-skips-retries` | `default` | `no_move_on_pending_work_was_forbidden` (1) | the same (1) |
 | `a-sent-call-ends-unknown-only-after-a-retry` | `default` | `what_was_sent_never_ends_cancelled` (2) | the same (2) |
 | `a-fail-of-a-sent-call-ends-failed` | `default` | `what_was_sent_never_ends_cancelled` (2) | the same (2) |
 | `a-cancelled-message-is-sent-again` | `default` | NOT CAUGHT | `nothing_ended_is_sent_again` (2) |

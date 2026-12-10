@@ -32,9 +32,9 @@ use temper_kernel::refusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
 use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
-use temper_policy::CedarDoors;
+use temper_policy::CedarAuthorizers;
 
-/// Each size's door or nodes, and how many walks of it. A door's walk ends once its log is full, after a few steps, so it takes
+/// Each size's authorizer or nodes, and how many walks of it. An authorizer's walk ends once its log is full, after a few steps, so it takes
 /// many to try each caller's refusals; a node's goes on reading and hearing. Each serves content 1 only: a deploy is three
 /// commits on the machine (propose, end admission, deploy) and one entry in the model, so `two-versions` isn't walked, and
 /// `board-tie` walks the pointer.
@@ -139,7 +139,7 @@ fn asked_for(role: Role) -> &'static str {
     }
 }
 
-/// Who each of the model's callers is to the door. A guest is a person (S-POLICY-11's default), and on `main` holds no link.
+/// Who each of the model's callers is to the authorizer. A guest is a person (S-POLICY-11's default), and on `main` holds no link.
 /// The approver and a timer reach the control actor by no route on `main`, so they are none.
 fn principal(who: Who) -> Option<Principal> {
     Some(match who {
@@ -170,7 +170,7 @@ fn request(entry: Entry, key: u64) -> Option<ControlRequest> {
     })
 }
 
-/// A giving of what its holder already holds, by a caller the version permits: the model's door has it as no change, and the
+/// A giving of what its holder already holds, by a caller the version permits: the model's authorizer has it as no change, and the
 /// code writes a second row, which `grants_in` reads as the one holder. SPEC says neither, so it's left out, and the README
 /// says so.
 fn gives_what_is_held(held: &Authority, entry: Entry) -> bool {
@@ -209,7 +209,7 @@ fn held(first: u8) -> HeldBundle {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy { groups: vec![], roles: ROLES.iter().map(|r| name(role_name(*r))).collect(), statements },
@@ -303,8 +303,8 @@ impl Real {
 
     /// What the control actor answers this, as a handler has it answered on these rows.
     fn handled(&mut self, asked: &[u8], on: &mut Rows) -> Result<Vec<u8>, MachineError> {
-        // The door of the version the pointer names, as a host makes it (S-POLICY-09).
-        let answered = self.machine.handle_on_node(asked, &self.given, &CedarDoors, on);
+        // The authorizer of the version the pointer names, as a host makes it (S-POLICY-09).
+        let answered = self.machine.handle_on_node(asked, &self.given, &CedarAuthorizers, on);
         answered.ok_or_else(|| MachineError(String::from("the control actor did not take this")))?
     }
 
@@ -353,7 +353,7 @@ fn model_holders(held: &Authority) -> BTreeSet<(String, String)> {
     held.roles.iter().map(|(r, who)| (role_name(*r).to_owned(), id_of(*who).to_owned())).collect()
 }
 
-/// What the model says this step did, and what the machine says it did: a change the model's door lets through is one the
+/// What the model says this step did, and what the machine says it did: a change the model's authorizer lets through is one the
 /// machine writes, at the same position, and one it refuses the machine refuses.
 fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Option<State>, String> {
     let failed = |why: MachineError| format!("{step:?}: the machine could not run: {why:?}");
@@ -366,7 +366,7 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
             if refused == wrote {
                 let model = if refused { "refuses it" } else { "lets it through" };
                 let machine = if wrote { "wrote a row" } else { "wrote none" };
-                return Err(format!("{entry:?}: the model's door {model} and the machine {machine}, answering {reply:?}"));
+                return Err(format!("{entry:?}: the model's authorizer {model} and the machine {machine}, answering {reply:?}"));
             }
             let at = s.log.len() as u64;
             // An ask that already waits hears of the one that waits, as the model's log has it.
@@ -572,7 +572,7 @@ fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reac
         let mut steps = vec![];
         m.actions(&s, &mut steps);
         steps.retain(|step| matches!(step, Step::Land | Step::LoseTheTail | Step::Read(_) | Step::Hear(..)));
-        // The door: every move a caller of this size could try that `main` has a request for, not only those the model lets
+        // The authorizer: every move a caller of this size could try that `main` has a request for, not only those the model lets
         // through, so a refusal is asked for too.
         if s.tail.is_none() && s.log.len() < most {
             let tried = if m.size.plain_changes { plain.to_vec() } else { entries(&m.size, &s) };
@@ -668,7 +668,7 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     // Each rule taken out of the model: a walk must then find the machine keeping what the model no longer does. Seeds go
-    // round the sizes, so a rule of the nodes is found as soon as one of the door's.
+    // round the sizes, so a rule of the nodes is found as soon as one of the authorizer's.
     for rule in &rules {
         let mut found = None;
         let most = SIZES.iter().map(|(_, walks)| *walks).max().unwrap_or(0);

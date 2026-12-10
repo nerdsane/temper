@@ -39,7 +39,7 @@ use crate::outcome::ReadOutcome;
 pub struct CallLimits {
     pub memory: Bytes,
     pub instructions: Count,
-    /// The most door calls one run may make, which only a calling module has.
+    /// The most egress calls one run may make, which only a calling module has.
     pub calls: Count,
 }
 
@@ -93,7 +93,7 @@ pub enum FailedCall {
     /// The component has no such call, or its call does not take these inputs: what admission refuses, kept out of a
     /// node's way all the same, or an input the interface can't carry.
     CouldNotCall,
-    /// A calling module's run asked for a door call past its contract's most calls, so it ended with no result, its earlier
+    /// A calling module's run asked for an egress call past its contract's most calls, so it ended with no result, its earlier
     /// calls' effects standing (S-MODULE-09).
     PastMostCalls,
     /// A calling module's run, run again from its first line, asked at a place a call whose request differs from the one
@@ -144,7 +144,7 @@ pub struct InputRefused {
 pub enum InputRefusedFor {
     /// The kernel has no value for it, or the record it reads is not there.
     NoValue,
-    /// The read door refused it, or let the read through without this field.
+    /// The read authorizer refused it, or let the read through without this field.
     ReadRefused,
     /// An effect's response is not a value of the input's type.
     ResponseDidNotDecode,
@@ -154,9 +154,9 @@ pub enum InputRefusedFor {
     OverInputLimit(LimitReached),
 }
 
-/// How a calling module's door call asks, the kernel's one form for every calling module (S-MODULE-02).
+/// How a calling module's egress call asks, the kernel's one form for every calling module (S-MODULE-02).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DoorMethod {
+pub enum EgressMethod {
     Get,
     Head,
     Post,
@@ -165,27 +165,27 @@ pub enum DoorMethod {
     Delete,
 }
 
-/// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
+/// One egress call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
 /// destination's fixed prefix, the rest of the path and the query, the headers and the body, as bytes. It holds no
 /// secret, since a module can't read one: a destination that names a signing module has it sign the call at send time
 /// with the destination's keys (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DoorRequest {
+pub struct EgressRequest {
     pub destination: Name,
-    pub method: DoorMethod,
+    pub method: EgressMethod,
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     /// The keys a module admitted under IR 18 or before asked to go with, by their handles. Since IR 19 only a signing
     /// module is handed a key, so a call that names any is refused with nothing sent, and its reply says why
-    /// ([`DoorReply::KeyWithoutMiddleware`]); one that names none goes as any other.
+    /// ([`EgressReply::KeyWithoutMiddleware`]); one that names none goes as any other.
     pub old_form_keys: Vec<Name>,
 }
 
-/// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
+/// What the egress adapter's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
 /// (S-MODULE-11). A status of 0 says there was no answer to read one from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DoorReply {
+pub enum EgressReply {
     /// What the far side answered, whatever its status: its headers, with nothing of any key in them (S-DOOR-02), and its
     /// body as bytes.
     Answered {
@@ -196,24 +196,24 @@ pub enum DoorReply {
     /// No answer came to read: nothing was sent, or nothing could be (status 0). A journal of a release before also holds
     /// a non-2xx answer so, under its status.
     Failed { status: u16 },
-    /// The door refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
+    /// The egress adapter refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
     Refused,
     /// What it did there is not known: the connection broke, the deadline came first, or the life that sent it is gone.
     Unknown,
     /// An answer whose headers and body are longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its
-    /// status and how many bytes they were, and none of them. A module built against a door form with no such case is
+    /// status and how many bytes they were, and none of them. A module built against an egress adapter form with no such case is
     /// handed it as `Failed` under its status, as it was before the case was there.
     TooLarge { status: u16, bytes: u64 },
     /// Refused with nothing sent: the module was admitted under IR 18 or before and asks for a key in its call
-    /// ([`DoorRequest::old_form_keys`]), which only a signing module is handed now, so its app must be admitted again with
+    /// ([`EgressRequest::old_form_keys`]), which only a signing module is handed now, so its app must be admitted again with
     /// a middleware destination. The module is handed `Refused`; the journal keeps why.
     KeyWithoutMiddleware,
 }
 
-/// How a door call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
+/// How an egress call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
 /// it, and what it journals is what the module gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DoorHeard {
+pub enum EgressHeard {
     Answered {
         status: u16,
         headers: Vec<(String, String)>,
@@ -226,10 +226,10 @@ pub enum DoorHeard {
     Unknown,
 }
 
-/// What a commit journals of a calling module's run's door calls, each named by the run's stored key and its place, the
-/// ordinal of its door call in the run (S-MODULE-11).
+/// What a commit journals of a calling module's run's egress calls, each named by the run's stored key and its place, the
+/// ordinal of its egress call in the run (S-MODULE-11).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DoorEntry {
+pub enum EgressEntry {
     /// The call at this place starts under this holder's epoch, its request's digest journaled before it is sent.
     /// The rechecked reply to this commit is its node's go-ahead, and only that node sends it, once.
     Started {
@@ -239,12 +239,16 @@ pub enum DoorEntry {
         epoch: u64,
     },
     /// That call ended, and the module is handed this.
-    Ended { key: String, place: u32, reply: DoorReply },
+    Ended {
+        key: String,
+        place: u32,
+        reply: EgressReply,
+    },
 }
 
 /*@ } @*/
 
-impl DoorMethod {
+impl EgressMethod {
     /// The method's word, as HTTP says it.
     pub const fn word(self) -> &'static str {
         match self {
@@ -257,7 +261,7 @@ impl DoorMethod {
         }
     }
 
-    /// Every method, in the order the door's function's variant lists them.
+    /// Every method, in the order the egress adapter's function's variant lists them.
     pub const ALL: [Self; 6] = [Self::Get, Self::Head, Self::Post, Self::Put, Self::Patch, Self::Delete];
 
     const fn tag(self) -> u8 {
@@ -276,7 +280,7 @@ impl DoorMethod {
             .into_iter()
             .find(|one| one.tag() == tag)
             .ok_or(InputError::Malformed {
-                reading: "a door call's method",
+                reading: "an egress call's method",
             })
     }
 }
@@ -284,7 +288,7 @@ impl DoorMethod {
 /// A request with two keys or more names them under a tag of its own, after none (0) and one (1).
 const MANY_KEYS: u8 = 2;
 
-impl DoorRequest {
+impl EgressRequest {
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         put_text(self.destination.as_str(), out)?;
         out.push(self.method.tag());
@@ -312,7 +316,7 @@ impl DoorRequest {
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         let destination = reader.name()?;
-        let method = DoorMethod::from_tag(reader.byte()?)?;
+        let method = EgressMethod::from_tag(reader.byte()?)?;
         let path = reader.text()?;
         let headers = reader.many(|reader| Ok((reader.text()?, reader.text()?)))?;
         Ok(Self {
@@ -326,7 +330,7 @@ impl DoorRequest {
                 1 => alloc::vec![reader.name()?],
                 MANY_KEYS => reader.many(Reader::name)?,
                 _ => {
-                    return Err(malformed("a door call's keys"));
+                    return Err(malformed("an egress call's keys"));
                 }
             },
         })
@@ -360,19 +364,19 @@ impl DoorRequest {
     }
 }
 
-impl DoorReply {
+impl EgressReply {
     /// How a journal spells it: as its node would have heard it, and a reply too large to hand over as its own tag, with
-    /// its status and length, so a replay hands back the same whatever form of the door the module was built against.
+    /// its status and length, so a replay hands back the same whatever form of the egress adapter the module was built against.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let heard = match self {
-            Self::Answered { status, headers, body } => DoorHeard::Answered {
+            Self::Answered { status, headers, body } => EgressHeard::Answered {
                 status: *status,
                 headers: headers.clone(),
                 body: body.clone(),
             },
-            Self::Failed { status } => DoorHeard::Failed { status: *status },
-            Self::Refused => DoorHeard::Refused,
-            Self::Unknown => DoorHeard::Unknown,
+            Self::Failed { status } => EgressHeard::Failed { status: *status },
+            Self::Refused => EgressHeard::Refused,
+            Self::Unknown => EgressHeard::Unknown,
             Self::TooLarge { status, bytes } => {
                 out.push(b't');
                 temper_ir::encoding::write_u64(u64::from(*status), out);
@@ -393,17 +397,17 @@ impl DoorReply {
         if tag == b'k' {
             return Ok(Self::KeyWithoutMiddleware);
         }
-        Ok(match DoorHeard::read_or_too_large(tag, reader)? {
-            Ok(DoorHeard::Answered { status, headers, body }) => Self::Answered { status, headers, body },
-            Ok(DoorHeard::Failed { status }) => Self::Failed { status },
-            Ok(DoorHeard::Refused) => Self::Refused,
-            Ok(DoorHeard::Unknown) => Self::Unknown,
+        Ok(match EgressHeard::read_or_too_large(tag, reader)? {
+            Ok(EgressHeard::Answered { status, headers, body }) => Self::Answered { status, headers, body },
+            Ok(EgressHeard::Failed { status }) => Self::Failed { status },
+            Ok(EgressHeard::Refused) => Self::Refused,
+            Ok(EgressHeard::Unknown) => Self::Unknown,
             Err((status, bytes)) => Self::TooLarge { status, bytes },
         })
     }
 }
 
-impl DoorHeard {
+impl EgressHeard {
     /// An answer is written with its headers under `b`; a release before wrote one with none under `a`, a 2xx alone.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
@@ -430,7 +434,7 @@ impl DoorHeard {
         let tag = reader.byte()?;
         match Self::read_or_too_large(tag, reader)? {
             Ok(heard) => Ok(heard),
-            Err(_) => Err(malformed("how a door call was heard to end")),
+            Err(_) => Err(malformed("how an egress call was heard to end")),
         }
     }
 
@@ -439,7 +443,7 @@ impl DoorHeard {
     fn read_or_too_large(tag: u8, reader: &mut Reader<'_>) -> Result<Result<Self, (u16, u64)>, InputError> {
         let status = |reader: &mut Reader<'_>| {
             u16::try_from(reader.number()?).map_err(|_| InputError::Malformed {
-                reading: "a door call's status",
+                reading: "an egress call's status",
             })
         };
         Ok(Ok(match tag {
@@ -461,14 +465,14 @@ impl DoorHeard {
             // A reply too large to hand over, which no end a node hears has.
             b't' => return Ok(Err((status(reader)?, reader.number()?))),
             _ => {
-                return Err(malformed("how a door call was heard to end"));
+                return Err(malformed("how an egress call was heard to end"));
             }
         }))
     }
 
     /// What the module is handed of this: an answer whole, its headers and body within what a journal holds of one reply
     /// (C-04), and one longer than that too large, by how long it was.
-    pub fn as_the_module_reads_it(self) -> DoorReply {
+    pub fn as_the_module_reads_it(self) -> EgressReply {
         match self {
             Self::Answered { status, headers, body } => {
                 let held = headers.iter().fold(body.len(), |held, (name, value)| {
@@ -476,14 +480,14 @@ impl DoorHeard {
                 });
                 let bytes = u64::try_from(held).unwrap_or(u64::MAX);
                 if MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok() {
-                    DoorReply::Answered { status, headers, body }
+                    EgressReply::Answered { status, headers, body }
                 } else {
-                    DoorReply::TooLarge { status, bytes }
+                    EgressReply::TooLarge { status, bytes }
                 }
             }
-            Self::Failed { status } => DoorReply::Failed { status },
-            Self::Refused => DoorReply::Refused,
-            Self::Unknown => DoorReply::Unknown,
+            Self::Failed { status } => EgressReply::Failed { status },
+            Self::Refused => EgressReply::Refused,
+            Self::Unknown => EgressReply::Unknown,
         }
     }
 }
@@ -493,19 +497,19 @@ impl DoorHeard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunStopped;
 
-/// Writes what a commit row holds of its door calls.
-/// The key a run's door call at this place goes out under, as its idempotency key, at every node and on every replay: the
+/// Writes what a commit row holds of its egress calls.
+/// The key a run's egress call at this place goes out under, as its idempotency key, at every node and on every replay: the
 /// run's own stored key and the place, never worked out from anything else (S-MODULE-11, S-WORK-07). What a destination
 /// is sent and what an observer of it reads name a call by this.
-pub fn door_call_key(run: &str, place: u32) -> Result<String, InputError> {
+pub fn egress_call_key(run: &str, place: u32) -> Result<String, InputError> {
     Ok(effect_key_text(&effect_step_key(run, b'k', place)?))
 }
 
-pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
+pub(crate) fn put_egress_journal(journal: &[EgressEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(journal.len(), out);
     for entry in journal {
         match entry {
-            DoorEntry::Started {
+            EgressEntry::Started {
                 key,
                 place,
                 digest,
@@ -517,7 +521,7 @@ pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Resu
                 put_bytes(digest, out)?;
                 temper_ir::encoding::write_u64(*epoch, out);
             }
-            DoorEntry::Ended { key, place, reply } => {
+            EgressEntry::Ended { key, place, reply } => {
                 out.push(b'e');
                 put_text(key, out)?;
                 temper_ir::encoding::write_u64(u64::from(*place), out);
@@ -528,49 +532,49 @@ pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Resu
     Ok(())
 }
 
-/// A door call's place, as a row or an ask holds it.
+/// An egress call's place, as a row or an ask holds it.
 pub(crate) fn read_place(reader: &mut Reader<'_>) -> Result<u32, InputError> {
     u32::try_from(reader.number()?).map_err(|_| InputError::Malformed {
-        reading: "a door call's place",
+        reading: "an egress call's place",
     })
 }
 
-/// Reads the form [`put_door_journal`] writes.
-pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry>, InputError> {
+/// Reads the form [`put_egress_journal`] writes.
+pub(crate) fn read_egress_journal(reader: &mut Reader<'_>) -> Result<Vec<EgressEntry>, InputError> {
     let journal = reader.many(|reader| {
         Ok(match reader.byte()? {
-            b's' => DoorEntry::Started {
+            b's' => EgressEntry::Started {
                 key: reader.text()?,
                 place: read_place(reader)?,
                 digest: reader.bytes()?,
                 epoch: reader.number()?,
             },
-            b'e' => DoorEntry::Ended {
+            b'e' => EgressEntry::Ended {
                 key: reader.text()?,
                 place: read_place(reader)?,
-                reply: DoorReply::read(reader)?,
+                reply: EgressReply::read(reader)?,
             },
             _ => {
-                return Err(malformed("what a commit journals of a door call"));
+                return Err(malformed("what a commit journals of an egress call"));
             }
         })
     })?;
     Ok(journal)
 }
 
-/// The answer to a run's door call ask, [`crate::effects::EffectAsk::DoorCall`] or
-/// [`crate::effects::EffectAsk::DoorEnded`], which only the recheck let go.
+/// The answer to a run's egress call ask, [`crate::effects::EffectAsk::EgressCall`] or
+/// [`crate::effects::EffectAsk::EgressEnded`], which only the recheck let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DoorGoAhead {
+pub enum EgressGoAhead {
     /// Hand the module this, as the run's journal holds it.
-    Reply(DoorReply),
+    Reply(EgressReply),
     /// The call's start is journaled: this node may send it, once, under this key, held to this deadline.
     Send { key: String, deadline: Milliseconds },
     /// The run is not to go on: it has ended, or it is not this holder's.
     Stop,
 }
 
-impl DoorGoAhead {
+impl EgressGoAhead {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
@@ -591,14 +595,14 @@ impl DoorGoAhead {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
         let go = match reader.byte()? {
-            b'r' => Self::Reply(DoorReply::read(&mut reader)?),
+            b'r' => Self::Reply(EgressReply::read(&mut reader)?),
             b's' => Self::Send {
                 key: reader.text()?,
                 deadline: Milliseconds(reader.number()?),
             },
             b'x' => Self::Stop,
             _ => {
-                return Err(malformed("a door call's go-ahead").into());
+                return Err(malformed("an egress call's go-ahead").into());
             }
         };
         reader.finished()?;
@@ -746,15 +750,15 @@ pub(crate) struct WaitingCall {
     pub(crate) position: u64,
     /// The time of that commit, or of the outcome before it, from when its wake-up counts.
     moved_at: u64,
-    /// For a calling module's run, each door call its journal holds, by place.
-    pub(crate) door: Vec<DoorPlace>,
+    /// For a calling module's run, each egress call its journal holds, by place.
+    pub(crate) egress: Vec<EgressPlace>,
 }
 
-/// What a run's journal holds of one door call: its request's digest, and its reply once it ended.
+/// What a run's journal holds of one egress call: its request's digest, and its reply once it ended.
 #[derive(Clone, Debug)]
-pub(crate) struct DoorPlace {
+pub(crate) struct EgressPlace {
     pub(crate) digest: Vec<u8>,
-    pub(crate) reply: Option<DoorReply>,
+    pub(crate) reply: Option<EgressReply>,
 }
 
 /// The calls of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.
@@ -764,7 +768,7 @@ pub(crate) struct CallsSoFar {
 }
 
 impl CallsSoFar {
-    /// What a checkpoint holds of these (S-LOG-10): every call with no outcome yet, whole, with its run's door calls,
+    /// What a checkpoint holds of these (S-LOG-10): every call with no outcome yet, whole, with its run's egress calls,
     /// in log order, so a log folded from the checkpoint goes on with each as one folded from its first commit does.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         put_list(&self.waiting, out, |one, out| {
@@ -781,7 +785,7 @@ impl CallsSoFar {
             put_bytes(&one.trace_context, out)?;
             temper_ir::encoding::write_u64(one.position, out);
             temper_ir::encoding::write_u64(one.moved_at, out);
-            put_list(&one.door, out, |place, out| {
+            put_list(&one.egress, out, |place, out| {
                 put_bytes(&place.digest, out)?;
                 put_option(place.reply.as_ref(), out, |reply, out| reply.put(out))
             })
@@ -812,10 +816,10 @@ impl CallsSoFar {
                 trace_context: reader.bytes()?,
                 position: reader.number()?,
                 moved_at: reader.number()?,
-                door: reader.many(|reader| {
-                    Ok(DoorPlace {
+                egress: reader.many(|reader| {
+                    Ok(EgressPlace {
                         digest: reader.bytes()?,
-                        reply: reader.optional(DoorReply::read)?,
+                        reply: reader.optional(EgressReply::read)?,
                     })
                 })?,
             })
@@ -854,30 +858,30 @@ impl CallsSoFar {
             );
         }
         self.journal(&commit.module_journal, time);
-        self.door_calls(&commit.door_journal, time);
+        self.egress_calls(&commit.egress_journal, time);
     }
 
-    /// Folds in what a commit at this time journals of a run's door calls. A start goes at the next place and an end at a
+    /// Folds in what a commit at this time journals of a run's egress calls. A start goes at the next place and an end at a
     /// place with a start and no end, so the journal of a run reads one way whatever order its asks came in.
-    pub(crate) fn door_calls(&mut self, entries: &[DoorEntry], time: u64) {
+    pub(crate) fn egress_calls(&mut self, entries: &[EgressEntry], time: u64) {
         for entry in entries {
             let key = match entry {
-                DoorEntry::Started { key, .. } | DoorEntry::Ended { key, .. } => key,
+                EgressEntry::Started { key, .. } | EgressEntry::Ended { key, .. } => key,
             };
             let Some(run) = self.waiting.iter_mut().find(|one| one.asked.key == *key) else {
                 continue;
             };
             match entry {
-                DoorEntry::Started { place, digest, .. } => {
-                    if usize::try_from(*place).is_ok_and(|place| place == run.door.len()) {
-                        run.door.push(DoorPlace {
+                EgressEntry::Started { place, digest, .. } => {
+                    if usize::try_from(*place).is_ok_and(|place| place == run.egress.len()) {
+                        run.egress.push(EgressPlace {
                             digest: digest.clone(),
                             reply: None,
                         });
                     }
                 }
-                DoorEntry::Ended { place, reply, .. } => {
-                    let at = usize::try_from(*place).ok().and_then(|place| run.door.get_mut(place));
+                EgressEntry::Ended { place, reply, .. } => {
+                    let at = usize::try_from(*place).ok().and_then(|place| run.egress.get_mut(place));
                     if let Some(at) = at.filter(|at| at.reply.is_none()) {
                         at.reply = Some(reply.clone());
                     }
@@ -929,7 +933,7 @@ impl CallsSoFar {
                 trace_context: trace_context.to_vec(),
                 position,
                 moved_at: time,
-                door: Vec::new(),
+                egress: Vec::new(),
             });
         }
     }
@@ -965,7 +969,7 @@ pub fn answer_as_input(action: Option<&Action>, answer: &Value) -> Vec<(String, 
 pub enum Given<'a> {
     /// A typed value the kernel built: what a move's commit stored, or who it verified is calling.
     Built(Value),
-    /// A field of a record, as the one read door answered the read of it (S-READ-01). Only this field is taken, however
+    /// A field of a record, as the one read authorizer answered the read of it (S-READ-01). Only this field is taken, however
     /// much else the read holds.
     Read { outcome: &'a ReadOutcome, field: Name },
     /// An effect's response as it came, which the kernel decodes into the input's type, so no module parses it.

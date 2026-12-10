@@ -27,18 +27,18 @@ use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, HookCheck, NodeHeard, St
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
-use temper_egress::door::{EgressDoor, Outcome};
-use temper_egress::effects::{DoorCall, TRACEPARENT_HEADER as TRACEPARENT};
+use temper_egress::effects::{EgressCall, TRACEPARENT_HEADER as TRACEPARENT};
+use temper_egress::egress::{Egress, Outcome};
 use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
 use temper_egress::telemetry::TelemetryWriter;
 use temper_egress::vault::Vault;
-use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
+use temper_host::intercept::{adopt_grants, before_a_request, handle_request};
 use temper_host::modules::{
     self, BesideABundle, BundleOutcome, FoundBundles, FoundIn, ModulesStore, NamedBytes, StoreBundles,
 };
-use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
+use temper_host::node_io::{Going, InterceptIo, NodeIo, OutsideIo};
 use temper_host::node_task::{TakenUp, apps_served_here, files_for_the_index, index_of};
 use temper_host::outside::{self, OutsideBegins, outside_work};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait};
@@ -52,7 +52,7 @@ use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
-use temper_ir::kinds::door::Door;
+use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Caps, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
@@ -182,14 +182,14 @@ struct Settings {
     /// read and send on (S-OBSERVE-03). A node told of none tells no one.
     moves: Option<String>,
     /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
-    /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
+    /// reads it. The egress adapter refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
     /// is a message to it (S-WORK-06).
     api_names: Vec<String>,
     started_with: StartedWith,
     overdue_fires: Vec<StatedFires>,
 }
 
-/// One name this cluster's API answers under, as the door compares it: a host as the client's one parse reads it, and
+/// One name this cluster's API answers under, as the egress adapter compares it: a host as the client's one parse reads it, and
 /// nothing more, so a scheme, port or path given with it is refused here rather than never matching a call.
 fn api_name_of(name: &str) -> Result<String, WillNotServe> {
     host_alone(name).ok_or(WillNotServe::Usage(
@@ -375,7 +375,7 @@ fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle
 /// turn at a time on a loop of its own: an app this node found as it ran among them, looked for among the actors it
 /// holds and the starts its board says wait for their grants, each by the runtime's own name. Each is asked once for
 /// each time it was found so, never on a clock alone, and at most one ask a mark sends is out for an app at a time, the
-/// door's own asks apart. Each ask goes on
+/// egress's own asks apart. Each ask goes on
 /// a thread of its own, so an app whose control actor doesn't answer holds back no other app's ask, start or pointer
 /// work (S-TENANT-05).
 fn keep_asking_what_is_wanted(io: &ServeIo, grants: &NodeGrants) -> Result<(), WillNotServe> {
@@ -653,7 +653,7 @@ impl ShellsNode for OneRequest<'_> {
     fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         let running = (actor, mint_running(actor));
         let given = (self.io.node.given(), &self.grants);
-        ask_at_the_door::<PlatformMachine, _>(&self.io, given, running, (body, Some(self.1)))
+        handle_request::<PlatformMachine, _>(&self.io, given, running, (body, Some(self.1)))
     }
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         core::future::ready(asked_ended(self.io.node.ask(log, body)))
@@ -944,7 +944,7 @@ impl ProgramSeam for ServeSeam {
     }
     /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
     /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
-    /// (S-CLUSTER-02), each ask through the log's door. Every decision is `temper_host::start::Starting`'s: this is only
+    /// (S-CLUSTER-02), each ask through the log's egress. Every decision is `temper_host::start::Starting`'s: this is only
     /// serve's driver of it, doing what it says on this node's calls, as the simulator's seam drives it through
     /// `temper_host::program::asks_of_the_cluster_log` (inventory A1-7), and concrete, so 43-no-issuer reads the first
     /// start by what this node calls.
@@ -1362,13 +1362,13 @@ impl OutsideIo for ServeIo {
         mint_running(actor)
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
-    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), bundle, refused);
-        Box::pin(async move { call.through(&door).await })
+    fn send(&self, bundle: (&[Integration], &[ModuleContract]), refused: &[&str], call: EgressCall) -> Going<Outcome> {
+        let egress = Egress::new(Client::on_this_host(&self.trusted, &self.open), bundle, refused);
+        Box::pin(async move { call.through(&egress).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node
     /// started with no `--vault-store` keeps no vault, and holds no value.
-    fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>> {
+    fn read_key(&self, key: &VaultKey, version: u64, call: EgressCall) -> Going<Option<EgressCall>> {
         let vault = vault_of(self.vault_at.as_ref(), (0, 0), (&self.trusted, &self.open))
             .ok()
             .flatten();
@@ -1386,7 +1386,7 @@ impl OutsideIo for ServeIo {
     }
 }
 
-impl DoorIo for ServeIo {
+impl InterceptIo for ServeIo {
     fn has_files(&self, actor: &str) -> Going<Option<bool>> {
         let (node, actor) = (self.node.clone(), actor.to_owned());
         Box::pin(async move { node.has_files(&actor) })
@@ -1464,7 +1464,7 @@ mod startup {
         }
 
         /// Where the operator said each app it named keeps its verdicts, under that app's scope: what the runtime would call
-        /// its control actor is what the one door mints from, as for its bundle.
+        /// its control actor is what the scope parser mints from, as for its bundle.
         pub fn verdicts_by_app(&self) -> Result<ScopedMap<VerdictsAt>, WillNotServe> {
             let mut by_app = ScopedMap::new();
             for app in &self.apps {
@@ -1479,7 +1479,7 @@ mod startup {
         }
 
         /// The bundles this node starts with. An app is named by the operator's command line, and no request or record
-        /// picks its scope: what the runtime would call its control actor is what the one door mints from.
+        /// picks its scope: what the runtime would call its control actor is what the scope parser mints from.
         pub fn bundles(
             &self,
             overdue_fires: &[StatedFires],
@@ -1524,7 +1524,7 @@ mod startup {
                         prefix: app.prefix.clone(),
                         app: control.app(),
                         bundle: Some(app.bundle.clone()),
-                        doors: decoded.doors.clone(),
+                        integrations: decoded.integrations.clone(),
                         modules,
                     }),
                     // What it found of a module is not what the verdict named, so this app's actors fail alone,

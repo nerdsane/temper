@@ -1,6 +1,6 @@
 check: 44-serve-runs
 line: the answers came to 200 200 200 200 200 200 422 200 200 200 200 200 200 200 200 200 200
-why: C-15: the serving program answers a move wrongly: what the policy door or a caller's tenant refused comes out as 200, so a caller is told a move stood that never did.
+why: C-15: the serving program answers a move wrongly: what the authorizer or a caller's tenant refused comes out as 200, so a caller is told a move stood that never did.
 
 diff --git a/crates/temper-api/src/shell.rs b/crates/temper-api/src/shell.rs
 index 1febb5e56..1b4ec9d68 100644

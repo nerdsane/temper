@@ -24,8 +24,8 @@ use temper_ir::hash::{bytes_of_hex, sha256};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::module_call::{DeclaredInputs, DoorHeard, DoorMethod, DoorReply, DoorRequest, Given, RunStopped};
-use temper_wasm::{LoadedModule, ModuleDoor, ModuleHost};
+use temper_kernel::module_call::{DeclaredInputs, EgressHeard, EgressMethod, EgressReply, EgressRequest, Given, RunStopped};
+use temper_wasm::{LoadedModule, ModuleEgress, ModuleHost};
 
 /// A calling module of two calls at most: a POST with one header, and then, if its input names a path for it, a GET there,
 /// each to the one destination its contract declares, its bodies bytes. It answers what its last reply says, each arm of the reply's type
@@ -35,52 +35,52 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
     let Input { body, header, path, then, then_body, value } = input;
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push((header, value));
-    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body });
+    let first = egress_call(EgressRequest { destination: EgressDestination::keeper, method: EgressMethod::Post, path, headers, body });
     let reply = match then {
         Input_then::Again(again) => {
             let none: Vec<(String, String)> = Vec::new();
-            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body })
+            egress_call(EgressRequest { destination: EgressDestination::keeper, method: EgressMethod::Get, path: again, headers: none, body: then_body })
         }
         Input_then::Once => first,
     };
     Some(match reply {
-        DoorReply::Answered(heard) => {
-            let DoorAnswer { status, headers: _, body } = heard;
+        EgressReply::Answered(heard) => {
+            let EgressAnswer { status, headers: _, body } = heard;
             Answer::Answered(Answer_Answered { body, status })
         }
-        DoorReply::Failed(status) => Answer::Failed(status),
-        DoorReply::Refused => Answer::Refused,
-        DoorReply::Unknown => Answer::Unknown,
-        DoorReply::TooLarge(too) => {
-            let DoorTooLarge { status, bytes } = too;
+        EgressReply::Failed(status) => Answer::Failed(status),
+        EgressReply::Refused => Answer::Refused,
+        EgressReply::Unknown => Answer::Unknown,
+        EgressReply::TooLarge(too) => {
+            let EgressTooLarge { status, bytes } = too;
             Answer::TooLarge(Answer_TooLarge { bytes, status })
         }
     })
 }
 "#;
 
-/// The same module as it was written before the door's reply had its too-large case: four arms.
+/// The same module as it was written before the egress adapter's reply had its too-large case: four arms.
 const FOUR_CASE_PAGES: &str = r#"
 pub fn call(input: Input) -> (answer: Option<Answer>) {
     let Input { body, header, path, then, then_body, value } = input;
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push((header, value));
-    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, keys: Vec::new() });
+    let first = egress_call(EgressRequest { destination: EgressDestination::keeper, method: EgressMethod::Post, path, headers, body, keys: Vec::new() });
     let reply = match then {
         Input_then::Again(again) => {
             let none: Vec<(String, String)> = Vec::new();
-            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, keys: Vec::new() })
+            egress_call(EgressRequest { destination: EgressDestination::keeper, method: EgressMethod::Get, path: again, headers: none, body: then_body, keys: Vec::new() })
         }
         Input_then::Once => first,
     };
     Some(match reply {
-        DoorReply::Answered(heard) => {
-            let DoorAnswer { status, body } = heard;
+        EgressReply::Answered(heard) => {
+            let EgressAnswer { status, body } = heard;
             Answer::Answered(Answer_Answered { body, status })
         }
-        DoorReply::Failed(status) => Answer::Failed(status),
-        DoorReply::Refused => Answer::Refused,
-        DoorReply::Unknown => Answer::Unknown,
+        EgressReply::Failed(status) => Answer::Failed(status),
+        EgressReply::Refused => Answer::Refused,
+        EgressReply::Unknown => Answer::Unknown,
     })
 }
 "#;
@@ -90,10 +90,10 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
 const FOUR_CASE_COMPONENT: &str = include_str!("four_case_pages.component");
 
 /// The too-large arm of PAGES, as it is written there.
-const TOO_LARGE_ARM: &str = "        DoorReply::TooLarge(too) => {\n            let DoorTooLarge { status, bytes } = too;\n            Answer::TooLarge(Answer_TooLarge { bytes, status })\n        }\n";
+const TOO_LARGE_ARM: &str = "        EgressReply::TooLarge(too) => {\n            let EgressTooLarge { status, bytes } = too;\n            Answer::TooLarge(Answer_TooLarge { bytes, status })\n        }\n";
 
 /// What admission's refusal of a source with no too-large arm says first.
-const TOO_LARGE_NOT_HANDLED: &str = "door-reply case too-large not handled";
+const TOO_LARGE_NOT_HANDLED: &str = "egress-reply case too-large not handled";
 
 const KEEPER: &str = "keeper";
 
@@ -164,11 +164,11 @@ fn four_case_contract() -> ModuleContract {
     }
 }
 
-/// A door that hands each call the next of these replies, and keeps each request it was given.
+/// An egress adapter that hands each call the next of these replies, and keeps each request it was given.
 fn stand_in(
-    mut replies: Vec<Result<DoorReply, RunStopped>>,
-    heard: std::sync::Arc<std::sync::Mutex<Vec<(u32, DoorRequest)>>>,
-) -> ModuleDoor {
+    mut replies: Vec<Result<EgressReply, RunStopped>>,
+    heard: std::sync::Arc<std::sync::Mutex<Vec<(u32, EgressRequest)>>>,
+) -> ModuleEgress {
     Box::new(move |place, request, _| {
         if let Ok(mut heard) = heard.lock() {
             heard.push((place, request));
@@ -197,13 +197,13 @@ fn text(said: &str) -> Value {
     Value::Text(said.into())
 }
 
-/// One run of the built module with these replies, and what reached the door.
+/// One run of the built module with these replies, and what reached the egress adapter.
 fn run_with(
     module: &LoadedModule,
     contract: &ModuleContract,
     then: Option<&str>,
-    replies: Vec<Result<DoorReply, RunStopped>>,
-) -> Result<(Result<Option<Value>, String>, Vec<(u32, DoorRequest)>), String> {
+    replies: Vec<Result<EgressReply, RunStopped>>,
+) -> Result<(Result<Option<Value>, String>, Vec<(u32, EgressRequest)>), String> {
     let then = match then {
         Some(path) => Value::Sum {
             variant: name("Again"),
@@ -228,8 +228,8 @@ fn run_with(
     .into();
     let inputs = DeclaredInputs::gather(contract, &given).map_err(|why| format!("{why:?}"))?;
     let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let door = stand_in(replies, heard.clone());
-    let ran = finished(module.run_calling(&inputs, door));
+    let egress = stand_in(replies, heard.clone());
+    let ran = finished(module.run_calling(&inputs, egress));
     let heard = heard.lock().map(|heard| heard.clone()).unwrap_or_default();
     let ended = match ran {
         Ok(report) => report.ended.map_err(|failed| format!("failed {failed:?}")),
@@ -260,8 +260,8 @@ fn answered_with(status: u64, body: Value) -> Value {
     }
 }
 
-fn request(method: DoorMethod, path: &str, headers: &[(&str, &str)], body: &str) -> DoorRequest {
-    DoorRequest {
+fn request(method: EgressMethod, path: &str, headers: &[(&str, &str)], body: &str) -> EgressRequest {
+    EgressRequest {
         destination: name(KEEPER),
         method,
         path: path.to_owned(),
@@ -274,8 +274,8 @@ fn request(method: DoorMethod, path: &str, headers: &[(&str, &str)], body: &str)
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = contract();
     let wit = interface_file(&contract).map_err(|why| format!("no interface: {why}"))?;
-    if !wit.contains("import door-call: func(request: %door-request) -> %door-reply;") {
-        broken.push(format!("a calling module's interface imports no door: {wit}"));
+    if !wit.contains("import egress-call: func(request: %egress-request) -> %egress-reply;") {
+        broken.push(format!("a calling module's interface imports no egress: {wit}"));
     }
     found.builder("calling").prove_and_build(&contract, PAGES).map_err(|why| format!("it did not build: {why}"))?;
     let path = built_module_path(&format!("{}/stores/calling", found.built), &contract);
@@ -285,7 +285,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
         broken.push(format!("a calling module built from Rust reads as {read:?}"));
     }
     let as_pure = compiler.read(&ModuleForm::Pure, &built);
-    if as_pure != Read::Refused("door-call".to_owned()) {
+    if as_pure != Read::Refused("egress-call".to_owned()) {
         broken.push(format!("a calling module read as a pure one comes to {as_pure:?}"));
     }
     let compiled = compiler.compile(&built);
@@ -301,10 +301,10 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
         .load(&app, &contract, &compiled.named, &compiled.bytes)
         .map_err(|why| format!("a calling module built from Rust did not load: {why:?}"))?;
 
-    let first = request(DoorMethod::Post, "ask", &[("x-one", "1")], "hello");
-    let again = request(DoorMethod::Get, "again", &[], "");
+    let first = request(EgressMethod::Post, "ask", &[("x-one", "1")], "hello");
+    let again = request(EgressMethod::Get, "again", &[], "");
     let ok = |body: &str| {
-        Ok(DoorReply::Answered {
+        Ok(EgressReply::Answered {
             status: 200,
             headers: vec![("x-said".to_owned(), "it".to_owned())],
             body: body.as_bytes().to_vec(),
@@ -313,7 +313,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     let (ended, heard) = run_with(&module, &contract, Some("again"), vec![ok("first"), ok("second")])?;
     let wanted = vec![(0, first.clone()), (1, again.clone())];
     if heard != wanted {
-        broken.push(format!("a run of two calls asked the door {heard:?}, and its source asks {wanted:?}"));
+        broken.push(format!("a run of two calls asked the egress adapter {heard:?}, and its source asks {wanted:?}"));
     }
     if ended != Ok(Some(answered(200, "second"))) {
         broken.push(format!("a run of two calls answered {ended:?}, and its last reply says 200 and second"));
@@ -324,20 +324,20 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
         broken.push(format!("the same replies gave {again_heard:?} and {again_ended:?} the second time"));
     }
     for (reply, wanted) in [
-        (DoorReply::Failed { status: 503 }, Value::Sum {
+        (EgressReply::Failed { status: 503 }, Value::Sum {
             variant: name("Failed"),
             payload: Some(Box::new(Value::Milliseconds(Int::from_i128(503)))),
         }),
-        (DoorReply::Refused, Value::Sum {
+        (EgressReply::Refused, Value::Sum {
             variant: name("Refused"),
             payload: None,
         }),
-        (DoorReply::Unknown, Value::Sum {
+        (EgressReply::Unknown, Value::Sum {
             variant: name("Unknown"),
             payload: None,
         }),
         (
-            DoorReply::Answered {
+            EgressReply::Answered {
                 status: 201,
                 headers: Vec::new(),
                 body: b"made".to_vec(),
@@ -346,7 +346,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
         ),
         // Since bodies are bytes, any status is an answer, and a body need not be text.
         (
-            DoorReply::Answered {
+            EgressReply::Answered {
                 status: 500,
                 headers: Vec::new(),
                 body: vec![0xff, 0x00],
@@ -361,7 +361,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     }
     let (stopped, heard) = run_with(&module, &contract, Some("again"), vec![ok("first"), Err(RunStopped)])?;
     if stopped != Err("stopped".to_string()) || heard.len() != 2 {
-        broken.push(format!("a run whose door said not to go on came to {stopped:?} after {heard:?}"));
+        broken.push(format!("a run whose egress adapter said not to go on came to {stopped:?} after {heard:?}"));
     }
     too_large(found, compiler, (&host, &app), &module, broken)
 }
@@ -391,7 +391,7 @@ fn too_large(
 ) -> Result<(), String> {
     const OVER: usize = 1_048_577;
     let heard = |body: Vec<u8>| {
-        DoorHeard::Answered {
+        EgressHeard::Answered {
             status: 200,
             headers: Vec::new(),
             body,
@@ -400,11 +400,11 @@ fn too_large(
     };
     let too_big = heard(vec![b'a'; OVER]);
     let bytes = u64::try_from(OVER).map_err(|why| why.to_string())?;
-    if too_big != (DoorReply::TooLarge { status: 200, bytes }) {
+    if too_big != (EgressReply::TooLarge { status: 200, bytes }) {
         broken.push(format!("a 200 of {OVER} bytes of text is handed over as {too_big:?}, not too large"));
     }
     let at_the_limit = heard(vec![b'a'; OVER - 1]);
-    if !matches!(at_the_limit, DoorReply::Answered { status: 200, .. }) {
+    if !matches!(at_the_limit, EgressReply::Answered { status: 200, .. }) {
         broken.push(format!("a 200 of {} bytes of text is handed over as {at_the_limit:?}, not answered", OVER - 1));
     }
     let (ended, _) = run_with(module, &contract(), None, vec![Ok(too_big.clone())])?;
@@ -430,7 +430,7 @@ fn too_large(
     if ended != Ok(Some(wanted.clone())) {
         broken.push(format!("a module admitted before the too-large case, handed {too_big:?}, answered {ended:?}, not {wanted:?}"));
     }
-    let reply = |status: u16, body: &[u8]| DoorReply::Answered { status, headers: Vec::new(), body: body.to_vec() };
+    let reply = |status: u16, body: &[u8]| EgressReply::Answered { status, headers: Vec::new(), body: body.to_vec() };
     let (ended, _) = run_with(&old, &four, None, vec![Ok(reply(201, b"made"))])?;
     if ended != Ok(Some(answered_as_text(201, "made"))) {
         broken.push(format!("a module admitted before the too-large case, answered 201 made, answered {ended:?}"));
@@ -488,7 +488,7 @@ fn main() -> ExitCode {
         eprintln!("49-calling-module-build: {line}");
     }
     if broken.is_empty() {
-        println!("49-calling-module-build: a calling module builds from its proved source, loads, and calls the door as it says");
+        println!("49-calling-module-build: a calling module builds from its proved source, loads, and calls the egress adapter as it says");
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

@@ -1,5 +1,5 @@
 // One small app for checks/49-policy-sheet, whose sheet that check reads line by line. It holds a personal field that
-// flows into a door, straight and through a calling module, and one move no statement names. This file and the two
+// flows into an integration, straight and through a calling module, and one move no statement names. This file and the two
 // Rust files beside it are the bundle.
 module contact_record {
   import temper.* from "./temper"
@@ -134,15 +134,15 @@ module contacts {
     { alias: "billing", app: "app-billing", published: [{ move: "invoice", shape: "InvoiceIn", personal: ["who"] }] },
     { alias: "partner", app: "app-partner", published: [] },
   ]
-  pure val doors: List[DoorDecl] = [
-    KeyDoor({ name: "crm_key" }),
-    RouteDoor({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", header: "x-crm-key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Secret({ name: "crm_key" }),
+    Route({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", header: "x-crm-key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
+    Destination({
       name: "crm", deadline: seconds(5), honours_keys: false, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "crm.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "ledger", deadline: seconds(2), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "ledger.example.com", port: 443, path_prefix: "/v1/", streamed: None }),

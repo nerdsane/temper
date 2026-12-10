@@ -33,7 +33,7 @@ REFUSED_PARENT = '                if !s.history[parent as usize].refused || !sel
 SILENT = (M, "                    Some(commit) => next.history.push(commit),",
           "                    Some(commit) => {\n                        if !commit.refused {\n                            next.history.push(commit);\n                        }\n                    }")
 LOST = (M, "                next.on_their_way.push(s.on_their_way[i]);", "                next.on_their_way.remove(i);")
-DOOR_FAN = (M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")
+EGRESS_FAN = (M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")
 
 # The round's plants on chain-bound, in its order.
 PLANTS = [
@@ -61,19 +61,19 @@ PLANTS = [
             "        let own = s.history.iter().rev().find(|c| c.actor == receiver).map_or(0, |c| c.count);\n"
             "        let carried = if starts_again { 0 } else { own.saturating_add(1) };")],
           "guard weakened: the count is read from the receiver's own log, not carried from the cause (S-WORK-16: 'carried with each follow-on ... since its receiver reads only its own log')"),
-    Plant("the-door-skips-the-fan-out", "check --size=default", [DOOR_FAN],
+    Plant("the-egress-skips-the-fan-out", "check --size=default", [EGRESS_FAN],
           "guard weakened: an outside call is not counted in its move's fan-out (S-WORK-16)"),
     Plant("a-refused-commit-makes-follow-ons", "check --size=default",
           [(M, REFUSED_PARENT, "                if s.history.len() < 255 {")],
           "rule taken out: a refused follow-on still makes follow-ons and asks calls, as if it had committed as a move (S-WORK-16: 'the follow-on past the bound is refused'); the round's change on this model's line"),
-    Plant("the-door-skips-the-fan-out-two-commits", "check --size=default --set COMMITS=2", [DOOR_FAN],
+    Plant("the-egress-skips-the-fan-out-two-commits", "check --size=default --set COMMITS=2", [EGRESS_FAN],
           "the same plant at two commits, since at four the round's search passed the memory cap"),
 ]
 
 # The fan-out plant at the full size, by the small crate's shortest-run search alone: the round's full search of it passed the
 # memory cap (26.8 million states), and a search that stops at its first failure needs no complete space.
 PLANTS += [
-    Plant("the-door-skips-the-fan-out-shortest", "check --size=default --stop=no_move_passes_the_fan_out", [DOOR_FAN],
+    Plant("the-egress-skips-the-fan-out-shortest", "check --size=default --stop=no_move_passes_the_fan_out", [EGRESS_FAN],
           "the fan-out plant at the full size, its shortest run to the property its rule keeps"),
 ]
 

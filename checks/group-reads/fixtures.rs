@@ -23,7 +23,7 @@ use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, R
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::policy::Authority;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::{Planned, TransitionTable};
 
 const SPACE: &str = include_str!("space.qnt");
@@ -136,17 +136,17 @@ fn loaded(text: &str) -> Result<App, String> {
 }
 
 impl Group {
-    /// The space's actor under the app's own policy, through the door: its statements let a person make each move and
-    /// read each record type, which a child's guard reading its group asks of the door first (S-READ-01).
+    /// The space's actor under the app's own policy, through the authorizer: its statements let a person make each move and
+    /// read each record type, which a child's guard reading its group asks of the authorizer first (S-READ-01).
     fn of(app: &App) -> Self {
         let serving = Serving {
             bundle: "a fixture's bundle".to_string(),
             control_position: 0,
         };
-        let door = CedarDoor::new(app, POLICY_WORK.value());
+        let authorizer = CedarAuthorizer::new(app, POLICY_WORK.value());
         let machine = MoveMachine::new(TransitionTable::new(app.clone()), serving);
         Self {
-            machine: machine.under_policy(Box::new(door), Authority::default()),
+            machine: machine.under_policy(Box::new(authorizer), Authority::default()),
             seam: Seam {
                 now_ms: 10_000,
                 ..Seam::default()

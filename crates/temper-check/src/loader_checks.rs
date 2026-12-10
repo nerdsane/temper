@@ -4,10 +4,10 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target, import_times};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
-};
 use temper_ir::kinds::expr::{Expr, MatchArm};
+use temper_ir::kinds::integration::{
+    Destination, Endpoint, Integration, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route, WireHint,
+};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -117,7 +117,7 @@ pub enum Problem {
     RouteHeaderNotAName,
     /// A destination's middleware names no signing module.
     NotMiddleware(Name),
-    /// A move calls a signing module, which only its destination's door runs, at send time (S-DOOR-10).
+    /// A move calls a signing module, which only its destination's integration runs, at send time (S-DOOR-10).
     CallsMiddleware(Name),
     /// A destination names keys or parameters but no middleware, which alone would be handed them (S-DOOR-10).
     KeysWithoutMiddleware,
@@ -125,8 +125,8 @@ pub enum Problem {
     MiddlewareTypes,
     /// A route's input names a key the action takes from the kernel, not its caller.
     RouteSetsAServerKey(Name),
-    WrongKindOfDoor(Name),
-    PersonalValueByAnUndeclaredDoor {
+    WrongIntegrationKind(Name),
+    PersonalValueToUndeclaredDestination {
         action: Name,
         field: Name,
     },
@@ -168,7 +168,7 @@ fn check_kind(app: &App, kind: Kind, ceilings: &Ceilings) -> Result<(), LoaderRe
         Kind::Rule => check_rules(app),
         Kind::Timer => check_timers(app),
         Kind::Message => check_messages(app),
-        Kind::Door => check_doors(app, ceilings),
+        Kind::Integration => check_integrations(app, ceilings),
         Kind::ModuleContract => check_module_contracts(app),
         Kind::Converter => check_converters(app),
         Kind::Policy => check_policy(app),
@@ -1455,11 +1455,11 @@ fn check_grant(app: &App, action: &Action, change: &GrantChange) -> Result<(), L
 }
 
 fn check_destination_named(app: &App, kind: Kind, within: &Name, name: &Name) -> Result<(), LoaderRefusal> {
-    match app.door(name) {
+    match app.integration(name) {
         None => refuse(kind, within, Problem::Undeclared(name.clone())),
-        Some(Door::Destination(_)) => Ok(()),
-        Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) => {
-            refuse(kind, within, Problem::WrongKindOfDoor(name.clone()))
+        Some(Integration::Destination(_)) => Ok(()),
+        Some(Integration::Route(_) | Integration::KeyHandle(_) | Integration::Mark(_)) => {
+            refuse(kind, within, Problem::WrongIntegrationKind(name.clone()))
         }
     }
 }
@@ -1650,16 +1650,16 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
     Ok(())
 }
 
-fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
-    no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
-    no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
+fn check_integrations(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
+    no_repeats(Kind::Integration, app.integrations.iter().filter_map(Integration::name))?;
+    no_repeats(Kind::Integration, app.integrations.iter().filter_map(reply_mark_of))?;
     check_route_paths(app)?;
-    for door in &app.doors {
-        match door {
-            Door::Route(route) => check_route(app, route)?,
-            Door::KeyHandle(_) => {}
-            Door::Destination(destination) => check_destination(app, destination, ceilings)?,
-            Door::Mark(mark) => check_door_mark(app, mark)?,
+    for integration in &app.integrations {
+        match integration {
+            Integration::Route(route) => check_route(app, route)?,
+            Integration::KeyHandle(_) => {}
+            Integration::Destination(destination) => check_destination(app, destination, ceilings)?,
+            Integration::Mark(mark) => check_wire_hint(app, mark)?,
         }
     }
     check_personal_flows(app)
@@ -1667,16 +1667,16 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
 
 fn check_personal_flows(app: &App) -> Result<(), LoaderRefusal> {
     let declared = |named: &Name| {
-        let mut destinations = app.doors.iter().filter_map(Door::destination);
-        destinations.any(|door| door.name == *named && door.may_carry_personal_data)
+        let mut destinations = app.integrations.iter().filter_map(Integration::destination);
+        destinations.any(|integration| integration.name == *named && integration.may_carry_personal_data)
     };
     for flow in sheet_reads::personal_flows(app) {
         if !declared(flow.destination) {
-            let problem = Problem::PersonalValueByAnUndeclaredDoor {
+            let problem = Problem::PersonalValueToUndeclaredDestination {
                 action: flow.action.clone(),
                 field: flow.field.clone(),
             };
-            return refuse(Kind::Door, flow.destination, problem);
+            return refuse(Kind::Integration, flow.destination, problem);
         }
     }
     Ok(())
@@ -1698,17 +1698,20 @@ fn claims_reserved_prefix(path: &str) -> bool {
     })
 }
 
-fn reply_mark_of(door: &Door) -> Option<&Name> {
-    match door {
-        Door::Mark(DoorMark::ShortLivedReply { of, .. }) => Some(of),
-        Door::Mark(DoorMark::KeepsTextForm { .. }) | Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
+fn reply_mark_of(integration: &Integration) -> Option<&Name> {
+    match integration {
+        Integration::Mark(WireHint::ShortLivedReply { of, .. }) => Some(of),
+        Integration::Mark(WireHint::KeepsTextForm { .. })
+        | Integration::Route(_)
+        | Integration::KeyHandle(_)
+        | Integration::Destination(_) => None,
     }
 }
 
-fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
-    let kind = Kind::Door;
+fn check_wire_hint(app: &App, mark: &WireHint) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Integration;
     match mark {
-        DoorMark::KeepsTextForm { record, field } => {
+        WireHint::KeepsTextForm { record, field } => {
             let Some(declared) = app.record(record) else {
                 return refuse(kind, record, Problem::Undeclared(record.clone()));
             };
@@ -1721,9 +1724,9 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
                 Problem::TextFormOnNoNumber(field.clone()),
             )
         }
-        DoorMark::ShortLivedReply { of, mark } => {
+        WireHint::ShortLivedReply { of, mark } => {
             let at = (kind, of);
-            let is_destination = matches!(app.door(of), Some(Door::Destination(_)));
+            let is_destination = matches!(app.integration(of), Some(Integration::Destination(_)));
             let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
             must_declare(is_destination || is_module, kind, of, of)?;
             if let Some(action) = &mark.destroyed_by {
@@ -1742,11 +1745,15 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
 
 fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
     let mut seen: BTreeMap<Vec<&str>, &Name> = BTreeMap::new();
-    for door in &app.doors {
-        if let Door::Route(route) = door {
+    for integration in &app.integrations {
+        if let Integration::Route(route) = integration {
             let path = route.path.split('/').filter(|segment| !segment.is_empty()).collect();
             if let Some(first) = seen.insert(path, &route.name) {
-                return refuse(Kind::Door, &route.name, Problem::TwoRoutesOnOnePath(first.clone()));
+                return refuse(
+                    Kind::Integration,
+                    &route.name,
+                    Problem::TwoRoutesOnOnePath(first.clone()),
+                );
             }
         }
     }
@@ -1754,7 +1761,7 @@ fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
 }
 
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
-    let kind = Kind::Door;
+    let kind = Kind::Integration;
     let at = (kind, &route.name);
     refuse_if(
         at,
@@ -1809,19 +1816,19 @@ fn must_be_signing((kind, within): (Kind, &Name), app: &App, module: &Name) -> R
     refuse_if((kind, within), !signs, Problem::NotMiddleware(module.clone()))
 }
 
-/// A name a door uses as a key, which must be a key handle the bundle declares.
+/// A name an integration uses as a key, which must be a key handle the bundle declares.
 fn must_be_a_key((kind, within): (Kind, &Name), app: &App, key: &Name) -> Result<(), LoaderRefusal> {
-    match app.door(key) {
+    match app.integration(key) {
         None => refuse(kind, within, Problem::Undeclared(key.clone())),
-        Some(Door::KeyHandle(_)) => Ok(()),
-        Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
-            refuse(kind, within, Problem::WrongKindOfDoor(key.clone()))
+        Some(Integration::KeyHandle(_)) => Ok(()),
+        Some(Integration::Route(_) | Integration::Destination(_) | Integration::Mark(_)) => {
+            refuse(kind, within, Problem::WrongIntegrationKind(key.clone()))
         }
     }
 }
 
 fn check_destination(app: &App, destination: &Destination, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
-    let kind = Kind::Door;
+    let kind = Kind::Integration;
     let name = &destination.name;
     let at = (kind, name);
     match &destination.middleware {
@@ -1865,7 +1872,7 @@ fn is_plain_path(path: &str) -> bool {
 }
 
 fn check_endpoint(name: &Name, endpoint: &Endpoint) -> Result<(), LoaderRefusal> {
-    let kind = Kind::Door;
+    let kind = Kind::Integration;
     let at = (kind, name);
     let host_is_fixed = !endpoint.host.is_empty()
         && endpoint
@@ -1912,8 +1919,8 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
             for name in destinations {
                 check_destination_named(app, kind, &contract.name, name)?;
                 let is_streamed = matches!(
-                    app.door(name),
-                    Some(Door::Destination(Destination {
+                    app.integration(name),
+                    Some(Integration::Destination(Destination {
                         reach: Reach::Endpoint(Endpoint { streamed: Some(_), .. }),
                         ..
                     }))
@@ -2235,7 +2242,12 @@ fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
     }
     found.extend(app.timers.iter().map(|timer| (Kind::Timer, &timer.name)));
     found.extend(app.imports.iter().map(|import| (Kind::Message, &import.alias)));
-    found.extend(app.doors.iter().filter_map(Door::name).map(|name| (Kind::Door, name)));
+    found.extend(
+        app.integrations
+            .iter()
+            .filter_map(Integration::name)
+            .map(|name| (Kind::Integration, name)),
+    );
     found.extend(
         app.module_contracts
             .iter()

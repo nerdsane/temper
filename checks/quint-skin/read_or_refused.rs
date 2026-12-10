@@ -2,7 +2,7 @@
 //! the skin takes must change what it reads.
 //!
 //! The whole-form fixtures together hold every form a declaration may take. For each form of a record or app module, each
-//! constructor of the library's marks, doors, limits and follow-ons, and each literal a form holds, the fixture with
+//! constructor of the library's marks, integrations, limits and follow-ons, and each literal a form holds, the fixture with
 //! that thing gone, or with that literal changed, must read differently or be refused. One that reads the same is a
 //! key the reader validates and throws away, and a mark or a form the fixture does not hold is one nothing tries.
 //!
@@ -27,7 +27,7 @@ use temper_quint::{Reason, Refusal, Source, SpecRead, builtin_names, builtin_tre
 use temper_quint_parser::{DeclarationKind, Definition, Expr, ExprKind, Span, parse};
 
 /// The library's types each of whose constructors is a thing a declaration holds in a list.
-const LISTED: [&str; 4] = ["Mark", "DoorDecl", "LimitDecl", "Follow"];
+const LISTED: [&str; 4] = ["Mark", "IntegrationDecl", "LimitDecl", "Follow"];
 /// What an action's move is called apart from its name: its apply, which holds the follow-ons.
 const APPLY: &str = "_apply";
 /// The one form both kinds of module read.

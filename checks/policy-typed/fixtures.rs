@@ -1,8 +1,8 @@
-//! `checks/49-policy-typed`, second half (S-POLICY-02): the one loader and the one door, on fixture apps, with
+//! `checks/49-policy-typed`, second half (S-POLICY-02): the one loader and the one authorizer, on fixture apps, with
 //! no mock.
 //!
 //! One app with statements of every kind loads, and each way of naming what it does not declare is refused for its
-//! own reason, so a check switched off shows up here even when another would have caught the same bundle. The door
+//! own reason, so a check switched off shows up here even when another would have caught the same bundle. The authorizer
 //! is the one a host makes, handed requests of the form the kernel builds.
 //!
 //! The script builds this file against v2's crates and runs it.
@@ -26,10 +26,10 @@ use temper_ir::limits::{Bytes, Count, Milliseconds, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::policy::{
-    ActingFor, Authority, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
+    ActingFor, Authority, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, Authorizer, PolicyRequest, ReadAnswer,
     ReadRequest, RequestPrincipal, RequestResource,
 };
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -272,7 +272,7 @@ fn statements() -> Vec<Statement> {
     all
 }
 
-/// The app the loader admits, and the door decides under.
+/// The app the loader admits, and the authorizer decides under.
 fn app() -> App {
     let note_fields = vec![field(TITLE, Type::Text), field(SECRET, Type::Text)];
     let label_key = InputKey {
@@ -304,7 +304,7 @@ fn app() -> App {
             app_id: id(PARTNER_ID),
             contract: PinnedContract { inputs: vec![] },
         }],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy {
@@ -472,7 +472,7 @@ fn the_library(broken: &mut Vec<String>) {
     }
 }
 
-// ---- the door ----
+// ---- the authorizer ----
 
 fn the_grants() -> Authority {
     Authority::of(vec![
@@ -544,7 +544,7 @@ fn person(called: &str) -> Principal {
 }
 
 fn moves_decide(broken: &mut Vec<String>) {
-    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&app(), POLICY_WORK.value());
     let alice = person("alice");
     let ok = || vec![(KEY, text("ok"))];
     let partner_app = Principal::verified(CallerKind::App, id(PARTNER_ID), None);
@@ -565,38 +565,38 @@ fn moves_decide(broken: &mut Vec<String>) {
         ("another app does not", request(&stranger_app, &[], &[], STAMP, vec![]), PolicyAnswer::Refuse),
     ];
     for (said, asked, must) in list {
-        let answered = door.decide(&asked);
+        let answered = authorizer.decide(&asked);
         if answered != must {
             broken.push(format!("{said}: it answered {answered:?}"));
         }
     }
     let mut an_owner = request(&alice, &[], &[], OWNED, vec![]);
-    if door.decide(&an_owner) != PolicyAnswer::Refuse {
+    if authorizer.decide(&an_owner) != PolicyAnswer::Refuse {
         broken.push("a move for the app's owners was let through for someone else".to_owned());
     }
     an_owner.principal.owner = true;
-    if door.decide(&an_owner) != PolicyAnswer::Permit {
+    if authorizer.decide(&an_owner) != PolicyAnswer::Permit {
         broken.push("a move for the app's owners was refused to an owner".to_owned());
     }
     // A permit on every change to the app lets no move through, an action named as a change is named included.
     for (_, of) in CHANGES {
         let named = of.name();
-        let answered = door.decide(&request(&alice, &[], &[], named.as_str(), vec![]));
+        let answered = authorizer.decide(&request(&alice, &[], &[], named.as_str(), vec![]));
         if answered != PolicyAnswer::Refuse {
             broken.push(format!("a move of an action named {} answered {answered:?}", named.as_str()));
         }
     }
     // A spelling of the action that names no statement's action decides nothing: Name is all an action's id is.
     for spelled in ["Stamp", "Note_NoteStamp", "notestamp", "NOTESTAMP", "NoteStamp_"] {
-        let answered = door.decide(&request(&alice, &[], &[], spelled, vec![]));
+        let answered = authorizer.decide(&request(&alice, &[], &[], spelled, vec![]));
         if answered != PolicyAnswer::Refuse {
             broken.push(format!("the spelling {spelled} answered {answered:?}"));
         }
     }
 }
 
-fn readable_by(door: &CedarDoor, who: &Principal, authority: &Authority) -> ReadAnswer {
-    door.readable(&ReadRequest::for_record(who, Cause::Request, at_noon(), note(), authority))
+fn readable_by(authorizer: &CedarAuthorizer, who: &Principal, authority: &Authority) -> ReadAnswer {
+    authorizer.readable(&ReadRequest::for_record(who, Cause::Request, at_noon(), note(), authority))
 }
 
 fn field_set(fields: &[&str]) -> BTreeSet<Name> {
@@ -605,7 +605,7 @@ fn field_set(fields: &[&str]) -> BTreeSet<Name> {
 
 fn reads_decide(broken: &mut Vec<String>) {
     let authority = the_grants();
-    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&app(), POLICY_WORK.value());
     let every = ["status", "owner", TITLE, SECRET, "created", "updated"];
     let but_secret = ["status", "owner", TITLE, "created", "updated"];
     let bob = person("bob");
@@ -619,7 +619,7 @@ fn reads_decide(broken: &mut Vec<String>) {
         ("no statement gives nothing", &nobody, &[]),
     ];
     for (said, who, must) in list {
-        match readable_by(&door, who, &authority) {
+        match readable_by(&authorizer, who, &authority) {
             ReadAnswer::Fields(fields) => {
                 let fields: BTreeSet<Name> = fields.into_iter().collect();
                 if fields != field_set(must) {
@@ -638,11 +638,11 @@ fn reads_decide(broken: &mut Vec<String>) {
         only(&[TITLE]),
         Some(reads_no_input),
     ));
-    let door = CedarDoor::new(&erring, POLICY_WORK.value());
-    if !matches!(readable_by(&door, &alice, &authority), ReadAnswer::EngineError { .. }) {
+    let authorizer = CedarAuthorizer::new(&erring, POLICY_WORK.value());
+    if !matches!(readable_by(&authorizer, &alice, &authority), ReadAnswer::EngineError { .. }) {
         broken.push("a read statement that errors was skipped".to_owned());
     }
-    let tight = CedarDoor::new(&app(), Count(1));
+    let tight = CedarAuthorizer::new(&app(), Count(1));
     if !matches!(readable_by(&tight, &alice, &authority), ReadAnswer::EngineError { .. }) {
         broken.push("a read past its budget was decided".to_owned());
     }
@@ -659,7 +659,7 @@ fn reads_by_an_agents_kind(broken: &mut Vec<String>) {
         reads(Decision::Permit, person_kind(), NOTE, only(&[SECRET]), None),
         reads(Decision::Forbid, Who::AgentOfKind(name("platform_token")), NOTE, only(&[SECRET]), None),
     ];
-    let door = CedarDoor::new(&by_kind, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&by_kind, POLICY_WORK.value());
     let authority = Authority::default();
     let agent = |kind: Option<&str>| Principal::verified_agent(id("an-agent"), id("alice"), kind.map(name));
     let list: [(&str, Principal, &[&str]); 5] = [
@@ -670,7 +670,7 @@ fn reads_by_an_agents_kind(broken: &mut Vec<String>) {
         ("a person", person("alice"), &[SECRET]),
     ];
     for (said, who, must) in list {
-        match readable_by(&door, &who, &authority) {
+        match readable_by(&authorizer, &who, &authority) {
             ReadAnswer::Fields(fields) => {
                 let fields: BTreeSet<Name> = fields.into_iter().collect();
                 if fields != field_set(must) {
@@ -689,7 +689,7 @@ fn reads_by_an_agents_kind(broken: &mut Vec<String>) {
 fn parts_decide(broken: &mut Vec<String>) {
     use PolicyAnswer::{Permit, Refuse};
     let authority = the_grants();
-    let door = CedarDoor::new(&app(), POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&app(), POLICY_WORK.value());
     let asked = |who: &str, of: AppPart| PartRequest::for_part(&person(who), Cause::Request, at_noon(), of, &authority);
     let list = [
         // No kernel rule makes anyone an owner (decision 191 (l)): an ownership grant gives nothing, and a statement for
@@ -706,12 +706,12 @@ fn parts_decide(broken: &mut Vec<String>) {
         ("a role reads only the parts it is given", "ivy", AppPart::EventStream, Refuse),
     ];
     for (said, who, of, must) in list {
-        let answered = door.part_readable(&asked(who, of));
+        let answered = authorizer.part_readable(&asked(who, of));
         if answered != must {
             broken.push(format!("{said}: it answered {answered:?}"));
         }
     }
-    let tight = CedarDoor::new(&app(), Count(1));
+    let tight = CedarAuthorizer::new(&app(), Count(1));
     if !matches!(tight.part_readable(&asked("dave", AppPart::Grants)), PolicyAnswer::EngineError { .. }) {
         broken.push("a read of a part past its budget was decided".to_owned());
     }
@@ -729,23 +729,23 @@ fn changes_decide(broken: &mut Vec<String>) {
     let asked = |who: &Principal, of: AppChange| ChangeRequest::for_change(who, Cause::Request, at_noon(), of, &authority);
     let mut bare = app();
     bare.policy.statements = Vec::new();
-    let door = CedarDoor::new(&bare, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&bare, POLICY_WORK.value());
     // In CHANGES' order: the platform gives and takes grants, holds, deletes and writes a vault key, and makes no other
     // change.
     let by_the_platform = [Refuse, Refuse, Permit, Permit, Refuse, Refuse, Refuse, Refuse, Permit, Refuse, Permit, Permit];
     for ((_, of), must) in CHANGES.into_iter().zip(by_the_platform) {
-        let answered = door.change_permitted(&asked(&platform, of));
+        let answered = authorizer.change_permitted(&asked(&platform, of));
         if answered != must {
             broken.push(format!("on an app of no statement, the platform's {of:?}: it answered {answered:?}"));
         }
-        let answered = door.change_permitted(&asked(&alice, of));
+        let answered = authorizer.change_permitted(&asked(&alice, of));
         if answered != Refuse {
             broken.push(format!("on an app of no statement, a person's {of:?}: it answered {answered:?}"));
         }
     }
     let status = |who: &Principal| PartRequest::for_part(who, Cause::Request, at_noon(), AppPart::Status, &authority);
     for (said, who, must) in [("the platform", &platform, Permit), ("a person", &alice, Refuse)] {
-        let answered = door.part_readable(&status(who));
+        let answered = authorizer.part_readable(&status(who));
         if answered != must {
             broken.push(format!("on an app of no statement, {said} reads its status: it answered {answered:?}"));
         }
@@ -759,31 +759,31 @@ fn changes_decide(broken: &mut Vec<String>) {
         ("an agent's own per-user key", own(&agent), Refuse),
         ("the platform's, as its own key", own(&platform), Permit),
     ] {
-        let answered = door.change_permitted(&request);
+        let answered = authorizer.change_permitted(&request);
         if answered != must {
             broken.push(format!("on an app of no statement, {said}: it answered {answered:?}"));
         }
     }
     let mut no_keys = app();
     no_keys.policy.statements = vec![change(Decision::Forbid, person_kind(), AppChange::WriteVaultKey)];
-    let answered = CedarDoor::new(&no_keys, POLICY_WORK.value()).change_permitted(&own(&alice));
+    let answered = CedarAuthorizer::new(&no_keys, POLICY_WORK.value()).change_permitted(&own(&alice));
     if answered != Refuse {
         broken.push(format!("an app's forbid of a person's key writes, on their own per-user key: it answered {answered:?}"));
     }
     let mut forbids = app();
     forbids.policy.statements = vec![change(Decision::Forbid, Who::Caller(CallerKind::Platform), AppChange::Delete)];
-    let answered = CedarDoor::new(&forbids, POLICY_WORK.value()).change_permitted(&asked(&platform, AppChange::Delete));
+    let answered = CedarAuthorizer::new(&forbids, POLICY_WORK.value()).change_permitted(&asked(&platform, AppChange::Delete));
     if answered != Refuse {
         broken.push(format!("an app's forbid of the platform's delete: it answered {answered:?}"));
     }
-    let every = CedarDoor::new(&app(), POLICY_WORK.value());
+    let every = CedarAuthorizer::new(&app(), POLICY_WORK.value());
     for (word, of) in CHANGES {
         let answered = every.change_permitted(&asked(&alice, of));
         if answered != Permit {
             broken.push(format!("a person, under the app's own permit of {word}: it answered {answered:?}"));
         }
     }
-    let tight = CedarDoor::new(&bare, Count(1));
+    let tight = CedarAuthorizer::new(&bare, Count(1));
     let answered = tight.change_permitted(&asked(&platform, AppChange::Delete));
     if !matches!(answered, PolicyAnswer::EngineError { .. }) {
         broken.push(format!("a change past its budget was decided: {answered:?}"));
@@ -794,8 +794,8 @@ fn changes_decide(broken: &mut Vec<String>) {
 fn holds(condition: Expr, input: Vec<(&str, Value)>) -> PolicyAnswer {
     let mut only_this = app();
     only_this.policy.statements = vec![moves(Decision::Permit, person_kind(), NOTE, &[STAMP], Some(condition))];
-    let door = CedarDoor::new(&only_this, POLICY_WORK.value());
-    door.decide(&request(&person("alice"), &[], &[], STAMP, input))
+    let authorizer = CedarAuthorizer::new(&only_this, POLICY_WORK.value());
+    authorizer.decide(&request(&person("alice"), &[], &[], STAMP, input))
 }
 
 fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
@@ -1038,8 +1038,8 @@ fn no_form_is_never_skipped(broken: &mut Vec<String>) {
             moves(Decision::Permit, person_kind(), NOTE, &[STAMP], None),
             moves(Decision::Forbid, person_kind(), NOTE, &[STAMP], Some(form)),
         ];
-        let door = CedarDoor::new(&app_with, POLICY_WORK.value());
-        let answered = door.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
+        let authorizer = CedarAuthorizer::new(&app_with, POLICY_WORK.value());
+        let answered = authorizer.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
         if !matches!(answered, PolicyAnswer::EngineError { .. }) {
             broken.push(format!("a forbid holding {said} answered {answered:?}"));
         }
@@ -1047,8 +1047,8 @@ fn no_form_is_never_skipped(broken: &mut Vec<String>) {
     // A statement whose sender can't be resolved says nothing of anyone, and is never skipped.
     let mut no_sender = app();
     no_sender.policy.statements = vec![moves(Decision::Forbid, Who::ImportedApp(name("gone")), NOTE, &[STAMP], None)];
-    let door = CedarDoor::new(&no_sender, POLICY_WORK.value());
-    let answered = door.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
+    let authorizer = CedarAuthorizer::new(&no_sender, POLICY_WORK.value());
+    let answered = authorizer.decide(&request(&person("alice"), &[], &[], STAMP, vec![]));
     if !matches!(answered, PolicyAnswer::EngineError { .. }) {
         broken.push(format!("a forbid naming no sender answered {answered:?}"));
     }

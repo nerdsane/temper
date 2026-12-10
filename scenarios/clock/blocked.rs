@@ -4,7 +4,7 @@
 //! A step a front polls, such as its shell's transfer of a file to or from a node's vault, ends only when the front
 //! polls it again. While the front is blocked inside a call of the simulator that runs the schedule itself
 //! (`Sim::run_task`, `Sim::send`, `Sim::before_a_request`: a caller waiting on a stalled node, at a starting node's
-//! listener, or at its door), nothing polls that step, so if it held the clock every ordinary move would go 1 ms, and a
+//! listener, or at its authorizer), nothing polls that step, so if it held the clock every ordinary move would go 1 ms, and a
 //! wait of the blocked caller that needs the clock could not end within the steps any drive takes: the run would fail as
 //! wedged, though nothing is wrong (the line review of 2f1bfb6b35: "can exhaust the listener drive while the front is
 //! blocked and cannot poll a pending vault transfer"). A front's step is therefore a wait only in the transition of the
@@ -68,7 +68,7 @@ pub fn a_blocked_caller_lets_the_clock_reach_its_wait(seed: u64) -> Ending {
         nodes: NODES.to_vec(),
         outside: Some(OutsideWork {
             world: world.clone(),
-            doors: vec![],
+            integrations: vec![],
         }),
         ..Options::default()
     };

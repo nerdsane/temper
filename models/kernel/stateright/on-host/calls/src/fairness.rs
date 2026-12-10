@@ -14,7 +14,7 @@
 //! its view is behind; the kernel steps of 4.6 that A-3 does not name (SendCall, Query,
 //! QueryTimeout, LateAnswer); Perform with an answer, and AnswerStatus.
 //! A-3: strong fairness on Request for a request its client keeps retrying (one with no
-//! receipt yet), and on Begin, EndCall, GotStatus, and a run's StartDoorCall and FinishRun.
+//! receipt yet), and on Begin, EndCall, GotStatus, and a run's StartEgressCall and FinishRun.
 //!
 //! <>[]goal fails exactly when some reachable set of states C, strongly connected by
 //! tail steps, has a fair run that stays in C forever and passes a state where the goal
@@ -50,14 +50,14 @@ pub enum FairnessClass {
     Begin(Node, CallId),
     EndCall(Node, CallId, Attempt),
     GotStatus(Node, CallId, Message),
-    StartDoorCall(Node, RunId),
+    StartEgressCall(Node, RunId),
     FinishRun(Node, RunId),
 }
 
 /// A-3's classes; every other class is weakly fair (A-2).
 fn is_strongly_fair(class: &FairnessClass) -> bool {
     use FairnessClass as Class;
-    matches!(class, Class::Request(..) | Class::Begin(..) | Class::EndCall(..) | Class::GotStatus(..) | Class::StartDoorCall(..) | Class::FinishRun(..))
+    matches!(class, Class::Request(..) | Class::Begin(..) | Class::EndCall(..) | Class::GotStatus(..) | Class::StartEgressCall(..) | Class::FinishRun(..))
 }
 
 /// A request its client keeps retrying: one with no receipt yet.
@@ -116,7 +116,7 @@ pub fn tail_step(model: &CallsModel, state: &KernelState, action: &Action) -> Ta
         A::Begin(node, call_id) => TailStep::Fair(Class::Begin(node, call_id)),
         A::EndCall(node, call_id, attempt, _) => TailStep::Fair(Class::EndCall(node, call_id, attempt)),
         A::GotStatus(node, call_id, answer) => TailStep::Fair(Class::GotStatus(node, call_id, answer)),
-        A::StartDoorCall(node, run) => TailStep::Fair(Class::StartDoorCall(node, run)),
+        A::StartEgressCall(node, run) => TailStep::Fair(Class::StartEgressCall(node, run)),
         A::FinishRun(node, run) => TailStep::Fair(Class::FinishRun(node, run)),
     }
 }

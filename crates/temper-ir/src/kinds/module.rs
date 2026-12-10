@@ -61,7 +61,7 @@ pub fn http_request() -> Type {
     ])
 }
 
-/// The plain parameters a door hands its middleware, by name.
+/// The plain parameters an integration hands its middleware, by name.
 fn params() -> Type {
     Type::Map(Box::new(Type::Text), Box::new(Type::Text))
 }

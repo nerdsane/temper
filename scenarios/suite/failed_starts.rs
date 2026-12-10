@@ -14,11 +14,11 @@
 //! so later. So the control actor was never claimed, and it fails whatever it is asked, as every actor of an app whose
 //! bundle its node can't read does. The person proposes a bundle to it, a lease apart, once through each node's front
 //! in turn, each proposal driven to its end, until `TOLD` of the API's asks of the control actor were answered at a
-//! node's door or `ASKS` proposals were made; at least one must be. No ask may claim it: from the restart to a lease
-//! after the last ask its owner record names no epoch and the bucket holds none of its files. An ask the door answered
-//! ends as its handler's failure, in the view the door tells of the app (`DOOR_ANSWERED`, with its tenant and app),
+//! node's request handler or `ASKS` proposals were made; at least one must be. No ask may claim it: from the restart to a lease
+//! after the last ask its owner record names no epoch and the bucket holds none of its files. An ask the request handler answered
+//! ends as its handler's failure, in the view the request handler tells of the app (`INTERCEPTED`, with its tenant and app),
 //! which is the sign it was told the bundle is none; an ask a fault ended is told what the fault said. If no ask ended
-//! in the door's view, nothing was tested, and the run fails.
+//! in the request handler's view, nothing was tested, and the run fails.
 //!
 //! A node that follows its apps' pointers answers so only where the actor would fail anyway: the bundle the node holds
 //! is the one it would serve under. An actor whose node's pointer names another bundle goes on to it, since that bundle
@@ -48,17 +48,17 @@ use super::storm::{AUDIENCE, Run, person_of};
 use crate::Ending;
 use crate::client::To;
 
-/// How many of the API's asks of the control actor answered at a node's door stop the run: enough that a claim per ask
+/// How many of the API's asks of the control actor answered at a node's request handler stop the run: enough that a claim per ask
 /// shows as a count, not a fault. At least one must be.
 const TOLD: usize = 4;
 /// How many times the person asks for the app at most, and how many proposals they make at most, a lease apart, for
-/// `TOLD` asks to reach a door under the faults.
+/// `TOLD` asks to reach a request handler under the faults.
 const ASKS: usize = 200;
 /// What each node holds of the app: bytes the IR's one decoder reads as no bundle.
 const NOT_A_BUNDLE: &[u8] = b"not a bundle";
-/// What a node's door tells of an actor's app when it answers an ask because the actor's start fails on the bundle the
-/// node holds (temper-host's door.rs).
-const DOOR_ANSWERED: &str = "door: an actor's start fails on this node's bundle, so its door answered";
+/// What a node's request handler tells of an actor's app when it answers an ask because the actor's start fails on the bundle the
+/// node holds (temper-host's intercept.rs).
+const INTERCEPTED: &str = "intercept: an actor's start fails on this node's bundle, so its intercept answered";
 
 /// The run, its suite's apps installed before the seed's faults and those faults then begun.
 pub fn run_of(seed: u64) -> Result<Run, Ending> {
@@ -79,7 +79,7 @@ pub fn asked_and_never_claimed(run: &mut Run) -> Result<(), Failure> {
     never_claimed(run, &control, "the app's making")?;
     let path = format!("/apps/{app}/bundles");
     for ask in 0..ASKS {
-        if door_answered(run, &control) >= TOLD {
+        if intercepted(run, &control) >= TOLD {
             return last_ask_held(run, &control);
         }
         lease_passes(run)?;
@@ -92,7 +92,7 @@ pub fn asked_and_never_claimed(run: &mut Run) -> Result<(), Failure> {
         run.once_at_a_front(node, proposal)?;
         never_claimed(run, &control, &format!("ask {} of {ASKS}", ask.saturating_add(1)))?;
     }
-    if door_answered(run, &control) > 0 {
+    if intercepted(run, &control) > 0 {
         return last_ask_held(run, &control);
     }
     let ended: Vec<String> = asks_of(run, &control)
@@ -106,7 +106,7 @@ pub fn asked_and_never_claimed(run: &mut Run) -> Result<(), Failure> {
         run,
         format!(
             "nothing tested: none of the API's asks of the control actor of an app no node can read, in {ASKS} \
-             proposals, was answered at a node's door; they ended {ended:?}"
+             proposals, was answered at a node's request handler; they ended {ended:?}"
         ),
     ))
 }
@@ -258,9 +258,9 @@ fn never_claimed(run: &Run, control: &str, after: &str) -> Result<(), Failure> {
     ))
 }
 
-/// How many of the API's asks of the control actor ended as their handler's failure in the view the door tells of its
+/// How many of the API's asks of the control actor ended as their handler's failure in the view the request handler tells of its
 /// app, as `tell_of` writes it: its tenant and its app.
-fn door_answered(run: &Run, control: &str) -> usize {
+fn intercepted(run: &Run, control: &str) -> usize {
     let mut parts = control.split('-');
     let names = (parts.next().map(Name::parse), parts.next().map(Name::parse));
     let (Some(Ok(tenant)), Some(Ok(app))) = names else {
@@ -268,7 +268,7 @@ fn door_answered(run: &Run, control: &str) -> usize {
     };
     let fields = [("tenant", Shown::Name(&tenant)), ("app", Shown::Name(&app))];
     let view = View {
-        what: DOOR_ANSWERED,
+        what: INTERCEPTED,
         fields: &fields,
     }
     .to_string();

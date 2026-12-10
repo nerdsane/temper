@@ -1,4 +1,4 @@
-//! A door's listing on a real node shares the node's bucket client and must leave it working. Not DST: real
+//! An actor listing on a real node shares the node's bucket client and must leave it working. Not DST: real
 //! threads, a real tokio pool and real HTTP on loopback, which the simulator's bucket has none of.
 //!
 //! The listing once ran on a runtime of its own. A connection it opened was driven only while a listing ran,

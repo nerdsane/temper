@@ -15,7 +15,7 @@
 //! is one more delivery, which returns nothing, and the sender journals it in the one commit that takes the path it
 //! declared for that end.
 //!
-//! Every message goes to the actor the door names for its receiver's type and id, as a node is asked, whoever sends it.
+//! Every message goes to the actor the actor names for its receiver's type and id, as a node is asked, whoever sends it.
 //! A make is such a message (decision 146): its record type's initial action, asked of the actor that type and the id
 //! its sender gave name. Its receiver decides it as any first move, so on a record that is there it is
 //! refused and writes nothing, and a make if missing that hears so goes on by the path its sender declared for applied.
@@ -478,7 +478,7 @@ impl MoveMachine {
         self.own_name.as_deref().unwrap_or(me)
     }
 
-    /// The name a send reaches this message's receiver by: what the door names for its type and id, as on a node.
+    /// The name a send reaches this message's receiver by: what the actor names for its type and id, as on a node.
     fn receiver_name(&self, message: &Pending) -> Option<String> {
         let (record, id) = message.receiver()?;
         Some(name_to_send_to(self.table.app(), record, id))

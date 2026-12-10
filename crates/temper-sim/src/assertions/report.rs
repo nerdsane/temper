@@ -23,10 +23,10 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::policy::MakesDoors;
+use temper_kernel::policy::AuthorizerFactory;
 use temper_kernel::scope::RunningScope;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use temper_step::TransitionTable;
@@ -202,7 +202,7 @@ fn an_app_of_one_note() -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy {
@@ -222,7 +222,7 @@ fn an_app_of_one_note() -> App {
     }
 }
 
-/// A write of the note with this id. A note has no parent, so its id names the actor it is in, as the door names it
+/// A write of the note with this id. A note has no parent, so its id names the actor it is in, as the actor names it
 /// ([`the_notes_actor`]), and a move on any other note there is refused (S-COMMIT-04).
 fn a_move(id: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
@@ -239,10 +239,10 @@ fn a_move(id: &str, number: u64) -> Vec<u8> {
     request.to_bytes().unwrap_or_default()
 }
 
-/// The actor a note of this id is in: what the door names for its type and id, the one name an actual request reaches
+/// The actor a note of this id is in: what the actor names for its type and id, the one name an actual request reaches
 /// it by (decision 135), so the kernel's machine there holds it.
 fn the_notes_actor(id: &str) -> String {
-    name_at_the_door(&name("Note"), id)
+    actor_name(&name("Note"), id)
 }
 
 /// The keys under a prefix.
@@ -306,8 +306,8 @@ impl Default for TearsACommit {
     }
 }
 impl ActorMachine for TearsACommit {
-    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
-        self.0.answers_through(doors, running);
+    fn answers_through(&mut self, authorizers: &impl AuthorizerFactory, running: &RunningScope) {
+        self.0.answers_through(authorizers, running);
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = self.0.handle(request, txn)?;
@@ -330,8 +330,8 @@ impl Default for ForgetsItsLog {
     }
 }
 impl ActorMachine for ForgetsItsLog {
-    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
-        self.0.answers_through(doors, running);
+    fn answers_through(&mut self, authorizers: &impl AuthorizerFactory, running: &RunningScope) {
+        self.0.answers_through(authorizers, running);
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = self.0.handle(request, txn)?;
@@ -492,7 +492,7 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
-    /// The actor a request for one of [`ACTORS`] goes to: that one, or, for a move, the actor the door names for its note.
+    /// The actor a request for one of [`ACTORS`] goes to: that one, or, for a move, the actor the actor names for its note.
     to: fn(&str) -> String,
     /// A request's body, for which of [`ACTORS`] it is for and its number.
     body: fn(&str, u64) -> Vec<u8>,

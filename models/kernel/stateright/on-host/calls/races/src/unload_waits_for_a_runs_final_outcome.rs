@@ -1,5 +1,5 @@
 //! OPEN-2, L-5 with a run (4.2, S-CLUSTER-06: "a node unloads an actor only when nothing is pending
-//! but its armings"). Between two door calls a run has no call that has not ended, and nothing on
+//! but its armings"). Between two egress calls a run has no call that has not ended, and nothing on
 //! the wire asks for its actor, so Load is not fair then (A-2). Unload must wait for its final
 //! outcome, or the run stays where it is for good.
 //! Removed: Unload reads OPEN-2 as written: no message pending, no call that has not ended.

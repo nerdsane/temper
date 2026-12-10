@@ -1,15 +1,15 @@
-//! The one read door (S-READ-01): record data leaves the store only as an [`AuthorizedRead`].
+//! The one read authorizer (S-READ-01): record data leaves the store only as an [`AuthorizedRead`].
 //!
 //! [`AuthorizedRead::mint`] is its only constructor. It takes a [`StoredRecord`], one record's stored value at a
 //! named position of its actor's log, and a caller, and asks the policy's read statements (S-POLICY-02) on that
 //! value, every time: no type, empty attribute map or stored decision can stand in for it, and a field no statement
-//! lets through stays behind. Only the fold of a log makes a [`StoredRecord`], so nothing can hand the door a value
+//! lets through stays behind. Only the fold of a log makes a [`StoredRecord`], so nothing can hand the authorizer a value
 //! it made up. An index row will be the other maker, once there is one (S-READ-04).
 //!
 //! A machine's reply to a read is what comes out of here and nothing else ([`ReadReply`](crate::outcome::ReadReply)),
 //! and a guard's read of another record of its own actor is decided here too, for the move's principal and
 //! acting_for. A read refused there refuses the move with [`Refused`](GuardRead::Refused), which says nothing of that
-//! record. `checks/49-read-door` holds all of this to the compiler's own reading of the program.
+//! record. `checks/49-read-authorization` holds all of this to the compiler's own reading of the program.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -23,58 +23,58 @@ use temper_step::ActorRecords;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::CommitRecord;
-use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::policy::{Authority, Authorizer, AuthorizerFactory, DecidedBy, ReadAnswer, ReadRequest, RequestResource};
 use crate::scope::{AppScope, ScopeHandle};
 
 /// What a machine asks its decisions of, and the grants it reads.
 #[derive(Debug)]
 pub struct UnderPolicy {
-    pub(crate) door: alloc::boxed::Box<dyn PolicyDoor>,
+    pub(crate) authorizer: alloc::boxed::Box<dyn Authorizer>,
     pub(crate) authority: Authority,
 }
 
 impl UnderPolicy {
-    /// What a machine that answers through its host's doors decides under: the door its host makes for this app as it
+    /// What a machine that answers through its host's authorizers decides under: the authorizer its host makes for this app as it
     /// serves it in this scope, and no grants. A machine takes this at its start, and whatever has to know what that
-    /// machine's door says asks this one.
-    pub fn of_the_host(doors: &impl MakesDoors, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
+    /// machine's authorizer says asks this one.
+    pub fn of_the_host(authorizers: &impl AuthorizerFactory, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
         Self {
-            door: alloc::boxed::Box::new(doors.door_of(app, serving_in)),
+            authorizer: alloc::boxed::Box::new(authorizers.authorizer_for(app, serving_in)),
             authority: Authority::default(),
         }
     }
 
     pub fn of_the_host_bundle(
-        doors: &impl MakesDoors,
+        authorizers: &impl AuthorizerFactory,
         bundle: &str,
         app: &App,
         serving_in: &ScopeHandle<AppScope>,
     ) -> Self {
         Self {
-            door: alloc::boxed::Box::new(doors.door_of_bundle(bundle, app, serving_in)),
+            authorizer: alloc::boxed::Box::new(authorizers.authorizer_for_bundle(bundle, app, serving_in)),
             authority: Authority::default(),
         }
     }
 
-    /// What a decision is made under that is no machine's: this door, under these grants. The simulation program
-    /// (S-READ-10) decides its moves and mints its answers under the door it makes of the bundle it runs.
+    /// What a decision is made under that is no machine's: this authorizer, under these grants. The simulation program
+    /// (S-READ-10) decides its moves and mints its answers under the authorizer it makes of the bundle it runs.
     #[must_use]
-    pub fn of(door: alloc::boxed::Box<dyn PolicyDoor>, authority: Authority) -> Self {
-        Self { door, authority }
+    pub fn of(authorizer: alloc::boxed::Box<dyn Authorizer>, authority: Authority) -> Self {
+        Self { authorizer, authority }
     }
 
     /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
-    /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
+    /// public so that whatever asks the authorizer again of a move (the DST suite's inv_authz) asks it through this, the one
     /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.
     #[must_use]
     pub fn under(self, authority: Authority) -> Self {
         Self { authority, ..self }
     }
 
-    /// The door every decision goes to.
+    /// The authorizer every decision goes to.
     #[must_use]
-    pub fn door(&self) -> &dyn PolicyDoor {
-        self.door.as_ref()
+    pub fn authorizer(&self) -> &dyn Authorizer {
+        self.authorizer.as_ref()
     }
 
     /// The grants every decision is made under.
@@ -84,7 +84,7 @@ impl UnderPolicy {
     }
 }
 
-/// One record's stored value at a named position of its actor's log, which the door may be asked about.
+/// One record's stored value at a named position of its actor's log, which the authorizer may be asked about.
 #[derive(Debug)]
 pub(crate) struct StoredRecord {
     pub(crate) record: Name,
@@ -102,9 +102,9 @@ pub struct ReadAt<'a> {
 
 /// One record of a simulation's run (S-READ-10), as the run's fold of its actor's snapshot and its simulated moves
 /// left it at this simulated position: the only other maker of a [`StoredRecord`], so what a simulation answers or a
-/// guard there reads is decided by the door as a node's read is. Its records start as an `ActorSnapshot`, which only an
+/// guard there reads is decided by the authorizer as a node's read is. Its records start as an `ActorSnapshot`, which only an
 /// actor's machine makes, and change only by the step's moves the program decides. It stays in this module, so a
-/// simulation's record reaches nothing but the door.
+/// simulation's record reaches nothing but the authorizer.
 fn of_a_simulation(records: &ActorRecords, (record, id): (&Name, &OpaqueId), position: u64) -> Option<StoredRecord> {
     Some(StoredRecord {
         record: record.clone(),
@@ -114,8 +114,8 @@ fn of_a_simulation(records: &ActorRecords, (record, id): (&Name, &OpaqueId), pos
     })
 }
 
-/// What the door lets this caller read of a simulation's record, as the run's records left it at this position, or none
-/// when the run holds no such record, or the door lets nothing through or could not decide (S-AUTH-11).
+/// What the authorizer lets this caller read of a simulation's record, as the run's records left it at this position, or none
+/// when the run holds no such record, or the authorizer lets nothing through or could not decide (S-AUTH-11).
 #[must_use]
 pub fn read_of_a_simulation(
     (records, position): (&ActorRecords, u64),
@@ -131,8 +131,8 @@ pub fn read_of_a_simulation(
     }
 }
 
-/// Record data on its way out: what the door let one caller have of one record's stored value at one position of its
-/// actor's log. Its fields are private and it has no other constructor, so holding one means the door decided.
+/// Record data on its way out: what the authorizer let one caller have of one record's stored value at one position of its
+/// actor's log. Its fields are private and it has no other constructor, so holding one means the authorizer decided.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AuthorizedRead {
     caller: Principal,
@@ -142,7 +142,7 @@ pub struct AuthorizedRead {
     fields: BTreeMap<Name, Value>,
 }
 
-/// What the door makes of one read.
+/// What the authorizer makes of one read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Minted {
     Read(AuthorizedRead),
@@ -155,8 +155,8 @@ pub(crate) enum Minted {
 }
 
 impl AuthorizedRead {
-    /// The one constructor. A machine under no door has no statements to ask, so nothing has let this caller through and
-    /// it reads nothing, as it moves nothing (S-POLICY-01). `checks/49-read-door` holds that what a node's crates make
+    /// The one constructor. A machine under no authorizer has no statements to ask, so nothing has let this caller through and
+    /// it reads nothing, as it moves nothing (S-POLICY-01). `checks/49-read-authorization` holds that what a node's crates make
     /// has one.
     pub(crate) fn mint(
         stored: StoredRecord,
@@ -166,7 +166,7 @@ impl AuthorizedRead {
     ) -> Minted {
         let Some(under) = under else {
             return Minted::Undecided {
-                why: String::from("no host has handed this machine a policy door"),
+                why: String::from("no host has handed this machine an authorizer"),
             };
         };
         let StoredRecord {
@@ -181,7 +181,7 @@ impl AuthorizedRead {
             fields,
         };
         let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-        let readable = match under.door.readable(&asked) {
+        let readable = match under.authorizer.readable(&asked) {
             ReadAnswer::Fields(readable) => readable,
             ReadAnswer::EngineError { why } => return Minted::Undecided { why },
         };
@@ -204,7 +204,7 @@ impl AuthorizedRead {
         self.position
     }
 
-    /// What the door let through.
+    /// What the authorizer let through.
     pub const fn fields(&self) -> &BTreeMap<Name, Value> {
         &self.fields
     }
@@ -224,7 +224,7 @@ impl AuthorizedRead {
     }
 }
 
-/// What decided a read the door refused this caller, which is all its refusal may say of it (S-POLICY-06).
+/// What decided a read the authorizer refused this caller, which is all its refusal may say of it (S-POLICY-06).
 pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
     let resource = RequestResource {
         record: stored.record,
@@ -232,10 +232,10 @@ pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<
         fields: stored.fields,
     };
     let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-    under.door.read_decided_by(&asked)
+    under.authorizer.read_decided_by(&asked)
 }
 
-/// What the door makes of a read of a record its actor's log doesn't hold.
+/// What the authorizer makes of a read of a record its actor's log doesn't hold.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReadOfNothing {
     /// This caller may read such a record, so it may hear that it isn't there.
@@ -263,7 +263,7 @@ fn request_of_nothing(
 
 /// May this caller hear that this record isn't there? It is asked of the policy first, as a read of a record that is
 /// there, so what a caller it refuses hears says nothing of which it is, or of how far its log has come. A machine under
-/// no door has no statements to ask, as in [`AuthorizedRead::mint`].
+/// no authorizer has no statements to ask, as in [`AuthorizedRead::mint`].
 pub(crate) fn read_of_nothing(
     (record, id): (&Name, &OpaqueId),
     caller: &Principal,
@@ -274,7 +274,7 @@ pub(crate) fn read_of_nothing(
         return ReadOfNothing::MayHear;
     };
     let asked = request_of_nothing(record, id, caller, at, under);
-    match under.door.of_nothing().door().readable(&asked) {
+    match under.authorizer.of_nothing().authorizer().readable(&asked) {
         ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
         ReadAnswer::Fields(_) => ReadOfNothing::MayHear,
         ReadAnswer::EngineError { .. } => ReadOfNothing::Undecided,
@@ -289,10 +289,10 @@ pub(crate) fn decided_read_of_nothing(
     under: &UnderPolicy,
 ) -> DecidedBy {
     let asked = request_of_nothing(record, id, caller, at, under);
-    under.door.of_nothing().door().read_decided_by(&asked)
+    under.authorizer.of_nothing().authorizer().read_decided_by(&asked)
 }
 
-/// What the door says of a guard's reads.
+/// What the authorizer says of a guard's reads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum GuardRead {
     Allowed,

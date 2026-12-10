@@ -1,5 +1,5 @@
 // A keyed caller, written for scenarios/suite (S-DOOR-10, S-DOOR-02): real Quint through the one loader and real
-// admission, whose one move asks a calling module's run. The module, keyed.rs beside this file, makes two door calls to
+// admission, whose one move asks a calling module's run. The module, keyed.rs beside this file, makes two egress calls to
 // the one destination and names no key in either. The destination names its signing module, bearer.rs beside this file,
 // which the node runs at each send with the destination's one key and its plain params, and which puts the key in the
 // `authorization` header behind `Bearer `. So the far side should hear the app's key in that header on both calls, and
@@ -56,8 +56,8 @@ module keyed {
   // Its destination's deadline is longer than any late answer the outside work's storm draws (DestinationsSlow: a module
   // call's deadline and 1 to 5 s more), so its module waits one out, as a calling module's deadline counts what it
   // computes and not what a destination takes (S-MODULE-09).
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "api", deadline: seconds(15), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: SecureHttp, host: "api.keyed.example", port: 443, path_prefix: "/v1/", streamed: None }),
@@ -66,11 +66,11 @@ module keyed {
       params: [{ name: "header", value: "authorization" }, { name: "prefix", value: "Bearer " }],
       keys: ["api_key"],
     }),
-    KeyDoor({ name: "api_key" }),
+    Secret({ name: "api_key" }),
   ]
   pure val modules: List[ModuleDecl] = [
     {
-      name: "keyed", source_hash: "ee6cab84a710bdddf94818cea917449acb2ad36ed21cf16f6f14f44ebf6b3649", form: CallingModule(["api"]), input: "KeyedIn", answer: "KeyedOut",
+      name: "keyed", source_hash: "efc4f0adb4d0c03d0a5c3256fe90e0cc832b9554422a717a4dbaf6a8e8a450bf", form: CallingModule(["api"]), input: "KeyedIn", answer: "KeyedOut",
       constraints: [],
     },
     {

@@ -1,8 +1,8 @@
 //! The kernel's one HTTP client (S-DOOR-01).
 //!
 //! Every outbound connection the kernel makes goes through here, apart from the pinned runtime's own
-//! bucket client and node transport: the egress door for app effects, and the kernel's own connections
-//! to operator-configured endpoints. App policy sits above this file, in the door, so those endpoints
+//! bucket client and node transport: the egress adapter for app effects, and the kernel's own connections
+//! to operator-configured endpoints. App policy sits above this file, in the egress adapter, so those endpoints
 //! skip it. Nothing here skips the one parse, [`Target::parse`], or the one connect check, in
 //! `Client::connect`. The kernel keeps no native adapter and no code for any one service: what a
 //! request means to the far side is its caller's, and what it is to the kernel is bytes.
@@ -145,7 +145,7 @@ mod target {
             self.port
         }
 
-        /// What a request's first line says, which holds only what the parse let through. The door's policy
+        /// What a request's first line says, which holds only what the parse let through. The egress adapter's policy
         /// check reads the path here, so it checks what the connection sends.
         pub fn path_and_query(&self) -> &str {
             &self.path_and_query
@@ -220,8 +220,8 @@ mod target {
     }
 }
 
-/// What a request asks the far side to do: the kernel's one list of the methods a door sends, with their words.
-pub use temper_kernel::module_call::DoorMethod as Method;
+/// What a request asks the far side to do: the kernel's one list of the methods an egress sends, with their words.
+pub use temper_kernel::module_call::EgressMethod as Method;
 
 /// One request. It does not print, since its headers and body can hold a secret.
 pub struct Request<'a> {

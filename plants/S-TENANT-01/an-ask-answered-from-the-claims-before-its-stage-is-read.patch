@@ -1,7 +1,7 @@
 check: 48-scope
 line: a shell's kept is called in
 by: plantwriter-2
-why: S-TENANT-01 and S-LOG-11: the shell answers an ask from the cluster's kept claims before `asked_or_kept` reads its stage, as though every ask were the door's first, so a kept claim answers an ask whose stage does not say it is the claim ask.
+why: S-TENANT-01 and S-LOG-11: the shell answers an ask from the cluster's kept claims before `asked_or_kept` reads its stage, as though every ask were the authenticator's first, so a kept claim answers an ask whose stage does not say it is the claim ask.
 
 diff --git a/crates/temper-api/src/shell.rs b/crates/temper-api/src/shell.rs
 index 277228ef8..4badfe51a 100644

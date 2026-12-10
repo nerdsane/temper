@@ -1,4 +1,4 @@
-//! A client's wait through the read door (S-WORK-04): a read that names a position its record's log has not reached
+//! A client's wait through the read authorizer (S-WORK-04): a read that names a position its record's log has not reached
 //! (the `x-temper-min-position` header, S-LOG-03) is held until a commit of that record's actor reaches it, and is then
 //! answered from that commit, with nothing polling in between.
 //!

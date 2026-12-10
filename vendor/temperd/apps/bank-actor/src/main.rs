@@ -178,7 +178,7 @@ const fn state_word(state: State) -> &'static str {
     }
 }
 
-/// The front door: one line of text to one typed call, and the reply to one line of text.
+/// The request handler: one line of text to one typed call, and the reply to one line of text.
 async fn serve(
     system: &System,
     timeout_ms: u64,
@@ -368,10 +368,10 @@ fn node(flags: &Flags) -> Result {
     let clients =
         TcpListener::bind(("127.0.0.1", port(flags, "client-port")?)).map_err(|e| e.to_string())?;
     let client_port = clients.local_addr().map_err(|e| e.to_string())?.port();
-    let door = system.clone();
+    let system_handle = system.clone();
     thread::spawn(move || {
         for stream in clients.incoming().flatten() {
-            let (system, handle) = (door.clone(), handle.clone());
+            let (system, handle) = (system_handle.clone(), handle.clone());
             thread::spawn(move || serve_client(stream, &system, &handle));
         }
     });

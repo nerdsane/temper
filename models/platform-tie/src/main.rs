@@ -1,6 +1,6 @@
 //! `platform-tie walk`: seeded walks of the platform model's steps, each asked of the production platform logs too: the
 //! cluster's log and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the
-//! seam (`Txn`), asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must
+//! seam (`Txn`), asked as the authenticator asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must
 //! agree at each step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a
 //! vault's compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's
 //! handed, as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
@@ -109,12 +109,12 @@ fn pair_input(pair: &IssuerAudience) -> Vec<(String, Value)> {
     vec![(field::ISSUER.to_owned(), text(&pair.issuer)), (field::AUDIENCE.to_owned(), text(&pair.audience))]
 }
 
-/// The platform, as the door verifies it: the one caller that claims, binds, rotates and deletes.
+/// The platform, as the authenticator verifies it: the one caller that claims, binds, rotates and deletes.
 fn platform() -> Principal {
     Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None)
 }
 
-/// A person, as the door verifies one under a tenant's binding that signs people in: who makes an app.
+/// A person, as the authenticator verifies one under a tenant's binding that signs people in: who makes an app.
 fn a_person() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("person-1".to_owned()), None)
 }
@@ -198,7 +198,7 @@ struct Real {
     cluster: Log,
     /// The model's tenants, by its numbers, and one more where its apps go once those are deleted.
     tenants: Vec<Tenant>,
-    /// Where in the cluster's log each tenant's claim on the pair is, as the door heard.
+    /// Where in the cluster's log each tenant's claim on the pair is, as the authenticator heard.
     claims: BTreeMap<u8, u64>,
     /// Every id the machine gave, a tenant's or an app's.
     given: BTreeSet<String>,
@@ -231,7 +231,7 @@ impl Real {
     }
 
     /// A tenant as the platform makes one: its id drawn in the cluster's log, then its people's pair claimed there and bound
-    /// in its own log naming that claim, as the door binds a pair, then one app for its vault.
+    /// in its own log naming that claim, as the authenticator binds a pair, then one app for its vault.
     fn made_tenant(&mut self, index: u8) -> Result<Tenant, String> {
         let failed = |why: MachineError| format!("{why:?}");
         let request = asked(&mut self.key, PlatformAction::CreateTenant, vec![], platform(), None);
@@ -330,7 +330,7 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
                 other => return Err(said(format!("the machine said {other:?}, which is neither a claim nor a claimed pair"))),
             }
         }
-        // The door binds only once it has heard its claim granted, naming where it is.
+        // The authenticator binds only once it has heard its claim granted, naming where it is.
         Step::Bind(tenant) if s.tenants[tenant as usize].asked => {
             let wrote_model = next.as_ref().is_some_and(|n| n.tenants[tenant as usize].bound && !s.tenants[tenant as usize].bound);
             let claim = *real.claims.get(&tenant).ok_or_else(|| said("the model's tenant heard a claim the machine never granted".to_owned()))?;
@@ -355,7 +355,7 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             sides(true, wrote)?;
             reached.rotations += 1;
         }
-        // What the door reads on the way to verifying a credential: whose the pair is, in the cluster's log, then its binding,
+        // What the authenticator reads on the way to verifying a credential: whose the pair is, in the cluster's log, then its binding,
         // in that tenant's. Each is a decision, and must name the position of the log it read.
         Step::Verify(_, tenant) => {
             let named_model = !next.as_ref().unwrap_or(s).named_no_position;
@@ -370,7 +370,7 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             }
             for reply in [&whose, &binding] {
                 if !matches!(reply, PlatformReply::Found { .. }) {
-                    return Err(said(format!("the door's read of a bound pair said {reply:?}")));
+                    return Err(said(format!("the authenticator's read of a bound pair said {reply:?}")));
                 }
             }
             let named = |reply: &PlatformReply, log: &Log| log.last().is_some_and(|last| read_of(reply) == [last]);
@@ -631,7 +631,7 @@ fn main() -> ExitCode {
     // Walks that never got there would agree with anything.
     if claims_refused < 200 || binds < 100 || verifies < 1000 || apps_after_a_delete < 200 || later_boots < 200 || stale_writes < 10 {
         println!(
-            "platform-tie: {claims_refused} claims refused while another held the pair, {binds} bindings, {verifies} reads by the door, {apps_after_a_delete} apps after a delete, {later_boots} boots after the first and {stale_writes} stale vault writes in {steps} steps say too little"
+            "platform-tie: {claims_refused} claims refused while another held the pair, {binds} bindings, {verifies} reads by the authenticator, {apps_after_a_delete} apps after a delete, {later_boots} boots after the first and {stale_writes} stale vault writes in {steps} steps say too little"
         );
         return ExitCode::from(1);
     }
@@ -647,7 +647,7 @@ fn main() -> ExitCode {
         }
     }
     println!(
-        "platform-tie: {WALKS} walks at each of {SIZES:?}, {steps} steps, {claims} claims and {claims_refused} refused while another held the pair, {binds} bindings, {rotations} rotations, {verifies} reads by the door, {apps} apps ({apps_after_a_delete} after a delete), {deletes} tenants deleted, {first_records} first starts recorded and {later_boots} boots after, {vault_writes} vault writes and {stale_writes} stale, the model and the machine at one on each, and each of {named:?} taken out of the model makes a walk differ"
+        "platform-tie: {WALKS} walks at each of {SIZES:?}, {steps} steps, {claims} claims and {claims_refused} refused while another held the pair, {binds} bindings, {rotations} rotations, {verifies} reads by the authenticator, {apps} apps ({apps_after_a_delete} after a delete), {deletes} tenants deleted, {first_records} first starts recorded and {later_boots} boots after, {vault_writes} vault writes and {stale_writes} stale, the model and the machine at one on each, and each of {named:?} taken out of the model makes a walk differ"
     );
     ExitCode::SUCCESS
 }

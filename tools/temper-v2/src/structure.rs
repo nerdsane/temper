@@ -729,7 +729,7 @@ fn link_rules(classes: &Classes, name: &str, linked: &Linked) -> Vec<String> {
     let mut broken = Vec::new();
     for dep in linked.http {
         if classes.in_group("http-client", dep) && !classes.may(name, "http") {
-            broken.push(format!("{name} links the HTTP client {dep}; only the door may"));
+            broken.push(format!("{name} links the HTTP client {dep}; only temper-egress may"));
         }
     }
     for dep in linked.os {

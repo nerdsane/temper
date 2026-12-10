@@ -6,7 +6,7 @@ diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
 index 1fdafb8a99..019d5c6683 100644
 --- a/crates/temper-policy/src/lib.rs
 +++ b/crates/temper-policy/src/lib.rs
-@@ -483,7 +483,7 @@ impl CedarDoor {
+@@ -483,7 +483,7 @@ impl CedarAuthorizer {
          for (field, read) in reads {
              let outcome = match compiled.by_action.get(&read).copied() {
                  None => Reached::default(),

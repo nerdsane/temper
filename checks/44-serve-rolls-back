@@ -22,15 +22,15 @@
 # ROLLS_BACK_FROM and ROLLS_BACK_TO each name a commit, for another pair of releases: the one rolled back, this tree
 # unless named, and the one the rollback lands on, the release before unless named. The first line names both.
 # The call has no end until the release before is back, however soon or late the kill comes. Each attempt commits its
-# start, reads its destination's key from the operator's vault store and only then calls the door, and the store these
+# start, reads its destination's key from the operator's vault store and only then calls the egress adapter, and the store these
 # nodes are told of is checks/serve-rolls-back/vault.py, which holds each read of a value until told to answer. A read
 # held past VAULT_STORE_STEP ends that attempt with nothing sent, and a later attempt reads again. The destination is
-# localhost, which the door refuses, so the call never leaves this machine and ends as refused, for that cause.
+# localhost, which the egress adapter refuses, so the call never leaves this machine and ends as refused, for that cause.
 # Only a destination with a signing module has a key, so that app brings one, scenarios/suite/apps/bearer.rs, and the
 # release before admits that one app with the stand-in reviewer handed that source's hash alone (`--stand-in-passes`).
 # That admission says nothing of review, as its verdict says, and this tests what is kept across a rollback, not review.
 # It is proved and built as any module is: given a list without that hash, this release must refuse it at the review.
-# No seed of admission's runs a signing module, which the door alone runs, and it refuses an app none of whose modules a
+# No seed of admission's runs a signing module, which the egress adapter alone runs, and it refuses an app none of whose modules a
 # seed ran. So the app has a second record, which asks docs/first-run/modules/doubles.rs, a sample the stand-in passes
 # by itself: admission's seeds say nothing of the signer either, and that record is in no comparison here. Nor does a
 # signed call go in any seed, since none holds a key, so the seeds say nothing of the signed call. Admission refuses an
@@ -78,6 +78,12 @@ builds=${builds:-$work/built-}
 build_at() { # <commit> <directory for its tree>
     mkdir -p "$2"
     git archive "$1" | tar -x -C "$2" || return 1
+    # Admission checks the compiler's digest even on apps with no modules. An older
+    # WIT interface needs that release's compiler, without replacing the installed one.
+    local lock=crates/temper-admission/src/tool_lock.rs
+    if ! cmp -s "$2/$lock" "$lock"; then
+        "$2/tools/module-compile/pinned.sh" "$builds$1/rollback-tools" || return 1
+    fi
     (cd "$2" && env -u CARGO_BUILD_BUILD_DIR CARGO_TARGET_DIR="$builds$1" \
         cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim)
 }
@@ -133,8 +139,20 @@ grep -q '^holding' "$work/vault.log" ||
 
 # ---- the release before writes the store and serves it, by its own run.sh, its last life ended by kill -9 ----
 run=$work/run
-(cd "$work/before" && FIRST_RUN_PORT=$listen CARGO_TARGET_DIR="$before_target" \
-    tools/first-run/run.sh "$run" "$endpoint" run "$work/secrets/keys") >"$work/printed" 2>&1
+(
+    cd "$work/before" || exit 2
+    # Archived first-run scripts prepend $HOME/opt/solvers to PATH. Give that
+    # location the archived compiler and keep the other installed tools available.
+    if [ -x "$before_target/rollback-tools/module_compile" ]; then
+        mkdir -p "$work/first-home/opt" || exit 2
+        ln -s "$before_target/rollback-tools" "$work/first-home/opt/solvers" || exit 2
+        export PATH="$HOME/opt/solvers:$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH"
+        export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+        export HOME="$work/first-home"
+    fi
+    FIRST_RUN_PORT=$listen CARGO_TARGET_DIR="$before_target" \
+        tools/first-run/run.sh "$run" "$endpoint" run "$work/secrets/keys"
+) >"$work/printed" 2>&1
 ended=$?
 [ "$ended" = 0 ] || { tail -n 20 "$work/printed" | cut -c1-200; echo "serve-rolls-back: the release before's run ended $ended, so this can't run"; exit 2; }
 record=$(sed -n "s|^\\\$ curl -X GET http://127.0.0.1:$listen\\(/apps/[0-9a-f]*/tdata/Note('first')\\)  # as ann\$|\\1|p" "$work/printed" | tail -n 1)
@@ -221,7 +239,7 @@ repeats_k() { # <whose> <record> <key> <first answer> <what the last move wrote>
 }
 # Runs one release's own admission.
 admission() { # <directory of the release's programs> <what it takes>
-    PATH=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$1:$PATH \
+    PATH=$1/../rollback-tools:$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$1:$PATH \
         "$1/temper-admission" "${@:2}" >"$work/admission" 2>&1
 }
 # Admits these bytes for this app with one release's own admission, whose verdict that release's serve reads.
@@ -342,32 +360,20 @@ if [ "$rolled" = 1 ]; then
     [ -n "$app" ] || cant "the release before named no app"
     # This app, with each destination as the release before writes one, the one it calls signed with the app's own key.
     spec=$work/kept.qnt signer=scenarios/suite/apps/bearer.rs sample=docs/first-run/modules/doubles.rs
-    python3 -I - "$work/before/docs/first-run/outside.qnt" checks/serve-rolls-back/kept.qnt >"$spec" <<'EOS' ||
-import re, sys
-
-door = re.compile(r'    DestinationDoor\(\{\n.*?\n    \}\),\n', re.S)
-kept = [re.compile(part) for part in (r'\n      name: ".*?"', r'host: ".*?"', r'middleware: .*?, params: \[.*?\], keys: \[.*?\],')]
-theirs, ours = (open(path).read() for path in sys.argv[1:])
-found = [one for one in door.findall(theirs) if 'name: "inside"' in one]
-own = door.findall(ours)
-if len(found) != 1 or len(own) != 2 or any(len(part.findall(one)) != 1 for part in kept for one in found + own):
-    sys.exit(1)
-
-
-def as_theirs(one):
-    written = found[0]
-    for part in kept:
-        written = part.sub(lambda _, its=part.search(one).group(): its, written)
-    return written
-
-
-sys.stdout.write(door.sub(lambda one: as_theirs(one.group()), ours))
-EOS
-        cant "the release before's outside.qnt names no one destination inside, or not its host and what signs it"
+    fixture=checks/serve-rolls-back/kept.qnt
+    python3 -I checks/serve-rolls-back/spec.py "$work/before/docs/first-run/outside.qnt" "$fixture" >"$spec" ||
+        cant "cannot render kept.qnt for the release before"
+    # ROLLS_BACK_FROM may also name a release that predates this checkout's declaration syntax.
+    our_spec=$fixture
+    if [ -n "$from" ]; then
+        our_spec=$work/ours.qnt
+        python3 -I checks/serve-rolls-back/spec.py "$work/from/docs/first-run/outside.qnt" "$fixture" >"$our_spec" ||
+            cant "cannot render kept.qnt for the release being rolled back"
+    fi
     framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt "$spec" >"$work/kept.bundle"
-    framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt checks/serve-rolls-back/kept.qnt >"$work/ours.bundle"
+    framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt "$our_spec" >"$work/ours.bundle"
     sha256sum "$signer" | cut -d' ' -f1 >"$work/passes"
-    sha256sum checks/serve-rolls-back/kept.qnt | cut -d' ' -f1 >"$work/other-passes"
+    sha256sum "$our_spec" | cut -d' ' -f1 >"$work/other-passes"
     # The list is what passes the signer's review, and nothing else does: without its hash, this release refuses it there.
     admission "$(dirname "$now")" --bundle "$work/ours.bundle" --store "$work/unlisted" --stand-in-passes "$work/other-passes"
     if grep -q '^admission: admitted ' "$work/admission"; then

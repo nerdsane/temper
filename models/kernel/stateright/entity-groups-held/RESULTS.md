@@ -21,8 +21,8 @@
 
 | Rule | What fails | Steps | States searched |
 |---|---|---:|---:|
-| `a_childs_id_is_written_as_the_door_reads_it` | `what_the_step_made_is_reached_by_its_id` | 2 | 24 |
-| `the_door_reads_from_the_right` | `what_the_step_made_is_reached_by_its_id` | 2 | 59 |
+| `a_childs_id_matches_its_actor_name` | `what_the_step_made_is_reached_by_its_id` | 2 | 24 |
+| `actor_name_parsing_starts_from_the_right` | `what_the_step_made_is_reached_by_its_id` | 2 | 59 |
 | `an_own_part_holds_no_dot` | `no_two_makings_give_one_id` | 4 | 895 |
 | `a_send_goes_to_the_groups_actor` | `a_message_lands_where_its_record_is` | 3 | 358 |
 | `a_name_is_one_to_one` | `an_actor_holds_one_group` | 2 | 73 |
@@ -46,7 +46,7 @@
 | `conflict-names-the-groups-root` | `default` | caught (4) | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-childs-own-actor` | `default` | caught (4) | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-actor-by-its-raw-id` | `default` | caught (4) | `a_conflict_names_who_holds_the_value` (4) |
-| `door-reads-a-roots-id-from-the-right-too` | `default` | caught (2) | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), `a_message_lands_where_its_record_is` (3) |
+| `actor-name-reads-a-roots-id-from-the-right-too` | `default` | caught (2) | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), `a_message_lands_where_its_record_is` (3) |
 | `send-reads-the-id-from-the-left` | `default` | caught (4) | `a_message_lands_where_its_record_is` (4) |
 | `own-part-with-a-dot-under-a-plain-root` | `default` | caught (2) | `what_the_step_made_is_reached_by_its_id` (2), `a_record_is_in_one_log` (4), `no_two_makings_give_one_id` (4), `a_message_lands_where_its_record_is` (3) |
 | `a-message-is-dropped` | `default` | not caught, explained | not caught, 494 states: as the round explained, the README leaves a message's loss to the `messages` model, and nothing here reads that a message sent lands |

@@ -254,7 +254,7 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 /// asked (the quiet phase's repeats of it among them; `other_writes`, `Judge::other_writes`), and the commit holds
 /// another action than this write's (every try and repeat of one write keeps its action, so the bucket itself shows the
 /// commit is not this write's move). A commit of another principal alone shows nothing, and a receipt for one of
-/// another principal than this ask's proves nothing: each try is signed again and resolved by the door it reaches, so
+/// another principal than this ask's proves nothing: each try is signed again and resolved by the authenticator it reaches, so
 /// an earlier send of this same write may have committed under another principal. The params' digest is the kernel's
 /// own, which no judge here computes again (inv_commit.rs). The second proof asks no order of the receipt, and that is
 /// no loosening. The order put the commit in the log before this ask was sent. That ruled out a conflict decided before
@@ -287,7 +287,7 @@ fn another_writes(
     // not this write's move: the rebuilt bucket itself shows that commit is another write's, and the conflict is right
     // with no receipt needed. It holds only for the storm's marked key-again writes and their repeats, whose write the
     // storm knows; any other refusal needs a receipt below. Its principal is not so held: each try is signed again and
-    // resolved by the door it reaches.
+    // resolved by the authenticator it reaches.
     let marked = other_writes
         .iter()
         .filter_map(|body| request_of(body))
@@ -297,7 +297,7 @@ fn another_writes(
     }
     // Of either write under the key: another write's receipt at the commit's position, heard before this ask was sent,
     // or heard at any time where this refusal reflects that position or a later one, held to the rebuilt log above; the
-    // commit's principal this ask's own as well as that write's, so a send of this same write that a door resolved to
+    // commit's principal this ask's own as well as that write's, so a send of this same write that an authenticator resolved to
     // another principal is never taken for another write.
     let decided_on_it = reflected.is_some_and(|at| at >= commit.position);
     heard.iter().any(|other| {

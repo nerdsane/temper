@@ -1,5 +1,5 @@
 //! A node's outside work over its I/O (S-WORK-07): the [`NodeSeam`] the production [`OutsideWork`] runs on, over each
-//! app's own doors and modules, and the ticking its module calls' deadlines stop by (S-MODULE-09). `temper-serve` and the
+//! app's own destinations and modules, and the ticking its module calls' deadlines stop by (S-MODULE-09). `temper-serve` and the
 //! simulator both run this over their own [`OutsideIo`]; neither has a seam of its own.
 //!
 //! What it starts from is each commit the node confirms, and what it does then is ask that actor what comes next. What a
@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use temper_api::shell::AskEnded;
-use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_ir::kinds::door::Door;
+use temper_egress::effects::{EgressCall, EgressCalling};
+use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{Caps, GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
@@ -24,16 +24,16 @@ use crate::grants::NodeGrants;
 use crate::modules::{FoundApp, FoundBundles, FoundIn};
 use crate::node_io::{Going, NodeIo, OutsideIo};
 use crate::node_task::{
-    AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting, named_app,
+    AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsEgress, Waiting, named_app,
 };
 
 /// What a node holds that its outside work reads: what its operator configured of it, and what this life follows of its
 /// apps' grants.
 #[derive(Clone, Default)]
 pub struct Held {
-    /// The names this cluster's own API answers under, which the door refuses on every hop (S-DOOR-07).
+    /// The names this cluster's own API answers under, which the egress adapter refuses on every hop (S-DOOR-07).
     pub api_names: Vec<String>,
-    /// What this life of the node follows of its apps' grants, the one following its door asks under, so each ask of its
+    /// What this life of the node follows of its apps' grants, the one following its egress asks under, so each ask of its
     /// own is decided under grants heard within their window (S-POLICY-04, [`under_current_grants`]).
     pub grants: NodeGrants,
     /// The profile of limits this node runs under: production's, unless the simulator hands it its small-cap profile.
@@ -41,12 +41,12 @@ pub struct Held {
 }
 
 /// What a node's outside work holds of one app: its key prefix and handle, the bundle it was started with, if one is
-/// named, its doors and its modules.
+/// named, its destinations and its modules.
 pub struct AppHeld {
     pub prefix: String,
     pub app: ScopeHandle<AppScope>,
     pub bundle: Option<String>,
-    pub doors: Vec<Door>,
+    pub integrations: Vec<Integration>,
     pub modules: AppModules,
 }
 
@@ -61,11 +61,11 @@ struct ModulesHere {
 }
 
 /// The node part of what one app's outside work needs. Each pass and each call has a copy of its own, and each call a
-/// door of its own.
+/// egress of its own.
 pub struct OnANode<N: OutsideIo> {
     io: N,
-    doors: Vec<Door>,
-    /// The module contracts of the bundle the doors are of, whose source hashes its destinations' keys are granted under.
+    integrations: Vec<Integration>,
+    /// The module contracts of the bundle the destinations are of, whose source hashes its destinations' keys are granted under.
     contracts: Vec<ModuleContract>,
     modules: ModulesHere,
     /// What its jitter draws from: the root key's seed, this node and this life, or the seam it was copied from.
@@ -77,13 +77,13 @@ impl<N: OutsideIo> OnANode<N> {
     /// It takes what it is given whole and copies nothing, so `clone` calls this and this never calls back.
     fn of(
         io: N,
-        (doors, contracts): (&[Door], &[ModuleContract]),
+        (integrations, contracts): (&[Integration], &[ModuleContract]),
         modules: ModulesHere,
         (jitter, held): (Jitter, Held),
     ) -> Self {
         Self {
             io,
-            doors: doors.to_vec(),
+            integrations: integrations.to_vec(),
             contracts: contracts.to_vec(),
             modules,
             jitter,
@@ -94,7 +94,7 @@ impl<N: OutsideIo> OnANode<N> {
 
 impl<N: OutsideIo> OnANode<N> {
     /// A seam that reaches no destination.
-    fn over_no_doors(io: N, modules: ModulesHere, made: (Jitter, Held)) -> Self {
+    fn over_no_integrations(io: N, modules: ModulesHere, made: (Jitter, Held)) -> Self {
         Self::of(io, (&[], &[]), modules, made)
     }
 }
@@ -103,7 +103,7 @@ impl<N: OutsideIo> Clone for OnANode<N> {
     fn clone(&self) -> Self {
         Self::of(
             self.io.clone(),
-            (&self.doors, &self.contracts),
+            (&self.integrations, &self.contracts),
             self.modules.clone(),
             (self.jitter.clone(), self.held.clone()),
         )
@@ -112,7 +112,7 @@ impl<N: OutsideIo> Clone for OnANode<N> {
 
 impl<N: OutsideIo> NodeSeam for OnANode<N> {
     /// Asked through the node as any caller's ask is, once the grants it is decided under were heard within their
-    /// window: an index's pass asks with no caller at any door, often long after the last (DST-FINDINGS 247).
+    /// window: an index's pass asks with no caller at any egress, often long after the last (DST-FINDINGS 247).
     fn caps(&self) -> Caps {
         self.held.caps
     }
@@ -157,9 +157,9 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
     /// The destination's signing module, from the modules of the actor's own app, and the keys the destination lists.
     fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)> {
         let destination = self
-            .doors
+            .integrations
             .iter()
-            .find(|door| door.name() == Some(destination))?
+            .find(|integration| integration.name() == Some(destination))?
             .destination()?;
         let module = destination.middleware.as_ref()?;
         let app = self.app_of(actor)?;
@@ -167,11 +167,11 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         Some((signer, destination.keys.clone()))
     }
 
-    /// Through a door of its own, over its app's destinations, refusing this cluster's own API names.
-    fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+    /// Through an egress adapter of its own, over its app's destinations, refusing this cluster's own API names.
+    fn send(&self, call: EgressCall) -> EgressCalling<'_> {
         let refused: Vec<&str> = self.held.api_names.iter().map(String::as_str).collect();
         self.io
-            .beside(self.io.send((&self.doors, &self.contracts), &refused, call))
+            .beside(self.io.send((&self.integrations, &self.contracts), &refused, call))
     }
 
     /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
@@ -180,20 +180,20 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
     }
 
     /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made. A calling
-    /// module's run goes on to its end, waiting on each door call.
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: RunsDoor) -> Running<'a> {
+    /// module's run goes on to its end, waiting on each egress call.
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, egress: RunsEgress) -> Running<'a> {
         let (held, io) = (Arc::clone(&self.modules.held), self.io.clone());
         let (actor, module, input) = (actor.to_owned(), module.clone(), input.clone());
         let running: Going<_> = Box::pin(async move {
             io.began_a_run(&actor, &module);
-            let ran = run_in_its_app(&held, io.running(&actor), &module, &input, door).await;
+            let ran = run_in_its_app(&held, io.running(&actor), &module, &input, egress).await;
             io.heard_a_run(&actor, &module, &ran);
             ran
         });
         self.io.beside(running)
     }
 
-    /// An app this node found in its store as it ran: a seam over its doors alone, with its modules as its verdict named
+    /// An app this node found in its store as it ran: a seam over its destinations alone, with its modules as its verdict named
     /// them, loaded by an engine that ticks by this node's deadline clock; or none, said, if what was found of a module
     /// is not what the verdict named.
     fn load_app(&self, found: &FoundApp) -> Option<Self> {
@@ -219,7 +219,7 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
                     found: self.modules.found.clone(),
                 };
                 let made = (self.jitter.clone(), self.held.clone());
-                let bundle = (found.ir.doors.as_slice(), found.ir.module_contracts.as_slice());
+                let bundle = (found.ir.integrations.as_slice(), found.ir.module_contracts.as_slice());
                 Some(Self::of(self.io.clone(), bundle, modules, made))
             }
             Err(Some(refused)) => {
@@ -269,12 +269,12 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
     }
 
     /// The node's own vault reads the value off its store, as the node keeps it.
-    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: EgressCall) -> Keying<'a> {
         self.io.beside(self.io.read_key(key, version, call))
     }
 }
 
-/// What a node's outside work begins with once its program's start has ended: each app with its doors, those apps'
+/// What a node's outside work begins with once its program's start has ended: each app with its destinations, those apps'
 /// modules, what this life finds in its store as it runs and that store, the clock its module calls' deadlines count,
 /// the seed its jitter draws from and what its operator configured of it.
 pub struct OutsideBegins {
@@ -297,10 +297,16 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         jitter,
         held,
     } = begins;
-    // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
-    let asking: Vec<(String, Vec<Door>, Vec<ModuleContract>)> = apps
+    // What each app's bundle declares of its destinations is copied whole, and nothing here writes one (S-EVOLVE-08).
+    let asking: Vec<(String, Vec<Integration>, Vec<ModuleContract>)> = apps
         .iter()
-        .map(|app| (app.prefix.clone(), app.doors.clone(), app.modules.contracts().to_vec()))
+        .map(|app| {
+            (
+                app.prefix.clone(),
+                app.integrations.clone(),
+                app.modules.contracts().to_vec(),
+            )
+        })
         .collect();
     let started_under: Vec<Option<String>> = apps.iter().map(|app| app.bundle.clone()).collect();
     let mut modules = ScopedMap::new();
@@ -314,23 +320,23 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         found: found.clone(),
     };
     let made = || (Jitter::from_seed(jitter), held.clone());
-    // A seam over no doors and no modules, for what needs neither: the passes of each app's index, and finding an app.
+    // A seam over no destinations and no modules, for what needs neither: the passes of each app's index, and finding an app.
     let none = ModulesHere {
         held: Arc::new(ScopedMap::new()),
         clock: clock.clone(),
         found,
     };
     // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
-    // node serves, doors or not (`OutsideWork::serves`, DST findings 238).
+    // node serves, destinations or not (`OutsideWork::serves`, DST findings 238).
     let mut works = OutsideWork::new(asking.into_iter().zip(started_under).map(
-        |((prefix, doors, contracts), bundle)| {
-            let seam = OnANode::of(io.clone(), (&doors, &contracts), here.clone(), made());
+        |((prefix, integrations, contracts), bundle)| {
+            let seam = OnANode::of(io.clone(), (&integrations, &contracts), here.clone(), made());
             (prefix, bundle, seam)
         },
     ))
-    .passing_over(OnANode::over_no_doors(io.clone(), none.clone(), made()));
+    .passing_over(OnANode::over_no_integrations(io.clone(), none.clone(), made()));
     if let Some(found_in) = found_in {
-        works = works.finding_others_by(found_in, OnANode::over_no_doors(io.clone(), none, made()));
+        works = works.finding_others_by(found_in, OnANode::over_no_integrations(io.clone(), none, made()));
     }
     let ticking = io.beside(Box::pin(tick_deadlines(io.clone(), clock)));
     (works, ticking)

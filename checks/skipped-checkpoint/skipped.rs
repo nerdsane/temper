@@ -3,7 +3,7 @@
 //!
 //! The machine is the one a production node hosts for an app's actor: a `PlatformMachine`, which serves the app's bundle
 //! through its `ServedMachine` and that through a `MoveMachine`, started as `Hosted::activate` starts it (`runs_in`,
-//! `serves`, `answers_through` Cedar's door, `start`, `recovered`). What it missed is taken from the `PlatformMachine`, beside a bare `MoveMachine` on the
+//! `serves`, `answers_through` Cedar's authorizer, `start`, `recovered`). What it missed is taken from the `PlatformMachine`, beside a bare `MoveMachine` on the
 //! same damaged moves, so a link between them that drops the miss is told apart from an append that never made one. A
 //! `ServedMachine` is made only inside the kernel, so which of its two links dropped it is not told apart. `Hosted`
 //! itself, which frames what it takes as a note, is out of reach here: only the runtime's
@@ -34,7 +34,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::platform::PlatformMachine;
@@ -44,7 +44,7 @@ use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::status::Missed;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::{CedarDoors, machine_for};
+use temper_policy::{CedarAuthorizers, machine_for};
 
 /// The commit whose row is filed under another key, after the log's first checkpoint, which keeps the heads before it.
 const MISFILED: u64 = 1;
@@ -133,7 +133,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -242,7 +242,7 @@ impl Log<MoveMachine> {
 impl Log<PlatformMachine> {
     /// The item's actor, started as a node starts it when it holds the app's bundle.
     fn hosted() -> Result<Self, String> {
-        let actor = name_at_the_door(&name("Item"), "one");
+        let actor = actor_name(&name("Item"), "one");
         let running = mint_running(&format!("t{TENANT}-a{APP}-{actor}")).map_err(|why| format!("{why:?}"))?;
         let RunningScope::Actor(scope) = &running else {
             return Err(format!("{actor} names no app's actor"));
@@ -256,8 +256,8 @@ impl Log<PlatformMachine> {
         let (mut machine, mut store) = (PlatformMachine::default(), Store::default());
         machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
         machine.serves(&given, scope);
-        // The door a node answers its actors' calls through is Cedar's, compiled once per bundle (`CachedDoors`).
-        machine.answers_through(&CedarDoors, &running);
+        // The authorizer a node answers its actors' calls through is Cedar's, compiled once per bundle (`CachedAuthorizers`).
+        machine.answers_through(&CedarAuthorizers, &running);
         machine.start(&mut store).map_err(|why| why.0)?;
         machine
             .recovered(Some(&running), &mut store)

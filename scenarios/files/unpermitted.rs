@@ -1,7 +1,7 @@
 //! A file is read only by those its app's policy lets read its field, and a refused read takes nothing off the store
-//! (S-READ-08, S-READ-01). SPEC: a `$value` read "goes through the one read door, field by field". Seed's pictures are
+//! (S-READ-08, S-READ-01). SPEC: a `$value` read "goes through the one read authorizer, field by field". Seed's pictures are
 //! read only by its app's members, so a person of the same tenant who is no member reads none of a picture's bytes, and
-//! hears what it would of a picture that is not there. This is a guard, not a fix: the door filters before any fetch
+//! hears what it would of a picture that is not there. This is a guard, not a fix: the authorizer filters before any fetch
 //! (`temper_api`'s file read), so it holds on main, and it holds a later change to the file route to that.
 //!
 //! The run installs the storm's apps and the album (apps' album: the filer, its doc's fields read only by a holder of the

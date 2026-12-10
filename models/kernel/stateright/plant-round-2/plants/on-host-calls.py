@@ -1,4 +1,4 @@
-"""on-host/calls: outside calls through the egress door (protocol 4.6) and calling modules' runs (decisions 28 to 30,
+"""on-host/calls: outside calls through the egress adapter (protocol 4.6) and calling modules' runs (decisions 28 to 30,
 S-MODULE-11), under the fence at the reply; E-1 to E-6, decision 29's rules (D29-1 to D29-5), L-5.
 
 The model has its own command line, not the small crate's, so `judge` below reads it. A full search here is DFS with
@@ -41,15 +41,15 @@ END_EVIDENCE = "            _ => contains_sorted(&state.wire, &Message::CallAns(
 G_ONE_VALID = ("next_attempt_of_an_idle_call && !folded.another_effect_is_in_flight(call_id) // G-ONE",
                "next_attempt_of_an_idle_call // G-ONE")
 G_ONE_PROTOCOL_COPY = "idle_call(call_id).is_some_and(|call| attempt == call.tries + 1 && attempt <= model.config.call_tries) && !another_in_flight(call_id)"
-REPLY_MAPPING = ("            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => Some(DoorReply::Unknown),",
-                 "            (CallPhase::Answered, _) => Some(DoorReply::Unknown),\n            (CallPhase::Unknown, _) => Some(DoorReply::MorePages),")
+REPLY_MAPPING = ("            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => Some(EgressReply::Unknown),",
+                 "            (CallPhase::Answered, _) => Some(EgressReply::Unknown),\n            (CallPhase::Unknown, _) => Some(EgressReply::MorePages),")
 # A probe: D29-5 with its own copy of what the kernel hands back to the function, so the step's mapping is not the property's.
 D29_5_OWN_MAPPING = ("        let Some(reply) = call.reply_to_the_function() else { return false };",
                      """        let reply = match (call.phase, call.last) {
-            (CallPhase::Answered, Some(CallResult::AnswerMore)) => DoorReply::MorePages,
-            (CallPhase::Answered, Some(CallResult::Answer)) => DoorReply::LastPage,
-            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => DoorReply::Unknown,
-            (CallPhase::Failed, _) => DoorReply::Failed,
+            (CallPhase::Answered, Some(CallResult::AnswerMore)) => EgressReply::MorePages,
+            (CallPhase::Answered, Some(CallResult::Answer)) => EgressReply::LastPage,
+            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => EgressReply::Unknown,
+            (CallPhase::Failed, _) => EgressReply::Failed,
             _ => return false,
         };""")
 # A probe: E-5 reads a page with more as it reads a last page: answered only from the destination.
@@ -104,7 +104,7 @@ PLANTS = [
           "guard weakened: EndCall journals an answer, a page or a transient with no answer on the wire (E-5: 'answered only from the destination')"),
     Plant("end-more-pages-with-no-answer", MOD1,
           [(M, END_EVIDENCE, "            _ => result == CallResult::AnswerMore || contains_sorted(&state.wire, &Message::CallAns(call.key, attempt, result)),")],
-          "guard weakened: a run's door call is journaled 'more pages' with no answer on the wire (E-5; S-MODULE-11)"),
+          "guard weakened: a run's egress call is journaled 'more pages' with no answer on the wire (E-5; S-MODULE-11)"),
     Plant("settle-on-not-done", D, [(M, "        if result == StatusResult::Done {\n            return self.stage(state, node, RecordKey::Settle(call_id), RecordOp::Settle(call_id));",
                                      "        if true {\n            return self.stage(state, node, RecordKey::Settle(call_id), RecordOp::Settle(call_id));")],
           "guard weakened: GotStatus settles the call as done on any status answer, not-done included (E-5; S-DOOR-12)"),
@@ -120,7 +120,7 @@ PLANTS = [
     Plant("g-one-out-of-the-protocol", RUNCALL, [(M, *G_ONE_VALID), (P, G_ONE_PROTOCOL_COPY, "idle_call(call_id).is_some_and(|call| attempt == call.tries + 1 && attempt <= model.config.call_tries)")],
           "rule taken out of the protocol: G-ONE out of valid and of S-1a's copy, so only E-3 reads it (S-WORK-07: 'at most one effect per record is in flight')"),
     Plant("unload-mid-call", D1, [(M, *UNLOAD_MID_CALL)],
-          "rule taken out: Unload then Load with a call still in flight, its memory lost (OPEN-2 for calls; S-DOOR-12 'reaches the door at least once')"),
+          "rule taken out: Unload then Load with a call still in flight, its memory lost (OPEN-2 for calls; S-DOOR-12 'reaches the authorizer at least once')"),
     Plant("unload-mid-call-no-fault", NOFAULT_D1, [(M, *UNLOAD_MID_CALL)],
           "the same, with no steal and no crash: the only route to an unsent unknown is the unload"),
 
@@ -136,7 +136,7 @@ PLANTS = [
     Plant("send-with-a-key-of-the-attempt", D, [(M, *e) for e in KEY_OF_ATTEMPT],
           "G-KEY: each attempt is sent under a key of its own, not the one its commit stored (E-2; S-COMMIT-03's follow-on keys)"),
     Plant("hand-back-unknown-as-more-pages", MOD1, [(M, *REPLY_MAPPING)],
-          "the kernel hands a run's function 'more pages' for a door call that ended unknown (S-MODULE-11: 'the reply, failed or unknown'; D29-5)"),
+          "the kernel hands a run's function 'more pages' for an egress call that ended unknown (S-MODULE-11: 'the reply, failed or unknown'; D29-5)"),
 ]
 
 # Probes: the proposed property in the scratch copy, with the plant and without it.

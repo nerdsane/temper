@@ -1,7 +1,7 @@
 //! `checks/49-module-input-type` (DST findings 195): what a module call gives its module is of the contract's input type.
 //!
 //! The fixture's app goes through the one generator and the one loader and runs on the kernel machine under the one
-//! Cedar door. Each record's first move asks the module, and the input its commit stored is read as the kernel reads it
+//! Cedar authorizer. Each record's first move asks the module, and the input its commit stored is read as the kernel reads it
 //! to start a call (`DeclaredInputs::of_stored`):
 //! - a Wrapped record's Ask is a sum of one variant per ask, and its call's input is the variant whose payload is the
 //!   contract's input record: the module is given that record, n, as a Plain record's call gives it;
@@ -24,7 +24,7 @@ use temper_kernel::log::log_key;
 use temper_kernel::module_call::DeclaredInputs;
 use temper_kernel::policy::Authority;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::{Planned, TransitionTable};
 
 const CEILINGS: Ceilings = Ceilings {
@@ -73,16 +73,16 @@ impl Txn for Rows {
     }
 }
 
-/// One record's first move, by ann, with n = 7, on the kernel machine under the one door: the input its commit stored
+/// One record's first move, by ann, with n = 7, on the kernel machine under the authorizer: the input its commit stored
 /// for its module call.
 fn asked_input(app: &App, set: &str) -> Result<Value, String> {
     let serving = Serving {
         bundle: "inputs".to_string(),
         control_position: 1,
     };
-    let door = CedarDoor::new(app, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(app, POLICY_WORK.value());
     let mut machine =
-        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(door), Authority::default());
+        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(authorizer), Authority::default());
     let mut rows = Rows::default();
     let request = MoveRequest {
         set: name(set),

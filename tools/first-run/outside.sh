@@ -2,7 +2,7 @@
 # A run of outside effects on a production node: tools/first-run/outside.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says.
 # Bucket, admission and node are separate processes. A move asks an outside call, the node's own work carries it out through
-# the door, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
+# the egress adapter, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
 # front page, and something there on a port that takes nothing. With OUTSIDE_ON_THIS_MACHINE set it asks nothing off this
 # machine, which is what checks/44-serve-outside runs. With OUTSIDE_API_NAME set the node is told that name is this
 # cluster's own API (--api-name), as checks/44-serve-own-api runs it with the name its loopback destination calls.
@@ -106,15 +106,15 @@ call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$s
 call ann POST "/apps/$app/bundles" "$spec"
 failed=0
 
-# The door refuses a name that answers on loopback, and that takes the record down its refused path.
+# The egress adapter refuses a name that answers on loopback, and that takes the record down its refused path.
 inner="/apps/$app/tdata/Note('inner')"
-call ann POST "$inner/App.write" "$(body '{"says":"goes to the door"}')"
+call ann POST "$inner/App.write" "$(body '{"says":"goes to the egress adapter"}')"
 call ann POST "$inner/App.tell_inside" "$(body '{}')"
 phase_of "$inner" TellRefused || failed=1
 
 if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
-    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The door refuses a
-    # loopback name inside the node, so no far side can be held back, and a read just before the kill lets the door's
+    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The egress adapter refuses a
+    # loopback name inside the node, so no far side can be held back, and a read just before the kill lets the egress adapter's
     # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and a try
     # counts only when the refusal is plainly the next life's: by S-WORK-01 that life waits out the lost node's pending
     # effect, EFFECT_WAKE_AFTER (30 s) from the ask, so the refusal comes 25 s or more after the kill; the next life is

@@ -12,7 +12,7 @@ fn steps_since_a_call_went(s: &State, at: usize) -> u8 {
     loop {
         match here.why {
             Why::Root | Why::Sent(_) | Why::TimerLater(_) => return steps,
-            Why::Message(parent) | Why::TimerNow(parent) | Why::RefusedByTheDoor(parent) => {
+            Why::Message(parent) | Why::TimerNow(parent) | Why::RefusedByEgress(parent) => {
                 steps += 1;
                 here = s.history[parent as usize];
             }
@@ -20,7 +20,7 @@ fn steps_since_a_call_went(s: &State, at: usize) -> u8 {
     }
 }
 
-/// No move commits as a move past the bound since a call the door sent: what is past the bound is refused.
+/// No move commits as a move past the bound since a call the egress adapter sent: what is past the bound is refused.
 fn no_chain_passes_the_bound_between_outside_calls(m: &ChainBound, s: &State) -> bool {
     (0..s.history.len()).all(|at| s.history[at].refused || steps_since_a_call_went(s, at) <= m.size.bound)
 }
@@ -37,13 +37,13 @@ fn nothing_within_the_bound_is_refused(m: &ChainBound, s: &State) -> bool {
     (0..s.history.len()).all(|at| !s.history[at].refused || steps_since_a_call_went(s, at) > m.size.bound)
 }
 
-/// What a follow-on of a kind made from its commit is, as the one on its way says it (a call is sent or refused by the door).
+/// What a follow-on of a kind made from its commit is, as the one on its way says it (a call is sent or refused by the egress adapter).
 fn whys_of(parent: u8, kind: Next) -> [Why; 2] {
     match kind {
         Next::Message => [Why::Message(parent); 2],
         Next::TimerNow => [Why::TimerNow(parent); 2],
         Next::TimerLater => [Why::TimerLater(parent); 2],
-        Next::Call => [Why::Sent(parent), Why::RefusedByTheDoor(parent)],
+        Next::Call => [Why::Sent(parent), Why::RefusedByEgress(parent)],
     }
 }
 
@@ -101,8 +101,8 @@ pub fn all() -> Vec<Property<ChainBound>> {
                 depth > m.size.bound + 1
             })
         }),
-        Property::sometimes("a_call_the_door_refused_counts_on", |_: &ChainBound, s: &State| {
-            s.history.iter().any(|one| matches!(one.why, Why::RefusedByTheDoor(_)) && one.count > 0)
+        Property::sometimes("a_refused_egress_call_counts_on", |_: &ChainBound, s: &State| {
+            s.history.iter().any(|one| matches!(one.why, Why::RefusedByEgress(_)) && one.count > 0)
         }),
         Property::sometimes("a_later_fire_starts_again", |_: &ChainBound, s: &State| {
             s.history.iter().any(|one| matches!(one.why, Why::TimerLater(parent) if s.history[parent as usize].count > 0) && one.count == 0)

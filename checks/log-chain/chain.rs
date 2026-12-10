@@ -125,7 +125,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -141,7 +141,7 @@ const OWNER: &str = "the-keeper";
 /// The role the app's policy lets read its commits.
 const KEEPER: &str = "keeper";
 
-/// The one machine, under the one door, with the one grant of the role that reads its commits.
+/// The one machine, under the one authorizer, with the one grant of the role that reads its commits.
 fn machine() -> MoveMachine {
     let keeper = HeldGrant {
         holder: opaque(OWNER),

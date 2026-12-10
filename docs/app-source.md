@@ -50,7 +50,7 @@ claim and the pinned ref on `POST /apps/<app>/bundles`, as headers `x-temper-cla
 ## Why the token is not in the vault
 
 The lead's brief asked for credentials in v2's sealed vault and egress model. The vault opens a value only inside a
-node, for the egress door's outside calls, and decision 190 and docs/ARCHITECTURE.md keep the source outside every
+node, for the egress adapter's outside calls, and decision 190 and docs/ARCHITECTURE.md keep the source outside every
 node, so no source could reach it. Making the node fetch would put a git client and repository credentials in the
 node. The token is the operator's, in a file only git reads (logged for Sesh in needs-sesh.md, W-source).
 

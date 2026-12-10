@@ -73,7 +73,7 @@ const ARITHMETIC_CALLS: [&str; 23] = [
     "wrapping_shr",
 ];
 const NOT_THE_RESOURCE: [&str; 33] = [
-    "a", "an", "app", "budget", "buffer", "bound", "byte", "cap", "ceiling", "count", "door", "each", "for", "host",
+    "a", "an", "app", "budget", "buffer", "bound", "byte", "cap", "ceiling", "count", "authorizer", "each", "for", "host",
     "in", "kernel", "length", "limit", "max", "maximum", "module", "most", "number", "of", "on", "per", "size", "the",
     "to", "total", "value", "vault", "with",
 ];

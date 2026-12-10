@@ -2,7 +2,7 @@
 # What a module call is, through the production engine on actual components. S-MODULE-05: each call is a new instance,
 # so a static counter, a global and grown memory are as they were at the start on every call, its sentinel stands, and a
 # trap leaves nothing behind. S-MODULE-04: a module that declares one small field answers under a small memory limit
-# though the record it reads through the production read door holds 4 MiB more, a contract's several inputs each reach
+# though the record it reads through the production read authorizer holds 4 MiB more, a contract's several inputs each reach
 # their own place, and what no gathering looked at can't reach a call: that does not compile. S-MODULE-09: a bundle's
 # limits as written stop at the ceilings, and a module that allocates without end, one that only the instruction limit
 # can stop, initial memory over its limit, several small memories that add up, tables, a trap, an answer that does not

@@ -1,7 +1,7 @@
 check: commits_and_logs_hold_through_a_storm
 line: the storm left with no answer was not answered
 by: v2-actor-db-cap
-why: S-CLUSTER-02 at release 2: told_on_nothing passes a handler's failure up before it reads whether the move tried to write, so a first move asked of an actor with no files, whose receipt finds no head on a store that keeps nothing, fails at the door on every retry instead of going to the actor (the storm red; focus a Forum post; t-v2-release-2).
+why: S-CLUSTER-02 at release 2: told_on_nothing passes a handler's failure up before it reads whether the move tried to write, so a first move asked of an actor with no files, whose receipt finds no head on a store that keeps nothing, fails at the authorizer on every retry instead of going to the actor (the storm red; focus a Forum post; t-v2-release-2).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index ea974bce68..f27c8dee61 100644

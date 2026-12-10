@@ -411,7 +411,7 @@ pub fn chain_head_named(ended: CallEnded<'_>) -> Option<Vec<u8>> {
 }
 
 /// What a machine replies to a read, on the log as it stood in that handler. Record data is in it only as what the
-/// read door minted.
+/// read authorizer minted.
 #[derive(Debug)]
 pub(crate) enum ReadReply {
     Found(AuthorizedRead),
@@ -528,7 +528,7 @@ impl HeardRead<Option<TypedRefusal>> {
 pub struct ReadRequest {
     pub record: Name,
     pub id: OpaqueId,
-    /// Who it reads as, from the credential the door verified.
+    /// Who it reads as, from the credential the authenticator verified.
     pub principal: Principal,
 }
 

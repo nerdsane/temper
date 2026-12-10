@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
+use temper_ir::kinds::integration::{Destination, Integration, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -34,7 +34,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, LOG_TAIL_COMMITS, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::platform::PlatformMachine;
@@ -212,7 +212,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![timer("expiry", FAR_OFF_MS), timer("soon", SOON_MS)],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -353,7 +353,7 @@ impl Run {
 
     fn moved(&mut self, from: u64, id: &str, action: &str, input: Vec<(String, Value)>) -> Done<u64> {
         self.next_key += 1;
-        let actor = &at_the_door(id);
+        let actor = &order_actor_name(id);
         let request = MoveRequest {
             set: name("Order"),
             action: name(action),
@@ -376,7 +376,7 @@ impl Run {
     }
 
     fn read(&mut self, from: u64, id: &str) -> Done<()> {
-        let actor = &at_the_door(id);
+        let actor = &order_actor_name(id);
         let request = ReadRequest {
             record: name("Order"),
             id: OpaqueId::new(id.to_owned()),
@@ -460,12 +460,12 @@ fn on_slow_network(work: BucketWork) -> u64 {
     work.trips() * SLOW_NETWORK_TRIP_MS
 }
 
-/// The order's id. Its actor is the one the door names, as a user's request reaches it (S-COMMIT-04, DST findings 171).
+/// The order's id. Its actor is the one the actor names, as a user's request reaches it (S-COMMIT-04, DST findings 171).
 const ORDER: &str = "order-1";
 
-/// The actor the door names for the order with this id.
-fn at_the_door(id: &str) -> String {
-    name_at_the_door(&name("Order"), id)
+/// The actor the actor names for the order with this id.
+fn order_actor_name(id: &str) -> String {
+    actor_name(&name("Order"), id)
 }
 
 /// Builds the fixture, lets it go cold with its holder's disk gone, so nothing is left to it but the bucket, and reads it
@@ -491,7 +491,7 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
         run.moved(1, &actor, "Note", vec![])?;
     }
     run.pass(4 * IDLE_MS)?;
-    let order = at_the_door(ORDER);
+    let order = order_actor_name(ORDER);
     if !run.heard.unloaded.contains(&order) {
         return Err(format!("{order} did not unload, so nothing is measured"));
     }
@@ -510,7 +510,7 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
     }
     let asking = NODES.into_iter().find(|node| *node != holder).ok_or("no node is left")?;
     let own_prefix = Sim::<Orders>::bucket_prefix(&order);
-    let others_prefix = Sim::<Orders>::bucket_prefix(&at_the_door("other-"));
+    let others_prefix = Sim::<Orders>::bucket_prefix(&order_actor_name("other-"));
     let others_prefix = others_prefix.trim_end_matches('/').to_owned();
     let before = (run.work_total(), run.work_under(&own_prefix), run.work_under(&others_prefix));
     run.heard.held_on.remove(&order);
@@ -567,7 +567,7 @@ fn idle_stretch(seed: u64, count: u64, unloaded: bool) -> Done<Idle> {
     }
     // The stated idle period, past what is left of the last commits' work on their way to the bucket.
     run.pass(ACTOR_IDLE_PERIOD.value().0)?;
-    let named: Vec<String> = actors.iter().map(|id| at_the_door(id)).collect();
+    let named: Vec<String> = actors.iter().map(|id| order_actor_name(id)).collect();
     for actor in &named {
         if unloaded != run.heard.unloaded.contains(actor) {
             return Err(format!("{actor} was to be unloaded {unloaded} and has not gone that way"));
@@ -582,7 +582,7 @@ fn idle_stretch(seed: u64, count: u64, unloaded: bool) -> Done<Idle> {
             }
         }
     }
-    let prefix = Sim::<Orders>::bucket_prefix(&at_the_door("idle-"));
+    let prefix = Sim::<Orders>::bucket_prefix(&order_actor_name("idle-"));
     let prefix = prefix.trim_end_matches('/').to_owned();
     let (actors_before, all_before) = (run.work_under(&prefix), run.work_total());
     let (runs_before, frames_before): (u64, u64) = (run.heard.runs.values().sum(), run.heard.frames);
@@ -611,11 +611,11 @@ fn one_due_among_many(seed: u64, others: u64, broken: &mut Vec<String>) -> Done<
     }
     run.moved(1, "due-1", "Soon", vec![])?;
     run.pass(4 * IDLE_MS)?;
-    let due = at_the_door("due-1");
+    let due = order_actor_name("due-1");
     if !run.heard.unloaded.contains(&due) {
         return Err("the actor due soon did not unload, so nothing is measured".to_owned());
     }
-    let prefix = Sim::<Orders>::bucket_prefix(&at_the_door("idle-"));
+    let prefix = Sim::<Orders>::bucket_prefix(&order_actor_name("idle-"));
     let prefix = prefix.trim_end_matches('/').to_owned();
     let before = run.work_under(&prefix);
     let runs_before = run.heard.runs.clone();
@@ -626,7 +626,7 @@ fn one_due_among_many(seed: u64, others: u64, broken: &mut Vec<String>) -> Done<
             "S-CLUSTER-06: seed {seed}: finding one due actor asked the bucket of the others' keys: {read:?}"
         ));
     }
-    for actor in actors.iter().map(|id| at_the_door(id)) {
+    for actor in actors.iter().map(|id| order_actor_name(id)) {
         if run.heard.runs.get(&actor) != runs_before.get(&actor) {
             broken.push(format!("S-CLUSTER-06: seed {seed}: {actor} had nothing due and ran"));
         }
@@ -713,7 +713,7 @@ impl Txn for Rows {
 /// about to be dropped.
 fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
     let app = "t00000000000000000000000000000001-a00000000000000000000000000000001";
-    let running = mint_running(&format!("{app}-{}", at_the_door(ORDER)))
+    let running = mint_running(&format!("{app}-{}", order_actor_name(ORDER)))
         .map_err(|why| format!("{why:?}"))?;
     let mut rows = Rows::default();
     let mut machine = PlatformMachine::default();
@@ -855,8 +855,8 @@ impl MoveTable for PaymentsApp {
 const FAR_HOST: &str = "far.declared.example";
 const FAR_TARGET: &str = "/v1/charge";
 
-fn far_door() -> Door {
-    Door::Destination(Destination {
+fn far_destination() -> Integration {
+    Integration::Destination(Destination {
         name: name("far"),
         deadline: Milliseconds(120_000),
         honours_keys: true,
@@ -929,7 +929,7 @@ fn payments() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![far_door()],
+        integrations: vec![far_destination()],
         module_contracts: vec![],
         converters: vec![],
         limits: vec![],
@@ -953,7 +953,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
         idle_ms: IDLE_MS,
         outside: Some(OutsideWork {
             world: world.clone(),
-            doors: vec![far_door()],
+            integrations: vec![far_destination()],
         }),
         ..Options::default()
     };
@@ -972,7 +972,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     }
     .to_bytes()
     .map_err(|why| format!("{why:?}"))?;
-    let payment = name_at_the_door(&name("Payment"), PAYMENT);
+    let payment = actor_name(&name("Payment"), PAYMENT);
     sim.call(1, &payment, &body, &mut heard).map_err(said)?;
     sim.drive(&mut heard, |_| true, |_| false).map_err(said)?;
     let mut waited_ms = 0;

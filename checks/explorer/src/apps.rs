@@ -60,7 +60,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>, rules: Vec<Rule>, timers: Vec
         rules,
         timers,
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy::default(),

@@ -1,5 +1,5 @@
 //! `checks/49-module-inputs` (S-MODULE-04): what a module call starts from, through the kernel itself. Reads go through
-//! the kernel machine under the one policy door, with only the seam's rows in memory.
+//! the kernel machine under the one authorizer, with only the seam's rows in memory.
 //!
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken promise, and exit 2 means this
 //! fixture could not get as far as asking.
@@ -128,7 +128,7 @@ fn each_refusal_names_its_input(world: &mut World, broken: &mut Vec<String>) -> 
         outcome: &without_it,
         field: the_note(),
     };
-    refuses(broken, "a read the door let through without the field", NOTE, Some(from_clerk), InputRefusedFor::ReadRefused);
+    refuses(broken, "a read the egress adapter let through without the field", NOTE, Some(from_clerk), InputRefusedFor::ReadRefused);
 
     let stranger = world.read(A_RECORD, person("ann"))?;
     if !matches!(stranger, ReadOutcome::Failed { .. }) {
@@ -138,7 +138,7 @@ fn each_refusal_names_its_input(world: &mut World, broken: &mut Vec<String>) -> 
         outcome: &stranger,
         field: the_note(),
     };
-    refuses(broken, "a read the door refused", NOTE, Some(from_stranger), InputRefusedFor::ReadRefused);
+    refuses(broken, "a read the egress adapter refused", NOTE, Some(from_stranger), InputRefusedFor::ReadRefused);
 
     let not_json = Given::Response(b"\x00raw bytes");
     refuses(broken, "a response that is no JSON", NOTE, Some(not_json), InputRefusedFor::ResponseDidNotDecode);

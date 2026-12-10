@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The serving program itself, as an OS process on a SeaweedFS bucket and the host's disk (C-15), by
 # tools/first-run/run.sh: only what a verdict lets it load is served, and an app with no verdict gets nothing. Moves
-# commit and read back through the policy door, what the door or the caller's tenant refuses is refused, a record
+# commit and read back through the authorizer, what the authorizer or the caller's tenant refuses is refused, a record
 # outlives kill -9, and a node whose bucket
 # has gone ends its own process. A role an owner gives by its route decides a move, in that life and the next, and goes
 # when it is taken (S-POLICY-03, S-POLICY-04).
@@ -102,7 +102,7 @@ grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later lif
 # An agent acting for the owner holds the owner's grants, so it makes the owner's first move (Sesh, decision 134).
 grep -A1 -F "Note('by-an-agent')/App.write  # as agent" "$work/printed" | grep -q '^200 ' ||
     wrong "an agent acting for the owner was refused the owner's first move"
-# A role's first move, given by the owner, goes through the node's door (DST finding 70).
+# A role's first move, given by the owner, goes through the node's request handler (DST finding 70).
 grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
     wrong "a person given a role was refused that role's first move"
 # A caller with no permit hears one answer, whatever the record has come to. Sesh, decision 99: "policy decides first,
@@ -128,7 +128,7 @@ grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' ||
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
 grep -q '"nodes_confirmed":true' "$work/printed" || wrong "a running node took up a deploy, and its answer did not say so"
 [ "$(grep -c 'listening on' "$log")" = 2 ] || wrong "a node restarted to learn an app"
-grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
+grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the authorizer's to refuse"
 [ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
 grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
 grep -Eq '^node: [^ ]+ \+[0-9]+\.[0-9]{3}s stopped: ' "$log" || wrong "a node whose bucket has gone did not say it stopped"

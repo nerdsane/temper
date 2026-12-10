@@ -1,11 +1,11 @@
-//! `checks/49-policy-typed`, first half (S-POLICY-02): what the policy data can hold, and what the door calls.
+//! `checks/49-policy-typed`, first half (S-POLICY-02): what the policy data can hold, and what the egress calls.
 //!
 //! The data's tokens are read first and on their own, so a statement that can name an action by a string is
-//! found whether or not anything renders it. Then the compiler's MIR of the door says, after name resolution and
+//! found whether or not anything renders it. Then the compiler's MIR of the authorizer says, after name resolution and
 //! with nothing inlined, what it in fact calls.
 //!
-//! What this can't see: text the door builds and hands to Cedar through an entity id, which Cedar never reads as
-//! policy, and which the fixtures hold to by what the door decides.
+//! What this can't see: text the authorizer builds and hands to Cedar through an entity id, which Cedar never reads as
+//! policy, and which the fixtures hold to by what the authorizer decides.
 //!
 //! The script builds this file alone, as a program.
 
@@ -21,7 +21,7 @@ use reading::json::Json;
 use reading::{Result, Workspace, closer, finish, real_path, scan, workspace};
 
 const POLICY_DATA: &str = "crates/temper-ir/src/kinds/policy.rs";
-const DOOR: &str = "temper-policy";
+const POLICY_CRATE: &str = "temper-policy";
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 const CEDAR_PACKAGE: &str = "cedar";
 
@@ -56,14 +56,14 @@ const FREE_TEXT: [&str; 7] = ["String", "str", "char", "Cow", "Box", "Value", "u
 
 /// In a call's path, what says it reads text or a form of policy that is not the syntax tree. The compiler shortens
 /// a path whose last name is unique, so Cedar's own parser can print as plain `parse_policy`, with no crate to go by.
-/// So this holds whoever's it is: the door has no text of anyone's to read.
+/// So this holds whoever's it is: the authorizer has no text of anyone's to read.
 const READS_TEXT: [&str; 5] = ["parse", "from_json", "from_normalized", "::parser::", "::est::"];
 
-/// The one thing Cedar is asked to read: a type's name, since it can make one no other way. These are the door's own
+/// The one thing Cedar is asked to read: a type's name, since it can make one no other way. These are the authorizer's own
 /// fixed names, in one place.
 const THE_ONE_READ: &str = "parse::<cedar_policy_core::ast::EntityType>";
 
-/// What the door must call, however the compiler shortens it, so that a door that decides without Cedar, or builds
+/// What the authorizer must call, however the compiler shortens it, so that an authorizer that decides without Cedar, or builds
 /// no policy from the syntax tree, fails.
 const MUST_CALL: [&str; 2] = ["Authorizer::is_authorized", "StaticPolicy::new"];
 
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
     });
     match data {
         Ok((_, broken)) if !broken.is_empty() => finish("policy-typed", Ok(broken)),
-        Ok((ws, _)) => finish("policy-typed", the_door(&ws)),
+        Ok((ws, _)) => finish("policy-typed", check_authorizer(&ws)),
         Err(why) => finish("policy-typed", Err(why)),
     }
 }
@@ -143,18 +143,18 @@ fn variants(tokens: &[String], name: &str) -> Option<Vec<String>> {
     Some(found)
 }
 
-// ---- the door ----
+// ---- the authorizer ----
 
-fn the_door(ws: &Workspace) -> Result<Vec<String>> {
-    let mut broken = only_the_door_links_cedar(ws)?;
-    let mir = mir_of_the_door(ws)?;
+fn check_authorizer(ws: &Workspace) -> Result<Vec<String>> {
+    let mut broken = only_the_authorizer_links_cedar(ws)?;
+    let mir = authorizer_mir(ws)?;
     let calls = calls_in(&mir);
     if calls.is_empty() {
-        return Err("the door's MIR holds no call, so this read nothing".to_string());
+        return Err("the authorizer's MIR holds no call, so this read nothing".to_string());
     }
     for must in MUST_CALL {
         if !calls.iter().any(|call| without_generics(call).ends_with(must)) {
-            broken.push(format!("{DOOR} never calls {must}, so Cedar is not what decides"));
+            broken.push(format!("{POLICY_CRATE} never calls {must}, so Cedar is not what decides"));
         }
     }
     let mut reads = 0;
@@ -166,11 +166,11 @@ fn the_door(ws: &Workspace) -> Result<Vec<String>> {
         let path = without_generics(call);
         // `from_str` is `FromStr`, as the last of a path: `from_string` only wraps what it is given.
         if READS_TEXT.iter().any(|word| path.contains(word)) || path.ends_with("::from_str") {
-            broken.push(format!("{DOOR} calls {call}, which reads text on a serve path"));
+            broken.push(format!("{POLICY_CRATE} calls {call}, which reads text on a serve path"));
         }
     }
     if reads > 1 {
-        broken.push(format!("{DOOR} reads a type's name in {reads} places, and may in one"));
+        broken.push(format!("{POLICY_CRATE} reads a type's name in {reads} places, and may in one"));
     }
     Ok(broken)
 }
@@ -237,7 +237,7 @@ fn without_generics(path: &str) -> String {
     out
 }
 
-fn only_the_door_links_cedar(ws: &Workspace) -> Result<Vec<String>> {
+fn only_the_authorizer_links_cedar(ws: &Workspace) -> Result<Vec<String>> {
     let out = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(&ws.root)
@@ -253,18 +253,18 @@ fn only_the_door_links_cedar(ws: &Workspace) -> Result<Vec<String>> {
         let name = package.get("name").str().unwrap_or_default();
         for dep in package.get("dependencies").arr() {
             let dep = dep.get("name").str().unwrap_or_default();
-            if dep.starts_with(CEDAR_PACKAGE) && name != DOOR {
-                broken.push(format!("{name} depends on {dep}, and only {DOOR} may evaluate policy"));
+            if dep.starts_with(CEDAR_PACKAGE) && name != POLICY_CRATE {
+                broken.push(format!("{name} depends on {dep}, and only {POLICY_CRATE} may evaluate policy"));
             }
         }
     }
     Ok(broken)
 }
 
-/// The door's MIR, as the compiler wrote it for this tree.
-fn mir_of_the_door(ws: &Workspace) -> Result<String> {
+/// The authorizer's MIR, as the compiler wrote it for this tree.
+fn authorizer_mir(ws: &Workspace) -> Result<String> {
     let out = Command::new("cargo")
-        .args(["build", "--locked", "--message-format=json", "-p", DOOR])
+        .args(["build", "--locked", "--message-format=json", "-p", POLICY_CRATE])
         .env("RUSTC_WORKSPACE_WRAPPER", ws.root.join(WITH_MIR))
         .env("CARGO_TARGET_DIR", mir_target(&ws.root))
         .env_remove("CARGO_BUILD_BUILD_DIR")
@@ -273,14 +273,14 @@ fn mir_of_the_door(ws: &Workspace) -> Result<String> {
         .output()
         .map_err(|e| format!("cargo build: {e}"))?;
     if !out.status.success() {
-        return Err(format!("building {DOOR} for its MIR: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("building {POLICY_CRATE} for its MIR: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let door_dir = ws
+    let egress_dir = ws
         .crates
         .iter()
-        .find(|krate| krate.name == DOOR)
+        .find(|krate| krate.name == POLICY_CRATE)
         .map(|krate| krate.dir.clone())
-        .ok_or_else(|| format!("{DOOR} is not in the workspace"))?;
+        .ok_or_else(|| format!("{POLICY_CRATE} is not in the workspace"))?;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(message) = Json::parse(line) else {
             continue;
@@ -289,7 +289,7 @@ fn mir_of_the_door(ws: &Workspace) -> Result<String> {
             continue;
         }
         let manifest = PathBuf::from(message.get("manifest_path").str().unwrap_or_default());
-        if real_path(manifest.parent().unwrap_or(Path::new("."))) != door_dir {
+        if real_path(manifest.parent().unwrap_or(Path::new("."))) != egress_dir {
             continue;
         }
         for file in message.get("filenames").arr().iter().filter_map(Json::str) {
@@ -301,7 +301,7 @@ fn mir_of_the_door(ws: &Workspace) -> Result<String> {
             }
         }
     }
-    Err(format!("no MIR was written for {DOOR}"))
+    Err(format!("no MIR was written for {POLICY_CRATE}"))
 }
 
 /// A build through `rustc-with-mir` writes MIR beside what it compiles, so it is a build with a compiler of its own:

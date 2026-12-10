@@ -11,6 +11,12 @@ use crate::checker::hash::sha256;
 use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 
 const QUINT_SKIN: &str = ".qnt";
+// Deployed IR 19 bundles can include the original library as a second Quint file.
+const LEGACY_LIBRARY_LEN: usize = 30144;
+const LEGACY_LIBRARY_SHA256: [u8; 32] = [
+    0x6c, 0xb7, 0xee, 0x47, 0x2a, 0x3c, 0x66, 0x93, 0x8c, 0x36, 0x8c, 0x59, 0x78, 0xf4, 0x83, 0xbb, 0x17, 0xaa, 0x36,
+    0x86, 0x70, 0x53, 0xf6, 0x01, 0x16, 0xbf, 0x7e, 0x11, 0x13, 0x19, 0x5d, 0x12,
+];
 const MODULE_SOURCE: &str = ".rs";
 /// Where a bundle brings each guest kit a module source names, at the sha256 of its bytes; the module step checks that
 /// hash where a source names it ([`with_kits`]), and admission holds no kit of its own.
@@ -63,7 +69,9 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
     let mut spec: Option<&BundleFile> = None;
     let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
     for file in files {
-        if file.text == temper_quint::library::TEXT {
+        if file.text == temper_quint::library::TEXT
+            || (file.text.len() == LEGACY_LIBRARY_LEN && sha256(file.text.as_bytes()).0 == LEGACY_LIBRARY_SHA256)
+        {
             continue;
         }
         if file.path.starts_with(KITS) {

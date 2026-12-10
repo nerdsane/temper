@@ -4,7 +4,7 @@
 # The fixture's three types each declare `close`, two of them a first move `open`, and one is a child of another. Through
 # the production generator and the one loader it loads with each move its own action, and one type declaring one name
 # twice is still refused (checks/moves-by-type/loads.rs). Then each request's path goes through temper-api's own route
-# to the production machine of its actor, under the production Cedar door, and the commit it leaves says it ran its own
+# to the production machine of its actor, under the production Cedar authorizer, and the commit it leaves says it ran its own
 # type's move and wrote only its own type's record: a Line's close in an Order's group closes the Line and not the
 # Order, an Order's and a Shelf's under one id are each their own, and a set that declares no move of a name runs none
 # of another type's (checks/moves-by-type/routes.rs).

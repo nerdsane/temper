@@ -3,8 +3,8 @@
 `src/main.rs` compiles the grants-held model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`. It
 takes seeded walks of the model's steps at `default`, `long`, `second`, `lost-tail` and `adoption`, and asks each step of the code
 too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), deciding by
-Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes adopting what that actor answers
-by the kernel's rule, `AdoptedGrants::heard`, and keeping what it adopts as a node's program does (`temper_host::grants`). The door is asked each move a caller of that size could try that the code has a
+Cedar's authorizer (`CedarAuthorizers`) of the version its pointer names, and each of the model's nodes adopting what that actor answers
+by the kernel's rule, `AdoptedGrants::heard`, and keeping what it adopts as a node's program does (`temper_host::grants`). The authorizer is asked each move a caller of that size could try that the code has a
 request for, not only the ones the model lets through, so each refusal is asked too, except two that the last section names.
 
 Since decision 191 (l) the app has no owners. It serves one version from the start.
@@ -27,10 +27,10 @@ who holds which role (`grants_in`) and which decisions wait (`pending_decisions`
 - what position it adopted;
 - who holds which role under the grants it decides under (`AdoptedGrants::authority_at`).
 
-So a change to the model's door that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the
+So a change to the model's authorizer that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the
 code. If the model's types or the machine's change, it stops compiling, and that fails too.
 
-It holds the code to `the_door_asks_the_served_policy`, `no_kernel_rule_keys_on_a_role_called_owner` and
+It holds the code to `the_authorizer_uses_the_served_policy`, `no_kernel_rule_keys_on_a_role_called_owner` and
 `a_node_keeps_the_newest_it_heard`, the rules its row in `checks/models-of-the-rest/walks.txt` names. Walks that reached too little fail too: each count in its line has a floor, about
 half of what the walks reached when this was written, the takes' floor a little over. It's not a scenario, draws no faults of the simulator's and proves
 nothing about a node.
@@ -39,13 +39,13 @@ nothing about a node.
 
 Once its walks agree, it takes each rule its row in `walks.txt` names out of the model in turn
 (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule
-isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `ccdbc53e0`, with the
+isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-authorizer` @ `ccdbc53e0`, with the
 platform's and a person's own-key built-ins, merged at `6ed4aadad`), on workspace-temper-v2-7, with 3,000 walks each at
 `default`, `long` and `second` and 400 at `lost-tail` and `adoption`:
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
-| `the_door_asks_the_served_policy` | `default` seed 1: the second person, who holds no role, gives the member the role owner, and the machine refuses it, `PolicyRefused` |
+| `the_authorizer_uses_the_served_policy` | `default` seed 1: the second person, who holds no role, gives the member the role owner, and the machine refuses it, `PolicyRefused` |
 | `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the maker, who holds the role owner, gives the second person the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 3 in the model and has adopted 4 of the machine's |
 
@@ -67,7 +67,7 @@ stays where it was before, a little over half.
 Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Three of them
 were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
 `the_platform_records_an_owner_only_then`. `a_role_is_given_only_by_who_may_give_it` is now part of
-`the_door_asks_the_served_policy`. `no_kernel_rule_keys_on_a_role_called_owner` is walked again, at `second`, and the
+`the_authorizer_uses_the_served_policy`. `no_kernel_rule_keys_on_a_role_called_owner` is walked again, at `second`, and the
 floor that counted its refusals before (`role_holder_refused`, 150) is now `named_owner_refused`.
 
 ## What it doesn't reach
@@ -100,7 +100,7 @@ The rest of grants-held stands on code that isn't on `main`, or on more than one
 
 Two moves are left out where the model and the code differ and SPEC says neither:
 
-- **A giving of what its holder already holds**, by a caller the version permits. The model's door refuses it as no change.
+- **A giving of what its holder already holds**, by a caller the version permits. The model's authorizer refuses it as no change.
   The code writes a second row, and `grants_in` reads the same holders from it. A take removes both rows.
 - **A role given to a guest.** The model's guest holds a link and nothing else, and the kernel has no guest: one is a person
   (S-POLICY-11's default).

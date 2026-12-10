@@ -59,7 +59,7 @@
 
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::{Name, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::commit::index::{INDEX_ACTOR, entries_of};
 use temper_kernel::log::LOG_PREFIX;
@@ -381,7 +381,7 @@ fn said(run: &mut Run, seed: u64) -> Result<(), Failure> {
     penned(run, &notes, (&huge, "one", "write_more"), HALF_CHARS)?;
     jots_reach(run, &notes, &huge, 2)?;
     let actor = Name::parse(WAIT_SET)
-        .map(|set| name_at_the_door(&set, &huge))
+        .map(|set| actor_name(&set, &huge))
         .map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
     let (tenant, app) = index_named(&notes);
     let moved_at = run.sim.world().elapsed_ms();
@@ -422,7 +422,7 @@ fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
     jots_reach(run, &notes, &wait, u64::try_from(NOTES).unwrap_or(u64::MAX))?;
     let actor = Name::parse(WAIT_SET)
-        .map(|set| name_at_the_door(&set, &wait))
+        .map(|set| actor_name(&set, &wait))
         .map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
     let index = notes.place.actor(INDEX_ACTOR);
     the_whole_list(run, &notes)?.map_err(|why| failure_of(run, why))?;

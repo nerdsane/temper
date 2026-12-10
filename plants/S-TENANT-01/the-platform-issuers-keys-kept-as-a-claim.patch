@@ -1,7 +1,7 @@
 check: 48-scope
 line: a node keeps the platform issuer's keys as the cluster log's claim of a pair
 by: plantwriter
-why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the door keeps the cluster log's answer that names the platform issuer's keys as though it were a tenant's claim of a pair, so the node answers that pair's ask from what it kept for the rest of its life, and a tenant's later claim of the pair is one it never hears.
+why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the authenticator keeps the cluster log's answer that names the platform issuer's keys as though it were a tenant's claim of a pair, so the node answers that pair's ask from what it kept for the rest of its life, and a tenant's later claim of the pair is one it never hears.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index fe034d4f2..782a31a79 100644
@@ -19,4 +19,4 @@ index fe034d4f2..782a31a79 100644
 +                && matches!(field_in(&fact, field::LOG), Some(Value::Text(_))))
  }
  
- /// Whether this asks a tenant's log one of the facts the door and the routes read of it, which a node may answer from
+ /// Whether this asks a tenant's log one of the facts the authenticator and the routes read of it, which a node may answer from

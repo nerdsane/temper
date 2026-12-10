@@ -8,8 +8,8 @@
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
 //!
-//! A window of failed listings has no step either: while it lasts, the door's listings on its node are dropped on their
-//! way to the bucket (`Sim::door_lists`), and it ends on the run's clock.
+//! A window of failed listings has no step either: while it lasts, the actor listings on its node are dropped on their
+//! way to the bucket (`Sim::actor_listings`), and it ends on the run's clock.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
 
 use temper_ir::limits::MODULE_CALL_DEADLINE;
@@ -18,8 +18,8 @@ use temperd_dst::messaging::KEEPALIVE_MS;
 
 /// One partition in this many is sure to outlast keepalive, however short the lease.
 const OUTLASTS_KEEPALIVE: usize = 2;
-/// How long the bucket fails a node's door listings: this, and up to this much more, in ms on the run's clock. The
-/// least outlasts a door listing's asks (`temperd_storage::names::Listing`: three, with 100 and 200 ms between them),
+/// How long the bucket fails a node's request handler listings: this, and up to this much more, in ms on the run's clock. The
+/// least outlasts an actor listing's asks (`temperd_storage::names::Listing`: three, with 100 and 200 ms between them),
 /// so a listing begun inside a window ends failed.
 const LISTINGS_FAIL_LEAST_MS: u64 = 1_000;
 const LISTINGS_FAIL_SPREAD_MS: usize = 9_000;
@@ -129,7 +129,7 @@ impl<M: MakesMachine> Sim<M> {
         self.partition = Some(cut);
     }
 
-    /// The bucket fails each door listing on one of these nodes from now on, for a while the seed draws, unless that
+    /// The bucket fails each actor listing on one of these nodes from now on, for a while the seed draws, unless that
     /// node's listings fail already.
     pub(super) fn begin_failing_listings(&mut self, on: &[u64]) {
         if on.is_empty() {
@@ -161,7 +161,7 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&("a destination slow", late_ms));
     }
 
-    /// Whether the bucket fails this node's door listings now.
+    /// Whether the bucket fails this node's request handler listings now.
     pub(super) fn listings_failing_on(&self, node: u64) -> bool {
         self.listings_failing
             .get(&node)

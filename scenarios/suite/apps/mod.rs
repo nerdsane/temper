@@ -1,7 +1,7 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the counter
 //! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
 //! the suite's own relay (relay.qnt: a message to the record its input names), its pager (pager.qnt: a move that asks
-//! a calling module's run, pager.rs, of two door calls), and the waits of checks/49-status-timers (a timer declared on
+//! a calling module's run, pager.rs, of two egress calls), and the waits of checks/49-status-timers (a timer declared on
 //! a status, which the step arms and cancels, decision 191 (p) item 4), and the teller (teller.qnt: moves that each ask
 //! one plain outside effect, S-WORK-07, S-DOOR-12). Each of a storm's tenants installs one of each
 //! through the front, under the verdict the production admission program journals on it, which is held beside it
@@ -26,7 +26,7 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{AppScope, ScopeHandle};
@@ -277,9 +277,9 @@ pub fn held_first() -> Result<Loaded, String> {
 }
 
 /// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
-/// counter, with no door and no module, and the second, the pager with its door and its calling module pager.rs, whose
+/// counter, with no destination and no module, and the second, the pager with its destination and its calling module pager.rs, whose
 /// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10). It is
-/// the evolve that adds a door and a module to a running app, which scenarios/lists/evolved_module.rs alone deploys: a
+/// the evolve that adds a destination and a module to a running app, which scenarios/lists/evolved_module.rs alone deploys: a
 /// test fixture, loaded through the one loader like every other, that loosens no check.
 pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
     let first = held_first()?;
@@ -507,14 +507,14 @@ impl Place {
         self.actor(CONTROL_ACTOR)
     }
 
-    /// The runtime name of the actor of this record of this type, as the door names it (S-COMMIT-04).
+    /// The runtime name of the actor of this record of this type, as the actor names it (S-COMMIT-04).
     #[must_use]
     pub fn record(self, set: &str, id: &str) -> String {
-        Name::parse(set).map_or_else(|_| self.actor(id), |set| self.actor(&name_at_the_door(&set, id)))
+        Name::parse(set).map_or_else(|_| self.actor(id), |set| self.actor(&actor_name(&set, id)))
     }
 }
 
-/// Who a caller is, as the door verified it: a person of this tenant, or now and then another kind of caller, which an
+/// Who a caller is, as the authenticator verified it: a person of this tenant, or now and then another kind of caller, which an
 /// app's policy may refuse.
 #[must_use]
 pub fn caller(tenant: u128, kind: CallerKind) -> Principal {

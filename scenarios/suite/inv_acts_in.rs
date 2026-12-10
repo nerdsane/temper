@@ -27,7 +27,7 @@
 //! - a try with no credential: an anonymous caller acts in the tenant that owns the route, and the storm calls no
 //!   declared route yet;
 //! - a credential whose pair is not known by the run's end (counted, not judged), and a credential that is not one (it is
-//!   refused, and that is the door's to say);
+//!   refused, and that is the authorizer's to say);
 //! - the platform's own tries, but for (a'), since they act in whichever tenant their route names;
 //! - a body or a field that names another tenant: (b) reads a request's `X-Tenant-Id` header and its path only;
 //! - a refusal as such: (b) holds a try that names another tenant to "not done" (no 200) and no ask of an app's actor,
@@ -42,7 +42,7 @@
 //! A platform log a look can't read, and every platform log of a node whose disk a fault changed where it lay, is read
 //! again at every later look, and one that never read again by the run's end breaks this. It reads the issuer and
 //! audience a credential presents from its claims, as the caller wrote them (scenarios/suite/caller.rs); whether its
-//! signature verifies is the door's.
+//! signature verifies is the authorizer's.
 //!
 //! plantwriter-2's plant of S-AUTH-02's own defect, the request's tenant taken from its `X-Tenant-Id` header instead of
 //! the verified issuer's binding (held on work/suite-plants-2-auth), broke it first on storm seed 6 at 61de4d1e2, and on

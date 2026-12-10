@@ -244,7 +244,7 @@ impl VaultKey {
         Self::in_app(app, Some(user), name)
     }
 
-    /// The name it goes by, which is the only thing anything but the vault and the door ever holds of it.
+    /// The name it goes by, which is the only thing anything but the vault and the authorizer ever holds of it.
     pub const fn name(&self) -> &Name {
         &self.name
     }

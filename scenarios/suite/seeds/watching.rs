@@ -1,10 +1,10 @@
 //! The checks a run of any loaded app holds, on every transition, inside each node. They read what they compare from
 //! the run itself: what was sent from each call, and what a commit is from a log. Each commit a node's log shows must
-//! be what the app's production door says first and then the one step and that door say of that move on the records
+//! be what the app's production authorizer says first and then the one step and that authorizer say of that move on the records
 //! before it, asked by the kernel's own `asked_first`, so nothing here reads a statement or a record's absence; the app's own rules,
 //! read off its table, must hold of what it leaves; every commit an answer named must be in every later restore; and
 //! a repeat must get its first receipt. A refusal is held to them too, on the records the reply says it was decided
-//! on, unless what decides it reads the clock, whose reading on that holder no one here can know, or the door decided
+//! on, unless what decides it reads the clock, whose reading on that holder no one here can know, or the authorizer decided
 //! it on rows a guard reads before it runs, which the step doesn't ask about.
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,10 +22,10 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::policy::PolicyAnswer;
 use temper_kernel::read::UnderPolicy;
 use temper_kernel::scope::mint_running;
-use temper_policy::CedarDoors;
+use temper_policy::CedarAuthorizers;
 use temper_sim::conformance::app_scope_of;
 use temper_sim::{Event, NodeView, Scenario, World};
-use temper_step::authorized::{AuthorizedMove, NotAuthorized, through_the_door};
+use temper_step::authorized::{AuthorizedMove, NotAuthorized, authorize};
 use temper_step::interpret::Tables;
 use temper_step::one_move::{rule_reads_true, step_rule_reads_true};
 use temper_step::rule_checks::CheckOver;
@@ -133,11 +133,11 @@ pub struct Seen {
 #[derive(Debug)]
 pub struct Watching {
     table: TransitionTable,
-    /// What each actor's machine decides under, by the app scope it is served in: the door its host makes for it and the
+    /// What each actor's machine decides under, by the app scope it is served in: the authorizer its host makes for it and the
     /// grants it holds (`UnderPolicy::of_the_host`, as `MoveMachine` takes at its start), so what the step applies goes
-    /// through the very door the machine's does.
-    doors: BTreeMap<String, UnderPolicy>,
-    /// The app, for the door of a scope not met yet.
+    /// through the very authorizer the machine's does.
+    integrations: BTreeMap<String, UnderPolicy>,
+    /// The app, for the authorizer of a scope not met yet.
     app: App,
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
@@ -224,7 +224,7 @@ impl Watching {
             .map(|action| action.0.clone())
             .collect();
         Self {
-            doors: BTreeMap::new(),
+            integrations: BTreeMap::new(),
             app: app.clone(),
             table: TransitionTable::new(app.clone()),
             clocked,
@@ -248,19 +248,19 @@ impl Watching {
         }
     }
 
-    /// The door this actor's machine decides under, made the first time its app scope is met.
-    fn door_ready(&mut self, actor: &str) {
+    /// The authorizer this actor's machine decides under, made the first time its app scope is met.
+    fn authorized_ready(&mut self, actor: &str) {
         if let Some(scope) = app_scope_of(actor) {
             let app = &self.app;
-            self.doors
+            self.integrations
                 .entry(scope.app_key_prefix())
-                .or_insert_with(|| UnderPolicy::of_the_host(&CedarDoors, app, &scope));
+                .or_insert_with(|| UnderPolicy::of_the_host(&CedarAuthorizers, app, &scope));
         }
     }
 
-    /// The door this actor's machine decides under, once [`Self::door_ready`] has made it.
-    fn door_of(&self, actor: &str) -> Option<&UnderPolicy> {
-        self.doors.get(&app_scope_of(actor)?.app_key_prefix())
+    /// The authorizer this actor's machine decides under, once [`Self::authorized_ready`] has made it.
+    fn authorizer_for(&self, actor: &str) -> Option<&UnderPolicy> {
+        self.integrations.get(&app_scope_of(actor)?.app_key_prefix())
     }
 
     /// Every actor an answer named has been back, since `restored` was last cleared.
@@ -268,8 +268,8 @@ impl Watching {
         self.answered.keys().all(|actor| self.restored.contains(actor))
     }
 
-    /// What the app's door says of this request first, on these records, and if it lets it through, what the one step
-    /// makes of it and what the door says of what that applies. `now` is the kernel's own when `now_is_the_kernels`, as a
+    /// What the app's authorizer says of this request first, on these records, and if it lets it through, what the one step
+    /// makes of it and what the authorizer says of what that applies. `now` is the kernel's own when `now_is_the_kernels`, as a
     /// commit's is; a refusal's is only a time at or before the kernel's, which the seed check never hears.
     fn step_says(
         &self,
@@ -324,14 +324,14 @@ impl Watching {
             cause,
         };
         let stands = records.record(&declared.record, &one.record);
-        let door = self.door_of(actor).ok_or_else(|| RefusedFor::EngineError {
-            why: format!("{actor} is served in no app scope, so no door decides for it"),
+        let authorizer = self.authorizer_for(actor).ok_or_else(|| RefusedFor::EngineError {
+            why: format!("{actor} is served in no app scope, so no authorizer decides for it"),
         })?;
         let first = asked_first(
             &self.table,
-            (door.door(), door.authority()),
+            (authorizer.authorizer(), authorizer.authority()),
             (declared, &one, records, stands.as_ref()),
-            |door, asked| door.decide(asked),
+            |authorizer, asked| authorizer.decide(asked),
             |said| *said == PolicyAnswer::Permit,
         );
         match first {
@@ -340,7 +340,7 @@ impl Watching {
             PolicyAnswer::EngineError { why } => return Err(RefusedFor::EngineError { why }),
         }
         match step(&self.table, records, &one) {
-            StepOutcome::Applied(moved) => through_the_door(moved, records, &one, 0, door)
+            StepOutcome::Applied(moved) => authorize(moved, records, &one, 0, authorizer)
                 .map(AuthorizedMove::into_moved)
                 .map_err(|stopped| match stopped {
                     NotAuthorized::Refused => RefusedFor::PolicyRefused,
@@ -396,7 +396,7 @@ impl Watching {
                 asked.action.as_str()
             ));
         }
-        self.door_ready(actor);
+        self.authorized_ready(actor);
         match self.step_says(actor, &asked, (cause, true), &commit.commit_time, &fold.records) {
             Err(reason) => {
                 if commit.refused.as_ref() != Some(&reason) {
@@ -947,7 +947,7 @@ impl Watching {
     /// Each refusal whose records have been read is what the step says on them, in some history a node has shown.
     fn compare_refusals(&mut self) -> Result<(), String> {
         for one in std::mem::take(&mut self.refusals) {
-            self.door_ready(&one.actor);
+            self.authorized_ready(&one.actor);
             let start = (ActorRecords::new(), None);
             let states = match one.decided_on {
                 None => Some(core::slice::from_ref(&start)),
@@ -962,7 +962,7 @@ impl Watching {
             {
                 continue;
             }
-            // The read door decides a guard's reads before the guard runs, on rows the step does not ask about.
+            // The read authorizer decides a guard's reads before the guard runs, on rows the step does not ask about.
             if matches!(one.reason, RefusedFor::PolicyRefused)
                 && self.guard_reads_a_table(&one.asked.set, &one.asked.action)
             {

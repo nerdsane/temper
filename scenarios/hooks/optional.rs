@@ -63,9 +63,9 @@ fn noted() -> Result<Loaded, String> {
     const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
     const POKE: &str = "pure def poke_guard";
     const HOOKS: &str = r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle"] })"#;
-    const DOORS: &str = "pure val doors: List[DoorDecl] = [";
+    const INTEGRATIONS: &str = "pure val integrations: List[IntegrationDecl] = [";
     apps::waits_edited(|text| {
-        if ![ROW, ASKS, OPEN, OPENED, POKE, HOOKS, DOORS]
+        if ![ROW, ASKS, OPEN, OPENED, POKE, HOOKS, INTEGRATIONS]
             .iter()
             .all(|line| text.contains(line))
         {
@@ -77,7 +77,7 @@ fn noted() -> Result<Loaded, String> {
              or_else(i.tag, \"{UNTAGGED}\") }},\n    follow: [],\n  }}\n  {POKE}"
         );
         let route = format!(
-            "{DOORS}\n    RouteDoor({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
+            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
              key: \"{HANDLE}\",\n      header: \"x-hook-token\",\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
              id: FromBody(\"/id\"), inputs: [{{ field: \"label\", part: FromBody(\"/label\") }}, {{ field: \"tag\", \
              part: FromBody(\"/tag\") }}] }}],\n    }}),"
@@ -105,7 +105,7 @@ fn noted() -> Result<Loaded, String> {
                 r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle", "note"] })"#,
                 1,
             )
-            .replacen(DOORS, &route, 1),
+            .replacen(INTEGRATIONS, &route, 1),
         )
     })
 }

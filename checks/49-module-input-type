@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a module call gives its module is of its contract's input type (S-MODULE-04, S-IR-04; DST findings 195). Through
-# the production generator and the one loader, and on the production machine under the production Cedar door, the input
+# the production generator and the one loader, and on the production machine under the production Cedar egress, the input
 # a move's commit stored for its module call is read as the kernel reads it to start the call: a record whose Ask is a
 # sum of one variant per ask gives its module the variant's payload, its contract's input record, as a record whose Ask
 # is that record does; a call whose input is a variant around a record of other fields is refused at load, since no call

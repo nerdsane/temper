@@ -79,8 +79,8 @@ const CHECKED_FORMS: [(&str, &str, &str); 36] = [
 ];
 const STORE_TRAIT: &str = "Txn";
 const RUNTIME_STORE_TYPES: [&str; 2] = ["Ctx", "Txn"];
-const STORE_DOORS: [&str; 7] = ["get", "put", "delete", "list", "list_page", "set_timer", "cancel_timer"];
-const JOURNAL_DOOR: [&str; 2] = ["JournalWriter", "at"];
+const STORE_METHODS: [&str; 7] = ["get", "put", "delete", "list", "list_page", "set_timer", "cancel_timer"];
+const JOURNAL_EGRESS: [&str; 2] = ["JournalWriter", "at"];
 const DROPS_A_FAILURE: [&str; 12] = [
     "is_err",
     "is_err_and",
@@ -109,7 +109,7 @@ const KEEPS_A_FAILURE: [&str; 9] = [
 const TEXT_TYPE: &str = "String";
 const TEXT_SLICE: &str = "str";
 const NAME_TYPE: &str = "Name";
-const QUERY_DOORS: [&str; 9] = [
+const QUERY_METHODS: [&str; 9] = [
     "execute",
     "execute_batch",
     "prepare",
@@ -207,7 +207,7 @@ fn check() -> Result<Vec<String>> {
                 .filter(|(at, _)| !(member.may("runtime") && answers_the_runtime[*at]))
                 .map(|(_, line)| line),
         );
-        found.extend(text_doors(&scanned.tokens));
+        found.extend(dynamic_text_inputs(&scanned.tokens));
         found.extend(macro_wildcards(&scanned.tokens));
         found.extend(query_text(source, &scanned.tokens));
         found.extend(query_constants_used(source, &scanned.tokens, &query_constants));
@@ -516,13 +516,13 @@ fn error_type(tokens: &[String], open: usize) -> Vec<&str> {
     Vec::new()
 }
 
-fn text_doors(tokens: &[String]) -> Vec<String> {
+fn dynamic_text_inputs(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let token = token.as_str();
         let before = i.checked_sub(1).map_or("", |j| word(j));
-        if QUERY_DOORS.contains(&token) && word(i + 1) == "(" && before != "fn" && !is_fixed_text(tokens, i + 2) {
+        if QUERY_METHODS.contains(&token) && word(i + 1) == "(" && before != "fn" && !is_fixed_text(tokens, i + 2) {
             found.push(format!(
                 "{token} reads text as a query: give it a literal or a constant, and the data as bound values"
             ));
@@ -583,7 +583,7 @@ fn query_constants<'a>(source: &str, tokens: &'a [String]) -> Vec<&'a str> {
 }
 
 fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&str>) -> Vec<String> {
-    let in_a_door = |name_at: usize| {
+    let in_a_query = |name_at: usize| {
         let mut i = name_at;
         while i >= 2 && tokens[i - 1] == "::" {
             i -= 2;
@@ -591,14 +591,14 @@ fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&s
         if i >= 1 && tokens[i - 1] == "&" {
             i -= 1;
         }
-        i >= 2 && tokens[i - 1] == "(" && QUERY_DOORS.contains(&tokens[i - 2].as_str())
+        i >= 2 && tokens[i - 1] == "(" && QUERY_METHODS.contains(&tokens[i - 2].as_str())
     };
     let definitions: Vec<usize> = constant_items(tokens).iter().map(|item| item.name_at).collect();
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if constants.contains(token.as_str()) && !definitions.contains(&i) && !in_a_door(i) {
+        if constants.contains(token.as_str()) && !definitions.contains(&i) && !in_a_query(i) {
             found.push(format!(
-                "{token} is query or policy text used outside a query door: hand the store and the policy engine typed values"
+                "{token} is query or policy text used outside a query method: hand the store and the policy engine typed values"
             ));
         }
     }
@@ -620,8 +620,8 @@ fn query_text(source: &str, tokens: &[String]) -> Vec<String> {
     for literal in string_literals(source).iter().filter(|l| reads_as_query(&l.text)) {
         let at = literal.tokens_before(source);
         let is_all_of_a_constant = items.iter().any(|item| item.init == (at..at));
-        let in_a_door = at >= 2 && tokens[at - 1] == "(" && QUERY_DOORS.contains(&tokens[at - 2].as_str());
-        if !is_all_of_a_constant && !in_a_door {
+        let in_a_query = at >= 2 && tokens[at - 1] == "(" && QUERY_METHODS.contains(&tokens[at - 2].as_str());
+        if !is_all_of_a_constant && !in_a_query {
             let start: String = literal.text.chars().take(40).collect();
             found.push(format!(
                 "{start:?} is query or policy text built here: hand the store and the policy engine typed values"
@@ -1612,15 +1612,15 @@ fn referent(text: &str) -> &str {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum DoorPart {
+enum StoreArgument {
     Key,
     Value,
     Number,
 }
 
-impl DoorPart {
-    fn of(door: &str, at: usize) -> Self {
-        match (door, at) {
+impl StoreArgument {
+    fn of(method: &str, at: usize) -> Self {
+        match (method, at) {
             ("put", 2) | ("set_timer", 3) => Self::Value,
             ("set_timer", 2 | 4) => Self::Number,
             _ => Self::Key,
@@ -1639,14 +1639,14 @@ fn store_method<'a>(functions: &[Function], statement: &'a Statement) -> Option<
     }
 }
 
-fn door_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&'a str> {
+fn store_method_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&'a str> {
     if let Some(Callee::Path(path)) = &statement.call
         && let [.., owner, method] = &path[..]
-        && [owner.as_str(), method.as_str()] == JOURNAL_DOOR
+        && [owner.as_str(), method.as_str()] == JOURNAL_EGRESS
     {
         return Some(method);
     }
-    store_method(functions, statement).filter(|method| STORE_DOORS.contains(method))
+    store_method(functions, statement).filter(|method| STORE_METHODS.contains(method))
 }
 
 fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Exported>) -> Vec<String> {
@@ -1778,7 +1778,7 @@ struct Exported {
     krate: String,
     path: Vec<String>,
     implements: Option<(String, String)>,
-    door_parameters: BTreeSet<usize>,
+    middleware_parameters: BTreeSet<usize>,
     returns_text: bool,
     fills_a_buffer: bool,
 }
@@ -1837,35 +1837,35 @@ impl Exported {
 
 fn text_to_the_store(name: &str, functions: &[Function], crossing: &mut Crossing) -> Vec<String> {
     let krate = name.replace('-', "_");
-    let reach_a_door = functions.iter().any(|f| {
+    let reach_store_method = functions.iter().any(|f| {
         let mut statements = f.bodies.iter().flat_map(|b| &b.statements);
         statements.any(|s| {
             let into_a_crate_with_one = |call: &Callee| {
                 let mut exported = crossing.key.iter().chain(&crossing.value);
-                exported.any(|e| !e.door_parameters.is_empty() && e.is_called_by(call))
+                exported.any(|e| !e.middleware_parameters.is_empty() && e.is_called_by(call))
             };
-            door_called(functions, s).is_some() || s.call.as_ref().is_some_and(into_a_crate_with_one)
+            store_method_called(functions, s).is_some() || s.call.as_ref().is_some_and(into_a_crate_with_one)
         })
     });
-    let (mut found, key) = text_at_a_door(&krate, functions, DoorPart::Key, &crossing.key, reach_a_door);
-    let (more, value) = text_at_a_door(&krate, functions, DoorPart::Value, &crossing.value, reach_a_door);
+    let (mut found, key) = text_at_store_method(&krate, functions, StoreArgument::Key, &crossing.key, reach_store_method);
+    let (more, value) = text_at_store_method(&krate, functions, StoreArgument::Value, &crossing.value, reach_store_method);
     found.extend(more);
     crossing.key.extend(key);
     crossing.value.extend(value);
     found
 }
 
-fn text_at_a_door(
+fn text_at_store_method(
     krate: &str,
     functions: &[Function],
-    part: DoorPart,
+    part: StoreArgument,
     imported: &[Exported],
-    reach_a_door: bool,
+    reach_store_method: bool,
 ) -> (Vec<String>, Vec<Exported>) {
     let mut returns_text = vec![false; functions.len()];
     let mut lets_text_out = vec![false; functions.len()];
     let mut fills_a_buffer = vec![false; functions.len()];
-    let mut door_parameters: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); functions.len()];
+    let mut middleware_parameters: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); functions.len()];
     let mut imported_named: BTreeMap<&str, Vec<&Exported>> = BTreeMap::new();
     for exported in imported {
         if let Some(name) = exported.path.last() {
@@ -1881,32 +1881,32 @@ fn text_at_a_door(
         }
         found
     };
-    let into_a_door = |statement: &Statement,
+    let into_store_method = |statement: &Statement,
                        body: &Body,
-                       door_parameters: &[BTreeSet<usize>],
+                       middleware_parameters: &[BTreeSet<usize>],
                        held: &BTreeSet<usize>| {
         let holds = |reads: &[usize]| reads.iter().any(|local| held.contains(local));
         let holds_at = |at: &usize| statement.reads.get(*at).is_some_and(|reads| holds(reads));
-        if let Some(door) = door_called(functions, statement) {
-            let is_timer = door.ends_with("_timer");
+        if let Some(method) = store_method_called(functions, statement) {
+            let is_timer = method.ends_with("_timer");
             let is_named_whole = |at: usize, reads: &[usize]| {
                 is_timer && at == 1 && reads.iter().all(|local| is_whole_name(body, *local, held))
             };
             let mut judged = statement.reads.iter().enumerate().skip(1);
             let is_text_here = |at: usize, reads: &Vec<usize>| holds(reads) && !is_named_whole(at, reads);
-            return judged.any(|(at, reads)| DoorPart::of(door, at) == part && is_text_here(at, reads));
+            return judged.any(|(at, reads)| StoreArgument::of(method, at) == part && is_text_here(at, reads));
         }
         let Some(call) = &statement.call else { return false };
         let here = statement.reaches(functions);
         if here.is_empty() {
-            return imported_by(call).iter().any(|exported| exported.door_parameters.iter().any(holds_at));
+            return imported_by(call).iter().any(|exported| exported.middleware_parameters.iter().any(holds_at));
         }
-        here.iter().any(|target| door_parameters[*target].iter().any(holds_at))
+        here.iter().any(|target| middleware_parameters[*target].iter().any(holds_at))
     };
     let typed = |statement: &Statement, lets_text_out: &[bool]| {
-        part == DoorPart::Value && writes_typed_form(krate, functions, statement, lets_text_out)
+        part == StoreArgument::Value && writes_typed_form(krate, functions, statement, lets_text_out)
     };
-    let a_number = |body: &Body, local: usize| part == DoorPart::Key && is_a_number(body, local);
+    let a_number = |body: &Body, local: usize| part == StoreArgument::Key && is_a_number(body, local);
     let text_in = |function: &Function,
                    body: &Body,
                    handed: BTreeSet<usize>,
@@ -1928,7 +1928,7 @@ fn text_at_a_door(
             if from_here || named_here || from_outside.iter().any(|exported| exported.returns_text) {
                 returned.insert(s.target);
             }
-            let fills_here = part == DoorPart::Key && s.reaches(functions).iter().any(|target| fills_a_buffer[*target]);
+            let fills_here = part == StoreArgument::Key && s.reaches(functions).iter().any(|target| fills_a_buffer[*target]);
             if fills_here || from_outside.iter().any(|exported| exported.fills_a_buffer) {
                 returned.extend(s.reads.iter().flatten().filter(|local| is_buffer(body, **local)));
             }
@@ -1938,9 +1938,9 @@ fn text_at_a_door(
         held.extend(flows(body, returned, true, &stops, &|local| a_number(body, local)));
         held
     };
-    let reaches_a_door = |function: &Function, held: &[BTreeSet<usize>], door_parameters: &[BTreeSet<usize>]| {
+    let reaches_store_method = |function: &Function, held: &[BTreeSet<usize>], middleware_parameters: &[BTreeSet<usize>]| {
         function.bodies.iter().zip(held).any(|(body, held)| {
-            body.statements.iter().any(|statement| into_a_door(statement, body, door_parameters, held))
+            body.statements.iter().any(|statement| into_store_method(statement, body, middleware_parameters, held))
         })
     };
     loop {
@@ -1982,7 +1982,7 @@ fn text_at_a_door(
                 lets_text_out[index] = true;
                 changed = true;
             }
-            let own_bodies_at = function.bodies.iter().enumerate().filter(|(_, body)| reach_a_door && !body.is_closure);
+            let own_bodies_at = function.bodies.iter().enumerate().filter(|(_, body)| reach_store_method && !body.is_closure);
             for (body_at, body) in own_bodies_at {
                 for (at, parameter) in body.parameters.iter().enumerate() {
                     if a_number(body, *parameter) {
@@ -1994,7 +1994,7 @@ fn text_at_a_door(
                         let start = start.into_iter().filter(|local| !a_number(body, *local)).collect();
                         flows(body, start, true, &|s| typed(s, &lets_text_out), &|local| a_number(body, local))
                     });
-                    if reaches_a_door(function, &held, &door_parameters) && door_parameters[index].insert(at) {
+                    if reaches_store_method(function, &held, &middleware_parameters) && middleware_parameters[index].insert(at) {
                         changed = true;
                     }
                 }
@@ -2010,8 +2010,8 @@ fn text_at_a_door(
         let held = across_closures(function, nothing, &|body, start| {
             text_in(function, body, start, &returns_text, &fills_a_buffer, &lets_text_out)
         });
-        if reaches_a_door(function, &held, &door_parameters) {
-            found.insert(if part == DoorPart::Key {
+        if reaches_store_method(function, &held, &middleware_parameters) {
+            found.insert(if part == StoreArgument::Key {
                 format!(
                     "{} hands text to the store, where two values can make one row or one timer: build the key from typed values",
                     function.name
@@ -2028,11 +2028,11 @@ fn text_at_a_door(
         krate: krate.to_string(),
         path: function.identity.path.clone(),
         implements: function.identity.implements.clone(),
-        door_parameters: door_parameters[index].clone(),
+        middleware_parameters: middleware_parameters[index].clone(),
         returns_text: returns_text[index] && comes_out_as_text(function),
         fills_a_buffer: fills_a_buffer[index],
     });
-    let exported = exported.filter(|e| e.returns_text || e.fills_a_buffer || !e.door_parameters.is_empty());
+    let exported = exported.filter(|e| e.returns_text || e.fills_a_buffer || !e.middleware_parameters.is_empty());
     (found.into_iter().collect(), exported.collect())
 }
 

@@ -7,11 +7,11 @@ the caller's moves to `temper-sim-app simulate`, which its shell runs as a proce
 the same program.
 
 Each move goes through what a node's actor machine runs for it: the kernel's `move_of`, the policy's `asked_first`, the
-read door's check of what its guard reads (`guard_may_read`), the one step and `through_the_door`. What a commit leaves
+read authorizer's check of what its guard reads (`guard_may_read`), the one step and `authorize`. What a commit leaves
 runs as the node runs it: intents, messages and how they ended, makes, timers on a virtual clock, and module calls by
-temper-wasm's own runner on what admission compiled. Nothing leaves: a module's door call or an outside call hears the
+temper-wasm's own runner on what admission compiled. Nothing leaves: a module's egress call or an outside call hears the
 request's stated reply for its destination, in order, or `refused`. A grant, a move to another app, a give-up and a
-minted make are named in `pending`, never guessed. The answer holds only what the read door mints for the route's
+minted make are named in `pending`, never guessed. The answer holds only what the read authorizer mints for the route's
 caller over each run's end.
 
 ## Standard input and output
@@ -23,12 +23,12 @@ route's clock and each actor's snapshot (`SnapshotAsk`'s answer, as hex). The an
 run reached that the request did not carry, or `{"status": ..., "body": ...}`, which the route answers as it is.
 
 `temper-sim-app run <request.json>` and `replay <request.json> <journal.jsonl>` run on the same world, every actor
-starting with no records under the request's grants: a module's door call to a destination the request names an oracle
+starting with no records under the request's grants: a module's egress call to a destination the request names an oracle
 is made at the oracle's `url` (by default where the app declares the destination), at most `budget` times, heard as a
-node's door tells a module, and journaled, and `replay` answers it from the journal and calls nothing
+node's request handler tells a module, and journaled, and `replay` answers it from the journal and calls nothing
 (`checks/44-app-sim-replay`). To a destination that names no signing module the program sends the call itself, as the
 module made it. To one that names a signing module the call goes as a node's does: signed at send time by the app's own
-signer, at the virtual clock's time, through the node's egress door over the bundle's own destinations, whose checks and
+signer, at the virtual clock's time, through the node's egress over the bundle's own destinations, whose checks and
 reply scrub are the node's: it goes only to the declared endpoint and reaches no private address, so an oracle whose
 `url` is elsewhere is refused it, with nothing sent. The program reads no vault and holds no key, so a signed destination
 that lists a key is refused `no_key`, with nothing sent. `checks/44-app-sim` holds `run` to a real node.

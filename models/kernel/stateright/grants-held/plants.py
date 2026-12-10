@@ -35,15 +35,15 @@ ASKED = "the_approver_answers_only_what_it_was_asked"
 # model added sits beside the lines they edit. The round's `+probe` rows and `control+probes` are not here: each probe is a
 # property of this model now, under the name RESULTS.md gives, so the plain plant reads it.
 PLANTS = [
-    Plant("control", "check --size=default", [], "no plant: the door, every caller"),
+    Plant("control", "check --size=default", [], "no plant: the authorizer, every caller"),
     Plant("control-two-versions", "check --size=two-versions", [], "no plant, two contents"),
     Plant("control-lost-tail", "check --size=lost-tail", [], "no plant, a lost tail and a node"),
     Plant("control-adoption", "check --size=adoption", [], "no plant, two nodes"),
     Plant("control-lease", "check --size=lease", [], "no plant, two nodes and a lapse"),
-    Plant("control-long", "check --size=long --threads=4", [], "lift a bound: no plant, four entries at the door"),
+    Plant("control-long", "check --size=long --threads=4", [], "lift a bound: no plant, four entries at the authorizer"),
     Plant("control-lease-bounds-lifted", "check --size=lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1 --threads=4", [],
           "lift a bound: no plant, three changes, both leases lapsing, a lost tail"),
-    # The door.
+    # The authorizer.
     Plant("last-owner-counted-with-the-erased", "check --size=default",
           [(M, 'if self.has("the_last_owner_is_never_taken") && held.live_owners() == 1 && held.is_owner(from) {',
             'if self.has("the_last_owner_is_never_taken") && held.owners.len() == 1 && held.is_owner(from) {')],
@@ -81,18 +81,18 @@ PLANTS = [
           "bound off by one: the platform records an owner while one live owner remains (S-POLICY-09, S-AUTH-03)"),
     Plant("an-erased-owner-still-acts", "check --size=default",
           [(M, "        self.owners.contains(&who) && !self.erased.contains(&who)\n", "        self.owners.contains(&who)\n")],
-          "guard weakened: the door lets an erased owner's pseudonym act as an owner (S-POLICY-09)"),
-    Plant("a-lost-change-stays-in-the-doors-view", "check --size=default --set TAILS_LOST=1",
+          "guard weakened: the authorizer lets an erased owner's pseudonym act as an owner (S-POLICY-09)"),
+    Plant("a-lost-change-stays-in-the-integrations-view", "check --size=default --set TAILS_LOST=1",
           # Re-anchored (models-round4) past plant round 3's F1 ghost, which now ends the state and its first value.
           [(M, "    pub approver_was_sent: Vec<(u8, Asked)>,\n}", "    pub approver_was_sent: Vec<(u8, Asked)>,\n    pub phantom: Option<Entry>,\n}"),
            (M, "            approver_was_sent: vec![],\n        }]", "            approver_was_sent: vec![],\n            phantom: None,\n        }]"),
            (M, "                next.tail = None;\n                next.tails_lost += 1;", "                next.phantom = s.tail;\n                next.tail = None;\n                next.tails_lost += 1;"),
            (M, "s.log.iter().chain(s.tail.iter()).copied().collect()", "s.log.iter().chain(s.phantom.iter()).chain(s.tail.iter()).copied().collect()")],
-          "message dropped: a lost commit stays in the door's memory (S-POLICY-04's planted defect, L2-105)"),
+          "message dropped: a lost commit stays in the authorizer's memory (S-POLICY-04's planted defect, L2-105)"),
     Plant("fold-forgets-a-revocation", "check --size=default",
           [(M, "        Entry::TakeRole { from, .. } => {\n            held.roles.remove(&from);\n        }",
             "        Entry::TakeRole { from, .. } => {\n            let _ = from;\n        }")],
-          "rule out of the projection: a revoked role stays held, in the fold that the door and the properties share (S-POLICY-04: 'the projection of those committed entries')"),
+          "rule out of the projection: a revoked role stays held, in the fold that the authorizer and the properties share (S-POLICY-04: 'the projection of those committed entries')"),
     # The nodes.
     Plant("answer-counts-a-read-served-not-heard", "check --size=adoption",
           [(M, "nodes.iter().all(|node| node.position > position || node.lease_lost)",

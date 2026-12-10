@@ -15,8 +15,8 @@ use std::task::{Context, Poll, Waker};
 
 use temper_api::shell::AskEnded;
 use temper_egress::client::Client;
-use temper_egress::door::{EgressDoor, Outcome};
-use temper_egress::effects::DoorCall;
+use temper_egress::effects::EgressCall;
+use temper_egress::egress::{Egress, Outcome};
 use temper_host::grants::FollowedGrants;
 use temper_host::grants::NodeGrants;
 use temper_host::modules::{FoundBundles, FoundIn};
@@ -26,7 +26,7 @@ use temper_host::outside::{self, AppHeld, OnANode, OutsideBegins, outside_work};
 use temper_host::program::{self, ProgramSeam};
 use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
-use temper_ir::kinds::door::Door;
+use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{Caps, Count};
 use temper_ir::values::Name;
@@ -160,14 +160,14 @@ impl OutsideIo for DeskIo {
     }
 
     /// Over the run's outside world, as serve's goes over its sockets: its steps go on as the run moves.
-    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::over(Box::new(self.world.of_a_node(self.node))), bundle, refused);
-        Box::pin(async move { call.through(&door).await })
+    fn send(&self, bundle: (&[Integration], &[ModuleContract]), refused: &[&str], call: EgressCall) -> Going<Outcome> {
+        let egress = Egress::new(Client::over(Box::new(self.world.of_a_node(self.node))), bundle, refused);
+        Box::pin(async move { call.through(&egress).await })
     }
 
     /// This life's own vault reads the value off the run's store over the run's outside world, as serve's does over its
     /// sockets. A node of a run that keeps no vault, as one started with no `--vault-store`, holds no value.
-    fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>> {
+    fn read_key(&self, key: &VaultKey, version: u64, call: EgressCall) -> Going<Option<EgressCall>> {
         let (vault, key) = (self.vault.clone(), key.clone());
         Box::pin(async move {
             match vault {
@@ -229,13 +229,13 @@ impl OnNode {
 }
 
 /// What a run's nodes hold of the outside: the world they reach, and each app with outside work, by its key prefix, with
-/// the doors it declares.
+/// the destinations it declares.
 pub(crate) struct Reach<'a> {
     pub(crate) world: &'a crate::outside::Outside,
     pub(crate) apps: &'a [crate::OutsideApp],
     /// What admission compiled of each app's modules, which each life of a node loads with an engine of its own.
     pub(crate) modules: &'a [ModulesOfApp],
-    /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
+    /// The names this cluster's API answers under, as the node's operator gave them, which its destinations refuse.
     pub(crate) api_names: &'a [String],
     /// The profile of limits the run's nodes run under (`Scenario::caps`).
     pub(crate) caps: Caps,
@@ -248,8 +248,8 @@ pub(crate) struct Reach<'a> {
     /// The root key its node is configured with, and the number this life's program drew as it began, which serve's
     /// outside work draws its jitter under, with its node (`Jitter::of_a_life`).
     pub(crate) life: (KeyBytes, u64),
-    /// What this life of the node follows of its apps' grants, the one its door asks under, which its own asks are
-    /// decided under too (`temper_host::door::before_its_own_ask`).
+    /// What this life of the node follows of its apps' grants, the one its egress asks under, which its own asks are
+    /// decided under too (`temper_host::intercept::before_its_own_ask`).
     pub(crate) grants: NodeGrants,
 }
 
@@ -347,14 +347,14 @@ impl NodesWork {
         let apps = reach
             .apps
             .iter()
-            .filter_map(|(prefix, doors, bundle)| {
+            .filter_map(|(prefix, integrations, bundle)| {
                 let app = app_of_prefix(prefix)?;
                 let modules = loaded.remove(&app).unwrap_or_default();
                 Some(AppHeld {
                     prefix: prefix.clone(),
                     app,
                     bundle: bundle.clone(),
-                    doors: doors.clone(),
+                    integrations: integrations.clone(),
                     modules,
                 })
             })
@@ -476,7 +476,7 @@ impl NodesWork {
     }
 }
 
-/// The app whose key prefix this is, as the node's one door reads the name of its control actor.
+/// The app whose key prefix this is, as the node's one egress adapter reads the name of its control actor.
 fn app_of_prefix(prefix: &str) -> Option<ScopeHandle<AppScope>> {
     let control = format!("{prefix}{}", temper_kernel::control::CONTROL_ACTOR);
     match mint_running(&control) {

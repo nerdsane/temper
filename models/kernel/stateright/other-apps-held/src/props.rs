@@ -14,8 +14,8 @@ fn what_is_applied_was_published_and_fits(_: &OtherApps, s: &State) -> bool {
     !s.applied_past_its_schema
 }
 
-fn what_is_applied_passed_the_receivers_door(_: &OtherApps, s: &State) -> bool {
-    !s.applied_past_its_door
+fn applied_messages_are_authorized_by_the_receiver(_: &OtherApps, s: &State) -> bool {
+    !s.applied_without_authorization
 }
 
 fn a_message_applies_at_most_once(_: &OtherApps, s: &State) -> bool {
@@ -65,7 +65,7 @@ pub fn all() -> Vec<Property<OtherApps>> {
     vec![
         Property::always("a_send_to_a_gone_app_is_refused_at_the_sender", a_send_to_a_gone_app_is_refused_at_the_sender),
         Property::always("what_is_applied_was_published_and_fits", what_is_applied_was_published_and_fits),
-        Property::always("what_is_applied_passed_the_receivers_door", what_is_applied_passed_the_receivers_door),
+        Property::always("applied_messages_are_authorized_by_the_receiver", applied_messages_are_authorized_by_the_receiver),
         Property::always("a_message_applies_at_most_once", a_message_applies_at_most_once),
         Property::always("a_refused_message_never_applies_after", a_refused_message_never_applies_after),
         Property::always("no_outcome_is_lost_uncounted", no_outcome_is_lost_uncounted),

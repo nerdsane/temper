@@ -46,7 +46,7 @@ const FILE_OF_EACH_FORM: [(&str, &str); 19] = [
     ("wire_names", "form_wire_names"),
     ("parents", "form_parents"),
     ("imports", "form_imports"),
-    ("doors", "form_door_route"),
+    ("integrations", "form_integration_route"),
     ("modules", "form_module"),
     ("short_lived_replies", "form_short_lived_reply"),
     ("converters", "form_converter"),
@@ -59,9 +59,9 @@ const FILE_OF_EACH_FORM: [(&str, &str); 19] = [
 ];
 /// The library's types each of whose constructors is a declaration form of its own, and its file by the constructor.
 const FILE_OF_EACH_CONSTRUCTOR: [(&str, &str, &str); 8] = [
-    ("DoorDecl", "RouteDoor", "form_door_route"),
-    ("DoorDecl", "KeyDoor", "form_door_key"),
-    ("DoorDecl", "DestinationDoor", "form_door_destination"),
+    ("IntegrationDecl", "Route", "form_integration_route"),
+    ("IntegrationDecl", "Secret", "form_integration_key"),
+    ("IntegrationDecl", "Destination", "form_integration_destination"),
     ("LimitDecl", "ModuleFuelLimit", "form_limit_fuel"),
     ("LimitDecl", "ModuleMemoryLimit", "form_limit_memory"),
     ("LimitDecl", "ModuleCallsLimit", "form_limit_calls"),

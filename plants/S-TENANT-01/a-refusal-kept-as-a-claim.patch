@@ -1,7 +1,7 @@
 check: 48-scope
 line: a node keeps a refusal of the pair as the cluster log's claim of a pair
 by: plantwriter
-why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the door keeps the cluster log's refusal of a pair as well as its found claim, so a pair refused once is refused for the rest of the node's life, though a tenant may claim it later.
+why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the authenticator keeps the cluster log's refusal of a pair as well as its found claim, so a pair refused once is refused for the rest of the node's life, though a tenant may claim it later.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index fe034d4f2..15ed2f508 100644

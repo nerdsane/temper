@@ -37,13 +37,13 @@ The last is the round's control with its bounds lifted, run by the plants harnes
 | `a_refused_claim_starts_nothing` | `budget` | the same | 1 | 6 |
 | `nothing_starts_after_a_run_ended` | `cancel` | `no_call_starts_after_its_run_ended` | 2 | 46 |
 | `a_run_ends_once` | `cancel` | `a_run_has_one_final_outcome` | 2 | 37 |
-| `the_door_decides_each_call_under_what_its_node_adopted` | `removal` | `nothing_goes_to_a_removed_destination` | 1 | 9 |
+| `egress_checks_each_call_under_the_adopted_bundle` | `removal` | `nothing_goes_to_a_removed_destination` | 1 | 9 |
 | `the_spec_takes_a_result_by_its_guard` | `late` | `a_late_outcome_moved_nothing` | 6 | 205 |
 | `a_late_outcome_is_journaled` | `late` | `every_run_ends_in_what_the_journal_says` | 5 | 130 |
 | `unknown_only_when_the_kernel_cannot_yet_tell` (new) | `crash` | `an_unknown_end_is_for_an_earlier_lifes_start` | 2 | 13 |
 | `a_result_is_taken_after_its_final_outcome` (new) | `cancel` | `a_result_is_taken_only_after_the_final_outcome` | 4 | 110 |
 | `nothing_is_sent_once_the_run_ended` (new) | `cancel` | `nothing_is_sent_once_its_run_ended` | 3 | 57 |
-| `the_door_decides_each_send_under_what_its_node_adopted` (new) | `removal` | `nothing_is_sent_to_a_removed_destination` | 3 | 36 |
+| `egress_checks_each_send_under_the_adopted_bundle` (new) | `removal` | `nothing_is_sent_to_a_removed_destination` | 3 | 36 |
 
 The author's twelve take the same steps as in `../module-run`.
 
@@ -71,7 +71,7 @@ The author's twelve take the same steps as in `../module-run`.
 | `sends-to-a-removed-destination-as-in-module-run` (MR-4) | `removal` | `nothing_is_sent_to_a_removed_destination` (3) | fails there with no plant (the round's probe, 3) |
 | `a-reply-is-dropped-by-the-runner-answered-again-as-in-module-run` | `default` | NOT CAUGHT, as there (21 states): with the destination answering again, a second answer makes good the dropped reply, so this model's step is what `a-reply-is-dropped-by-the-runner`'s catch rests on | NOT CAUGHT (21 states) |
 | `only-a-cancel-stops-a-send` (new) | `cancel` | `nothing_is_sent_once_its_run_ended` (3) | (no such rule there) |
-| `the-door-journals-refused-and-sends-anyway` (new) | `removal` | `nothing_is_sent_to_a_removed_destination` (3) | (no such rule there) |
+| `the-egress-journals-refused-and-sends-anyway` (new) | `removal` | `nothing_is_sent_to_a_removed_destination` (3) | (no such rule there) |
 
 So every plant of the round is caught by a property, with a run, and each finding's change is shown to be what its property needs.
 
@@ -80,16 +80,16 @@ The shortest runs, in this model's steps:
 - MR-1, `unknown-while-its-own-life-may-hear`: `Start(0)`, `UnknownEnd(0)`. The life that journaled the start, and may still hear its answer, journals it unknown.
 - MR-2, `take-before-the-final-outcome-commits`: `Start(0)`, `Crash`, `UnknownEnd(0)`, `Take`. The spec takes the result, which `next_of` says would finish, and the journal holds no `Ended` before the `Taken`. A cancel could still end the run failed after it.
 - MR-3, `sends-after-the-run-ended-as-in-module-run`: `Start(0)`, `Cancel`, `Send(0)`. In `only-a-cancel-stops-a-send` the same comes with `EraseOwner` in place of `Cancel`.
-- MR-4, `sends-to-a-removed-destination-as-in-module-run`: `Start(0)`, `RemoveDestination`, `Send(0)`. `the-door-journals-refused-and-sends-anyway` takes the same three steps, with the refusal journaled and the request still received: the ghost reads what reached the destination, not the branch.
+- MR-4, `sends-to-a-removed-destination-as-in-module-run`: `Start(0)`, `RemoveDestination`, `Send(0)`. `the-egress-journals-refused-and-sends-anyway` takes the same three steps, with the refusal journaled and the request still received: the ghost reads what reached the destination, not the branch.
 - MR-5, `a-reply-is-dropped-by-the-runner`: `Start(0)`, `Send(0)`, `Answer(0, Last)`, `End(0)`. The runner takes the last reply and journals nothing, the destination answers no more, and with nothing left to do the run has a start, no end and no final outcome.
 
 ## MR-3 and MR-4: the code, and a question for Sesh
 
-Neither has a path on `main` (`428bc748d`). A calling module is refused at admission: `crates/temper-admission/src/modules.rs:405`, `Interface::of`, "a calling module has no generated door function yet". No move retries, cancels or fails pending work (S-WORK-17). A second version over a deployed one is refused at the route: `crates/temper-api/src/lib.rs:2128-2131`, `new_version_not_checked_yet`. So no destination is ever removed while a call is pending.
+Neither has a path on `main` (`428bc748d`). A calling module is refused at admission: `crates/temper-admission/src/modules.rs:405`, `Interface::of`, "a calling module has no generated egress function yet". No move retries, cancels or fails pending work (S-WORK-17). A second version over a deployed one is refused at the route: `crates/temper-api/src/lib.rs:2128-2131`, `new_version_not_checked_yet`. So no destination is ever removed while a call is pending.
 
-MR-4 is latent beyond calling modules. Each node builds its egress door once, from the doors its app's bundle declared when the node started (`crates/temper-serve/src/bin/temper-serve.rs:1182-1201`, `crates/temper-sim/src/node_work.rs:193`), and nothing builds it again on a deploy. Once a second deploy is allowed, a removed destination stays reachable until the node restarts. `docs/NOT-WIRED.md` has a row for it now, naming evolution-check and deploy-one-node.
+MR-4 is latent beyond calling modules. Each node builds its egress once, from the destinations its app's bundle declared when the node started (`crates/temper-serve/src/bin/temper-serve.rs:1182-1201`, `crates/temper-sim/src/node_work.rs:193`), and nothing builds it again on a deploy. Once a second deploy is allowed, a removed destination stays reachable until the node restarts. `docs/NOT-WIRED.md` has a row for it now, naming evolution-check and deploy-one-node.
 
-MR-4 needs no question: S-EVOLVE-10 says "the door deciding each of its calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused". MR-3 needs one, and the round left it for Sesh. In one sentence: may a calling module's call that is journaled but not yet sent leave after a cancel or the owner's erasure has committed the run's end? Recommended answer: no. The door refuses a send once the run's final outcome is journaled, the holder dropping the instance at that commit, so only a call already on the wire ends unknown, as S-WORK-17 says ("drops its instance"; "an outside call already sent ends unknown"). For an erasure it matters more, since the request is sealed under the erased owner's key (S-MODULE-11, S-LOG-08). This model takes that reading.
+MR-4 needs no question: S-EVOLVE-10 says "the egress adapter deciding each of its calls under the policy its node has adopted (S-DOOR-10), a removed destination answering refused". MR-3 needs one, and the round left it for Sesh. In one sentence: may a calling module's call that is journaled but not yet sent leave after a cancel or the owner's erasure has committed the run's end? Recommended answer: no. The egress adapter refuses a send once the run's final outcome is journaled, the holder dropping the instance at that commit, so only a call already on the wire ends unknown, as S-WORK-17 says ("drops its instance"; "an outside call already sent ends unknown"). For an erasure it matters more, since the request is sealed under the erased owner's key (S-MODULE-11, S-LOG-08). This model takes that reading.
 
 ## Not run
 

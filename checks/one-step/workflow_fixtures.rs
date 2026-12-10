@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, OutcomePaths, Require, Sources, Target};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
+use temper_ir::kinds::integration::{Destination, Integration, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::Policy;
@@ -270,7 +270,7 @@ fn app_of(actions: Vec<Action>) -> App {
             fires: name("Expire"),
         }],
         imports: Vec::new(),
-        doors: vec![Door::Destination(Destination {
+        integrations: vec![Integration::Destination(Destination {
             name: name("payments"),
             deadline: Milliseconds(1),
             honours_keys: true,

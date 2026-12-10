@@ -13,8 +13,8 @@
 //!   writing a file sits in one of those two functions, and each has a caller, so one renamed, or a third beside
 //!   them, is found.
 //!
-//! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
-//! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows; a
+//! What this can't see: bytes sent out through the egress adapter's client, which is egress traffic to clippy and
+//! reaches whatever store a destination names (S-DOOR-01 holds the egress); a read model that is not in rows; a
 //! store a future crate writes by a path these settings don't name; what a name in a pinned line is bound to,
 //! so a local `commit` or `rows_of` above one passes; what one of the named files writes; and a path nothing
 //! may call that was renamed, since a path that resolves to nothing says nothing, which is why what must have

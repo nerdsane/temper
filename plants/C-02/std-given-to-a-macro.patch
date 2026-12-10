@@ -24,11 +24,11 @@ index 00000000..fe49fe24
 +++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1,9 @@
 +//! A planted crate.
-+macro_rules! door {
++macro_rules! authorizer {
 +    ($root:ident) => {
 +        pub fn read_policy() -> Vec<u8> {
 +            $root::fs::read("policy").unwrap_or_default()
 +        }
 +    };
 +}
-+door!(std);
++authorizer!(std);

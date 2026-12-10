@@ -175,4 +175,4 @@ ended after about 0s
       1 node: Max open files 524288 524288 files
       1 serve: listening on :28090
       1 serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer said Applied { position: 3 }
-      1 serve: the door of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")
+      1 serve: the authorizer of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")

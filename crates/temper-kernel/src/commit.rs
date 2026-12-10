@@ -30,7 +30,7 @@
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
 //! A refused caller's reply also holds what that caller reads of it (S-POLICY-06, see [`refusal`](crate::refusal)):
-//! the same request is put to the step and the door once more on the same log, which names what decided it and says
+//! the same request is put to the step and the authorizer once more on the same log, which names what decided it and says
 //! whether this caller may make the move at all, and so may hear what the record's state had to do with it.
 //!
 //! A commit that leaves an intent or a message also sets the actor's one wake-up behind pending work in its transaction,
@@ -65,7 +65,7 @@ use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::integration::Destination;
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -78,7 +78,7 @@ use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema,
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
-    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
+    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, authorize,
 };
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step, step_on_message};
 
@@ -87,8 +87,8 @@ use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, chain_head, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    gives_up, is_actor_of, key_changes, name_at_the_door, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_name, actor_name_of, actor_of_record, claim_commit_key,
+    claim_id, gives_up, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{
     DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
@@ -106,15 +106,15 @@ use crate::log::{
     read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
-    AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
-    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
-    read_door_journal, read_modules,
+    AskedModule, CallLimits, CallsSoFar, EgressEntry, EgressGoAhead, EgressHeard, EgressReply, EgressRequest,
+    FailedCall, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, egress_call_key, put_egress_journal,
+    put_modules, read_egress_journal, read_modules,
 };
 use crate::moved::MoveTold;
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
-use crate::policy::{Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::policy::{Authority, Authorizer, AuthorizerFactory, DecidedBy, PartRequest, PolicyAnswer, PolicyRequest};
 use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
     decided_read_of_nothing, guard_may_read, read_of_nothing,
@@ -173,7 +173,7 @@ pub struct MoveRequest {
     pub record: OpaqueId,
     /// The caller's keys as sent, which the action's schema has not read yet.
     pub input: Vec<(String, Value)>,
-    /// Who it runs as, from the credential the door verified.
+    /// Who it runs as, from the credential the authenticator verified.
     pub principal: Principal,
     /// The caller's idempotency key, which the commit keeps (S-COMMIT-03). A timer's fire carries which arming it
     /// is, and commits under the key that arming stored, which it reads there.
@@ -1110,9 +1110,9 @@ pub struct CommitRecord {
     pub asked_modules: Vec<AskedModule>,
     /// How the module calls asked before it ended (S-COMMIT-05, S-WORK-09).
     pub module_journal: Vec<ModuleEntry>,
-    /// What it journals of a calling module's run's door calls, each journaled before it is sent and again when it ends
+    /// What it journals of a calling module's run's egress calls, each journaled before it is sent and again when it ends
     /// (S-MODULE-11).
-    pub door_journal: Vec<DoorEntry>,
+    pub egress_journal: Vec<EgressEntry>,
     /// The record its move was on, by its type and id, or for a give-up the record whose timer gave up: what its timer
     /// rows arm and cancel, so siblings in one actor each keep their own arming of a timer (S-WORK-01). Nothing for a
     /// kernel move on no record, and for a row of log schema 5, which kept none.
@@ -1203,7 +1203,7 @@ impl CommitRecord {
         put_list(&self.claims, &mut out, |fact, out| fact.put(out))?;
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
-        put_door_journal(&self.door_journal, &mut out)?;
+        put_egress_journal(&self.egress_journal, &mut out)?;
         put_option(self.message_outcome.as_ref(), &mut out, |outcome, out| outcome.put(out))?;
         put_bytes(&self.previous_hash, &mut out)?;
         put_option(self.moved.as_ref(), &mut out, |(record, id), out| {
@@ -1255,7 +1255,7 @@ impl CommitRecord {
         let claims = reader.many(ClaimFact::read)?;
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let (asked_modules, module_journal) = read_modules(&mut reader)?;
-        let door_journal = read_door_journal(&mut reader)?;
+        let egress_journal = read_egress_journal(&mut reader)?;
         let message_outcome = reader.optional(MessageOutcome::read)?;
         let previous_hash = reader.bytes()?;
         // Version 5's row ends here: the one thing version 6 adds is the record the move was on.
@@ -1290,7 +1290,7 @@ impl CommitRecord {
             previous_hash,
             asked_modules,
             module_journal,
-            door_journal,
+            egress_journal,
             moved,
         })
     }
@@ -1776,7 +1776,7 @@ impl LogSoFar {
         self.next_position.checked_sub(1)
     }
 
-    /// This record's value at the last position, which is all the read door takes (S-READ-01).
+    /// This record's value at the last position, which is all the read authorizer takes (S-READ-01).
     fn stored(&self, record: &Name, id: &OpaqueId) -> Option<StoredRecord> {
         Some(StoredRecord {
             record: record.clone(),
@@ -1836,7 +1836,7 @@ struct Stored {
     effect_journal: Vec<EffectEntry>,
     asked_modules: Vec<AskedModule>,
     module_journal: Vec<ModuleEntry>,
-    door_journal: Vec<DoorEntry>,
+    egress_journal: Vec<EgressEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1875,7 +1875,7 @@ impl Stored {
             effect_journal: Vec::new(),
             asked_modules: Vec::new(),
             module_journal: Vec::new(),
-            door_journal: Vec::new(),
+            egress_journal: Vec::new(),
         }
     }
 
@@ -1951,7 +1951,7 @@ impl CommitRecord {
             previous_hash: Vec::new(),
             asked_modules: stored.asked_modules,
             module_journal: stored.module_journal,
-            door_journal: stored.door_journal,
+            egress_journal: stored.egress_journal,
             moved: stored.moved,
         }
     }
@@ -1970,13 +1970,13 @@ pub fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
 }
 
-/// The seam's row of this timer as this request's record arms it: the timer, then the door's name of the record, so
+/// The seam's row of this timer as this request's record arms it: the timer, then the authorizer's name of the record, so
 /// siblings in one actor each have a row of their own (S-WORK-01). A timer's name holds no `/` (`Name::parse`).
 fn seam_row(timer: &Name, request: &MoveRequest) -> String {
     format!(
         "{}/{}",
         timer.as_str(),
-        name_at_the_door(&request.set, request.record.as_str())
+        actor_name(&request.set, request.record.as_str())
     )
 }
 
@@ -2058,11 +2058,11 @@ fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -
 pub struct MoveMachine {
     table: LoadedBundle,
     serving: Serving,
-    door: Option<UnderPolicy>,
+    authorizer: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
     /// How this host loads the bundle of the app an actor runs in, at that actor's start.
     bundle_of: Option<BundleOf>,
-    /// What this holder's start read through the read door came to.
+    /// What this holder's start read through the read authorizer came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
     /// This actor's bare name, from the scope its start was told, which a claim or a grant has to name. An actor in no
     /// app's scope has none, and neither has a machine with no host behind it.
@@ -2080,7 +2080,7 @@ pub struct MoveMachine {
 impl PolicySide for UnderPolicy {
     fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
         let request = PolicyRequest::for_write(asked, &self.authority);
-        self.door.authorize(&request, asked.position)
+        self.authorizer.authorize(&request, asked.position)
     }
 }
 
@@ -2093,7 +2093,7 @@ impl MoveMachine {
         Self {
             table,
             serving,
-            door: None,
+            authorizer: None,
             watch: None,
             bundle_of: None,
             read_at_start: Ok(ReadAnswer::Absent),
@@ -2112,10 +2112,10 @@ impl MoveMachine {
         self
     }
 
-    /// Every move of this machine goes through this door, under these grants.
+    /// Every move of this machine goes through this authorizer, under these grants.
     #[must_use]
-    pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
-        self.door = Some(UnderPolicy { door, authority });
+    pub fn under_policy(mut self, authorizer: Box<dyn Authorizer>, authority: Authority) -> Self {
+        self.authorizer = Some(UnderPolicy { authorizer, authority });
         self
     }
 
@@ -2127,7 +2127,7 @@ impl MoveMachine {
         self
     }
 
-    /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
+    /// Does the read authorizer let this move's principal read what its guard reads of the other records of this actor? It
     /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
     /// (S-READ-01).
     fn guard_reads(&self, declared: &Action, one: &Move, log: &LogSoFar) -> Result<(), RefusedFor> {
@@ -2136,7 +2136,7 @@ impl MoveMachine {
             cause: one.cause,
             now: &one.now,
         };
-        match guard_may_read(&declared.guard, others, &one.principal, at, self.door.as_ref()) {
+        match guard_may_read(&declared.guard, others, &one.principal, at, self.authorizer.as_ref()) {
             GuardRead::Allowed => Ok(()),
             GuardRead::Refused => Err(RefusedFor::PolicyRefused),
             GuardRead::Undecided { why } => Err(RefusedFor::EngineError { why }),
@@ -2148,14 +2148,14 @@ impl MoveMachine {
         &self,
         under: &UnderPolicy,
         (declared, one, log): (&Action, &Move, &LogSoFar),
-        ask: impl Fn(&dyn PolicyDoor, &PolicyRequest) -> R,
+        ask: impl Fn(&dyn Authorizer, &PolicyRequest) -> R,
         goes_on: impl Fn(&R) -> bool,
     ) -> R {
         let stands = log.stored(&declared.record, &one.record);
         let fields = stands.as_ref().map(|stored| &stored.fields);
         asked_first(
             self.table.table(),
-            (under.door.as_ref(), &under.authority),
+            (under.authorizer.as_ref(), &under.authority),
             (declared, one, &log.records, fields),
             ask,
             goes_on,
@@ -2164,7 +2164,7 @@ impl MoveMachine {
 
     /// What this request can be told before its step, on nothing of any record: what it asks is no move of this app, or
     /// the policy doesn't let its caller make it (Sesh, decision 99, S-POLICY-06). Whatever it is told here it is told
-    /// whatever its record has come to. Otherwise, this is the move. A machine no host has handed a door has no statements
+    /// whatever its record has come to. Otherwise, this is the move. A machine no host has handed an authorizer has no statements
     /// to ask, and goes on to the end of its step, which moves nothing.
     fn policy_first(
         &self,
@@ -2183,13 +2183,13 @@ impl MoveMachine {
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
             why: format!("{why:?}"),
         })?;
-        let Some(under) = &self.door else {
+        let Some(under) = &self.authorizer else {
             return Ok(one);
         };
         let said = self.policy_says_first(
             under,
             (declared, &one, log),
-            |door, asked| door.decide(asked),
+            |authorizer, asked| authorizer.decide(asked),
             |said| *said == PolicyAnswer::Permit,
         );
         match said {
@@ -2200,7 +2200,7 @@ impl MoveMachine {
     }
 
     /// The last of a move's step: what the app's policy says of each record it wrote. A machine no host has handed a
-    /// door moves nothing.
+    /// authorizer moves nothing.
     fn ask_policy(
         &self,
         one: &Move,
@@ -2208,12 +2208,12 @@ impl MoveMachine {
         moved: Moved,
         position: u64,
     ) -> Result<AuthorizedMove, RefusedFor> {
-        let Some(under) = &self.door else {
+        let Some(under) = &self.authorizer else {
             return Err(RefusedFor::EngineError {
-                why: String::from("no host has handed this machine a policy door"),
+                why: String::from("no host has handed this machine an authorizer"),
             });
         };
-        through_the_door(moved, records, one, position, under).map_err(|stopped| match stopped {
+        authorize(moved, records, one, position, under).map_err(|stopped| match stopped {
             NotAuthorized::Refused => RefusedFor::PolicyRefused,
             NotAuthorized::Undecided { why } => RefusedFor::EngineError { why },
         })
@@ -2239,9 +2239,9 @@ pub trait MoveTable: Send + 'static {
     fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
         Ok(Self::table())
     }
-    /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
-    /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
-    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+    /// The authorizer this app's moves and reads go through and the grants it reads. A machine with none is decided by
+    /// no statement, so `checks/49-read-authorization` refuses a crate of a node's that serves a table without one.
+    fn policy() -> Option<(Box<dyn Authorizer>, Authority)> {
         None
     }
     /// What hears this machine's moves.
@@ -2263,28 +2263,28 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
         moves.watch = T::watch();
         moves.bundle_of = Some(BundleOf(T::bundle_of));
         let moves = match T::policy() {
-            Some((door, authority)) => moves.under_policy(door, authority),
+            Some((authorizer, authority)) => moves.under_policy(authorizer, authority),
             None => moves,
         };
         PlatformMachine::beside(ServedMachine::serving_only(moves))
     }
 }
 
-/// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
-/// here, where a machine holds its door (decision 99).
+/// The app's policy as it is asked of a record that isn't there ([`Authorizer::of_nothing`]). It is an authorizer, so it is held
+/// here, where a machine holds its authorizer (decision 99).
 #[derive(Clone, Copy, Debug)]
-pub struct DoorOfNothing<'a>(&'a dyn PolicyDoor);
+pub struct StatelessAuthorizer<'a>(&'a dyn Authorizer);
 
-impl<'a> DoorOfNothing<'a> {
-    /// This door, as the one that answers for a record that isn't there.
+impl<'a> StatelessAuthorizer<'a> {
+    /// This authorizer, as the one that answers for a record that isn't there.
     #[must_use]
-    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
-        Self(door)
+    pub const fn new(authorizer: &'a dyn Authorizer) -> Self {
+        Self(authorizer)
     }
 
-    /// The door that answers for a record that isn't there.
+    /// The authorizer that answers for a record that isn't there.
     #[must_use]
-    pub const fn door(self) -> &'a dyn PolicyDoor {
+    pub const fn authorizer(self) -> &'a dyn Authorizer {
         self.0
     }
 }
@@ -2319,34 +2319,34 @@ pub fn guard_holds(
 
 /// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
 /// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
-/// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
+/// so this can be asked first, and one that reads a record that isn't there holds nothing ([`Authorizer::of_nothing`]). A
 /// first move is about what it would make, so what's asked of it never looks at whether something is there: nothing, and
 /// only if that lets no one through, what the step makes of it as if nothing were, or if the step refuses that, nothing
 /// still. So a statement of a first move reads what it would make, as it did after the step, and its answer says nothing of
 /// the record.
 pub fn asked_first<R>(
     table: &TransitionTable,
-    (door, authority): (&dyn PolicyDoor, &Authority),
+    (authorizer, authority): (&dyn Authorizer, &Authority),
     (declared, one, records, stands): (&Action, &Move, &ActorRecords, Option<&BTreeMap<Name, Value>>),
-    ask: impl Fn(&dyn PolicyDoor, &PolicyRequest) -> R,
+    ask: impl Fn(&dyn Authorizer, &PolicyRequest) -> R,
     goes_on: impl Fn(&R) -> bool,
 ) -> R {
     let stands = stands.filter(|_| !matches!(declared.sources, Sources::Absent | Sources::Imported));
     if let Some(fields) = stands {
         return ask(
-            door,
+            authorizer,
             &PolicyRequest::before_its_step(one, declared, Some(fields), authority),
         );
     }
     let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
-    let said = ask(door.of_nothing().door(), &of_nothing);
+    let said = ask(authorizer.of_nothing().authorizer(), &of_nothing);
     if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
         return said;
     }
     let without = records.without(&declared.record, &one.record);
     match step(table, &without, one) {
         StepOutcome::Applied(moved) => ask(
-            door,
+            authorizer,
             &PolicyRequest::for_move(one, declared, &without, &moved, authority),
         ),
         StepOutcome::Refused(_) => said,
@@ -2354,7 +2354,7 @@ pub fn asked_first<R>(
 }
 
 /// The move this request asks of this action, if its action's closed schema takes its input. It is public so that
-/// whatever asks the door again of a commit (the DST suite's `inv_door`) builds the move as the machine does, from the
+/// whatever asks the authorizer again of a commit (the DST suite's `inv_authz`) builds the move as the machine does, from the
 /// request its caller sent, and copies none of it.
 pub fn move_of(
     app: &App,
@@ -2393,10 +2393,10 @@ pub fn move_of(
 }
 
 impl MoveMachine {
-    /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
+    /// From its next move on its authorizer decides under these grants (S-POLICY-04). A machine with no authorizer has nothing to
     /// read them.
     pub(crate) fn decides_under(&mut self, authority: Authority) {
-        if let Some(under) = &mut self.door {
+        if let Some(under) = &mut self.authorizer {
             under.authority = authority;
         }
     }
@@ -2411,27 +2411,28 @@ impl MoveMachine {
     }
 
     /// From here on this serves what the app's pointer names at this position, with this table if that is another
-    /// bundle than the one it serves. The door was made over the old table, so it goes with it: a door left behind is
+    /// bundle than the one it serves. The authorizer was made over the old table, so it goes with it: an authorizer left behind is
     /// the old bundle's forbid deciding on (S-POLICY-01, L2-112).
     pub(crate) fn serve_under(
         &mut self,
         serving: Serving,
         table: Option<LoadedBundle>,
-        (doors, running): (&impl MakesDoors, &RunningScope),
+        (authorizers, running): (&impl AuthorizerFactory, &RunningScope),
     ) {
         if let Some(table) = table {
             self.table = table;
             // What its host would load at its start is what it was started with, and the node has read past that.
             self.bundle_of = None;
-            if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
-                under.door = Box::new(doors.door_of_bundle(&serving.bundle, self.table.app(), &actor.app()));
+            if let (Some(under), RunningScope::Actor(actor)) = (&mut self.authorizer, running) {
+                under.authorizer =
+                    Box::new(authorizers.authorizer_for_bundle(&serving.bundle, self.table.app(), &actor.app()));
             }
         }
         self.serving = serving;
     }
 
     /// What this bundle's converters take of this log, by the bundle each record was last written under, as one move
-    /// through the door, for the commit that fills its next position. A record no converter takes stays as it is.
+    /// through the authorizer, for the commit that fills its next position. A record no converter takes stays as it is.
     fn conversions(&self, position: u64, log: &LogSoFar, now: &Time) -> Result<Option<AuthorizedMove>, MachineError> {
         if log.converts.is_empty() {
             return Ok(None);
@@ -2463,14 +2464,14 @@ impl MoveMachine {
             principal: asked.principal,
             cause: Cause::Request,
         };
-        let Some(under) = &self.door else {
+        let Some(under) = &self.authorizer else {
             return Err(MachineError(String::from(
-                "no host has handed this machine a door, and a conversion passes through one",
+                "no host has handed this machine an authorizer, and a conversion passes through one",
             )));
         };
-        through_the_door(moved, &log.records, &one, position, under)
+        authorize(moved, &log.records, &one, position, under)
             .map(Some)
-            .map_err(|why| MachineError(format!("the door stopped a conversion: {why:?}")))
+            .map_err(|why| MachineError(format!("the authorizer stopped a conversion: {why:?}")))
     }
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
@@ -2555,7 +2556,7 @@ impl MoveMachine {
         // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
         // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)). Whether the
         // log wrote that record is asked of what it wrote, as `may_hold` asks, so no record leaves the fold here but
-        // through the door (S-READ-01).
+        // through the authorizer (S-READ-01).
         let first_move = matches!(
             declared.sources,
             Sources::Absent | Sources::Imported | Sources::Opening(_)
@@ -2651,7 +2652,7 @@ impl MoveMachine {
     }
 
     /// May the caller of this request hear how far its log has come, of a refusal for this? What couldn't be put to the
-    /// policy says so only to a caller the read door would let read what it names: a record of its action's type, or of
+    /// policy says so only to a caller the read authorizer would let read what it names: a record of its action's type, or of
     /// any type if it has no action. A registry's log is the kernel's, and says nothing to anyone. The rest are the
     /// reply's to say, [`RefusedFor::says_how_far_its_log_is`] of what a caller hears.
     fn may_hear_how_far(&self, reason: &RefusedFor, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
@@ -2672,12 +2673,12 @@ impl MoveMachine {
             .map(|declared| &declared.record);
         let may_read = |record: &Name| match log.stored(record, &request.record) {
             Some(stored) => matches!(
-                AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()),
+                AuthorizedRead::mint(stored, &request.principal, at, self.authorizer.as_ref()),
                 Minted::Read(_)
             ),
             None => {
                 let named = (record, &request.record);
-                read_of_nothing(named, &request.principal, at, self.door.as_ref()) == ReadOfNothing::MayHear
+                read_of_nothing(named, &request.principal, at, self.authorizer.as_ref()) == ReadOfNothing::MayHear
             }
         };
         let types = self.table.app().records.iter().map(|record| &record.name);
@@ -2707,7 +2708,7 @@ impl MoveMachine {
 
     /// The actor's records whole at the position its log stands at, for a simulation (S-READ-10): read as a read of
     /// one record reads them, each as this bundle's converters map it, and nothing of that is kept. An ask that names a
-    /// reader is answered them only if the door lets that reader read every one of them, every field.
+    /// reader is answered them only if the authorizer lets that reader read every one of them, every field.
     fn run_snapshot(&self, asked: &SnapshotAsk, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let mut log = LogSoFar::read(self.table.app(), txn)?;
         let now = log.commit_time(txn.now());
@@ -2726,7 +2727,7 @@ impl MoveMachine {
             });
             let withheld = each.any(|stored| {
                 let fields = stored.fields.len();
-                match AuthorizedRead::mint(stored, reader, at, self.door.as_ref()) {
+                match AuthorizedRead::mint(stored, reader, at, self.authorizer.as_ref()) {
                     Minted::Read(read) => read.fields().len() != fields,
                     Minted::Refused | Minted::Undecided { .. } => true,
                 }
@@ -2914,11 +2915,11 @@ impl MoveMachine {
         })
     }
 
-    /// What a move's follow-ons are keyed by: the sending actor, by its own name, which for an app's record is what the door
+    /// What a move's follow-ons are keyed by: the sending actor, by its own name, which for an app's record is what the authorizer
     /// names it, of its type and its id. One id may name records of several types, each in an actor of its own (decision
     /// 164 (s)), and two of them committing at one place under one key would otherwise send one key twice, which their
     /// receiver takes as one message's repeat (DST findings 173). A machine with no host behind it has no name of its own,
-    /// so it takes the door's name of its record; a move of no action this bundle declares sends nothing.
+    /// so it takes its record's canonical actor name; a move of no action this bundle declares sends nothing.
     fn sender_of(&self, request: &MoveRequest) -> String {
         if let Some(me) = &self.own_name {
             return me.clone();
@@ -2926,7 +2927,7 @@ impl MoveMachine {
         let app = self.table.app();
         app.action(&request.set, &request.action).map_or_else(
             || String::from(request.record.as_str()),
-            |declared| actor_at_the_door(app, &declared.record, &request.record),
+            |declared| actor_name_of(app, &declared.record, &request.record),
         )
     }
 
@@ -2941,7 +2942,7 @@ impl MoveMachine {
         stray.map(|one| one.record.clone())
     }
 
-    /// The same of a move, whose record's actor has the name the door gives it (DST findings 171).
+    /// The same of a move, whose record's actor has its canonical name (DST findings 171).
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action))
         else {
@@ -3051,7 +3052,7 @@ impl MoveMachine {
             }
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
-                // What the door let through is for this position and no other.
+                // What the authorizer let through is for this position and no other.
                 if moved.position() != position {
                     return Err(MachineError(format!(
                         "a move was authorized for position {}, not {position}",
@@ -3092,7 +3093,7 @@ impl MoveMachine {
                 }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                // The door's name of this record's actor, of its type and its id, tells apart what two actors' commits
+                // The authorizer's name of this record's actor, of its type and its id, tells apart what two actors' commits
                 // leave, two records of two types under one id among them (DST findings 173).
                 let sender = self.sender_of(request);
                 let steps = (0_u64..).zip(moved.follow_ons());
@@ -3253,46 +3254,46 @@ impl MoveMachine {
                 self.module_call_ended(position, log, entry, txn)?;
                 Ok(Vec::new())
             }
-            EffectAsk::DoorCall {
+            EffectAsk::EgressCall {
                 key,
                 place,
                 request,
                 epoch,
                 instructions,
             } => self
-                .door_call(position, log, (&key, place), (&request, epoch, instructions), txn)?
+                .egress_call(position, log, (&key, place), (&request, epoch, instructions), txn)?
                 .to_bytes(),
-            EffectAsk::DoorEnded { key, place, heard } => self
-                .door_call_ended(position, log, (&key, place), heard, txn)?
+            EffectAsk::EgressEnded { key, place, heard } => self
+                .egress_call_ended(position, log, (&key, place), heard, txn)?
                 .to_bytes(),
         }
     }
 
-    /// A calling module's run asks for its door call at this place (S-MODULE-11). Only the holder of the epoch it runs under
+    /// A calling module's run asks for its egress call at this place (S-MODULE-11). Only the holder of the epoch it runs under
     /// may go on. A place its journal holds a reply for is handed that reply back, and nothing is sent, unless the request
     /// asked there now differs from the one journaled, which ends the run failed with nothing sent. A place with a start and
     /// no end belongs to a life that is gone, since a life never asks a place twice, so it ends unknown here and is never
     /// sent again blind. At the next place, past its most calls the run ends failed with no result, its earlier calls'
     /// effects standing (S-MODULE-09); to a destination its contract does not declare, the call is journaled refused and
     /// nothing leaves; otherwise its start is journaled, with the request's digest, and the rechecked reply is the go-ahead.
-    fn door_call(
+    fn egress_call(
         &mut self,
         position: u64,
         log: LogSoFar,
         (key, place): (&str, u32),
-        (request, epoch, instructions): (&DoorRequest, u64, Count),
+        (request, epoch, instructions): (&EgressRequest, u64, Count),
         txn: &mut impl Txn,
-    ) -> Result<DoorGoAhead, MachineError> {
+    ) -> Result<EgressGoAhead, MachineError> {
         let Some(run) = log.calls.in_flight(key).cloned() else {
-            return Ok(DoorGoAhead::Stop);
+            return Ok(EgressGoAhead::Stop);
         };
         let app = self.table.app();
         let calling = app.module_contracts.iter().find(|one| one.name == run.module);
         let Some(ModuleForm::Calling { destinations }) = calling.map(|one| one.form.clone()) else {
-            return Ok(DoorGoAhead::Stop);
+            return Ok(EgressGoAhead::Stop);
         };
         if epoch != txn.epoch() {
-            return Ok(DoorGoAhead::Stop);
+            return Ok(EgressGoAhead::Stop);
         }
         let digest = request.digest();
         let ended_failed = |why| ModuleEntry {
@@ -3302,31 +3303,31 @@ impl MoveMachine {
             instructions,
         };
         let at = usize::try_from(place).unwrap_or(usize::MAX);
-        if let Some(journaled) = run.door.get(at) {
+        if let Some(journaled) = run.egress.get(at) {
             if journaled.digest != digest {
                 self.module_call_ended(position, log, ended_failed(FailedCall::RequestDiffered), txn)?;
-                return Ok(DoorGoAhead::Stop);
+                return Ok(EgressGoAhead::Stop);
             }
             if let Some(reply) = &journaled.reply {
-                return Ok(DoorGoAhead::Reply(reply.clone()));
+                return Ok(EgressGoAhead::Reply(reply.clone()));
             }
-            let ended = DoorEntry::Ended {
+            let ended = EgressEntry::Ended {
                 key: run.asked.key.clone(),
                 place,
-                reply: DoorReply::Unknown,
+                reply: EgressReply::Unknown,
             };
-            self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
-            return Ok(DoorGoAhead::Reply(DoorReply::Unknown));
+            self.journal_egress(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+            return Ok(EgressGoAhead::Reply(EgressReply::Unknown));
         }
-        if at != run.door.len() {
-            return Ok(DoorGoAhead::Stop);
+        if at != run.egress.len() {
+            return Ok(EgressGoAhead::Stop);
         }
         let Count(most) = CallLimits::for_module(app, &run.module).calls;
         if u64::from(place) >= most {
             self.module_call_ended(position, log, ended_failed(FailedCall::PastMostCalls), txn)?;
-            return Ok(DoorGoAhead::Stop);
+            return Ok(EgressGoAhead::Stop);
         }
-        let started = DoorEntry::Started {
+        let started = EgressEntry::Started {
             key: run.asked.key.clone(),
             place,
             digest,
@@ -3334,81 +3335,81 @@ impl MoveMachine {
         };
         let declared = destination_named(app, &request.destination);
         if !destinations.contains(&request.destination) || declared.is_none() {
-            let refused = DoorEntry::Ended {
+            let refused = EgressEntry::Ended {
                 key: run.asked.key.clone(),
                 place,
-                reply: DoorReply::Refused,
+                reply: EgressReply::Refused,
             };
-            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
-            return Ok(DoorGoAhead::Reply(DoorReply::Refused));
+            self.journal_egress(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(EgressGoAhead::Reply(EgressReply::Refused));
         }
         // A module admitted under IR 18 or before that asks for a key names no place for it, and no bundle says one now
         // (S-DOOR-10), so nothing is sent, and the journal says why.
         if !request.old_form_keys.is_empty() {
-            let refused = DoorEntry::Ended {
+            let refused = EgressEntry::Ended {
                 key: run.asked.key.clone(),
                 place,
-                reply: DoorReply::KeyWithoutMiddleware,
+                reply: EgressReply::KeyWithoutMiddleware,
             };
-            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
-            return Ok(DoorGoAhead::Reply(DoorReply::KeyWithoutMiddleware));
+            self.journal_egress(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(EgressGoAhead::Reply(EgressReply::KeyWithoutMiddleware));
         }
-        let go = DoorGoAhead::Send {
-            key: door_call_key(&run.asked.key, place)?,
+        let go = EgressGoAhead::Send {
+            key: egress_call_key(&run.asked.key, place)?,
             deadline: deadline_of(declared),
         };
-        self.journal_door(position, log, &run, (b'c', place), alloc::vec![started], txn)?;
+        self.journal_egress(position, log, &run, (b'c', place), alloc::vec![started], txn)?;
         Ok(go)
     }
 
-    /// A run's door call at this place ended as its node heard it, so its end is journaled, the reply decoded as the module
+    /// A run's egress call at this place ended as its node heard it, so its end is journaled, the reply decoded as the module
     /// reads it, and the module is handed what the journal holds. A call already ended, by a later life that found it with no
     /// end, is handed what that journaled. A run that has ended, or a place it never started, is not to go on.
-    fn door_call_ended(
+    fn egress_call_ended(
         &mut self,
         position: u64,
         log: LogSoFar,
         (key, place): (&str, u32),
-        heard: DoorHeard,
+        heard: EgressHeard,
         txn: &mut impl Txn,
-    ) -> Result<DoorGoAhead, MachineError> {
+    ) -> Result<EgressGoAhead, MachineError> {
         let Some(run) = log.calls.in_flight(key).cloned() else {
-            return Ok(DoorGoAhead::Stop);
+            return Ok(EgressGoAhead::Stop);
         };
         let at = usize::try_from(place).unwrap_or(usize::MAX);
-        let Some(journaled) = run.door.get(at) else {
-            return Ok(DoorGoAhead::Stop);
+        let Some(journaled) = run.egress.get(at) else {
+            return Ok(EgressGoAhead::Stop);
         };
         if let Some(reply) = &journaled.reply {
-            return Ok(DoorGoAhead::Reply(reply.clone()));
+            return Ok(EgressGoAhead::Reply(reply.clone()));
         }
         let reply = heard.as_the_module_reads_it();
-        let ended = DoorEntry::Ended {
+        let ended = EgressEntry::Ended {
             key: run.asked.key.clone(),
             place,
             reply: reply.clone(),
         };
-        self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
-        Ok(DoorGoAhead::Reply(reply))
+        self.journal_egress(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+        Ok(EgressGoAhead::Reply(reply))
     }
 
-    /// One bookkeeping commit about a run's door call, as the platform (S-AUTH-07), holding what these say and nothing else.
-    fn journal_door(
+    /// One bookkeeping commit about a run's egress call, as the platform (S-AUTH-07), holding what these say and nothing else.
+    fn journal_egress(
         &mut self,
         position: u64,
         mut log: LogSoFar,
         run: &WaitingCall,
         (step, place): (u8, u32),
-        journal: Vec<DoorEntry>,
+        journal: Vec<EgressEntry>,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
-        log.calls.door_calls(&journal, time_ms);
+        log.calls.egress_calls(&journal, time_ms);
         log.wake_due = log.next_outside_wake(self.table.app());
         let key = CommitKey::Kernel(effect_step_key(&run.asked.key, step, place)?);
         let mut stored = Stored::at(key, commit_time, log.next_due());
-        stored.door_journal = journal;
+        stored.egress_journal = journal;
         stored.caused_by = Some(run.position);
         let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
         let request = kernel_request(run.trace_context.clone())?;
@@ -3805,7 +3806,7 @@ impl MoveMachine {
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it, and these are the end of that
     /// log: from them if they hold its record, and otherwise from a fold of every row, so absent comes only from a fold
-    /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one door,
+    /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one authorizer,
     /// decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads comes from
     /// what decided that and what the app declares (S-POLICY-06). That a record isn't there, and how far its log has
     /// come, goes only to a caller the policy would let read one (Sesh, decision 99).
@@ -3841,8 +3842,13 @@ impl MoveMachine {
         };
         let named = (&request.record, &request.id);
         let reply = match log.stored(&request.record, &request.id) {
-            Some(stored) => ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref())),
-            None => match read_of_nothing(named, &request.principal, at, self.door.as_ref()) {
+            Some(stored) => ReadReply::of(AuthorizedRead::mint(
+                stored,
+                &request.principal,
+                at,
+                self.authorizer.as_ref(),
+            )),
+            None => match read_of_nothing(named, &request.principal, at, self.authorizer.as_ref()) {
                 ReadOfNothing::MayHear => ReadReply::Absent {
                     position: log.last_position(),
                 },
@@ -3852,7 +3858,7 @@ impl MoveMachine {
         };
         let told = matches!(reply, ReadReply::Refused).then(|| {
             let stored = log.stored(&request.record, &request.id);
-            let said = self.door.as_ref().map(|under| match stored {
+            let said = self.authorizer.as_ref().map(|under| match stored {
                 Some(stored) => decided_read(stored, &request.principal, at, under),
                 None => decided_read_of_nothing(named, &request.principal, at, under),
             });
@@ -3883,8 +3889,8 @@ impl MoveMachine {
         Ok(WhoClaimed::answer_to_bytes(log.claims.holder_of(&asked.slot))?)
     }
 
-    /// Whether the record a value's registry actor named holds that value now, in what the door lets the caller read of
-    /// it: its id if so, and none if the door lets the caller read none of the record or not the key's fields, since
+    /// Whether the record a value's registry actor named holds that value now, in what the authorizer lets the caller read of
+    /// it: its id if so, and none if the authorizer lets the caller read none of the record or not the key's fields, since
     /// naming it would say what those fields hold (S-READ-01). The registry keeps each value to one record (S-COMMIT-04),
     /// so no other record of this actor is read. It writes nothing.
     fn run_who_holds(&self, asked: &WhoHolds, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
@@ -3901,7 +3907,7 @@ impl MoveMachine {
         let Some(stored) = log.stored(&asked.record, &asked.id) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
-        let Minted::Read(read) = AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) else {
+        let Minted::Read(read) = AuthorizedRead::mint(stored, &asked.principal, at, self.authorizer.as_ref()) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
         let holds = keys.iter().any(|key| asked.holds_it(key, read.fields()));
@@ -3914,7 +3920,7 @@ impl MoveMachine {
     fn run_range(&self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let asked = CommitRange::from_bytes(request)?;
         let now = Time(Int::of_count(txn.now()));
-        let may_read = self.door.as_ref().is_some_and(|under| {
+        let may_read = self.authorizer.as_ref().is_some_and(|under| {
             let read = PartRequest::for_part(
                 &asked.principal,
                 Cause::Request,
@@ -3922,7 +3928,7 @@ impl MoveMachine {
                 AppPart::Commits,
                 &under.authority,
             );
-            under.door.part_readable(&read) == PolicyAnswer::Permit
+            under.authorizer.part_readable(&read) == PolicyAnswer::Permit
         });
         if !may_read {
             return Ok(alloc::vec![b'x']);
@@ -3934,18 +3940,18 @@ impl MoveMachine {
     /// What the app's policy says of this move, by name, on the log it was refused on: what it said first, and if that
     /// let it through, what it said of what the step left, which a move the step refused has none of.
     fn decided_of(&self, one: &Move, declared: &Action, log: &LogSoFar) -> Option<DecidedBy> {
-        let under = self.door.as_ref()?;
+        let under = self.authorizer.as_ref()?;
         let first = self.policy_says_first(
             under,
             (declared, one, log),
-            |door, asked| door.decided_by(asked),
+            |authorizer, asked| authorizer.decided_by(asked),
             |said| *said == DecidedBy::Permit,
         );
         if first != DecidedBy::Permit {
             return Some(first);
         }
         Some(match step(self.table.table(), &log.records, one) {
-            StepOutcome::Applied(moved) => under.door.decided_by(&PolicyRequest::for_move(
+            StepOutcome::Applied(moved) => under.authorizer.decided_by(&PolicyRequest::for_move(
                 one,
                 declared,
                 &log.records,
@@ -3987,7 +3993,7 @@ impl MoveMachine {
     }
 
     /// One page of a record's history (S-READ-05), of the log as this transaction sees it, which it leaves as it found
-    /// it. Each page gets its own one decision at the door, for this caller on the record at the log's last position,
+    /// it. Each page gets its own one decision at the authorizer, for this caller on the record at the log's last position,
     /// whatever cursor it comes with, so one who lost access is refused, and one who may read now reads every move.
     fn run_history(&self, asked: &HistoryRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
@@ -4008,21 +4014,21 @@ impl MoveMachine {
             )),
         };
         let reply = match log.stored(&asked.record, &asked.id) {
-            Some(stored) => match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
+            Some(stored) => match AuthorizedRead::mint(stored, &asked.principal, at, self.authorizer.as_ref()) {
                 Minted::Read(read) => history_page(asked, &read, &now, txn)?,
                 Minted::Refused => {
                     let stored = log.stored(&asked.record, &asked.id);
-                    let said = stored.zip(self.door.as_ref());
+                    let said = stored.zip(self.authorizer.as_ref());
                     refused(said.map(|(stored, under)| decided_read(stored, &asked.principal, at, under)))
                 }
                 Minted::Undecided { .. } => HistoryReply::Undecided,
             },
-            None => match read_of_nothing(named, &asked.principal, at, self.door.as_ref()) {
+            None => match read_of_nothing(named, &asked.principal, at, self.authorizer.as_ref()) {
                 ReadOfNothing::MayHear => HistoryReply::Absent {
                     position: log.last_position(),
                 },
                 ReadOfNothing::Refused => {
-                    let under = self.door.as_ref();
+                    let under = self.authorizer.as_ref();
                     refused(under.map(|under| decided_read_of_nothing(named, &asked.principal, at, under)))
                 }
                 ReadOfNothing::Undecided => HistoryReply::Undecided,
@@ -4434,15 +4440,15 @@ impl MoveMachine {
 impl ActorMachine for MoveMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
 
-    /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
-    /// loaded has no door to make, and `recovered` says why.
-    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+    /// A machine made with its authorizer keeps it. The authorizer is over the bundle this actor's app serves, so what can't be
+    /// loaded has no authorizer to make, and `recovered` says why.
+    fn answers_through(&mut self, authorizers: &impl AuthorizerFactory, running: &RunningScope) {
         if self.load_bundle(Some(running)).is_err() {
             return;
         }
-        if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
-            self.door = Some(UnderPolicy::of_the_host_bundle(
-                doors,
+        if let (None, RunningScope::Actor(actor)) = (&self.authorizer, running) {
+            self.authorizer = Some(UnderPolicy::of_the_host_bundle(
+                authorizers,
                 &self.serving.bundle,
                 self.table.app(),
                 &actor.app(),
@@ -4450,9 +4456,9 @@ impl ActorMachine for MoveMachine {
         }
     }
 
-    /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
+    /// Loads the app's bundle, and reads through the read authorizer, as the platform: the record the end of its log wrote
     /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
-    /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
+    /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the authorizer works (S-CLUSTER-03).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         self.load_bundle(running)?;
         let actor = match running {
@@ -4460,7 +4466,7 @@ impl ActorMachine for MoveMachine {
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
         self.own_name = actor.map(|actor| String::from(actor.actor().as_str()));
-        // Its app's index holds copies, which its first read would ask the door of as the kernel's own records: its start
+        // Its app's index holds copies, which its first read would ask the authorizer of as the kernel's own records: its start
         // reads the end of its log, as a control actor's does (S-CLUSTER-06), and its first list folds the rest.
         if self.own_name.as_deref() == Some(index::INDEX_ACTOR) {
             self.read_at_start = match commits_of_the_tail(txn) {
@@ -4508,7 +4514,7 @@ impl ActorMachine for MoveMachine {
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
-                // The door decided, which shows it works as well as any answer (S-CLUSTER-03).
+                // The authorizer decided, which shows it works as well as any answer (S-CLUSTER-03).
                 ReadOutcome::Failed {
                     code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
                     ..
@@ -4526,9 +4532,9 @@ impl ActorMachine for MoveMachine {
     /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent or refused, and
     /// a move that the policy refuses, a move that isn't a first move, or a first move the step refuses, gets that
     /// refusal. What tried to leave something goes to the actor, which claims as ever. So does what the step lets through
-    /// to the policy door when no host has handed this machine one: only the actor can ask it. A first move that names
+    /// to the authorizer when no host has handed this machine one: only the actor can ask it. A first move that names
     /// the claims it needs tried to leave a record too, and stopped only to name them: their ids hold the epoch and the
-    /// position of the actor that will commit it, which no door has, so it goes to the actor as well. An app's index is
+    /// position of the actor that will commit it, which no authorizer has, so it goes to the actor as well. An app's index is
     /// never told on nothing: it is a view of its app's records, caught up from their logs by passes that begin only once
     /// a node takes it up, so an index with no files has caught up with nothing, and an empty list from it would say an
     /// app with records holds none. Whatever is asked of it goes to the actor, whose take-up begins the pass
@@ -4550,7 +4556,7 @@ impl ActorMachine for MoveMachine {
             Ok(Ok(MoveReply::Refused { reason })) => Some(reason),
             _ => None,
         };
-        let policy_decides = self.door.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
+        let policy_decides = self.authorizer.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
         let to_the_actor = nothing.wrote || matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
         (!policy_decides && !to_the_actor).then_some(reply).transpose()
     }

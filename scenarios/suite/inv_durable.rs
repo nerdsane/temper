@@ -6,7 +6,7 @@
 //! actor and log position it reflects", and absent is never built from an error).
 //!
 //! It names S-COMMIT-02 on another hand's plant it catches (run/unit-notes/suite-coverage.md):
-//! plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch, by the plant writer, where a door takes a failed listing
+//! plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch, by the plant writer, where a request handler takes a failed listing
 //! of an actor's files as one that found none, and a write on a record that exists is refused as of no such record at no
 //! position. On work/suite-reads-defer-4 with it, seeds 0-63 on ws-8: this broke first at seeds 2, 6, 15, 22, 28, 36, 50,
 //! 60 and 62, and on none of the 64 without it.

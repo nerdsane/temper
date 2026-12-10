@@ -210,7 +210,7 @@ impl StorageJournal {
             return Ok(false);
         }
         match id {
-            IoId::Messaging(_) | IoId::Door(_) => Ok(false),
+            IoId::Messaging(_) | IoId::Listing(_) => Ok(false),
             IoId::Core(req) => {
                 let host = c.nodes.get(&n).ok_or("node not booted")?;
                 let check = matches!(

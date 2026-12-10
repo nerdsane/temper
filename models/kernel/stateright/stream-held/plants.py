@@ -76,8 +76,8 @@ PLANTS = [
           [(M, RESUME, "                    next.seen = vec![0; s.seen.len()];")],
           "reorder: a reconnect with a position replays from the start (S-READ-06, each item once in log order); aimed here at the new resume"),
     Plant("a-record-is-decided-once-at-its-first-item", "check --size=default",
-          [(M, "                if self.door_allows(s) {\n                    next.wire.push(Item { actor, position });",
-            "                if self.door_allows(s) || s.delivered.iter().any(|item| item.actor == actor) {\n                    next.wire.push(Item { actor, position });")],
+          [(M, "                if self.policy_allows(s) {\n                    next.wire.push(Item { actor, position });",
+            "                if self.policy_allows(s) || s.delivered.iter().any(|item| item.actor == actor) {\n                    next.wire.push(Item { actor, position });")],
           "SPEC's planted defect, per record: an actor's items are decided once, at its first item, and never again (S-READ-06); aimed here at the wire"),
     Plant("deliver-ahead-of-the-feed", "check --size=default",
           [(M, "                if s.seen[i] >= s.fed[i] {\n                    return None;\n                }\n                let position",
@@ -91,11 +91,11 @@ PLANTS = [
           [(M, """                if s.wait_answer.is_some() || s.confirmed[0] == 0 {
                     return None;
                 }
-                let allowed = self.door_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
+                let allowed = self.policy_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
                 next.wait_answer = Some((s.confirmed[0], allowed));""", """                if s.wait_answer.is_some() || s.commits[0] == 0 {
                     return None;
                 }
-                let allowed = self.door_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
+                let allowed = self.policy_allows(s) || !self.has("a_wait_is_decided_at_the_position_it_returns");
                 next.wait_answer = Some((s.commits[0], allowed));""")],
           "guard weakened: a wait returns the actor's newest position, confirmed or not (S-WORK-04 'hears each commit ... confirms', S-LOG-02)"),
     Plant("a-preview-is-decided-once-at-the-first", "check --size=preview",
@@ -104,10 +104,10 @@ PLANTS = [
           "reorder: a call's previews are decided at the first and that decision kept (S-DOOR-13, S-READ-06)"),
     Plant("relay-after-the-call-ended", "check --size=preview",
           [(M, "                if !s.call_live || s.previews >= self.size.previews {", "                if s.previews >= self.size.previews {")],
-          "guard weakened: the door relays a preview after the call's attempt has ended (S-DOOR-13)"),
+          "guard weakened: the egress adapter relays a preview after the call's attempt has ended (S-DOOR-13)"),
     Plant("a-page-is-decided-once-for-the-walk", "check --size=pages",
-          [(M, '                let allowed = self.door_allows(s) || !self.has("each_page_is_decided_again");',
-            '                let allowed = self.door_allows(s) || !s.pages.is_empty() || !self.has("each_page_is_decided_again");')],
+          [(M, '                let allowed = self.policy_allows(s) || !self.has("each_page_is_decided_again");',
+            '                let allowed = self.policy_allows(s) || !s.pages.is_empty() || !self.has("each_page_is_decided_again");')],
           "reorder: a history walk is decided at its first page and that decision kept for the rest (S-READ-05)"),
     Plant("a-page-reads-one-past-its-decision", "check --size=pages",
           [(M, '                let reaches = if self.has("a_page_stops_at_its_decision") { decided_at } else { s.commits[0] };',

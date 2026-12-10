@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A temper-serve node refuses an app's call to this cluster's own API (S-DOOR-07; Sesh, decision 191 (h)), as an OS
 # process on a SeaweedFS bucket, by tools/first-run/outside.sh: the node is told with --api-name that localhost, where a
-# first-run node's own API answers, is this cluster's API, so the door refuses the bundle's destination there as the
+# first-run node's own API answers, is this cluster's API, so the egress adapter refuses the bundle's destination there as the
 # cluster's API before any socket opens, and that refusal is the record's next move, through a kill -9 as well. A node
-# not told so refuses the same call only for its private address, which is what a door that drops the names it was told
-# gives. A name the door could never match, with a scheme or a port, stops the node at its start. Nothing leaves this
+# not told so refuses the same call only for its private address, which is what an egress adapter that drops the names it was told
+# gives. A name the egress adapter could never match, with a scheme or a port, stops the node at its start. Nothing leaves this
 # machine.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
@@ -35,7 +35,7 @@ serve=${CARGO_TARGET_DIR:-$(pwd)/target}/debug/temper-serve
 broken=0
 wrong() { echo "serve-own-api: $1"; broken=1; }
 
-# A name given with a scheme or a port is no host the door compares, so the node does not start with it.
+# A name given with a scheme or a port is no host the egress adapter compares, so the node does not start with it.
 for name in http://localhost localhost:80 localhost/v1 ""; do
     said=$("$serve" --api-name "$name" 2>&1)
     case "$said" in
@@ -71,7 +71,7 @@ done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-own-api: the bucket did not come up"; exit 2; }
 
 # The bundle's destination "inside" is http://localhost:80/, and this node is told localhost is its cluster's API. The
-# name is given in capitals, as the door compares names whatever their case.
+# name is given in capitals, as the egress adapter compares names whatever their case.
 FIRST_RUN_PORT=$listen OUTSIDE_ON_THIS_MACHINE=1 OUTSIDE_API_NAME=LocalHost tools/first-run/outside.sh "$work/run" \
     "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
 ended=$?
@@ -80,9 +80,9 @@ ended=$?
 grep -m1 '^admission: will not run' "$work/printed" && exit 2
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
 [ "$(grep -c '^reached TellRefused: .*"why":"cluster_api"' "$work/printed")" = 2 ] ||
-    wrong "the door's refusal of this cluster's own API was not each record's next move, before and after kill -9"
+    wrong "the egress adapter's refusal of this cluster's own API was not each record's next move, before and after kill -9"
 ! grep -q '"why":"private_address"' "$work/printed" ||
-    wrong "a call to this cluster's own API reached the door's address check, so the names the node was told were not refused"
+    wrong "a call to this cluster's own API reached the egress adapter's address check, so the names the node was told were not refused"
 [ "$ended" = 0 ] || wrong "the run ended $ended"
 
 if [ "$broken" = 0 ]; then

@@ -58,7 +58,7 @@ PLANTS = [
     Plant("end-answered-with-no-answer", D1, [(M, R.END_EVIDENCE, "            _ => true,")],
           "guard weakened: EndCall journals an answer, a page or a transient with no answer on the wire (E-5: 'answered only from the destination')"),
     Plant("end-more-pages-with-no-answer", MOD1, [MORE_WITH_NO_ANSWER],
-          "guard weakened: a run's door call is journaled 'more pages' with no answer on the wire (E-5; S-MODULE-11; K-1)"),
+          "guard weakened: a run's egress call is journaled 'more pages' with no answer on the wire (E-5; S-MODULE-11; K-1)"),
     Plant("settle-on-not-done", D, [(M, "        if result == StatusResult::Done {\n            return self.stage(state, node, RecordKey::Settle(call_id), RecordOp::Settle(call_id));",
                                      "        if true {\n            return self.stage(state, node, RecordKey::Settle(call_id), RecordOp::Settle(call_id));")],
           "guard weakened: GotStatus settles the call as done on any status answer, not-done included (E-5; S-DOOR-12)"),
@@ -74,7 +74,7 @@ PLANTS = [
     Plant("g-one-out-of-the-protocol", RUNCALL, [(M, *R.G_ONE_VALID), (P, R.G_ONE_PROTOCOL_COPY, "idle_call(call_id).is_some_and(|call| attempt == call.tries + 1 && attempt <= model.config.call_tries)")],
           "rule taken out of the protocol: G-ONE out of valid and of S-1a's copy, so only E-3 reads it (S-WORK-07)"),
     Plant("unload-mid-call", D1, [(M, *R.UNLOAD_MID_CALL)],
-          "rule taken out: Unload then Load with a call still in flight, its memory lost (OPEN-2 for calls; S-DOOR-12 'reaches the door at least once'; K-3)"),
+          "rule taken out: Unload then Load with a call still in flight, its memory lost (OPEN-2 for calls; S-DOOR-12 'reaches the egress adapter at least once'; K-3)"),
     Plant("unload-mid-call-no-fault", NOFAULT_D1, [(M, *R.UNLOAD_MID_CALL)],
           "the same, with no steal and no crash: the only route to an unsent unknown is the unload"),
 
@@ -92,7 +92,7 @@ PLANTS = [
     Plant("send-with-a-key-of-the-attempt", D, [(M, *e) for e in R.KEY_OF_ATTEMPT],
           "G-KEY: each attempt is sent under a key of its own, not the one its commit stored (E-2; S-COMMIT-03's follow-on keys)"),
     Plant("hand-back-unknown-as-more-pages", MOD1, [(M, *R.REPLY_MAPPING)],
-          "the kernel hands a run's function 'more pages' for a door call that ended unknown (S-MODULE-11: 'the reply, failed or unknown'; D29-5; K-2)"),
+          "the kernel hands a run's function 'more pages' for an egress call that ended unknown (S-MODULE-11: 'the reply, failed or unknown'; D29-5; K-2)"),
 ]
 
 # Each catch again, by this model's own shortest-run search, for the property its row cites.

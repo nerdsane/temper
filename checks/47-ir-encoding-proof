@@ -539,7 +539,7 @@ pub mod encoding_theorems {
     use crate::ids::*;
     use crate::kinds::action::*;
     use crate::kinds::converter::*;
-    use crate::kinds::door::*;
+    use crate::kinds::integration::*;
     use crate::kinds::expr::*;
     use crate::kinds::message::*;
     use crate::kinds::module::*;
@@ -1357,14 +1357,14 @@ pub mod encoding_theorems {
 
     proof fn pins_of_App()
         ensures
-            forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + doors.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() },
-            forall|one: App, levels: nat| #[trigger] one.is_value(levels) == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => levels > 1 && records.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat) && rules.is_value((levels - 2) as nat) && timers.is_value((levels - 2) as nat) && imports.is_value((levels - 2) as nat) && doors.is_value((levels - 2) as nat) && module_contracts.is_value((levels - 2) as nat) && converters.is_value((levels - 2) as nat) && policy.is_value((levels - 2) as nat) && limits.is_value((levels - 2) as nat) },
-            forall|one: App, other: App| #[trigger] one.same_as(&other) == match (one, other) { (App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits }, App { records: records_b, actions: actions_b, rules: rules_b, timers: timers_b, imports: imports_b, doors: doors_b, module_contracts: module_contracts_b, converters: converters_b, policy: policy_b, limits: limits_b }) => records.same_as(&records_b) && actions.same_as(&actions_b) && rules.same_as(&rules_b) && timers.same_as(&timers_b) && imports.same_as(&imports_b) && doors.same_as(&doors_b) && module_contracts.same_as(&module_contracts_b) && converters.same_as(&converters_b) && policy.same_as(&policy_b) && limits.same_as(&limits_b) },
+            forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, integrations: integrations, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + integrations.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() },
+            forall|one: App, levels: nat| #[trigger] one.is_value(levels) == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, integrations: integrations, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => levels > 1 && records.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat) && rules.is_value((levels - 2) as nat) && timers.is_value((levels - 2) as nat) && imports.is_value((levels - 2) as nat) && integrations.is_value((levels - 2) as nat) && module_contracts.is_value((levels - 2) as nat) && converters.is_value((levels - 2) as nat) && policy.is_value((levels - 2) as nat) && limits.is_value((levels - 2) as nat) },
+            forall|one: App, other: App| #[trigger] one.same_as(&other) == match (one, other) { (App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, integrations: integrations, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits }, App { records: records_b, actions: actions_b, rules: rules_b, timers: timers_b, imports: imports_b, integrations: integrations_b, module_contracts: module_contracts_b, converters: converters_b, policy: policy_b, limits: limits_b }) => records.same_as(&records_b) && actions.same_as(&actions_b) && rules.same_as(&rules_b) && timers.same_as(&timers_b) && imports.same_as(&imports_b) && integrations.same_as(&integrations_b) && module_contracts.same_as(&module_contracts_b) && converters.same_as(&converters_b) && policy.same_as(&policy_b) && limits.same_as(&limits_b) },
     {
-        assert forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, doors: doors, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + doors.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() } by {
+        assert forall|one: App| #[trigger] one.encoded() == match one { App { records: records, actions: actions, rules: rules, timers: timers, imports: imports, integrations: integrations, module_contracts: module_contracts, converters: converters, policy: policy, limits: limits } => records.encoded() + actions.encoded() + rules.encoded() + timers.encoded() + imports.encoded() + integrations.encoded() + module_contracts.encoded() + converters.encoded() + policy.encoded() + limits.encoded() } by {
             lemma_fields5(one.records, one.actions, one.rules, one.timers, one.imports);
-            lemma_fields5(one.doors, one.module_contracts, one.converters, one.policy, one.limits);
-            assert(one.encoded() =~= one.records.encoded() + one.actions.encoded() + one.rules.encoded() + one.timers.encoded() + one.imports.encoded() + one.doors.encoded() + one.module_contracts.encoded() + one.converters.encoded() + one.policy.encoded() + one.limits.encoded());
+            lemma_fields5(one.integrations, one.module_contracts, one.converters, one.policy, one.limits);
+            assert(one.encoded() =~= one.records.encoded() + one.actions.encoded() + one.rules.encoded() + one.timers.encoded() + one.imports.encoded() + one.integrations.encoded() + one.module_contracts.encoded() + one.converters.encoded() + one.policy.encoded() + one.limits.encoded());
         }
     }
 
@@ -1520,32 +1520,32 @@ pub mod encoding_theorems {
         }
     }
 
-    proof fn pins_of_DoorMark()
+    proof fn pins_of_WireHint()
         ensures
-            forall|one: DoorMark| #[trigger] one.encoded() == match one { DoorMark::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), DoorMark::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) },
-            forall|one: DoorMark, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { DoorMark::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat), DoorMark::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat) }),
-            forall|one: DoorMark, other: DoorMark| #[trigger] one.same_as(&other) == match (one, other) { (DoorMark::KeepsTextForm { record, field }, DoorMark::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b), (DoorMark::ShortLivedReply { of, mark }, DoorMark::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b), _ => false },
+            forall|one: WireHint| #[trigger] one.encoded() == match one { WireHint::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), WireHint::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) },
+            forall|one: WireHint, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { WireHint::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat), WireHint::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat) }),
+            forall|one: WireHint, other: WireHint| #[trigger] one.same_as(&other) == match (one, other) { (WireHint::KeepsTextForm { record, field }, WireHint::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b), (WireHint::ShortLivedReply { of, mark }, WireHint::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b), _ => false },
     {
-        assert forall|one: DoorMark| #[trigger] one.encoded() == match one { DoorMark::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), DoorMark::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) } by {
+        assert forall|one: WireHint| #[trigger] one.encoded() == match one { WireHint::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), WireHint::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) } by {
             match one {
-                DoorMark::KeepsTextForm { record, field } => { lemma_fields2(record, field); }
-                DoorMark::ShortLivedReply { of, mark } => { lemma_fields2(of, mark); }
+                WireHint::KeepsTextForm { record, field } => { lemma_fields2(record, field); }
+                WireHint::ShortLivedReply { of, mark } => { lemma_fields2(of, mark); }
             }
         }
     }
 
-    proof fn pins_of_Door()
+    proof fn pins_of_Integration()
         ensures
-            forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()), Door::Mark(p0) => seq![3u8] + (p0.encoded()) },
-            forall|one: Door, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: Door, other: Door| #[trigger] one.same_as(&other) == match (one, other) { (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b), (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b), (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b), (Door::Mark(p0), Door::Mark(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: Integration| #[trigger] one.encoded() == match one { Integration::Route(p0) => seq![0u8] + (p0.encoded()), Integration::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Integration::Destination(p0) => seq![2u8] + (p0.encoded()), Integration::Mark(p0) => seq![3u8] + (p0.encoded()) },
+            forall|one: Integration, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Integration::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Integration::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Integration::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Integration::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Integration, other: Integration| #[trigger] one.same_as(&other) == match (one, other) { (Integration::Route(p0), Integration::Route(p0_b)) => p0.same_as(&p0_b), (Integration::KeyHandle(p0), Integration::KeyHandle(p0_b)) => p0.same_as(&p0_b), (Integration::Destination(p0), Integration::Destination(p0_b)) => p0.same_as(&p0_b), (Integration::Mark(p0), Integration::Mark(p0_b)) => p0.same_as(&p0_b), _ => false },
     {
-        assert forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()), Door::Mark(p0) => seq![3u8] + (p0.encoded()) } by {
+        assert forall|one: Integration| #[trigger] one.encoded() == match one { Integration::Route(p0) => seq![0u8] + (p0.encoded()), Integration::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Integration::Destination(p0) => seq![2u8] + (p0.encoded()), Integration::Mark(p0) => seq![3u8] + (p0.encoded()) } by {
             match one {
-                Door::Route(p0) => { lemma_fields1(p0); }
-                Door::KeyHandle(p0) => { lemma_fields1(p0); }
-                Door::Destination(p0) => { lemma_fields1(p0); }
-                Door::Mark(p0) => { lemma_fields1(p0); }
+                Integration::Route(p0) => { lemma_fields1(p0); }
+                Integration::KeyHandle(p0) => { lemma_fields1(p0); }
+                Integration::Destination(p0) => { lemma_fields1(p0); }
+                Integration::Mark(p0) => { lemma_fields1(p0); }
             }
         }
     }

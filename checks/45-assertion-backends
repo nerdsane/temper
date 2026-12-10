@@ -82,7 +82,7 @@ exactly 2 "$library/(hyp|simulator)\.rs" "backends" '\bBackend[[:space:]]+(for|a
 exactly 1 "$library/mod\.rs" "calls of a backend's assert" '[.:]assert\b[[:space:]]*[^![:space:]]' <<<"$harness"
 exactly 1 "$library/properties\.rs" "places that make a judgement" '\bJudged[[:space:]]*\{' <<<"$literals"
 # Only the library declares a type named Judged or Property: one of either name anywhere else in the harness would be
-# counted above as the library's, or would stand beside it unseen (inv_door's and the audit's own Judged, renamed at
+# counted above as the library's, or would stand beside it unseen (inv_authz's and the audit's own Judged, renamed at
 # 1d3783b71, made a second place here when one was built).
 exactly 2 "$library/properties\.rs" "types named Judged or Property" \
     '\b(struct|enum|union|trait|type)[[:space:]]+(Judged|Property)\b' <<<"$harness"

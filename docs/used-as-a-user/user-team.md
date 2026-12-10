@@ -41,7 +41,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | no `exp`; no `sub`; an empty `sub` | `401 malformed` each |
 | another audience; an issuer no tenant bound | `401 unknown_issuer` each |
 | a stranger's key; a `kid` the binding hasn't; `HS256` | `401 bad_signature` each |
-| ann's own | `422 no_bundle`, before a bundle: it got past the door |
+| ann's own | `422 no_bundle`, before a bundle: it got past the authorizer |
 
 ### Tenants and the platform (A1 and A)
 
@@ -113,7 +113,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | `GET Loan`, the list | `503 list_not_served` |
 | `$offered`, `$commits` | `503 not_served_yet` |
 | `GET /apps/<id>/decisions`, `POST .../decisions/1/approve` | `404 undeclared_route`: a decision filed can't be read or answered |
-| `GET /status`, `/status/<app>` as the platform | `503 unavailable`, the node logging `the door of reports-of-the-nodes could not read what it was asked`, as `docs/NOT-WIRED.md` says |
+| `GET /status`, `/status/<app>` as the platform | `503 unavailable`, the node logging `the authorizer of reports-of-the-nodes could not read what it was asked`, as `docs/NOT-WIRED.md` says |
 | `DELETE` of an app or a loan, `PATCH`, `PUT` | `404 undeclared_route` |
 | `GET /named/subject-ann/lending` | `404 no_such`. The owner in that path is ann's id as `/api/authorize` answers it (`"caller":"aadf2c9d..."`), which `docs/` doesn't say: by it, `307 {"app":...}` |
 

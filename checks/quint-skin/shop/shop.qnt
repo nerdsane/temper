@@ -744,21 +744,21 @@ module shop {
     { alias: "billing", app: "app-billing", published: [{ move: "invoice", shape: "InvoiceIn", personal: ["who"] }] },
     { alias: "partner", app: "app-partner", published: [] },
   ]
-  pure val doors: List[DoorDecl] = [
-    KeyDoor({ name: "hook_key" }),
-    KeyDoor({ name: "query_key" }),
-    RouteDoor({ name: "paid_hook", path: "/hooks/paid", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "hook_key", header: "x-signature", event_id: None, moves: [{ when: [], move: "remind", id: FromBody("/id"), inputs: [] }] }),
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Secret({ name: "hook_key" }),
+    Secret({ name: "query_key" }),
+    Route({ name: "paid_hook", path: "/hooks/paid", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "hook_key", header: "x-signature", event_id: None, moves: [{ when: [], move: "remind", id: FromBody("/id"), inputs: [] }] }),
+    Destination({
       name: "payments", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "pay.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "stream_out", deadline: seconds(5), honours_keys: false, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: true,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "local.example.com", port: 8080, path_prefix: "/", streamed: Some(DeltasInNewlineJson) }),
     }),
-    DestinationDoor({
+    Destination({
       name: "calendar", deadline: milliseconds(500), honours_keys: true, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachService({ service: "google", tool: "add_event" }),

@@ -17,8 +17,8 @@
 //!   it is next asked, which decision 178 names as S-POLICY-04's window until the barrier (S-CLUSTER-01).
 //! - When a machine of an app is asked something while this life has adopted none of that app's grants, as after a start's
 //!   ask that was lost, at the node program's next turn ([`NodeGrants::wanted`], DST-FINDINGS 161). That holds of an app
-//!   the node found as it ran too, whose actors it may hold with no caller ever asking through its own door, since what
-//!   other nodes' doors hand on comes to the machine here: the program looks for that app among the actors the node
+//!   the node found as it ran too, whose actors it may hold with no caller ever asking through its own request handler, since what
+//!   other nodes' request handlers hand on comes to the machine here: the program looks for that app among the actors the node
 //!   holds, as its runtime names them, since what is kept here is kept by app and isn't walked.
 //!
 //! It never asks on a clock alone: a node asks as it is asked (S-WORK-04, decision 177).
@@ -117,7 +117,7 @@ impl GrantsHere {
     /// found none adopted or what was adopted no longer fresh ([`GRANTS_ASK_AHEAD`] since its ask), so an ask goes for
     /// it now, before its window ends, and the requests the node decides from then on are under what it answers: what it
     /// looks at ends. A node asked nothing asks nothing (S-WORK-04, decision 177); one asked keeps its window from running
-    /// out (S-POLICY-04), which before only the ask at the door did, so a request through another node's door, or whose
+    /// out (S-POLICY-04), which before only the ask at the request handler did, so a request through another node's request handler, or whose
     /// handler ran after the window ended, was refused before its key though nothing was written (r2-benchmark,
     /// 21 November). At most one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes
     /// once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it wanted.
@@ -517,9 +517,9 @@ impl NodeGrants {
     /// does while this life has adopted none of them or sent the ask of what it adopted [`GRANTS_ASK_AHEAD`] or more ago,
     /// and each look while it does marks the app wanted, so the node program's next turn asks its control actor
     /// ([`NodeGrants::wanted`]), at most one such ask out at a time. S-POLICY-04: a node "asks that control actor again
-    /// before deciding one once 10 s have passed since it last asked". A request at the door asks first
+    /// before deciding one once 10 s have passed since it last asked". A request at the request handler asks first
     /// ([`NodeGrants::before_a_request`], [`NodeGrants::before_asking`]); the node's own asks, an index's passes and its
-    /// outside work's, come with no caller at any door, so without this a pass's first ask after a quiet longer than
+    /// outside work's, come with no caller at any request handler, so without this a pass's first ask after a quiet longer than
     /// the window found the grants past it and was refused before its key though the control actor was up
     /// (DST-FINDINGS 247). It goes by the window alone, never asking before every ask as a node that holds the control
     /// actor does before a caller's request (DST findings 179, which is about what a caller who heard a grant change
@@ -552,20 +552,20 @@ impl NodeGrants {
     /// never on a clock. A node's program looks at this at each turn of its pointers, and the simulator at each node's
     /// grants turn (DST-FINDINGS 161).
     ///
-    /// An app this life found as it ran is looked for among `held`, the actors this node holds, each through the one door
+    /// An app this life found as it ran is looked for among `held`, the actors this node holds, each through the scope parser
     /// from the name its runtime holds it under, which the program lists only when some machine here has wanted its
     /// grants: the machine that wanted them is one of its actors', and its place is kept by its app, so only an actor of
-    /// it reaches it. A node may hold such an app's actors with no caller ever asking through its own door, as each other
-    /// node's door hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark
+    /// it reaches it. A node may hold such an app's actors with no caller ever asking through its own request handler, as each other
+    /// node's request handler hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark
     /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
     /// again or a timer's move brings: a turn never looks again on its own.
     ///
     /// `waiting` is looked through with `held`, read after the mark as `held` is: each actor whose start waits for its
     /// app's grants, which the node's board names ([`crate::pointers::waits_for_grants`]) and the program mints through
-    /// the one door as it does `held`, since a start that waits may be one the runtime doesn't list as held yet. Such an
+    /// the scope parser as it does `held`, since a start that waits may be one the runtime doesn't list as held yet. Such an
     /// app is asked once for each time a start found it so, as any other is, and whatever adopts the answer wakes that
-    /// start. At most one ask a mark sends is out for an app at a time; the door's and a commit's own asks are apart.
+    /// start. At most one ask a mark sends is out for an app at a time; the request handler's and a commit's own asks are apart.
     #[must_use]
     pub fn wanted(
         &self,

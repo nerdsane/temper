@@ -25,7 +25,7 @@ use std::sync::Arc;
 pub enum StepEvent {
     /// A client got this receipt: Receipt(k, f, position), with f's op.
     Receipt(RecordKey, ClientMove, Position),
-    /// The door or a handler sent a call: one entry of sends[d][key].
+    /// The egress adapter or a handler sent a call: one entry of sends[d][key].
     CallSent { call: CallId, destination: DestinationId, key: CallKey, attempt: Attempt, by: Node },
     /// A StatusReq went on the wire: one entry of sends[d][key].
     StatusAsked(CallKey, Attempt),
@@ -124,7 +124,7 @@ pub mod property_bit {
     pub const NO_EFFECT_BEFORE_THE_COMMIT: usize = 19; // D29-1
     pub const JOURNALED_WITH_ITS_KEY: usize = 20; // D29-2a
     pub const REPLAYED_FROM_THE_RECORD: usize = 21; // D29-2b
-    pub const ONE_DOOR: usize = 22; // D29-3
+    pub const ONE_EGRESS_PATH: usize = 22; // D29-3
     pub const SPEC_PICKS_THE_MOVE: usize = 23; // D29-4
     pub const DETERMINISTIC_GIVEN_ITS_JOURNAL: usize = 24; // D29-5
     pub const EFFECTS_START_IN_LOG_ORDER: usize = 25; // X-3
@@ -252,7 +252,7 @@ impl CallsModel {
         as_seen.extend(holder_views.iter().filter_map(|view| view.as_ref().and_then(|folded| folded.call(call_id))));
         let started_somewhere = |attempt: Attempt| as_seen.iter().any(|seen| seen.phase == CallPhase::Started(attempt));
         let waiting_somewhere = |attempt: Attempt| as_seen.iter().any(|seen| seen.waits_for_status_of(attempt));
-        let done_can_still_be_read = !self.calls_go_through_the_door()
+        let done_can_still_be_read = !self.calls_use_egress()
             || (!call_is_over && self.status_queries_are_on() && self.destination(call.destination).has_status_query);
         let key_is_done = contains_sorted(&next.done, &(call.destination, call.key));
 

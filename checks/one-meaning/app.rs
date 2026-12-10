@@ -848,7 +848,7 @@ pub fn the_app() -> App {
             },
         ],
         imports: Vec::<Import>::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),

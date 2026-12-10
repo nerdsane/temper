@@ -51,7 +51,7 @@ pub fn the_harness() {
 }
 
 // A crate that goes out through the I/O crate takes whoever calls it out too.
-pub fn through_the_door() {
+pub fn authorize() {
     temper_egress::send()
     //~^ ERROR: reaches `temper_egress::send`
 }

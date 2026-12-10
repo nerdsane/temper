@@ -1,6 +1,6 @@
 //! G-ONE with a run, E-3 (S-WORK-07: "a calling module's whole run counting as one"). A run stays in
-//! flight between its door calls, so another effect of the record waits for its final outcome.
-//! Removed: only the door call in flight counts, so another call starts between two of them.
+//! flight between its egress calls, so another effect of the record waits for its final outcome.
+//! Removed: only the egress call in flight counts, so another call starts between two of them.
 
 use stateright::{Model, Property};
 
@@ -12,7 +12,7 @@ pub struct Race {
 pub enum Run {
     #[default]
     NotStarted,
-    InDoorCall(u8),
+    InEgressCall(u8),
     BetweenCalls(u8),
     Ended,
 }
@@ -27,8 +27,8 @@ pub struct State {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    StartDoorCall,
-    EndDoorCall,
+    StartEgressCall,
+    EndEgressCall,
     FinishRun,
     BeginOtherCall,
     EndOtherCall,
@@ -43,21 +43,21 @@ impl Model for Race {
     }
 
     fn actions(&self, _: &State, out: &mut Vec<Step>) {
-        out.extend([Step::StartDoorCall, Step::EndDoorCall, Step::FinishRun, Step::BeginOtherCall, Step::EndOtherCall]);
+        out.extend([Step::StartEgressCall, Step::EndEgressCall, Step::FinishRun, Step::BeginOtherCall, Step::EndOtherCall]);
     }
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
         let mut t = s.clone();
         match (step, s.run) {
-            (Step::StartDoorCall, Run::NotStarted) if !s.other_call_in_flight => t.run = Run::InDoorCall(1),
-            (Step::StartDoorCall, Run::BetweenCalls(1)) if !s.other_call_in_flight => t.run = Run::InDoorCall(2),
-            (Step::EndDoorCall, Run::InDoorCall(place)) => t.run = Run::BetweenCalls(place),
+            (Step::StartEgressCall, Run::NotStarted) if !s.other_call_in_flight => t.run = Run::InEgressCall(1),
+            (Step::StartEgressCall, Run::BetweenCalls(1)) if !s.other_call_in_flight => t.run = Run::InEgressCall(2),
+            (Step::EndEgressCall, Run::InEgressCall(place)) => t.run = Run::BetweenCalls(place),
             (Step::FinishRun, Run::BetweenCalls(2)) => t.run = Run::Ended,
             (Step::BeginOtherCall, run) if !s.other_call_in_flight && !s.other_call_ended => {
                 let run_in_flight = if self.rule {
-                    matches!(run, Run::InDoorCall(_) | Run::BetweenCalls(_))
+                    matches!(run, Run::InEgressCall(_) | Run::BetweenCalls(_))
                 } else {
-                    matches!(run, Run::InDoorCall(_))
+                    matches!(run, Run::InEgressCall(_))
                 };
                 if run_in_flight { return None; }
                 t.other_call_in_flight = true;

@@ -21,7 +21,7 @@ fn no_item_is_delivered_before_it_is_confirmed(_: &Stream, s: &State) -> bool {
     !s.unconfirmed_delivered
 }
 
-/// With a stream open, each confirmed commit the door lets through has reached it, or the client was told it can't name a position.
+/// With a stream open, each confirmed commit the egress adapter lets through has reached it, or the client was told it can't name a position.
 fn no_client_misses_an_item_untold(m: &Stream, s: &State) -> bool {
     !s.told_nothing_of_a_gap
         && (!m.at_rest(s)
@@ -53,7 +53,7 @@ fn a_preview_commits_nothing(_: &Stream, s: &State) -> bool {
     s.preview_commits == 0
 }
 
-/// S-1. With nothing left to do and the stream open, each confirmed item of each actor reached the client or was refused by the door
+/// S-1. With nothing left to do and the stream open, each confirmed item of each actor reached the client or was refused by the egress adapter
 /// at its delivery (S-READ-06: each item is delivered "decided for that record when it is delivered", one actor's in its log order,
 /// and a client that names a position hears what follows it). Read off what the client got, not the holder's cursor.
 fn every_confirmed_item_reached_the_client_or_was_refused(m: &Stream, s: &State) -> bool {
@@ -73,7 +73,7 @@ fn a_wait_returns_only_a_confirmed_position(_: &Stream, s: &State) -> bool {
     s.wait_answer.is_none_or(|(position, _)| position <= s.confirmed[0])
 }
 
-/// S-3. No preview leaves once its call's attempt has ended (S-DOOR-13: the door relays each delta as it comes and journals "the
+/// S-3. No preview leaves once its call's attempt has ended (S-DOOR-13: the egress adapter relays each delta as it comes and journals "the
 /// attempt's end and one final decoded outcome"). The round left whether SPEC promises this to the lead; it holds here.
 fn no_preview_after_its_call_ended(_: &Stream, s: &State) -> bool {
     !s.preview_after_the_end

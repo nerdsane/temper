@@ -1,6 +1,6 @@
 # The roots a node trusts by default
 
-`mozilla.pem` is the file a node's app doors (and its vault store) trust when its operator names no
+`mozilla.pem` is the file a node's app destinations (and its vault store) trust when its operator names no
 `EGRESS_AUTHORITIES_FILE`: `deploy/user/node.sh` sends it to every user node, and `deploy/init-node.sh` gives it to a
 node whose keys directory holds no authorities yet. temper-serve trusts exactly the roots in that one file and has no
 built-in set (decision 143, item 12).
@@ -10,7 +10,7 @@ built-in set (decision 143, item 12).
 - **sha256:** `427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285` (`mozilla.pem.sha256`), the same as
   `https://curl.se/ca/cacert-2026-11-05.pem.sha256`.
 - **Why:** Rita, 25 Nov 2026 16:46 ET: every V2 node trusts Mozilla's public roots. Nodes had trusted only the two
-  roots in staging's file (Amazon Root CA 1, GTS Root R4), so doors to Let's Encrypt hosts (Alpaca, Unusual Whales) and
+  roots in staging's file (Amazon Root CA 1, GTS Root R4), so destinations to Let's Encrypt hosts (Alpaca, Unusual Whales) and
   DigiCert hosts (sec.gov, FRED, Reddit) failed with status 0.
 
 ## Updating it

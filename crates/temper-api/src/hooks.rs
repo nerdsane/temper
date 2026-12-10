@@ -1,7 +1,7 @@
-//! The hooks door (S-DOOR-05): a delivery to `POST /tenants/<tenant>/apps/<app>/hooks/<path>` runs the first move of the
+//! The hook verifier (S-DOOR-05): a delivery to `POST /tenants/<tenant>/apps/<app>/hooks/<path>` runs the first move of the
 //! route the app's deployed bundle declares at that path whose conditions hold, once per event, as that route.
 //!
-//! The door finds the tenant's log from the cluster's, the app from the tenant's log and the deployed bundle from the
+//! The integration finds the tenant's log from the cluster's, the app from the tenant's log and the deployed bundle from the
 //! app's control actor, as any move does. It reads the route from that bundle, and its verifier checks the delivery
 //! before any move is asked: the key's version from the tenant's log, then the node, which alone holds the vault,
 //! answers only whether the delivery carries what that key signs ([`HookCheck`]). A delivery that is not signed, or is
@@ -16,7 +16,7 @@
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
-use temper_ir::kinds::door::{Door, HookMove, Part, Route, VerifierKind};
+use temper_ir::kinds::integration::{HookMove, Integration, Part, Route, VerifierKind};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{HOOK_FRESHNESS, Milliseconds};
 use temper_ir::scope::{AppId, TenantId};
@@ -137,7 +137,7 @@ fn text_of(hooking: &Hooking, part: &Part) -> Option<String> {
     }
 }
 
-/// A part of a delivery as a move's input value: a header's value as text, a body's value as the move door reads one.
+/// A part of a delivery as a move's input value: a header's value as text, a body's value as the move integration reads one.
 /// `Some(None)` when the delivery leaves the part out, so the move's input schema judges it as it judges a person's
 /// request that leaves a key out: an optional input is `None`, a required one is refused (S-IR-06). A part that is
 /// there but is no value is `None`, malformed.
@@ -338,9 +338,9 @@ impl Api {
 
 /// The route this app's bundle declares at this path, if it declares one.
 fn route_at(app: &App, path: &str) -> Option<Route> {
-    app.doors.iter().find_map(|door| match door {
-        Door::Route(route) if same_path(route.path.as_str(), path) => Some(route.clone()),
-        Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+    app.integrations.iter().find_map(|integration| match integration {
+        Integration::Route(route) if same_path(route.path.as_str(), path) => Some(route.clone()),
+        Integration::Route(_) | Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => None,
     })
 }
 

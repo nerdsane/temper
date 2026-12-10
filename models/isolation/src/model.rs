@@ -2,7 +2,7 @@
 //! key values. One commit is one atomic step: the host and the log are other models' work.
 //!
 //! This file is the thing under test. `World` is one flat set of maps, as a process's memory and a bucket are, one
-//! function builds every key from its scope, and one door decides. Nothing here keeps apps apart by construction, so
+//! function builds every key from its scope, and one authorizer decides. Nothing here keeps apps apart by construction, so
 //! a removed rule makes the store's keys collide. `truth.rs` says what should be so, app by app, and `props.rs`
 //! compares, and also reads this store directly.
 
@@ -176,7 +176,7 @@ pub enum Op {
     Create { id: Id, code: Code },
     Update { id: Id },
     Arm { id: Id },
-    Send { id: Id, published: bool, to: App }, // `to` is what the action asks for. The door holds it to the alias.
+    Send { id: Id, published: bool, to: App }, // `to` is what the action asks for. The authorizer holds it to the alias.
     Grant { person: Person, level: Level },
     Revoke { person: Person },
     Deploy { target: Option<App> }, // A new version whose one import is `target`.
@@ -246,7 +246,7 @@ pub enum Rule {
     KeyedByApp(Kind),
     KeyedByTenant(Kind),
     MessageKeysNameTheirActors,
-    DoorTakesTheTenantFromTheCredential,
+    AuthenticatorTakesTheTenantFromTheCredential,
     ATokenStaysOnItsApp,
     ReadsNeedAGrant,
     WritesNeedAGrant,
@@ -263,7 +263,7 @@ pub enum Rule {
     TheSenderChecksItsTarget,
     AMessageNamesItsPerson,
     AMessageLandsInItsReceiver,
-    AReceiverDecidesThroughItsOwnDoor,
+    AReceiverAuthorizesItsOwnMessages,
     AReceiverRefusesWhatItDoesNotPublish,
     AReceiverReadsOnlyItsOwnGrants,
     AReceiverKeepsItsDecision,
@@ -385,7 +385,7 @@ impl Isolation {
             && w.registry.iter().any(|(k, &deleted)| deleted && k.tenant != app.tenant)
     }
 
-    /// The level the door sees: the grant as it is now, with no decision cache (S-POLICY-04).
+    /// The level the authorizer sees: the grant as it is now, with no decision cache (S-POLICY-04).
     pub fn level_of(&self, w: &World, app: App, person: Person) -> Option<Level> {
         let grant = w.grants.get(&self.key(Kind::Grant, app, person))?;
         if grant.revoked && self.has(Rule::MovesReadTheCurrentGrants) {
@@ -414,11 +414,11 @@ impl Isolation {
         }
     }
 
-    /// The one door. Everything a call may do is decided here, and nothing is written.
+    /// The one authorizer. Everything a call may do is decided here, and nothing is written.
     pub fn decide(&self, w: &World, who: Who, token: Option<App>, app: App, op: Op) -> Answer {
         use Answer::*;
         let refuse_if = |refused: bool| if refused { Refused } else { Done };
-        if self.has(Rule::DoorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != app.tenant) {
+        if self.has(Rule::AuthenticatorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != app.tenant) {
             return Refused;
         }
         if self.has(Rule::ATokenStaysOnItsApp) && token.is_some_and(|only| only != app) {
@@ -485,7 +485,7 @@ impl Isolation {
         }
     }
 
-    /// What a call the door let through writes, in one commit.
+    /// What a call the authorizer let through writes, in one commit.
     fn apply(&self, w: &mut World, who: Who, app: App, op: Op) -> Option<()> {
         let order_key = |id: Id| self.key(Kind::Order, app, id);
         match op {
@@ -580,11 +580,11 @@ impl Isolation {
 
     /// A person makes an app, with a fresh id no caller chooses (S-TENANT-09).
     fn create_app(&self, w: &mut World, who: Who, token: Option<App>, tenant: u8, named_person: Option<Person>) {
-        let by_the_door =
-            self.has(Rule::DoorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != tenant);
+        let by_authenticator =
+            self.has(Rule::AuthenticatorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != tenant);
         let by_the_rule = self.has(Rule::AnAppIsMadeOnlyForAPerson) && (who.person().is_none() || token.is_some());
         let named = self.has(Rule::TheMakerComesFromTheCredential) && named_person.is_some();
-        if by_the_door || by_the_rule || named {
+        if by_authenticator || by_the_rule || named {
             return;
         }
         let every_id = || (0..3).map(|n| App::new(tenant, n));
@@ -659,7 +659,7 @@ impl Isolation {
         };
         let person_holds = self.level_of(w, grants_read, m.behind) >= Some(Level::Writer);
         let named = bundle.alias == Some(m.from);
-        let permitted = if !self.has(Rule::AReceiverDecidesThroughItsOwnDoor) {
+        let permitted = if !self.has(Rule::AReceiverAuthorizesItsOwnMessages) {
             true
         } else if !self.has(Rule::AMessageActsAsItsSendingApp) {
             person_holds
@@ -724,7 +724,7 @@ impl Isolation {
         }
     }
 
-    /// One app as the flat store shows it, through the same keys the door reads it by, in truth's shape.
+    /// One app as the flat store shows it, through the same keys the authorizer reads it by, in truth's shape.
     pub fn view(&self, w: &World, x: App) -> AppState {
         let bundle = w.bundles.get(&self.key(Kind::Bundle, x, 0));
         let decided = |m: &Message| w.decided.get(&self.message_key(m)).map(|&v| ((m.from, m.id, m.seq), v));

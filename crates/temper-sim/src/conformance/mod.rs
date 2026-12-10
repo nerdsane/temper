@@ -26,7 +26,7 @@ pub use temper_host::node::LeaseState;
 pub use temperd_storage::db::Page;
 
 /// The app scope a run serves an actor of a scenario's in, as a node mints it from the name the runtime holds that actor
-/// under: what that actor's machine is started in, and so what its door is made for (`UnderPolicy::of_the_host`).
+/// under: what that actor's machine is started in, and so what its authorizer is made for (`UnderPolicy::of_the_host`).
 #[must_use]
 pub fn app_scope_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
     match mint_running(&runtime_name(actor)) {

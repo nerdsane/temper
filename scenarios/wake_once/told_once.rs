@@ -3,12 +3,12 @@
 //! A person opens a desk and every node starts again, so the desk sleeps and no life of a node has seen its files. Then,
 //! once the run is quiet and the node the desk's owner record names takes work again, the person reads the desk five
 //! times at that node's front, where it wakes, each in a trace of its own, and none waits for another: three begin
-//! together, and two more `APART_MS` later, while the first may still be at the door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
+//! together, and two more `APART_MS` later, while the first may still be at the authorizer or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
 //! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! Then the person opens a wait and settles it, and every node starts again, so the wait sleeps too. At the front of the
 //! node its owner record names, the person closes it and reads it, begun together, and their asks of the wait go to its
-//! door together, the close's first, so both are at the sleeping wait as its claim begins. Once a run of the wait holds
+//! authorizer together, the close's first, so both are at the sleeping wait as its claim begins. Once a run of the wait holds
 //! its slot, that node's disk has no room until that run has ended, so the close's commit fails, its run rolls back,
 //! and the wait is built again before what waits behind it runs: a second build of the one wake, with both asks' times
 //! holding its claim.
@@ -46,7 +46,7 @@ use temper_host::told::WAKE_STAGES;
 use temper_sim::{Failure, Step};
 
 /// How many reads begin together, and how many begin `APART_MS` later, on the run's clock: less than a cold desk's
-/// listing and claim take, so the later ones reach the door while the first are still waiting.
+/// listing and claim take, so the later ones reach the authorizer while the first are still waiting.
 const TOGETHER: usize = 3;
 const LATER: usize = 2;
 const APART_MS: u64 = 5;
@@ -138,9 +138,9 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let failing = run.front.once_at(node, Some(&actor), close);
     let read = begun(run, (waits.place, WAIT_SET, &id), node, (seed, 41))?;
     // Each shell asks its app's control actor and its tenant first, which every node starting again put to sleep, and
-    // one shell can be hundreds of ms behind the other there. A door does its work for one ask at a time, and the
+    // one shell can be hundreds of ms behind the other there. An authorizer does its work for one ask at a time, and the
     // wait's claim begins as the first ask of it is handed on, so an ask of it that came later began after its claim.
-    // So the ask of the wait made first waits unsent for the other's, and both go to the door in the same moment: the
+    // So the ask of the wait made first waits unsent for the other's, and both go to the authorizer in the same moment: the
     // close's first, so its run is the one that holds the wait's slot as the disk fills.
     run.front.together(&actor, &[failing, read]);
     let callers = [failing, read];
@@ -314,7 +314,7 @@ fn each_told_once(run: &Run, from: usize) -> Result<(), Failure> {
 }
 
 /// The node this record's owner record names, which claims it again when asked, once it takes work: every request
-/// begins at its front, so that its own door hands each on to the wake there, and tells it.
+/// begins at its front, so that its own authorizer hands each on to the wake there, and tells it.
 fn its_holder(run: &mut Run, actor: &str) -> Result<u64, Failure> {
     let Some((Some(node), _)) = run.sim.world().owner(actor) else {
         return Err(failed(

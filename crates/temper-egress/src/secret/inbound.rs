@@ -3,7 +3,7 @@
 
 use ring::hmac;
 use temper_ir::hash::bytes_of_hex;
-use temper_ir::kinds::door::{Digest, VerifierKind};
+use temper_ir::kinds::integration::{Digest, VerifierKind};
 use temper_ir::values::Name;
 
 use super::Secret;

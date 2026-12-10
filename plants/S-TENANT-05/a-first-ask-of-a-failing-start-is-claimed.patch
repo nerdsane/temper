@@ -1,16 +1,16 @@
 check: a_failed_start_costs_nothing_per_ask
 line: for a start that could only fail
-why: finding 281's door answer kept only for an actor with files, as its first cut was: an actor with none, whose ask the door hands on (a proposal to a control actor), is claimed, restored, failed and its close writes a second snapshot, so every later ask finds files and claims again.
+why: finding 281's authorizer answer kept only for an actor with files, as its first cut was: an actor with none, whose ask the authorizer hands on (a proposal to a control actor), is claimed, restored, failed and its close writes a second snapshot, so every later ask finds files and claims again.
 
-diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
+diff --git a/crates/temper-host/src/intercept.rs b/crates/temper-host/src/intercept.rs
 index a83c2b5274..f49b662a21 100644
---- a/crates/temper-host/src/door.rs
-+++ b/crates/temper-host/src/door.rs
-@@ -52,6 +52,7 @@ pub fn at_the_door<M: MakesMachine>(
+--- a/crates/temper-host/src/intercept.rs
++++ b/crates/temper-host/src/intercept.rs
+@@ -52,6 +52,7 @@ pub fn intercept<M: MakesMachine>(
      // An actor that would claim, restore and fail again on each ask is answered here, files or none.
      if let (Some(_), Some(RunningScope::Actor(actor))) = (has_files, held)
          && let Some(why) = fails_at_its_start(given, actor, pointer.as_deref())
 +        && has_files == Some(true)
      {
-         return AtTheDoor::FailsAtItsStart(why);
+         return Intercept::FailsAtItsStart(why);
      }

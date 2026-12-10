@@ -1,4 +1,4 @@
-//! One record's actor, its log, and the door a request goes through. `door` here is the order under test. `props.rs` holds
+//! One record's actor, its log, and the authorizer a request goes through. `authorizer` here is the order under test. `props.rs` holds
 //! its own reading of what the policy says and what the record is, and reads nothing of that order.
 //!
 //! A move commits in one step, so nothing here is about two writes. The race is between a task's first ask and its commit
@@ -6,7 +6,7 @@
 //!
 //! policy-first-held: ../policy-first with what the second plant round (../plant-round-2, its PF-1) found it doesn't read. Its
 //! steps are ../policy-first's; `props.rs` adds properties on the log itself, read by replaying it, so a commit whose step no longer
-//! applied at the position it filled fails whatever `door` would answer now.
+//! applied at the position it filled fails whatever `authorizer` would answer now.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};
@@ -245,8 +245,8 @@ impl PolicyFirst {
         self.without != Some(rule)
     }
 
-    /// The policy as the door asks it.
-    fn door_permits(&self, s: &State, r: &Request) -> Result<bool, ()> {
+    /// The policy as the authorizer asks it.
+    fn policy_permits(&self, s: &State, r: &Request) -> Result<bool, ()> {
         if r.input == Input::Deep && self.has("an_engine_error_never_permits") {
             return Err(());
         }
@@ -272,7 +272,7 @@ impl PolicyFirst {
     }
 
     /// The order under test.
-    pub fn door(&self, s: &State, r: &Request) -> Answer {
+    pub fn authorizer(&self, s: &State, r: &Request) -> Answer {
         let at = s.log.len() as u8;
         let Some(key) = r.key else { return Answer::NoKey };
         let used = s.log.iter().position(|row| row.key == key);
@@ -287,7 +287,7 @@ impl PolicyFirst {
         }
         let receipt = |i: usize| Answer::FirstReceipt {
             position: i as u8,
-            body: !self.has("a_receipt_shows_what_may_be_read_now") || self.door_reads(s, r.caller),
+            body: !self.has("a_receipt_shows_what_may_be_read_now") || self.authorized_reads(s, r.caller),
         };
         if self.has("a_repeat_comes_before_the_policy") {
             if let Some(i) = repeat {
@@ -310,7 +310,7 @@ impl PolicyFirst {
         }
         let first = self.has("policy_decides_before_the_step");
         if first {
-            match self.door_permits(s, r) {
+            match self.policy_permits(s, r) {
                 Err(()) => return Answer::EngineError,
                 Ok(false) => return refused,
                 Ok(true) => {}
@@ -336,7 +336,7 @@ impl PolicyFirst {
             _ => Answer::Committed { position: at },
         };
         if !first && matches!(stepped, Answer::Committed { .. }) {
-            match self.door_permits(s, r) {
+            match self.policy_permits(s, r) {
                 Err(()) => return Answer::EngineError,
                 Ok(false) => return refused,
                 Ok(true) => {}
@@ -345,16 +345,16 @@ impl PolicyFirst {
         stepped
     }
 
-    fn door_reads(&self, s: &State, caller: Caller) -> bool {
+    fn authorized_reads(&self, s: &State, caller: Caller) -> bool {
         caller == Caller::Member && s.member_holds || s.record.is_some_and(|record| record.owner == caller)
     }
 
-    pub fn door_read(&self, s: &State, caller: Caller) -> ReadAnswer {
+    pub fn authorized_read(&self, s: &State, caller: Caller) -> ReadAnswer {
         let at = s.log.len() as u8;
         if !self.has("a_read_is_refused_the_same_on_nothing") && s.record.is_none() {
             return ReadAnswer::Absent { at };
         }
-        if !self.door_reads(s, caller) {
+        if !self.authorized_reads(s, caller) {
             return ReadAnswer::Refused { at: None };
         }
         if s.record.is_some() { ReadAnswer::Found { at } } else { ReadAnswer::Absent { at } }
@@ -435,7 +435,7 @@ impl Model for PolicyFirst {
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
         match step {
-            Step::Try(r) => match self.door(s, &r) {
+            Step::Try(r) => match self.authorizer(s, &r) {
                 Answer::Committed { .. } => {
                     if s.log.len() >= self.size.max_log as usize {
                         return None;
@@ -454,7 +454,7 @@ impl Model for PolicyFirst {
                 _ => None,
             },
             // A task asks first, and that writes nothing. What it hears lets it go on or not.
-            Step::Ask(r) => match self.door(s, &r) {
+            Step::Ask(r) => match self.authorizer(s, &r) {
                 Answer::Committed { .. } => {
                     let mut next = s.clone();
                     next.asked.push(r);
@@ -470,7 +470,7 @@ impl Model for PolicyFirst {
                     return Some(left);
                 }
                 let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
-                    matches!(self.door(s, &r), Answer::Committed { .. })
+                    matches!(self.authorizer(s, &r), Answer::Committed { .. })
                 } else {
                     // The step alone: a first move still needs its record absent, and its key new.
                     s.record.is_none() && !s.log.iter().any(|row| Some(row.key) == r.key)

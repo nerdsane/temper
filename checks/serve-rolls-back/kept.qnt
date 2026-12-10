@@ -1,7 +1,7 @@
 // A record whose one log holds each kind of state a node keeps beside the record itself, which checks/44-serve-rolls-back
 // carries across a rollback: a move under a key, a timer not yet due, and a call outside with no end yet. Its timer waits
 // past two starts of a node. Its call is signed by bearer (scenarios/suite/apps/bearer.rs) with the app's own key, whose
-// read from the vault store the check holds. The door refuses a name that answers on loopback, so the call never leaves
+// read from the vault store the check holds. The integration refuses a name that answers on loopback, so the call never leaves
 // this machine. That check puts each destination as the release before writes its "inside" one in place of this one's,
 // with this one's name, host and signing, since a release reads a destination only as its own library declares it.
 
@@ -151,7 +151,7 @@ module kept_record {
 
 // A record whose move asks doubles, a module admission's stand-in reviewer passes unlisted
 // (docs/first-run/modules/doubles.rs). Admission takes an app with modules only if its seeds run a module call, and a
-// signing module, which the door alone runs, is none, so bearer by itself would keep this app out.
+// signing module, which the integration alone runs, is none, so bearer by itself would keep this app out.
 module doubled_record {
   import temper.* from "./temper"
 
@@ -337,18 +337,18 @@ module kept {
   type DoubleIn = int
   type DoubleOut = int
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "inside", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: Some("bearer"), params: [{ name: "header", value: "authorization" }, { name: "prefix", value: "Bearer " }], keys: ["api_key"], reach: ReachEndpoint({ scheme: PlainHttp, host: "localhost", port: 80, path_prefix: "/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "plain", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "plain.invalid", port: 80, path_prefix: "/", streamed: None }),
     }),
-    KeyDoor({ name: "api_key" }),
+    Secret({ name: "api_key" }),
   ]
   pure val modules: List[ModuleDecl] = [
     {

@@ -11,7 +11,7 @@ use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, Tena
 use temperd_execution::actor::Ctx;
 use temperd_ownership::actor_prefix;
 
-/// The handle of the actor this handler runs. `checks/48-scope` holds this as the one call of the door.
+/// The handle of the actor this handler runs. `checks/48-scope` holds this as the one call of the scope parser.
 pub fn running_scope(ctx: &Ctx) -> Result<RunningScope, InputError> {
     mint_running(ctx.actor())
 }

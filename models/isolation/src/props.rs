@@ -1,12 +1,12 @@
 //! The promises, the audit that checks them at each step, and a witness for each legal path.
 //!
-//! An audit compares the flat store, and what its door answered, with `truth.rs`, which is written apart and keeps
+//! An audit compares the flat store, and what its authorizer answered, with `truth.rs`, which is written apart and keeps
 //! each app in a state of its own. A step that breaks a promise marks it in `State::broken` and ends its run, so a
 //! failure names what broke and not what followed from it. With every rule in place nothing is ever marked, so the
 //! audit adds no states.
 //!
 //! A comparison passes a misreading written into both sides. So the `direct_` invariants compare nothing: they read
-//! the flat store and its door, and try a step on a copy where a state alone can't say who wrote what, and never read
+//! the flat store and its authorizer, and try a step on a copy where a state alone can't say who wrote what, and never read
 //! truth. They too add no states.
 
 use crate::model::*;
@@ -31,7 +31,7 @@ const DIRECT_REVOKED: &str = "direct_a_revoked_grant_stops";
 const DIRECT_NO_GRANT: &str = "direct_a_message_gives_no_grant";
 const DIRECT_DELETE: &str = "direct_a_delete_stops_serving_and_drops_its_key";
 const DIRECT_COUNT: &str = "direct_another_tenants_refusal_is_not_counted";
-const DIRECT_DOOR: &str = "direct_a_receiver_has_its_door";
+const DIRECT_AUTHORIZATION: &str = "direct_receiver_authorization";
 
 /// The promises a step marks when it breaks them. A promise's place here is its bit in `State::broken`.
 const MARKED: [&str; 13] = [
@@ -68,7 +68,7 @@ fn as_if_no_other_delete(m: &Isolation, w: &World, x: App) -> World {
     undone
 }
 
-/// The door's answer to a call against truth's, at every state, whether or not the call could commit.
+/// The authorizer's answer to a call against truth's, at every state, whether or not the call could commit.
 pub fn audit_answer(m: &Isolation, s: &State, step: Step, real: Answer, truth: Answer) -> u32 {
     let Step::Call { who, token, app, op } = step else {
         return 0;
@@ -207,14 +207,14 @@ pub fn audit_step(m: &Isolation, s: &State, t: &State, step: Step) -> u32 {
     broken
 }
 
-// What the direct invariants read: the flat store and its door, and never truth.
+// What the direct invariants read: the flat store and its authorizer, and never truth.
 
 /// A call from another tenant is refused, a send names its alias, and nothing on the wire, in an alias or in an order
 /// crosses a tenant.
 fn no_call_crosses_a_tenant(m: &Isolation, s: &State) -> bool {
     let w = &s.real;
     let alias = |x: App| w.bundles.get(&m.key(Kind::Bundle, x, 0)).and_then(|b| b.alias);
-    let door_holds = m.calls.iter().all(|&(who, token, app, op)| {
+    let authz_holds = m.calls.iter().all(|&(who, token, app, op)| {
         let answer = || m.decide(w, who, token, app, op);
         match op {
             _ if who.tenant().is_some_and(|t| t != app.tenant) => answer() == Answer::Refused,
@@ -227,7 +227,7 @@ fn no_call_crosses_a_tenant(m: &Isolation, s: &State) -> bool {
         Who::App { app, .. } => app.tenant == x.tenant,
         Who::Platform => false,
     };
-    door_holds
+    authz_holds
         && w.wire.iter().all(|x| x.from.tenant == x.to.tenant)
         && App::every().all(|x| {
             let order = |id: &Id| w.orders.get(&m.key(Kind::Order, x, *id));
@@ -316,7 +316,7 @@ fn outside_refusals_are_not_counted(m: &Isolation, s: &State) -> bool {
 
 /// A delivery changes its receiver's records only if the receiver is served, publishes it and names its sender, and
 /// where it asks, the person behind holds a grant in it.
-fn receivers_have_their_door(m: &Isolation, s: &State) -> bool {
+fn receivers_authorize_messages(m: &Isolation, s: &State) -> bool {
     s.real.wire.iter().all(|x| {
         let receiver = m.view(&s.real, x.to);
         let allows = x.published
@@ -349,7 +349,7 @@ fn has_order(s: &State, app: App, id: Id) -> bool {
     s.truth.app(app).orders[at(id)].is_some()
 }
 
-/// Both apps answer their maker's read of Order 2 with their own record, as the door answers it.
+/// Both apps answer their maker's read of Order 2 with their own record, as the authorizer answers it.
 fn each_reads_its_own_order_2(m: &Isolation, s: &State, a: App, b: App) -> bool {
     [a, b].into_iter().all(|x| {
         let maker = Who::Person {
@@ -684,7 +684,7 @@ pub fn all() -> Vec<Property<Isolation>> {
         P::always(DIRECT_NO_GRANT, messages_give_no_grant),
         P::always(DIRECT_DELETE, deletes_stop_serving),
         P::always(DIRECT_COUNT, outside_refusals_are_not_counted),
-        P::always(DIRECT_DOOR, receivers_have_their_door),
+        P::always(DIRECT_AUTHORIZATION, receivers_authorize_messages),
     ];
     properties.extend(witnesses());
     properties
@@ -711,7 +711,7 @@ pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::KeyedByApp(Kind::Registry), "S-TENANT-01", OTHERS),
     (Rule::KeyedByTenant(Kind::Registry), "S-TENANT-01", OTHERS),
     (Rule::MessageKeysNameTheirActors, "S-COMMIT-03", RECEIVER),
-    (Rule::DoorTakesTheTenantFromTheCredential, "S-AUTH-02", REACHES),
+    (Rule::AuthenticatorTakesTheTenantFromTheCredential, "S-AUTH-02", REACHES),
     (Rule::ATokenStaysOnItsApp, "S-AUTH-02", REACHES),
     (Rule::ReadsNeedAGrant, "S-READ-01", REACHES),
     (Rule::WritesNeedAGrant, "S-AUTH-04", REACHES),
@@ -728,7 +728,7 @@ pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::TheSenderChecksItsTarget, "S-WORK-06", DECLARED),
     (Rule::AMessageNamesItsPerson, "S-WORK-06", RECEIVER),
     (Rule::AMessageLandsInItsReceiver, "S-WORK-06", DECLARED),
-    (Rule::AReceiverDecidesThroughItsOwnDoor, "S-WORK-06", RECEIVER),
+    (Rule::AReceiverAuthorizesItsOwnMessages, "S-WORK-06", RECEIVER),
     (Rule::AReceiverRefusesWhatItDoesNotPublish, "S-WORK-06", RECEIVER),
     (Rule::AReceiverReadsOnlyItsOwnGrants, "S-WORK-06", RECEIVER),
     (Rule::AReceiverKeepsItsDecision, "S-WORK-05", RECEIVER),
@@ -745,10 +745,10 @@ pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::NoAnswerDependsOnAnotherTenantsDelete, "S-TENANT-07", OTHERS),
     (Rule::ARefusalInsideTheTenantIsCounted, "S-OBSERVE-07", TELEMETRY),
     (Rule::AnotherTenantsRefusalIsNotCounted, "S-OBSERVE-07", TELEMETRY),
-    (Rule::DoorTakesTheTenantFromTheCredential, "S-AUTH-02", DIRECT_WALL),
+    (Rule::AuthenticatorTakesTheTenantFromTheCredential, "S-AUTH-02", DIRECT_WALL),
     (Rule::MovesReadTheCurrentGrants, "S-POLICY-04", DIRECT_REVOKED),
     (Rule::AMessageBringsNoGrant, "S-WORK-06", DIRECT_NO_GRANT),
     (Rule::ADeleteDestroysItsDataKey, "S-TENANT-09", DIRECT_DELETE),
     (Rule::AnotherTenantsRefusalIsNotCounted, "S-OBSERVE-07", DIRECT_COUNT),
-    (Rule::AReceiverDecidesThroughItsOwnDoor, "S-WORK-06", DIRECT_DOOR),
+    (Rule::AReceiverAuthorizesItsOwnMessages, "S-WORK-06", DIRECT_AUTHORIZATION),
 ];

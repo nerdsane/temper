@@ -4,7 +4,7 @@
 # disk: an owner whose app's policy lets owners read it deploys, reads the status, and follows it with ?after= until
 # every node holding the app's actors has adopted the deploy (decision 191 (o)), and a person of the tenant whom the
 # policy doesn't let is refused, as is the owner of an app whose policy says nothing of its status. The app's control
-# actor decides each read by the app's policy door (ControlRequest::MayRead), so no kernel rule says who reads a status.
+# actor decides each read by the app's authorizer (ControlRequest::MayRead), so no kernel rule says who reads a status.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # It is a script, not agents using a live v2 as users, which is what SPEC's route for S-CLUSTER-07, qa, is, so it

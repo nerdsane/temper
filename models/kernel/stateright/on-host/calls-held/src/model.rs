@@ -1,4 +1,4 @@
-//! The calls model: outside calls through the egress door, kernel protocol section 4.6,
+//! The calls model: outside calls through the egress adapter, kernel protocol section 4.6,
 //! in full, with the rest of the kernel reduced to what those steps read and what can
 //! change it, and calling modules as durable functions (decisions 28 to 30, S-MODULE-11).
 //! README.md lists each reduction with its citation. The main case is the fence at the reply:
@@ -40,9 +40,9 @@ pub type DestinationId = u8;
 pub type ClientKey = u8;
 /// A request's index in CallsModel::client_requests.
 pub type RequestIndex = u8;
-/// A door call's place in its run, from 1 (S-MODULE-11). 0 is a plain call, or the run itself.
+/// An egress call's place in its run, from 1 (S-MODULE-11). 0 is a plain call, or the run itself.
 pub type Place = u8;
-/// A digest of a door call's request. A plain call has none: 0.
+/// A digest of an egress call's request. A plain call has none: 0.
 pub type RequestDigest = u8;
 /// A call's key, which is also its id q (3.1, 3.2, R-13): a digest of the move's actor, the move's
 /// key, the commit's position in that actor's log and the step, stored in the commit. A calling
@@ -56,9 +56,9 @@ pub type CallId = CallKey;
 pub type RunId = CallKey;
 
 impl CallKey {
-    /// The key of a run's door call: the effect's stored key plus its place.
+    /// The key of a run's egress call: the effect's stored key plus its place.
     pub fn at_place(self, place: Place) -> CallKey { CallKey { place, ..self } }
-    /// Both keys come from one move: a run and its door calls count as one effect in flight.
+    /// Both keys come from one move: a run and its egress calls count as one effect in flight.
     pub fn is_of_the_same_move(&self, other: &CallKey) -> bool {
         self.client_key == other.client_key && self.position == other.position
     }
@@ -160,7 +160,7 @@ pub enum SpecMove { TakeTheAnswer, TakeTheFailurePath }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ClientMove { Create, Call(DestinationId), Run(DestinationId) }
 
-/// A record's `op`. Late is LateAnswer(q) of 3.10. Run asks for a calling module's run. DoorCall
+/// A record's `op`. Late is LateAnswer(q) of 3.10. Run asks for a calling module's run. EgressCall
 /// journals a run's call's start and first attempt, with its request's digest. RunEnd journals
 /// the run's final outcome with the move it feeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -173,11 +173,11 @@ pub enum RecordOp {
     Late(CallId),
     Unsettled(CallId),
     Run(DestinationId, RunId),
-    DoorCall(CallId, RequestDigest),
+    EgressCall(CallId, RequestDigest),
     RunEnd(RunId, RunResult, SpecMove),
 }
 
-/// A record's key: a client key, or the fixed digest of a call step's cause (3.2). A DoorCall's
+/// A record's key: a client key, or the fixed digest of a call step's cause (3.2). An EgressCall's
 /// key is that of its Begin(q, 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RecordKey { Client(ClientKey), Begin(CallId, Attempt), End(CallId, Attempt), Settle(CallId), Late(CallId), Unsettled(CallId), RunEnd(RunId) }
@@ -187,10 +187,10 @@ pub enum RecordKey { Client(ClientKey), Begin(CallId, Attempt), End(CallId, Atte
 pub struct Record { pub epoch: Epoch, pub key: RecordKey, pub op: RecordOp, pub by: Node, pub leased: bool }
 
 impl Record {
-    /// This record journals the start of attempt j of call q: its Begin, or for a door call's
-    /// first attempt, its DoorCall.
+    /// This record journals the start of attempt j of call q: its Begin, or for an egress call's
+    /// first attempt, its EgressCall.
     pub fn starts_attempt(&self, call_id: CallId, attempt: Attempt) -> bool {
-        self.op == RecordOp::Begin(call_id, attempt) || (attempt == 1 && matches!(self.op, RecordOp::DoorCall(started, _) if started == call_id))
+        self.op == RecordOp::Begin(call_id, attempt) || (attempt == 1 && matches!(self.op, RecordOp::EgressCall(started, _) if started == call_id))
     }
 
     /// The fingerprint's op (3.2): what the client asked for, for a client move.
@@ -220,15 +220,15 @@ impl CallState {
     pub fn waits_for_status_of(&self, attempt: Attempt) -> bool {
         self.phase == CallPhase::Idle && self.tries == attempt && self.last == Some(CallResult::Unknown)
     }
-    /// What the door's function returns to a run's function, once this call has its final
+    /// What the egress adapter's function returns to a run's function, once this call has its final
     /// outcome: the reply, failed or unknown. A status query's done with no body reaches it as
     /// unknown (S-MODULE-11).
-    pub fn reply_to_the_function(&self) -> Option<DoorReply> {
+    pub fn reply_to_the_function(&self) -> Option<EgressReply> {
         match (self.phase, self.last) {
-            (CallPhase::Answered, Some(CallResult::AnswerMore)) => Some(DoorReply::MorePages),
-            (CallPhase::Answered, Some(CallResult::Answer)) => Some(DoorReply::LastPage),
-            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => Some(DoorReply::Unknown),
-            (CallPhase::Failed, _) => Some(DoorReply::Failed),
+            (CallPhase::Answered, Some(CallResult::AnswerMore)) => Some(EgressReply::MorePages),
+            (CallPhase::Answered, Some(CallResult::Answer)) => Some(EgressReply::LastPage),
+            (CallPhase::Answered, _) | (CallPhase::Unknown, _) => Some(EgressReply::Unknown),
+            (CallPhase::Failed, _) => Some(EgressReply::Failed),
             _ => None,
         }
     }
@@ -261,7 +261,7 @@ impl FoldedLog {
                 self.calls.push((key, call));
             }
             RecordOp::Run(destination, run) => self.runs.push((run, RunState { destination, result: None })),
-            RecordOp::DoorCall(call_id, request) => {
+            RecordOp::EgressCall(call_id, request) => {
                 let destination = self.run(call_id.at_place(0)).map_or(0, |run| run.destination);
                 let call = CallState { destination, key: call_id, tries: 1, phase: CallPhase::Started(1), last: None, request };
                 self.calls.push((call_id, call));
@@ -303,7 +303,7 @@ pub fn record_is_valid(model: &CallsModel, folded: &FoldedLog, record: &Record) 
             });
             next_attempt_of_an_idle_call && !folded.another_effect_is_in_flight(call_id) // G-ONE
         }
-        RecordOp::DoorCall(call_id, _) => {
+        RecordOp::EgressCall(call_id, _) => {
             let run_is_open = folded.run(call_id.at_place(0)).is_some_and(|run| run.result.is_none());
             let earlier_places_have_ended = (1..call_id.place).all(|place| {
                 folded.call(call_id.at_place(place)).is_some_and(|call| call.has_ended())
@@ -332,7 +332,7 @@ pub fn record_is_valid(model: &CallsModel, folded: &FoldedLog, record: &Record) 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role { Follower, Recovering, Holder }
 
-/// The wire (3.5): Append(n, e, p, r) is one part; the rest are the egress door's.
+/// The wire (3.5): Append(n, e, p, r) is one part; the rest are the egress adapter's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Message {
     Append(Node, Epoch, Position, Record),
@@ -431,7 +431,7 @@ pub fn insert_sorted<T: Ord>(set: &mut Vec<T>, item: T) {
 /// Looks in a sorted set.
 pub fn contains_sorted<T: Ord>(set: &[T], item: &T) -> bool { set.binary_search(item).is_ok() }
 
-/// Only a door call before the module's last can be answered with another page to fetch.
+/// Only an egress call before the module's last can be answered with another page to fetch.
 fn answer_can_ask_for_more(call_id: CallId) -> bool { call_id.place >= 1 && call_id.place < MOST_CALLS }
 
 // ---------------------------------------------------------------- guards used outside one step
@@ -458,7 +458,7 @@ pub fn node_began_attempt_and_sees_it_started(node_state: &NodeState, call_in_vi
 /// or AnswerMore is perform and answer, Unknown perform and reply nothing, Transient perform
 /// nothing and answer transient. AnswerStatus's bool: the query fails. Crash includes Restart.
 /// Fence is another actor's takeover sealing b's owner's stream. Reload is Unload then Load
-/// (README). Recheck acts under FENCE's second value only. StartDoorCall and FinishRun are a
+/// (README). Recheck acts under FENCE's second value only. StartEgressCall and FinishRun are a
 /// run's function asking its actor to journal (S-MODULE-11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -481,7 +481,7 @@ pub enum Action {
     GotStatus(Node, CallId, Message),
     QueryTimeout(Node, CallId),
     LateAnswer(Node, CallId, Message),
-    StartDoorCall(Node, RunId),
+    StartEgressCall(Node, RunId),
     FinishRun(Node, RunId),
     Renew(Node),
     Lapse(Node),
@@ -518,7 +518,7 @@ impl CallsModel {
     pub fn status_queries_are_on(&self) -> bool { self.config.call_unknown == CallUnknown::StaysUnknown }
 
     /// OUTSIDE_CALL's first value: Begin, SendCall, EndCall and Query run.
-    pub fn calls_go_through_the_door(&self) -> bool {
+    pub fn calls_use_egress(&self) -> bool {
         self.config.outside_call == OutsideCall::KernelAfterConfirm
     }
 
@@ -628,7 +628,7 @@ impl CallsModel {
         if let RecordOp::Begin(call_id, attempt) = record.op {
             insert_sorted(&mut next.nodes[node as usize].began, (call_id, attempt));
         }
-        if let RecordOp::DoorCall(call_id, _) = record.op {
+        if let RecordOp::EgressCall(call_id, _) = record.op {
             insert_sorted(&mut next.nodes[node as usize].began, (call_id, 1));
         }
     }
@@ -665,10 +665,10 @@ impl CallsModel {
         let log_fold = state.folded_log();
         match record.op {
             RecordOp::Create | RecordOp::Call(..) | RecordOp::Run(..) => true, // Request's rule is valid's, checked by stage
-            RecordOp::Begin(call_id, attempt) => self.calls_go_through_the_door() && log_fold.call(call_id).is_some_and(|call| {
+            RecordOp::Begin(call_id, attempt) => self.calls_use_egress() && log_fold.call(call_id).is_some_and(|call| {
                 self.status_was_asked_if_resend_needs_it(state, node, &call, call_id, attempt)
             }),
-            RecordOp::End(call_id, attempt, result) => self.calls_go_through_the_door() && log_fold.call(call_id).is_some_and(|call| {
+            RecordOp::End(call_id, attempt, result) => self.calls_use_egress() && log_fold.call(call_id).is_some_and(|call| {
                 self.has_evidence_for_end(state, node, call_id, &call, attempt, result)
             }),
             RecordOp::Settle(call_id) => log_fold.call(call_id).is_some_and(|call| {
@@ -677,8 +677,8 @@ impl CallsModel {
             RecordOp::Unsettled(call_id) => log_fold.call(call_id).is_some_and(|call| {
                 self.status_was_asked_if_resend_needs_it(state, node, &call, call_id, call.tries + 1)
             }),
-            RecordOp::DoorCall(call_id, request) => {
-                log_fold.replay_the_function(call_id.at_place(0)) == Replay::CallsTheDoor { place: call_id.place, request }
+            RecordOp::EgressCall(call_id, request) => {
+                log_fold.replay_the_function(call_id.at_place(0)) == Replay::CallsEgress { place: call_id.place, request }
             }
             RecordOp::RunEnd(run, result, _) => log_fold.replay_the_function(run) == Replay::Returned(result),
             RecordOp::Late(call_id) => log_fold.call(call_id).is_some_and(|call| {
@@ -717,7 +717,7 @@ impl CallsModel {
             Action::Reload(node) => self.reload(state, node),
             Action::Recover(node, tail_part) => self.recover(state, node, tail_part),
             Action::Recheck(node) => self.recheck(state, node),
-            // 4.6 outside calls through the egress door
+            // 4.6 outside calls through the egress adapter
             Action::Begin(node, call_id) => self.begin(state, node, call_id),
             Action::SendCall(node, call_id, attempt) => self.send_call(state, node, call_id, attempt),
             Action::Perform(request, how) => self.perform(state, request, how),
@@ -729,7 +729,7 @@ impl CallsModel {
             Action::QueryTimeout(node, call_id) => self.query_timeout(state, node, call_id),
             Action::LateAnswer(node, call_id, answer) => self.late_answer(state, node, call_id, answer),
             // S-MODULE-11 a calling module's run
-            Action::StartDoorCall(node, run) => self.start_door_call(state, node, run),
+            Action::StartEgressCall(node, run) => self.start_egress_call(state, node, run),
             Action::FinishRun(node, run) => self.finish_run(state, node, run),
             // leases and faults (4.5, 4.8), reduced
             Action::Renew(node) => self.renew(state, node),
@@ -921,11 +921,11 @@ impl CallsModel {
         Some(next)
     }
 
-    // ------------------------------------------------------------ 4.6 outside calls through the egress door
+    // ------------------------------------------------------------ 4.6 outside calls through the egress adapter
 
     /// Begin (4.6): journal the start of the next attempt, or Unsettled after the last.
     fn begin(&self, state: &KernelState, node: Node, call_id: CallId) -> Option<KernelState> {
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !self.is_serving(state, node) { return None; } // Serving
         let call = self.view_fold(state, node).call(call_id)?;
         let attempt = call.tries + 1;
@@ -938,9 +938,9 @@ impl CallsModel {
         self.stage(state, node, RecordKey::Begin(call_id, attempt), RecordOp::Begin(call_id, attempt)) // valid: G-ONE and j <= CALL_TRIES
     }
 
-    /// SendCall (4.6): the door sends an attempt this node itself began.
+    /// SendCall (4.6): the egress sends an attempt this node itself began.
     fn send_call(&self, state: &KernelState, node: Node, call_id: CallId, attempt: Attempt) -> Option<KernelState> {
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !state.is_holder(node) { return None; } // Holder
         let call = self.view_fold(state, node).call(call_id)?;
         if !node_began_attempt_and_sees_it_started(&state.nodes[node as usize], &call, call_id, attempt) { return None; } // G-BEGIN
@@ -973,7 +973,7 @@ impl CallsModel {
 
     /// EndCall (4.6): journal how an attempt ended.
     fn end_call(&self, state: &KernelState, node: Node, call_id: CallId, attempt: Attempt, result: CallResult) -> Option<KernelState> {
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !self.is_serving(state, node) { return None; } // Serving
         let call = self.view_fold(state, node).call(call_id)?;
         if call.phase != CallPhase::Started(attempt) { return None; }
@@ -983,7 +983,7 @@ impl CallsModel {
 
     /// Query (4.6): ask the destination's status query before a resend.
     fn query(&self, state: &KernelState, node: Node, call_id: CallId) -> Option<KernelState> {
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !self.status_queries_are_on() { return None; } // CALL_UNKNOWN
         if !state.is_holder(node) { return None; } // Holder
         let call = self.view_fold(state, node).call(call_id)?;
@@ -1030,7 +1030,7 @@ impl CallsModel {
     /// GotStatus (4.6): the holder reads the answer for the attempt its call waits on.
     fn got_status(&self, state: &KernelState, node: Node, call_id: CallId, answer: Message) -> Option<KernelState> {
         let Message::StatusAns(key, attempt, result) = answer else { return None };
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !state.is_holder(node) { return None; } // Holder
         if !contains_sorted(&state.wire, &answer) { return None; }
         let call = self.view_fold(state, node).call(call_id)?;
@@ -1044,7 +1044,7 @@ impl CallsModel {
 
     /// QueryTimeout (4.6): a query with no answer; the clock decides only when.
     fn query_timeout(&self, state: &KernelState, node: Node, call_id: CallId) -> Option<KernelState> {
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !state.is_holder(node) { return None; } // Holder
         let call = self.view_fold(state, node).call(call_id)?;
         let query_is_on_the_wire = contains_sorted(&state.wire, &Message::StatusReq(call.destination, call.key, call.tries));
@@ -1056,7 +1056,7 @@ impl CallsModel {
     fn late_answer(&self, state: &KernelState, node: Node, call_id: CallId, answer: Message) -> Option<KernelState> {
         let Message::CallAns(key, _, CallResult::Answer) = answer else { return None };
         if self.status_queries_are_on() { return None; } // CALL_UNKNOWN
-        if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
+        if !self.calls_use_egress() { return None; } // OUTSIDE_CALL
         if !self.is_serving(state, node) { return None; } // Serving
         if !contains_sorted(&state.wire, &answer) { return None; }
         if self.view_fold(state, node).call(call_id)?.key != key { return None; }
@@ -1149,7 +1149,7 @@ impl Model for CallsModel {
             if this_node.role != Role::Holder { continue; }
             let view = self.view_fold(state, node);
             for &(run, _) in &view.runs {
-                out.extend([Action::StartDoorCall(node, run), Action::FinishRun(node, run)]);
+                out.extend([Action::StartEgressCall(node, run), Action::FinishRun(node, run)]);
             }
             for &(call_id, call) in &view.calls {
                 out.extend([Action::Begin(node, call_id), Action::Query(node, call_id), Action::QueryTimeout(node, call_id)]);

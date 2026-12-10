@@ -151,7 +151,7 @@ call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-who-never-signed-
 call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
 call cara POST "$second/App.close" "$(body '{}')"
-# A role's first move, on a record that has no files, goes through the node's door under the grant.
+# A role's first move, on a record that has no files, goes through the node's request handler under the grant.
 call cara POST "$fifth/App.write" "$(body '{"says":"a closer makes this"}')"
 
 # ---- the node dies, and comes back on the same disk and bucket ----

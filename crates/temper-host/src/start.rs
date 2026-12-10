@@ -5,8 +5,8 @@
 //! side's driver only does what [`Starting::next`] says (serve's `ProgramSeam::first_start`, and the simulator's through
 //! [`crate::program::asks_of_the_cluster_log`]).
 //!
-//! Each ask goes as the log's door would take it: the log's files are listed first, and on a log with none, the one read
-//! a start asks is told what it finds on no rows, with no claim, as a caller's read is at the door
+//! Each ask goes as the log's request handler would take it: the log's files are listed first, and on a log with none, the one read
+//! a start asks is told what it finds on no rows, with no claim, as a caller's read is at the request handler
 //! ([`a_start_told_on_nothing`]). Any other ask, and an ask of a log with files, goes to the log. A listing that failed is
 //! no answer. Nothing to ask now, while the start still owes the log an ask, is a wait to ask again, which the node
 //! waits on its own clock and no wall clock puts off; the start ends only once it owes the log no ask (DST-FINDINGS 207).
@@ -99,9 +99,9 @@ impl Starting {
         Some(StartWork::Wait(BOOT_ASK_AGAIN.value().0))
     }
 
-    /// What the listing of the cluster's log's files found, `None` if it failed, the log named as the one door reads
+    /// What the listing of the cluster's log's files found, `None` if it failed, the log named as the one request handler reads
     /// its name (`mint_running(CLUSTER_LOG)`, which the node's program makes): on a log with no files the start is told
-    /// what the log's door tells a read of nothing, with no claim, and it hears that; on one with files its ask goes to
+    /// what the log's request handler tells a read of nothing, with no claim, and it hears that; on one with files its ask goes to
     /// the log next; a listing that failed, or an ask that could not be read, is no answer, which it hears and says.
     /// Nothing if no listing was out.
     pub fn listed(&mut self, log: Result<RunningScope, InputError>, has_files: Option<bool>) {

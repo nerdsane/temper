@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The door's client on this host's OS sockets, as a node runs it: each way a far side ends a body, the
+# The egress adapter's client on this host's OS sockets, as a node runs it: each way a far side ends a body, the
 # replies it can't read, a name through the host's resolver, nothing listening, a far side that never answers,
 # a call that may reach public addresses alone, and a key that goes out in its header and is checked against
 # what is kept. And its TLS against rustls's own server with certificates openssl made here: a certificate the

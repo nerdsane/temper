@@ -1,4 +1,4 @@
-// A first app whose moves reach outside: each move asks one call through the door, and how it ends is the next move.
+// A first app whose moves reach outside: each move asks one call through the integration, and how it ends is the next move.
 
 module note_record {
   import temper.* from "./temper"
@@ -162,18 +162,18 @@ module notes {
   import temper.* from "./temper"
   import note_record as note_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "public", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 80, path_prefix: "/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "inside", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "localhost", port: 80, path_prefix: "/", streamed: None }),
     }),
-    DestinationDoor({
+    Destination({
       name: "nowhere", deadline: seconds(3), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: true,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 81, path_prefix: "/", streamed: None }),

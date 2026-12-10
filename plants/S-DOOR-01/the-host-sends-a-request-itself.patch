@@ -1,6 +1,6 @@
 check: 43-one-way-out
-line: temper-host links the HTTP client hyper; only the door may
-why: S-DOOR-01: the entry's defect (L2-L01): a second kernel crate, the host, adds an HTTP client of its own, hyper, and sends an effect's request itself, the shape of v1's native http adapter, so a way out stands beside the door; the crate-graph check must fail.
+line: temper-host links the HTTP client hyper; only temper-egress may
+why: S-DOOR-01: the entry's defect (L2-L01): a second kernel crate, the host, adds an HTTP client of its own, hyper, and sends an effect's request itself, the shape of v1's native http adapter, so a way out stands beside the egress adapter; the crate-graph check must fail.
 
 diff --git a/crates/temper-host/Cargo.toml b/crates/temper-host/Cargo.toml
 index 6e3472ff6..e7e987a20 100644
@@ -21,7 +21,7 @@ index a905f65f8..dddccaa3a 100644
 @@ -3,6 +3,7 @@
  #![forbid(unsafe_code)]
  
- pub mod door;
+ pub mod intercept;
 +pub mod native_http;
  pub mod node;
  pub mod scope;
@@ -33,7 +33,7 @@ index 000000000..2b10aeeee
 +++ b/crates/temper-host/src/native_http.rs
 @@ -0,0 +1,49 @@
 +//! The node's own http adapter, the shape of v1's: it sends an effect's request itself, on a connection it is handed,
-+//! with a client of its own, and never asks the door.
++//! with a client of its own, and never asks the egress adapter.
 +
 +use std::future::{Future, poll_fn};
 +use std::pin::pin;

@@ -1,6 +1,6 @@
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::platform::{PlatformAction, app_in, tenant_in};
 
 use crate::described::UNDER_THE_ALIAS;
@@ -106,7 +106,7 @@ pub enum Route {
         record: String,
         actor: ActorId,
     },
-    /// A record's file, through the read door (S-READ-08).
+    /// A record's file, through the read authorizer (S-READ-08).
     FileOf {
         app: AppId,
         set: Name,
@@ -134,7 +134,7 @@ pub enum Route {
         what: &'static str,
     },
     Authorize,
-    /// Moves run on a snapshot of the app, off the serving path, answering what the door lets the caller read
+    /// Moves run on a snapshot of the app, off the serving path, answering what the authorizer lets the caller read
     /// (S-READ-10).
     Simulate {
         app: AppId,
@@ -248,7 +248,7 @@ fn action_named(id_of_app: &str, segment: &str) -> Option<Name> {
 }
 
 pub fn actor_of(set: &Name, id: &str) -> Option<ActorId> {
-    ActorId::new(&name_at_the_door(set, id)).ok()
+    ActorId::new(&actor_name(set, id)).ok()
 }
 
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {

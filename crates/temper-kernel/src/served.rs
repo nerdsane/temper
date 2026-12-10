@@ -28,10 +28,12 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving, blamed_on_a_row, built_under, commits_of_the_tail};
-use crate::control::{ByDoors, ControlRequest, NoDoor, NodeHolds, is_control_actor, run_control, serving_of_row};
+use crate::control::{
+    ControlRequest, NoAuthorizer, NodeHolds, WithAuthorizers, is_control_actor, run_control, serving_of_row,
+};
 use crate::grants::{AdoptedGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
-use crate::policy::MakesDoors;
+use crate::policy::AuthorizerFactory;
 use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
@@ -538,7 +540,7 @@ impl ActorMachine for ServedMachine {
 
     /// A caller's request on a holder whose node last asked for its app's grants more than their window ago would be
     /// refused before its key, though its node's program can ask again within the window: a request handed on to a holder
-    /// no door had asked for that long was refused so (DST-FINDINGS 248). So its run waits, as a start does: its row on
+    /// no authorizer had asked for that long was refused so (DST-FINDINGS 248). So its run waits, as a start does: its row on
     /// the board names it to its node, the look marks the need, and whatever adopts them wakes it. A message, an answer,
     /// a claim's own steps and the kernel's own moves go under what was last heard and never wait (`past_its_window`).
     fn waits_for_its_grants(&mut self, request: &[u8], given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
@@ -559,7 +561,7 @@ impl ActorMachine for ServedMachine {
         &mut self,
         row: Option<&[u8]>,
         given: &impl FindsTables,
-        doors: &impl MakesDoors,
+        authorizers: &impl AuthorizerFactory,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
         self.hand_in(given, running, !self.starting && !is_control_actor(running));
@@ -574,7 +576,7 @@ impl ActorMachine for ServedMachine {
         if let Some(moves) = &mut self.moves
             && moves.serving().bundle == serving.bundle
         {
-            moves.serve_under(serving, None, (doors, running));
+            moves.serve_under(serving, None, (authorizers, running));
             return Ok(());
         }
         let found = given.loaded_of(&actor.app(), &serving.bundle);
@@ -587,7 +589,7 @@ impl ActorMachine for ServedMachine {
             self.grants = given.grants_of(&actor.app(), !self.starting);
         }
         match (found, &mut self.moves) {
-            (Some(Ok(loaded)), Some(moves)) => moves.serve_under(serving, Some(loaded), (doors, running)),
+            (Some(Ok(loaded)), Some(moves)) => moves.serve_under(serving, Some(loaded), (authorizers, running)),
             (Some(Ok(loaded)), None) => {
                 self.unreadable = None;
                 self.moves = Some(MoveMachine::of_loaded(loaded, serving).under_caps(given.caps()));
@@ -609,7 +611,7 @@ impl ActorMachine for ServedMachine {
         &mut self,
         request: &[u8],
         given: &impl FindsTables,
-        doors: &impl MakesDoors,
+        authorizers: &impl AuthorizerFactory,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         // An owner's read of a range is any actor's, the control actor's too, and decides under its node's grants.
@@ -629,8 +631,15 @@ impl ActorMachine for ServedMachine {
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
         let own = self.moves.as_ref();
-        self.control_read
-            .map(|_| run_control(holds, (given, own, follows), &ByDoors(doors), request, txn))
+        self.control_read.map(|_| {
+            run_control(
+                holds,
+                (given, own, follows),
+                &WithAuthorizers(authorizers),
+                request,
+                txn,
+            )
+        })
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -641,9 +650,9 @@ impl ActorMachine for ServedMachine {
         self.overdue.as_ref()
     }
 
-    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+    fn answers_through(&mut self, authorizers: &impl AuthorizerFactory, running: &RunningScope) {
         if let Some(moves) = &mut self.moves {
-            moves.answers_through(doors, running);
+            moves.answers_through(authorizers, running);
         }
     }
 
@@ -659,7 +668,7 @@ impl ActorMachine for ServedMachine {
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;
             }
-            // Its start reads the end of its log, which holds no record of the app's, so no read door has anything to
+            // Its start reads the end of its log, which holds no record of the app's, so no read authorizer has anything to
             // decide (S-CLUSTER-06).
             self.control_read = Some(match commits_of_the_tail(txn) {
                 Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
@@ -685,7 +694,7 @@ impl ActorMachine for ServedMachine {
         }
     }
 
-    /// What a door says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
+    /// What an authorizer says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
     /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
     /// to the actor, which claims as ever. Any other actor is the moves', under what its node has adopted of its app's
     /// grants, as the actor's own would be, since the policy decides first (Sesh, decision 99). Until the node has adopted
@@ -699,16 +708,16 @@ impl ActorMachine for ServedMachine {
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
         if is_control_actor(running) {
-            // What the policy of the version the pointer names may decide needs that version's door, which the actor's
+            // What the policy of the version the pointer names may decide needs that version's authorizer, which the actor's
             // holder has.
-            if ControlRequest::from_bytes(request).is_ok_and(|asked| asked.may_ask_the_door()) {
+            if ControlRequest::from_bytes(request).is_ok_and(|asked| asked.needs_authorization()) {
                 return Ok(None);
             }
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
             let none = NodeBundles::default();
-            let reply = run_control(holds, (&none, None, false), &NoDoor, request, &mut stored)?;
+            let reply = run_control(holds, (&none, None, false), &NoAuthorizer, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
         if matches!(self.grants, Some(None))

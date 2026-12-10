@@ -34,7 +34,7 @@ Three switches default to the protocol's text from before 1 November. The rows s
 - barrier: `FIX_LEASE_RECORD=on` (G-LATER in StoreRenew, R-18) and `FIX_DECIDE_LEASE=on` (G-LEASE in ReadDecide, R-17). They act in no step under `CLOCKS=free`, so those rows leave them off.
 - claims: `FIX=FreshRepeat` (G-FRESH in GotClaim, then a repeat answered as Request would).
 
-Only the barrier model has a switch for the fencing choice. Its second value, `FENCE=RecheckOwnerBeforeReply`, is the one where the store takes any epoch's write and a holder rechecks ownership before replying. The claims and messages documents say the choice acts in none of their steps. The calls README says it could change what the door does, and that no model switches it yet. So the rows of those three models are all at the first value.
+Only the barrier model has a switch for the fencing choice. Its second value, `FENCE=RecheckOwnerBeforeReply`, is the one where the store takes any epoch's write and a holder rechecks ownership before replying. The claims and messages documents say the choice acts in none of their steps. The calls README says it could change what the authorizer does, and that no model switches it yet. So the rows of those three models are all at the first value.
 
 ## barrier
 

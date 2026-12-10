@@ -7,7 +7,7 @@ index 890e09d80..2a59bd8e8 100644
 --- a/crates/temper-egress/src/lib.rs
 +++ b/crates/temper-egress/src/lib.rs
 @@ -1,5 +1,9 @@
- //! The one way out: the kernel's only HTTP client, and the egress door on top of it.
+ //! The one way out: the kernel's only HTTP client, and the egress adapter on top of it.
  
 +pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
 +    m.keys().next().copied()

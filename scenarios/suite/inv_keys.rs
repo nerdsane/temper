@@ -18,7 +18,7 @@
 //!   with bytes drawn for it, so a call the node sends again after a break or a busy answer is signed again, not sent
 //!   as it was signed before.
 //!
-//!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the
+//!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the egress adapter's `no_key`), so the
 //!   far side hears nothing of it, which this passes.
 //! - [`KeyStaysInside`], at the run's end: no row of any log a node holds, and no answer the client heard, holds the key
 //!   in any of the forms below. The calling module and the journal see none of it: only the signing module is handed it,
@@ -45,7 +45,7 @@ use std::collections::BTreeSet;
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 
 /// The value the storm writes under the keyed app's key handle in each tenant's vault, which no other byte of a run holds.
-pub const KEY_CANARY: &str = "sk_outside_door_canary_7d3f9a1c";
+pub const KEY_CANARY: &str = "sk_outside_egress_canary_7d3f9a1c";
 /// The keyed app's key handle, as its bundle declares it.
 pub const KEY_HANDLE: &str = "api_key";
 /// The keyed app's destination's host, as its bundle declares it.

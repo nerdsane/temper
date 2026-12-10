@@ -73,7 +73,7 @@ crate temper-v2 tool
 # on one of them is refused until this file says otherwise. A crate answers for what it links itself
 # and through crates it uses from the workspace. What sits below a crate with the permission, or
 # below a "uses" line, is that crate's own business for "os"; an HTTP client is one at any depth,
-# unless it sits below the door. No solver or runtime rule stops anywhere.
+# unless it sits below temper-egress. No solver or runtime rule stops anywhere.
 group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
 group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
 group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys

@@ -33,7 +33,7 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Entry {
-    /// Its move: this is a logged move that passed the door, and names the work by its id.
+    /// Its move: this is a logged move that passed the authorizer, and names the work by its id.
     Retry(Work),
     Cancel(Work),
     Fail(Work),
@@ -109,7 +109,7 @@ pub const RULES: &[Rule] = &[
         size: "default",
     },
     Rule {
-        name: "a_move_on_pending_work_passes_the_door",
+        name: "a_move_on_pending_work_requires_authorization",
         entry: "S-WORK-17",
         says: "only a principal the app's policy permits retries, cancels or fails work",
         breaks: &["no_move_on_pending_work_was_forbidden"],
@@ -345,7 +345,7 @@ impl PendingWork {
             }
             Step::Do { entry, permitted } => {
                 if !permitted {
-                    if self.has("a_move_on_pending_work_passes_the_door") {
+                    if self.has("a_move_on_pending_work_requires_authorization") {
                         return None;
                     }
                     next.forbidden = true;

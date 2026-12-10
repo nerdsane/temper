@@ -2,11 +2,11 @@
 
 > The first `entity-groups`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `entity-groups` or `../entity-groups`, it means that copy as it stood at main `12d937200`.
 
-S-COMMIT-04's default and S-LOG-01: a child's id says which group's actor holds it, and the step, the door and a send have to read that id as one, and a unique value is held by one record. `../entity-groups` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. It is checked to a stated size and proves nothing for any size.
+S-COMMIT-04's default and S-LOG-01: a child's id says which group's actor holds it, and the step, the actor name encoder and a send have to read that id as one, and a unique value is held by one record. `../entity-groups` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
 
-As in `../entity-groups`: a parent set and a child set. Callers name roots, a dot in one included, and a parent's move makes a child in its own log under an id the step writes. A request reaches a record by what the door reads from the id alone, and a message by what a send reads from it, each landing in the log it reached. A child gives a value of a unique key, and a second move under that value hears who holds it. `props.rs` reads the logs, and reads no rule.
+As in `../entity-groups`: a parent set and a child set. Callers name roots, a dot in one included, and a parent's move makes a child in its own log under an id the step writes. A request reaches a record by what the actor name encoder reads from the id alone, and a message by what a send reads from it, each landing in the log it reached. A child gives a value of a unique key, and a second move under that value hears who holds it. `props.rs` reads the logs, and reads no rule.
 
 ## What is new here
 
@@ -43,8 +43,8 @@ A fourth independent round wrote seven plants from this model's property list an
 
 | Rule | Promise it keeps |
 |---|---|
-| `a_childs_id_is_written_as_the_door_reads_it` | `what_the_step_made_is_reached_by_its_id` |
-| `the_door_reads_from_the_right` | the same, for a root whose id holds a dot |
+| `a_childs_id_matches_its_actor_name` | `what_the_step_made_is_reached_by_its_id` |
+| `actor_name_parsing_starts_from_the_right` | the same, for a root whose id holds a dot |
 | `an_own_part_holds_no_dot` | `no_two_makings_give_one_id` |
 | `a_spawn_makes_only_its_own_child` (models-round4) | `what_the_step_made_is_reached_by_its_id`, for a spawn whose id names another root's child |
 | `a_send_goes_to_the_groups_actor` | `a_message_lands_where_its_record_is` |
@@ -59,7 +59,7 @@ As in `../entity-groups`: crashes and lost copies, which `messages` owns; who ma
 
 ## How the code is tied
 
-As for `../entity-groups`: `OpaqueId::child` and `parent_of_child` for the id, `root_of`, `actor_at_the_door` and `name_at_the_door` in `crates/temper-kernel/src/claims.rs` for the door, `name_to_send_to` for a send, and `WhoHolds` for a conflict, with the scenarios `checks/models-of-the-rest/ties.txt` names for `entity-groups`. None is named for this model, and nothing walks it against the program. E-3's defect is DST's by its route: S-COMMIT-04's planted defect has the simulator send a non-initial action to an absent id.
+As for `../entity-groups`: `OpaqueId::child` and `parent_of_child` for the id, `root_of`, `actor_name_of` and `actor_name` in `crates/temper-kernel/src/claims.rs` for the actor name encoder, `name_to_send_to` for a send, and `WhoHolds` for a conflict, with the scenarios `checks/models-of-the-rest/ties.txt` names for `entity-groups`. None is named for this model, and nothing walks it against the program. E-3's defect is DST's by its route: S-COMMIT-04's planted defect has the simulator send a non-initial action to an absent id.
 
 ## Runs
 

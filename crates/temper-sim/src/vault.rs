@@ -15,7 +15,7 @@ use temper_egress::client::Client;
 use temper_egress::secret::inbound::Delivery;
 use temper_egress::vault::Vault;
 use temper_host::VaultDraws;
-use temper_ir::kinds::door::VerifierKind;
+use temper_ir::kinds::integration::VerifierKind;
 use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};

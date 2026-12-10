@@ -3,10 +3,10 @@
 //!
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -22,7 +22,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::scope::AppId;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::policy::{Authority, PolicyDoor};
+use temper_kernel::policy::{Authority, Authorizer};
 use temper_kernel::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
@@ -209,7 +209,7 @@ fn app() -> App {
             },
         ],
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),
@@ -222,7 +222,7 @@ fn machine_of(app: App) -> MoveMachine {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
-    under_the_door(TransitionTable::new(app), serving)
+    with_authorizer(TransitionTable::new(app), serving)
 }
 
 fn agent() -> Principal {
@@ -407,8 +407,8 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
 type MachineHolds = (
     TransitionTable,
     Serving,
-    // `door`
-    Option<(Box<dyn PolicyDoor>, Authority)>,
+    // `authorizer`
+    Option<(Box<dyn Authorizer>, Authority)>,
     // `watch`
     Option<Box<dyn MoveWatch>>,
     // `bundle_of`

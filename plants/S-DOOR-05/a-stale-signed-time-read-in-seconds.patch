@@ -1,7 +1,7 @@
 check: an_unverified_delivery_moves_nothing
 line: a delivery to stamped signed outside the freshness window was answered
 by: plantwriter-door05
-why: S-DOOR-05: the hooks door accepts a correctly signed webhook that arrives for the first time after its freshness window: it reads the gap between the signed time and the node's clock in seconds against a window in milliseconds, so a delivery signed fifteen minutes off is taken as fresh and moves its record instead of being refused 401 not_verified.
+why: S-DOOR-05: the hook verifier accepts a correctly signed webhook that arrives for the first time after its freshness window: it reads the gap between the signed time and the node's clock in seconds against a window in milliseconds, so a delivery signed fifteen minutes off is taken as fresh and moves its record instead of being refused 401 not_verified.
 
 diff --git a/crates/temper-api/src/hooks.rs b/crates/temper-api/src/hooks.rs
 index 0da25ea360..3047a83b31 100644

@@ -26,7 +26,7 @@ Each count is `../chain-bound`'s at the same size: the three new properties read
 | Rule | Size | What fails | Steps | States searched |
 |---|---|---|---:|---:|
 | `the_count_comes_from_the_commit` | `small` | `no_chain_passes_the_bound_between_outside_calls` | 4 | 917 |
-| `only_a_call_the_door_sent_starts_again` | `default` | `no_chain_passes_the_bound_between_outside_calls` | 4 | 461 |
+| `only_a_sent_egress_call_restarts` | `default` | `no_chain_passes_the_bound_between_outside_calls` | 4 | 461 |
 | `past_the_bound_is_refused_and_journaled` | `default` | `no_chain_passes_the_bound_between_outside_calls` | 4 | 441 |
 | `nothing_past_the_bound_is_dropped` | `default` | `each_follow_on_made_is_on_its_way_or_committed` | 4 | 441 |
 | `only_past_the_bound_is_refused` (new) | `default` | `nothing_within_the_bound_is_refused` | 2 | 28 |
@@ -49,9 +49,9 @@ Each count is `../chain-bound`'s at the same size: the three new properties read
 | `a-follow-on-is-lost-on-its-way` | `small` | NOT CAUGHT | `each_follow_on_made_is_on_its_way_or_committed` (2) |
 | `restart-forgets-the-dedup-index` | `small` | `each_follow_on_is_decided_once` (5) | the same (5) |
 | `count-from-the-receivers-own-last-commit` | `default` | `no_chain_passes_the_bound_between_outside_calls` (4) | the same (4), and `nothing_within_the_bound_is_refused` (4) |
-| `the-door-skips-the-fan-out` | `default` | no result: the memory cap, past 26.8 million states | `no_move_passes_the_fan_out` (3): the full search finished here, 57,000,135 states, one thread, 218 s, under a 12 GB cap |
-| `the-door-skips-the-fan-out-two-commits` | `default` COMMITS=2 | `no_move_passes_the_fan_out` (3) | the same (3) |
-| `the-door-skips-the-fan-out-shortest` (this model's: the same plant, `--stop` alone) | `default` | | `no_move_passes_the_fan_out` (3, shortest; 69 states) |
+| `the-egress-skips-the-fan-out` | `default` | no result: the memory cap, past 26.8 million states | `no_move_passes_the_fan_out` (3): the full search finished here, 57,000,135 states, one thread, 218 s, under a 12 GB cap |
+| `the-egress-skips-the-fan-out-two-commits` | `default` COMMITS=2 | `no_move_passes_the_fan_out` (3) | the same (3) |
+| `the-egress-skips-the-fan-out-shortest` (this model's: the same plant, `--stop` alone) | `default` | | `no_move_passes_the_fan_out` (3, shortest; 69 states) |
 | `a-refused-commit-makes-follow-ons` | `default` | NOT CAUGHT | `a_refused_commit_causes_nothing` (5) |
 
 Every plant of the round's file is caught, the four it didn't catch by the property its finding asked for, the rest as on `../chain-bound` at the same lengths. The round's `+probe` and `probe-...-holds` rows are this model's properties now, and the controls above are where they hold with no plant.

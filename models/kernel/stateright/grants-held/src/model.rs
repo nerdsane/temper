@@ -47,7 +47,7 @@ impl Who {
         matches!(self, Self::Maker | Self::SecondPerson | Self::Member | Self::Guest)
     }
 
-    /// Whose grants this caller holds at the door: a person their own, and the agent acting for the maker that person's
+    /// Whose grants this caller holds at the authorizer: a person their own, and the agent acting for the maker that person's
     /// (decision 134). A timer, the approver, the app and the platform hold no person's.
     pub fn holds_the_grants_of(self) -> Option<Who> {
         match self {
@@ -196,7 +196,7 @@ pub struct Size {
     pub leases_lost: u8,
     /// How many distinct contents a version can have.
     pub contents: u8,
-    /// How many nodes follow the log. With none, this is all about the door.
+    /// How many nodes follow the log. With none, this is all about the authorizer.
     pub nodes: u8,
     /// Only the maker giving and taking the member's role, so the search is about what nodes do with it.
     pub plain_changes: bool,
@@ -299,7 +299,7 @@ pub fn built_in_may(who: Who, change: Change) -> bool {
 }
 
 /// Whether the version served where `held` stands permits this caller this change: an app's forbid first, then the
-/// built-in statements, then the app's own. The door and the properties share it, as they share `fold`.
+/// built-in statements, then the app's own. The authorizer and the properties share it, as they share `fold`.
 pub fn permitted(held: &Authority, who: Who, change: Change, forbids_count: bool) -> bool {
     if forbids_count && forbids(held.content, who, change) {
         return false;
@@ -332,7 +332,7 @@ pub enum Names {
 
 /// The same statements as `permitted` reads, written as the sheet lists them: (version, permit or not, who, which changes).
 /// Version 0 stands for every version that serves a bundle, as a built-in statement does.
-/// `props::from_the_sheet` reads these, apart from the door.
+/// `props::from_the_sheet` reads these, apart from the authorizer.
 pub const SHEET: &[(u8, bool, Names, &[Change])] = &[
     (0, true, Names::ThePlatform, &[Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor)]),
     (1, true, Names::Holder(Role::Owner), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
@@ -346,7 +346,7 @@ pub const CHANGES: [Change; 6] =
 
 pub const RULES: &[Rule] = &[
     Rule {
-        name: "the_door_asks_the_served_policy",
+        name: "the_authorizer_uses_the_served_policy",
         entry: "S-POLICY-09, S-POLICY-03",
         says: "a change goes ahead only if the version served at its position, under the built-ins, permits it its caller",
         breaks: &["each_change_was_permitted_by_the_policy_it_was_decided_under"],
@@ -497,16 +497,16 @@ impl Grants {
         s.log.iter().chain(s.tail.iter()).copied().collect()
     }
 
-    /// Whether the door lets this caller make this change of an app that serves a bundle: what the policy permits, or,
+    /// Whether the authorizer lets this caller make this change of an app that serves a bundle: what the policy permits, or,
     /// with a rule taken out, what that rule kept out.
     fn allows(&self, held: &Authority, by: Who, change: Change) -> bool {
         let by_policy = permitted(held, by, change, self.has("a_forbid_overrides_a_permit"));
         let by_the_name_owner = !self.has("no_kernel_rule_keys_on_a_role_called_owner")
             && by.holds_the_grants_of().is_some_and(|person| held.holds(person, Role::Owner));
-        !self.has("the_door_asks_the_served_policy") || by_policy || by_the_name_owner
+        !self.has("the_authorizer_uses_the_served_policy") || by_policy || by_the_name_owner
     }
 
-    /// May this move be made now? `true` if it is refused. This is the door under test.
+    /// May this move be made now? `true` if it is refused. This is the authorizer under test.
     pub fn refuses(&self, s: &State, entry: Entry) -> bool {
         let seen = Self::seen(s);
         let held = fold(&seen);

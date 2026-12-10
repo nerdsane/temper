@@ -1,7 +1,7 @@
 check: 48-scope
 line: a node keeps a tenant's claim read at another log than the cluster's as the cluster log's claim of a pair
 by: plantwriter
-why: S-TENANT-01 and S-LOG-11 (finding 202 step 1's kept claims): the door keeps a found claim of a pair whatever log it was read at, so an answer a tenant's own log gave, which says nothing for the cluster, is kept as the cluster's claim of that pair.
+why: S-TENANT-01 and S-LOG-11 (finding 202 step 1's kept claims): the authenticator keeps a found claim of a pair whatever log it was read at, so an answer a tenant's own log gave, which says nothing for the cluster, is kept as the cluster's claim of that pair.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index fe034d4f2..40171a68c 100644

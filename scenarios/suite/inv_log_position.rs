@@ -69,7 +69,7 @@
 //! - **What the kernel decides outside the one step**: a commit refused by the policy (before the step or after it),
 //!   for a record its actor may not hold where the rows before it don't hold it either, for a unique key, a claim or a
 //!   child of another's past a step that made the move, or for a timer due at a time no seam takes, is counted; whether
-//!   those were right is inv_door's, inv_policy's and the claims' to judge. A commit refused for what only the step
+//!   those were right is inv_authz's, inv_policy's and the claims' to judge. A commit refused for what only the step
 //!   refuses for must be the step's own refusal at its position, and one refused for no such record while the rows
 //!   before it hold that record, as an undeclared action its bundle declares, or for an input its schema takes there,
 //!   breaks it.

@@ -1,15 +1,15 @@
 check: a_wake_lists_and_claims_once
-line: a node told more listings of the desk than its door made
+line: a node told more listings of the desk than its request handler made
 by: v2-observability
-why: S-CLUSTER-02, B-06: the door asks after the actor's files on every request, though its node has already seen them this life. The node answers a seen actor without the bucket (`Node::has_files`, the sim's `door_has_files`), so no listing is paid, but each request to an awake actor tells a door.listing span its door never made: more listings told than its door made.
+why: S-CLUSTER-02, B-06: the request handler asks after the actor's files on every request, though its node has already seen them this life. The node answers a seen actor without the bucket (`Node::has_files`, the sim's `actor_has_files`), so no listing is paid, but each request to an awake actor tells an intercept.listing span its request handler never made: more listings told than its request handler made.
 
-diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
+diff --git a/crates/temper-host/src/intercept.rs b/crates/temper-host/src/intercept.rs
 index 8cdc1995c2..194ea6a225 100644
---- a/crates/temper-host/src/door.rs
-+++ b/crates/temper-host/src/door.rs
-@@ -116,9 +116,8 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+--- a/crates/temper-host/src/intercept.rs
++++ b/crates/temper-host/src/intercept.rs
+@@ -116,9 +116,8 @@ pub async fn handle_request<M: MakesMachine, N: InterceptIo>(
          adopt_grants(io, grants, &ask).await;
-         stage("door.policy", now_ms);
+         stage("intercept.policy", now_ms);
      }
 -    let listed = if io.knows_files(actor) {
 -        Some(true)
@@ -18,4 +18,4 @@ index 8cdc1995c2..194ea6a225 100644
 +        let _known = io.knows_files(actor);
          let listing_ms = io.now_ms();
          let listed = io.has_files(actor).await;
-         stage("door.listing", listing_ms);
+         stage("intercept.listing", listing_ms);

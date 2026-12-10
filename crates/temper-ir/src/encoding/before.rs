@@ -1,14 +1,14 @@
 //! An app stored at the release before's version, IR 18, read as this release's `App` (S-EVOLVE-04).
 //! IR 19 changed only where a key is said to go. Every other part of an app is written the same at both versions, so
-//! each is read here by this release's own decoder, and only the doors are read differently.
+//! each is read here by this release's own decoder, and only the integrations are read differently.
 //!
 //! At IR 18 (d22b4870c4) a key handle held its place: a header or a query parameter, which only a route's verifier
 //! read, or a header, a basic-auth password, or a JSON or form field of a call to one destination, which the kernel
 //! filled in. At IR 19 a key handle is its name, a route's verifier names the header it reads, and a destination's keys
 //! go only to the signing middleware it names (S-DOOR-10). So read from IR 18, a route's verifier reads the header its
 //! key's place named, and a destination has no middleware and no keys: IR 18 named no middleware, and no kernel fills a
-//! key in for one. A module admitted then that asks for a key is refused at the door
-//! (`temper_kernel::module_call::DoorReply::KeyWithoutMiddleware`) until it is re-admitted with a middleware
+//! key in for one. A module admitted then that asks for a key is refused at the integration
+//! (`temper_kernel::module_call::EgressReply::KeyWithoutMiddleware`) until it is re-admitted with a middleware
 //! destination.
 
 use alloc::vec::Vec;
@@ -18,8 +18,8 @@ use crate::encoding::{Canonical, read_byte, spent};
 use crate::errors::InputError;
 use crate::kinds::action::Action;
 use crate::kinds::converter::Converter;
-use crate::kinds::door::{
-    Destination, Door, DoorMark, HookMove, KeyHandle, Part, Reach, Route, StatusQuery, Verifier, VerifierKind,
+use crate::kinds::integration::{
+    Destination, HookMove, Integration, KeyHandle, Part, Reach, Route, StatusQuery, Verifier, VerifierKind, WireHint,
 };
 use crate::kinds::message::Import;
 use crate::kinds::module::ModuleContract;
@@ -40,13 +40,13 @@ const READ_ONLY: InputError = InputError::Malformed {
     reading: "a form of the release before, which nothing writes",
 };
 
-/// An app as IR 18 wrote it, at `at`, and where it ends: IR 18's `App` form, whose doors are read as `DoorAt18`.
+/// An app as IR 18 wrote it, at `at`, and where it ends: IR 18's `App` form, whose integrations are read as `IntegrationAt18`.
 pub(super) fn app(input: &[u8], at: usize, depth: DepthLeft) -> Result<(App, usize), InputError> {
     let below = spent(depth.deeper())?;
     let ((records, actions, rules, timers, imports), n1) =
         read5::<Vec<Record>, Vec<Action>, Vec<Rule>, Vec<Timer>, Vec<Import>>(input, at, below.child())?;
-    let ((doors, module_contracts, converters, policy, limits), next) =
-        read5::<Vec<DoorAt18>, Vec<ModuleContract>, Vec<Converter>, Policy, Vec<BundleLimit>>(
+    let ((integrations, module_contracts, converters, policy, limits), next) =
+        read5::<Vec<IntegrationAt18>, Vec<ModuleContract>, Vec<Converter>, Policy, Vec<BundleLimit>>(
             input,
             n1,
             below.child(),
@@ -57,7 +57,7 @@ pub(super) fn app(input: &[u8], at: usize, depth: DepthLeft) -> Result<(App, usi
         rules,
         timers,
         imports,
-        doors: doors_at_19(doors)?,
+        integrations: integrations_at_19(integrations)?,
         module_contracts,
         converters,
         policy,
@@ -66,18 +66,18 @@ pub(super) fn app(input: &[u8], at: usize, depth: DepthLeft) -> Result<(App, usi
     Ok((app, next))
 }
 
-/// IR 18's doors as IR 19 says them, in the order they were declared.
-fn doors_at_19(doors: Vec<DoorAt18>) -> Result<Vec<Door>, InputError> {
+/// IR 18's integrations as IR 19 says them, in the order they were declared.
+fn integrations_at_19(integrations: Vec<IntegrationAt18>) -> Result<Vec<Integration>, InputError> {
     let place_of = |key: &Name| {
-        doors.iter().find_map(|door| match door {
-            DoorAt18::Key { name, place } if name == key => Some(place),
-            DoorAt18::Key { .. } | DoorAt18::Route(_) | DoorAt18::Door(_) => None,
+        integrations.iter().find_map(|integration| match integration {
+            IntegrationAt18::Key { name, place } if name == key => Some(place),
+            IntegrationAt18::Key { .. } | IntegrationAt18::Route(_) | IntegrationAt18::Integration(_) => None,
         })
     };
     let mut read = Vec::new();
-    for door in &doors {
-        read.push(match door {
-            DoorAt18::Route(RouteAt18 {
+    for integration in &integrations {
+        read.push(match integration {
+            IntegrationAt18::Route(RouteAt18 {
                 name,
                 path,
                 verifier: VerifierAt18(kind, key),
@@ -95,7 +95,7 @@ fn doors_at_19(doors: Vec<DoorAt18>) -> Result<Vec<Door>, InputError> {
                     key: key.clone(),
                     header: header.clone(),
                 };
-                Door::Route(Route {
+                Integration::Route(Route {
                     name: name.clone(),
                     path: path.clone(),
                     verifier,
@@ -103,29 +103,29 @@ fn doors_at_19(doors: Vec<DoorAt18>) -> Result<Vec<Door>, InputError> {
                     moves: moves.clone(),
                 })
             }
-            DoorAt18::Key { name, .. } => Door::KeyHandle(KeyHandle { name: name.clone() }),
-            DoorAt18::Door(other) => other.clone(),
+            IntegrationAt18::Key { name, .. } => Integration::KeyHandle(KeyHandle { name: name.clone() }),
+            IntegrationAt18::Integration(other) => other.clone(),
         });
     }
     Ok(read)
 }
 
-/// A door as IR 18 wrote it: a route with its verifier's kind and key but no header, a key handle with its place, or
+/// An integration as IR 18 wrote it: a route with its verifier's kind and key but no header, a key handle with its place, or
 /// a destination or a mark as this release reads them.
-enum DoorAt18 {
+enum IntegrationAt18 {
     Route(RouteAt18),
     Key { name: Name, place: PlaceAt18 },
-    Door(Door),
+    Integration(Integration),
 }
 
-/// Where IR 18 said a key sat: a header, which a route's verifier read, or anywhere else, which no IR-19 door reads.
+/// Where IR 18 said a key sat: a header, which a route's verifier read, or anywhere else, which no IR-19 integration reads.
 #[derive(PartialEq)]
 enum PlaceAt18 {
     Header(Text),
     Elsewhere,
 }
 
-impl Canonical for DoorAt18 {
+impl Canonical for IntegrationAt18 {
     fn encode(&self, _out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         Err(READ_ONLY)
     }
@@ -152,13 +152,15 @@ impl Canonical for DoorAt18 {
             }
             b'\x02' => {
                 let (one, next) = DestinationAt18::decode(input, n0, below.child())?;
-                Ok((Self::Door(Door::Destination(one.0)), next))
+                Ok((Self::Integration(Integration::Destination(one.0)), next))
             }
             b'\x03' => {
-                let (one, next) = DoorMark::decode(input, n0, below.child())?;
-                Ok((Self::Door(Door::Mark(one)), next))
+                let (one, next) = WireHint::decode(input, n0, below.child())?;
+                Ok((Self::Integration(Integration::Mark(one)), next))
             }
-            _ => Err(InputError::Malformed { reading: "a door" }),
+            _ => Err(InputError::Malformed {
+                reading: "an integration",
+            }),
         }
     }
 }

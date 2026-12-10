@@ -2,7 +2,7 @@
 
 > The first `other-apps`, which this copy began beside, was retired on 13 November (decision 204 (b)): each of its properties restated its own guard. Where this file names `other-apps` or `../other-apps`, it means that copy as it stood at main `12d937200`.
 
-`../other-apps` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its OA-1 to OA-4) found it doesn't read, beside it as C-11's default puts anything new. `../other-apps` is unchanged. A message to another app, with the app around it moving: what S-WORK-06 says happens at each end. `messages` has delivery with faults, at `o0`, and an other app's deploys; `isolation` has aliases, deletes and a receiver's door. It is checked to a stated size and proves nothing for any size.
+`../other-apps` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its OA-1 to OA-4) found it doesn't read, beside it as C-11's default puts anything new. `../other-apps` is unchanged. A message to another app, with the app around it moving: what S-WORK-06 says happens at each end. `messages` has delivery with faults, at `o0`, and an other app's deploys; `isolation` has aliases, deletes and a receiver's authorizer. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
 
@@ -30,7 +30,7 @@ OA-2 holds here because no copy is lost: the bound past which a message "ends un
 | `the_sender_refuses_what_its_platform_log_says_cant_land` | S-WORK-06 | `a_send_to_a_gone_app_is_refused_at_the_sender` |
 | `only_what_it_publishes` | S-WORK-06 | `what_is_applied_was_published_and_fits` |
 | `checked_against_what_it_serves_now` | S-WORK-06, S-EVOLVE-06 | the same |
-| `decided_by_its_own_door` | S-WORK-06, S-TENANT-07 | `what_is_applied_passed_the_receivers_door` |
+| `authorized_by_the_receiver` | S-WORK-06, S-TENANT-07 | `applied_messages_are_authorized_by_the_receiver` |
 | `deduped_in_its_own_commit` | S-WORK-06, S-WORK-05 | `a_message_applies_at_most_once` |
 | `a_refusal_commits_too` | S-WORK-05, S-WORK-06 | `a_refused_message_never_applies_after` |
 | `an_outcome_with_no_sender_is_counted` | S-WORK-06's default | `no_outcome_is_lost_uncounted` |

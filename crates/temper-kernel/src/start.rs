@@ -25,7 +25,7 @@ const PLATFORM: &str = "platform";
 
 /*@ data { @*/
 
-/// What the read an actor's start path put through the read door answered. Any of these shows the door works,
+/// What the read an actor's start path put through the read authorizer answered. Any of these shows the request handler works,
 /// so the read needs no permit, and no other ending marks the actor ready (S-CLUSTER-03).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadAnswer {
@@ -682,7 +682,7 @@ fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
     }
 }
 
-/// A transaction on an actor with no files, for what a door asks a machine before anything claims it. It holds no row
+/// A transaction on an actor with no files, for what a request handler asks a machine before anything claims it. It holds no row
 /// and takes none, and says whether the machine tried to leave one, which only an actual holder can.
 #[derive(Debug)]
 pub struct NothingStored {

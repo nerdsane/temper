@@ -13,7 +13,7 @@ index 1ea2121a2..975dd3055 100644
  
 +pub use std::collections::HashMap;
 +
- pub mod door;
+ pub mod intercept;
  pub mod node;
  pub mod scope;
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs

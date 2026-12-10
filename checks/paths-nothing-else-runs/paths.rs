@@ -71,7 +71,7 @@ impl MoveTable for NoRecords {
             rules: Vec::new(),
             timers: Vec::new(),
             imports: Vec::new(),
-            doors: Vec::new(),
+            integrations: Vec::new(),
             module_contracts: Vec::new(),
             converters: Vec::new(),
             policy: Policy::default(),

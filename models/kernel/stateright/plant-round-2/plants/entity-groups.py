@@ -33,18 +33,18 @@ PLANTS = [
           "a reader out of step: the registry records a claim as by the child's own actor, not its group's (S-COMMIT-04: the claim's id is 'a digest of the claiming actor')"),
     Plant("registry-names-the-actor-by-its-raw-id", "check --size=default",
           [(M, REGISTRY_INSERT, """                next.registry.insert(value, format!("Parent-{}", parent.replace('.', "")));""")],
-          "a reader out of step: the registry names the claiming actor from the raw id with its dot dropped, not as the door does (S-LOG-01, S-IR-05)"),
-    Plant("door-reads-a-roots-id-from-the-right-too", "check --size=default",
+          "a reader out of step: the registry names the claiming actor from the raw id with its dot dropped, not as the actor name encoder does (S-LOG-01, S-IR-05)"),
+    Plant("actor-name-reads-a-roots-id-from-the-right-too", "check --size=default",
           [(M, "            Set::Parent => self.name_of(id),", "            Set::Parent => self.name_of(&self.root_of(id)),")],
-          "guard weakened: the door splits a root's own id at a dot as if it named a child (S-COMMIT-04's default: 'a root's id may hold dots')"),
+          "guard weakened: the actor name encoder splits a root's own id at a dot as if it named a child (S-COMMIT-04's default: 'a root's id may hold dots')"),
     Plant("send-reads-the-id-from-the-left", "check --size=default",
           [(M, """        if self.has("a_send_goes_to_the_groups_actor") {
-            self.door(record)""", """        if self.has("a_send_goes_to_the_groups_actor") {
+            self.actor_name(record)""", """        if self.has("a_send_goes_to_the_groups_actor") {
             match record.0 {
-                Set::Parent => self.door(record),
+                Set::Parent => self.actor_name(record),
                 Set::Child => self.name_of(record.1.split_once('.').map_or(record.1.as_str(), |(root, _)| root)),
             }""")],
-          "a reader out of step: a send reads a child's root from the left while the door reads from the right (S-WORK-05, S-COMMIT-04)"),
+          "a reader out of step: a send reads a child's root from the left while the actor name encoder reads from the right (S-WORK-05, S-COMMIT-04)"),
     Plant("own-part-with-a-dot-under-a-plain-root", "check --size=default",
           [(M, """if part.contains('.') && self.has("an_own_part_holds_no_dot") {""",
             """if part.contains('.') && parent.contains('.') && self.has("an_own_part_holds_no_dot") {""")],

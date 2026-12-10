@@ -49,8 +49,8 @@ module notes {
   import temper.* from "./temper"
   import note_record as note_record
 
-  pure val doors: List[DoorDecl] = [
-    DestinationDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Destination({
       name: "far", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "far.invalid", port: 80, path_prefix: "/", streamed: None }),

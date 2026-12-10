@@ -354,7 +354,7 @@ const _: [(); 1] = [(); if ACTOR_DATABASE.value().0.saturating_mul(2) == STATEME
     0
 }];
 
-/// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
+/// How long a request's body may be. It is read whole before anything else it says counts, by a listener that does not yet
 /// know who sent it (S-DOOR-06).
 pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
     "a request's body",
@@ -615,17 +615,17 @@ pub const MODULE_CALL_INPUT_CEILING: Limit<Bytes> = Limit::new(
     Reason::Attack("a record or a reply so large that copying it in takes a module's memory before its first line"),
 );
 
-/// The most door calls one run of a calling module may make, whatever its bundle declares (S-MODULE-09).
+/// The most egress calls one run of a calling module may make, whatever its bundle declares (S-MODULE-09).
 pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
-    "door calls one run of a calling module makes",
+    "egress calls one run of a calling module makes",
     Count(10_000),
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
-/// The most bytes of one door call's reply a calling module's journal holds, and hands the module. A longer reply is handed
+/// The most bytes of one egress call's reply a calling module's journal holds, and hands the module. A longer reply is handed
 /// over as too large, with its status and length, and none of it is journaled (S-MODULE-11).
 pub const MODULE_REPLY_JOURNALED: Limit<Bytes> = Limit::new(
-    "bytes of one door call's reply a calling module's journal holds",
+    "bytes of one egress call's reply a calling module's journal holds",
     Bytes(1_048_576),
     Reason::Resource("an actor's log, which holds each reply of a run until its final outcome commits"),
 );
@@ -840,16 +840,16 @@ pub const VAULT_STORE_STEP: Limit<Milliseconds> = Limit::new(
     Reason::Resource("how long one call to the operator's store may hold what asked it"),
 );
 
-/// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
+/// How many redirects one egress call follows. Past this, the call is refused (S-DOOR-08).
 pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
-    "redirects one call through the door follows",
+    "redirects followed per egress call",
     Count(5),
     Reason::Attack("a redirect that never ends, which would hold a call's slot on a node for ever"),
 );
 
-/// How much of one reply a call through the door reads, before it decodes any of it.
-pub const REPLY_THROUGH_THE_DOOR: Limit<Bytes> = Limit::new(
-    "bytes of one reply through the door",
+/// How much of one reply a call through the egress adapter reads, before it decodes any of it.
+pub const MAX_EGRESS_REPLY: Limit<Bytes> = Limit::new(
+    "bytes per egress reply",
     Bytes(16_777_216),
     Reason::Attack("a far side that answers without end, until the node holding its reply runs out of memory"),
 );

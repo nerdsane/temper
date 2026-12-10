@@ -1,4 +1,4 @@
-//! A wake lists its actor's files once and is told once (S-CLUSTER-02, B-06): a door whose node's life has seen an
+//! A wake lists its actor's files once and is told once (S-CLUSTER-02, B-06): an authorizer whose node's life has seen an
 //! actor's files lists nothing more of it and tells no listing, and a wake's claim is told inside the one ask it began
 //! in; once a node loses its life, its next request of the actor lists it again.
 //!
@@ -8,9 +8,9 @@
 //! desk twice more.
 //!
 //! What it holds the run to, over the spans of the desk's own reads (`read record`, apart from the asks a request's shell
-//! makes first of its app's control actor or its tenant) and the doors' listings (`World::doors_listed`):
-//! - a desk's read tells a `door.listing` only for a listing its node's door made: no node tells more of them than its
-//!   door listed the desk;
+//! makes first of its app's control actor or its tenant) and the authorizers' listings (`World::actor_listings`):
+//! - a desk's read tells an `intercept.listing` only for a listing its node's request handler made: no node tells more of them than its
+//!   authorizer listed the desk;
 //! - some read listed the desk: it was asleep;
 //! - no life of a node listed the desk's files more than once;
 //! - every wake's claim told, in the asks of these reads or of their shells, lies inside the ask that tells it: a wake
@@ -39,7 +39,7 @@ pub fn a_wake_lists_and_claims_once(seed: u64) -> Ending {
 fn listed_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let id = format!("wl-{seed}");
     let relay = quiet_with_a_desk(run, &id)?;
-    let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
+    let (listed_from, said_from) = (run.sim.world().actor_listings().len(), run.sim.node_said().len());
     let mut first = None;
     for at in 0..4 {
         let node = read_of_the_desk(run, (relay, &id), (seed, at))?;
@@ -64,13 +64,13 @@ fn listed_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
         .collect();
     let mut told: BTreeMap<u64, usize> = BTreeMap::new();
     for (node, line) in &lines {
-        if line.what == "door.listing" && reads.contains(&(*node, parent_of(line))) {
+        if line.what == "intercept.listing" && reads.contains(&(*node, parent_of(line))) {
             *told.entry(*node).or_default() += 1;
         }
     }
     let mut listed: BTreeMap<u64, usize> = BTreeMap::new();
     let mut by_life: BTreeMap<(u64, u64), usize> = BTreeMap::new();
-    for one in run.sim.world().doors_listed().get(listed_from..).unwrap_or_default() {
+    for one in run.sim.world().actor_listings().get(listed_from..).unwrap_or_default() {
         if one.actor.contains(&id) {
             *listed.entry(one.node).or_default() += 1;
             *by_life.entry((one.node, one.life)).or_default() += 1;
@@ -84,7 +84,7 @@ fn listed_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
         return Err(failed(
             run,
             format!(
-                "a node told more listings of the desk than its door made: told {told:?}, listed {listed:?}, by node \
+                "a node told more listings of the desk than its request handler made: told {told:?}, listed {listed:?}, by node \
                  {more:?}"
             ),
         ));

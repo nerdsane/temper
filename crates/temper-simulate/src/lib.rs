@@ -4,7 +4,7 @@
 //! (`temper-sim-app simulate`), and the simulator's front runs it on its one thread.
 //!
 //! It is pure: no I/O, no clock and no randomness but the seeds the request names. Each run decides its moves as a node
-//! does ([`world`]), and what it answers is what the read door mints for the route's caller over the run's end: a record
+//! does ([`world`]), and what it answers is what the read authorizer mints for the route's caller over the run's end: a record
 //! or a field the caller may not read never appears, nor a follow-on on such a record. A run that reaches an actor the
 //! request did not carry answers which, and the route asks again with them.
 
@@ -26,14 +26,14 @@ use temper_ir::limits::{Count, DepthLeft, POLICY_WORK, RECURSION, STEPS_ONE_SIMU
 use temper_ir::values::{Name, OpaqueId};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::serving_verdict;
-use temper_kernel::claims::actor_at_the_door;
+use temper_kernel::claims::actor_name_of;
 use temper_kernel::control::ControlReply;
 use temper_kernel::grants::AdoptedGrants;
-use temper_kernel::module_call::DoorReply;
+use temper_kernel::module_call::EgressReply;
 use temper_kernel::policy::Authority;
 use temper_kernel::read::UnderPolicy;
 use temper_kernel::snapshot::ActorSnapshot;
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::one_move::TransitionTable;
 use temper_wasm::{AppModules, LoadRefused, ModuleHost, NamedArtefact};
 
@@ -199,19 +199,19 @@ struct Asked {
 }
 
 /// A stated reply, as the request writes one, and as the app runner's journal holds an oracle's.
-pub fn reply_of(json: &Json) -> Option<DoorReply> {
+pub fn reply_of(json: &Json) -> Option<EgressReply> {
     let status = |of: &Json| {
         member(of, "status")
             .and_then(whole)
             .and_then(|status| u16::try_from(status).ok())
     };
     match json {
-        Json::Text(word) if word == "refused" => Some(DoorReply::Refused),
-        Json::Text(word) if word == "unknown" => Some(DoorReply::Unknown),
-        Json::Text(word) if word == "key_without_middleware" => Some(DoorReply::KeyWithoutMiddleware),
+        Json::Text(word) if word == "refused" => Some(EgressReply::Refused),
+        Json::Text(word) if word == "unknown" => Some(EgressReply::Unknown),
+        Json::Text(word) if word == "key_without_middleware" => Some(EgressReply::KeyWithoutMiddleware),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
-                // The body as the text it is, the form apps wrote before door-pieces and still write, or as bytes in
+                // The body as the text it is, the form apps wrote before authorizer-pieces and still write, or as bytes in
                 // base64: one of the two, never both.
                 let body = match (member(answered, "body"), member(answered, "body_base64")) {
                     (Some(Json::Text(text)), None) => text.as_bytes().to_vec(),
@@ -234,18 +234,18 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
                         Some((name.clone(), value.clone()))
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some(DoorReply::Answered {
+                Some(EgressReply::Answered {
                     status: status(answered)?,
                     headers,
                     body,
                 })
             } else if let Some(too_large) = member(json, "too_large") {
-                Some(DoorReply::TooLarge {
+                Some(EgressReply::TooLarge {
                     status: status(too_large)?,
                     bytes: member(too_large, "bytes").and_then(whole)?,
                 })
             } else {
-                Some(DoorReply::Failed {
+                Some(EgressReply::Failed {
                     status: status(member(json, "failed")?)?,
                 })
             }
@@ -260,7 +260,7 @@ struct Body {
     seeds: Vec<u64>,
     steps: Option<u64>,
     run_for_ms: u64,
-    replies: BTreeMap<Name, VecDeque<DoorReply>>,
+    replies: BTreeMap<Name, VecDeque<EgressReply>>,
 }
 
 fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
@@ -423,7 +423,7 @@ fn answered(request: &[u8]) -> Said {
     let needs: BTreeSet<String> = body
         .moves
         .iter()
-        .map(|one| actor_at_the_door(&read.app, &one.set, &one.id))
+        .map(|one| actor_name_of(&read.app, &one.set, &one.id))
         .filter(|actor| !read.actors.contains_key(actor))
         .collect();
     if !needs.is_empty() {
@@ -479,18 +479,18 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
         actors: Actors::Read(&read.actors),
         now_ms: read.now_ms,
     };
-    let mut door = Some(UnderPolicy::of(
-        Box::new(CedarDoor::new(&read.app, POLICY_WORK.value())),
+    let mut authorizer = Some(UnderPolicy::of(
+        Box::new(CedarAuthorizer::new(&read.app, POLICY_WORK.value())),
         Authority::default(),
     ));
     let mut runs = Vec::new();
     let mut needs = BTreeSet::new();
     let mut as_of = BTreeMap::new();
     for seed in &body.seeds {
-        let Some(this_door) = door.take() else {
+        let Some(this_policy) = authorizer.take() else {
             return unavailable();
         };
-        let mut world = World::new(&shared, this_door, per_run, Stated(body.replies.clone()));
+        let mut world = World::new(&shared, this_policy, per_run, Stated(body.replies.clone()));
         let ran = match one_run(&mut world, body, *seed) {
             Ok(ran) => ran,
             Err(said) => return said,
@@ -500,7 +500,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             as_of.insert(root.clone(), position.map_or(Json::Null, number));
         }
         runs.push((*seed, ran, world_answer(&mut world, &read.principal, read.now_ms)));
-        door = world.into_door();
+        authorizer = world.into_policy();
     }
     if !needs.is_empty() {
         return Said::Needs(needs);
@@ -575,7 +575,7 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
     Ok(inputs)
 }
 
-/// A run's outcomes, records and what was left, as the read door lets its caller see them at the run's end.
+/// A run's outcomes, records and what was left, as the read authorizer lets its caller see them at the run's end.
 fn world_answer(world: &mut World<'_, Stated>, caller: &Principal, start_ms: u64) -> (Vec<Json>, Vec<Json>, Vec<Json>) {
     let mut readable: BTreeMap<(Name, OpaqueId), Option<Json>> = BTreeMap::new();
     let mut sees = |world: &mut World<'_, Stated>, record: &(Name, OpaqueId)| -> Option<Json> {

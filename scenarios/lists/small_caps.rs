@@ -32,7 +32,7 @@
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::{ASK_BODY, Bytes, CHECKPOINT_ROOM, Caps, Limit, ROWS_PART};
 use temper_ir::values::Name;
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_kernel::log::LOG_PREFIX;
 
@@ -208,7 +208,7 @@ fn behind(run: &mut Run, notes: &Waits, ids: &[String], jots: Option<u64>) -> Re
 /// Steps until a node says a line about the app's index naming this wait's actor, within `CATCH_UP_MS`.
 fn said(run: &mut Run, notes: &Waits, id: &str) -> Result<(), Failure> {
     let actor = Name::parse(WAIT_SET)
-        .map(|set| name_at_the_door(&set, id))
+        .map(|set| actor_name(&set, id))
         .map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
     let (tenant, app) = index_named(notes);
     let from = run.sim.world().elapsed_ms();
@@ -238,7 +238,7 @@ fn within_their_room(run: &Run, notes: &Waits, ids: &[String]) -> Result<(), Fai
     let set = Name::parse(WAIT_SET).map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
     let actors = ids
         .iter()
-        .map(|id| name_at_the_door(&set, id))
+        .map(|id| actor_name(&set, id))
         .chain([INDEX_ACTOR.to_owned()]);
     for bare in actors {
         let actor = notes.place.actor(&bare);

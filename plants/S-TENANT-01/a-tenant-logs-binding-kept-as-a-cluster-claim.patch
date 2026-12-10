@@ -1,14 +1,14 @@
 check: 48-scope
-line: a node answers the door's ask of a tenant's log from what it kept after a write that log applied
+line: a node answers the authenticator's ask of a tenant's log from what it kept after a write that log applied
 by: plantwriter
-why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the door takes its tenant's log's answer to the binding read as one of the cluster's claims and keeps it under ClusterScope for the rest of the node's life, so neither the window nor a write that log applies ends it, and a rotated key or a deleted app is never read again.
+why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the authenticator takes its tenant's log's answer to the binding read as one of the cluster's claims and keeps it under ClusterScope for the rest of the node's life, so neither the window nor a write that log applies ends it, and a rotated key or a deleted app is never read again.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index fe034d4f2..7beee565d 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
 @@ -177,7 +177,7 @@ impl VerifyingAsk {
-     /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+     /// Whether this is the authenticator's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
      /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
      pub fn asks_whose_issuer(&self) -> bool {
 -        matches!(*self.stage, Stage::WhoseIssuer)

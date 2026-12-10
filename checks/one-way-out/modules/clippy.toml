@@ -2,7 +2,7 @@
 # re-export or rename hides the client from it. It reads a call where it is written, so a wrapper in
 # another crate would, and the script itself reads the crates the module host links for that.
 disallowed-methods = [
-    { path = "temper_egress::client::Client::on_this_host", reason = "modules use the door's one call function, never the client", allow-invalid = true },
-    { path = "temper_egress::client::Client::over", reason = "modules use the door's one call function, never the client", allow-invalid = true },
-    { path = "temper_egress::client::Client::send", reason = "modules use the door's one call function, never the client", allow-invalid = true },
+    { path = "temper_egress::client::Client::on_this_host", reason = "modules use the egress adapter's one call function, never the client", allow-invalid = true },
+    { path = "temper_egress::client::Client::over", reason = "modules use the egress adapter's one call function, never the client", allow-invalid = true },
+    { path = "temper_egress::client::Client::send", reason = "modules use the egress adapter's one call function, never the client", allow-invalid = true },
 ]

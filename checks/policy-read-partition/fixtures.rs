@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 use cedar_policy_core::ast as cedar;
-use cedar_policy_core::authorizer::{Authorizer, Decision as CedarDecision};
+use cedar_policy_core::authorizer::{Authorizer as CedarEngine, Decision as CedarDecision};
 use cedar_policy_core::entities::{Entities, NoEntitiesSchema, TCComputation};
 use cedar_policy_core::extensions::Extensions;
 use cedar_policy_core::parser::parse_policyset;
@@ -26,10 +26,10 @@ use temper_ir::limits::{Count, POLICY_WORK};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::policy::{
-    ActingFor, Authority, DecidedBy, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    ActingFor, Authority, DecidedBy, HeldGrant, PolicyAnswer, Authorizer, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
 };
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 
 const LIVE: &str = "Live";
 const POST: &str = "Post";
@@ -337,7 +337,7 @@ fn direct_cedar_readable(app: &App, request: &ReadRequest, of_nothing: bool) -> 
         request.resource.fields.keys().cloned().collect()
     };
 
-    let authorizer = Authorizer::new();
+    let authorizer = CedarEngine::new();
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let mut allowed = BTreeSet::new();
     for field_name in candidate_fields {
@@ -377,7 +377,7 @@ fn assert_matches_reference(
     };
     if actual != expected {
         broken.push(format!(
-            "{label}: diverged from direct full-set Cedar reference: door={actual:?}, reference={expected:?}"
+            "{label}: diverged from direct full-set Cedar reference: authorizer={actual:?}, reference={expected:?}"
         ));
     }
 }
@@ -569,7 +569,7 @@ fn large_app() -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy {
@@ -648,7 +648,7 @@ fn grants() -> Authority {
     ])
 }
 
-fn check_uniform_post(app: &App, door: &CedarDoor, auth: &Authority, broken: &mut Vec<String>) {
+fn check_uniform_post(app: &App, authorizer: &CedarAuthorizer, auth: &Authority, broken: &mut Vec<String>) {
     let all_post = [
         "status", "owner", "title", "body", "thread", "author", "to", "about", "place", "created", "updated",
     ];
@@ -666,7 +666,7 @@ fn check_uniform_post(app: &App, door: &CedarDoor, auth: &Authority, broken: &mu
 
     for (label, who, expected) in cases {
         let req = ReadRequest::for_record(&who, Cause::Request, at_noon(), post_resource("alice"), auth);
-        let (answer, counts) = door.readable_counted(&req);
+        let (answer, counts) = authorizer.readable_counted(&req);
         assert_matches_reference(label, app, &req, false, &answer, broken);
         match answer {
             ReadAnswer::Fields(got) => {
@@ -692,7 +692,7 @@ fn check_uniform_post(app: &App, door: &CedarDoor, auth: &Authority, broken: &mu
     }
 }
 
-fn check_mixed_note(app: &App, door: &CedarDoor, auth: &Authority, broken: &mut Vec<String>) {
+fn check_mixed_note(app: &App, authorizer: &CedarAuthorizer, auth: &Authority, broken: &mut Vec<String>) {
     let all_note = [
         "status", "owner", "title", "body", "tag", "note_a", "internal", "secret", "created", "updated",
     ];
@@ -725,7 +725,7 @@ fn check_mixed_note(app: &App, door: &CedarDoor, auth: &Authority, broken: &mut 
 
     for (label, who, tag, expected) in cases {
         let req = ReadRequest::for_record(&who, Cause::Request, at_noon(), note_resource("alice", tag), auth);
-        let (answer, counts) = door.readable_counted(&req);
+        let (answer, counts) = authorizer.readable_counted(&req);
         assert_matches_reference(label, app, &req, false, &answer, broken);
         match answer {
             ReadAnswer::Fields(got) => {
@@ -752,11 +752,11 @@ fn check_mixed_note(app: &App, door: &CedarDoor, auth: &Authority, broken: &mut 
     }
 }
 
-fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken: &mut Vec<String>) {
+fn check_silent_and_edges(app: &App, authorizer: &CedarAuthorizer, auth: &Authority, broken: &mut Vec<String>) {
     let alice = person("alice");
     // 1. Silent record with 0 read statements: 0 authorizer calls, 0 evaluations
     let req = ReadRequest::for_record(&alice, Cause::Request, at_noon(), silent_resource(), auth);
-    let (answer, counts) = door.readable_counted(&req);
+    let (answer, counts) = authorizer.readable_counted(&req);
     assert_matches_reference("Silent record", app, &req, false, &answer, broken);
     if answer != ReadAnswer::Fields(Vec::new()) {
         broken.push(format!("Silent record with no read statements answered {answer:?}"));
@@ -772,7 +772,7 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
     let mut extra = post_resource("alice");
     extra.fields.insert(name("undeclared_field"), text("hidden"));
     let req = ReadRequest::for_record(&alice, Cause::Request, at_noon(), extra, auth);
-    let extra_answer = door.readable(&req);
+    let extra_answer = authorizer.readable(&req);
     assert_matches_reference("undeclared field on Post", app, &req, false, &extra_answer, broken);
     match extra_answer {
         ReadAnswer::Fields(got) => {
@@ -794,13 +794,13 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
         },
         condition: None,
     });
-    let forbid_door = CedarDoor::new(&forbid_all_app, POLICY_WORK.value());
+    let forbid_authorizer = CedarAuthorizer::new(&forbid_all_app, POLICY_WORK.value());
     let carol = person("carol");
     let post_carol = ReadRequest::for_record(&carol, Cause::Request, at_noon(), post_resource("alice"), auth);
-    let (forbid_carol_ans, _) = forbid_door.readable_counted(&post_carol);
+    let (forbid_carol_ans, _) = forbid_authorizer.readable_counted(&post_carol);
     assert_matches_reference("forbid all Post fields (carol)", &forbid_all_app, &post_carol, false, &forbid_carol_ans, broken);
     if !matches!(
-        forbid_door.read_decided_by(&post_carol),
+        forbid_authorizer.read_decided_by(&post_carol),
         DecidedBy::Forbid {
             on_condition: false,
             ..
@@ -808,17 +808,17 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
     ) {
         broken.push(format!(
             "forbid on all Post fields gave {:?}",
-            forbid_door.read_decided_by(&post_carol)
+            forbid_authorizer.read_decided_by(&post_carol)
         ));
     }
     let post_alice = ReadRequest::for_record(&alice, Cause::Request, at_noon(), post_resource("alice"), auth);
-    let (forbid_alice_ans, _) = forbid_door.readable_counted(&post_alice);
+    let (forbid_alice_ans, _) = forbid_authorizer.readable_counted(&post_alice);
     assert_matches_reference("forbid all Post fields (alice)", &forbid_all_app, &post_alice, false, &forbid_alice_ans, broken);
-    if forbid_door.read_decided_by(&post_alice) != DecidedBy::Permit {
+    if forbid_authorizer.read_decided_by(&post_alice) != DecidedBy::Permit {
         broken.push("permit on Post did not report DecidedBy::Permit".to_owned());
     }
     let silent_alice = ReadRequest::for_record(&alice, Cause::Request, at_noon(), silent_resource(), auth);
-    if forbid_door.read_decided_by(&silent_alice) != DecidedBy::NoStatement {
+    if forbid_authorizer.read_decided_by(&silent_alice) != DecidedBy::NoStatement {
         broken.push("Silent read did not report DecidedBy::NoStatement".to_owned());
     }
 
@@ -838,21 +838,21 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
         },
         condition: Some(reads_missing_input),
     });
-    let err_door = CedarDoor::new(&err_app, POLICY_WORK.value());
+    let err_authorizer = CedarAuthorizer::new(&err_app, POLICY_WORK.value());
     let note_alice = ReadRequest::for_record(&alice, Cause::Request, at_noon(), note_resource("alice", "g"), auth);
-    let err_note_ans = err_door.readable(&note_alice);
+    let err_note_ans = err_authorizer.readable(&note_alice);
     assert_matches_reference("erroring Note/secret", &err_app, &note_alice, false, &err_note_ans, broken);
     if !matches!(err_note_ans, ReadAnswer::EngineError { .. }) {
         broken.push("erroring field statement on Note/secret was skipped".to_owned());
     }
-    let err_post_ans = err_door.readable(&post_alice);
+    let err_post_ans = err_authorizer.readable(&post_alice);
     assert_matches_reference("Post unaffected by Note error", &err_app, &post_alice, false, &err_post_ans, broken);
     if !matches!(err_post_ans, ReadAnswer::Fields(ref f) if f.len() == 11) {
         broken.push("unrelated erroring statement on Note broke Post read".to_owned());
     }
 
     // 5. Tight budget still fails with EngineError
-    let tight = CedarDoor::new(app, Count(1));
+    let tight = CedarAuthorizer::new(app, Count(1));
     if !matches!(tight.readable(&post_alice), ReadAnswer::EngineError { .. }) {
         broken.push("tight budget did not fail with EngineError".to_owned());
     }
@@ -866,12 +866,12 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
     let agent_alice = Principal::verified_agent(id("agent-1"), id("alice"), None);
     let nothing_person = ReadRequest::for_record(&alice, Cause::Request, at_noon(), empty_post.clone(), auth);
     let nothing_agent = ReadRequest::for_record(&agent_alice, Cause::Request, at_noon(), empty_post, auth);
-    let nothing_person_ans = door.of_nothing().door().readable(&nothing_person);
+    let nothing_person_ans = authorizer.of_nothing().authorizer().readable(&nothing_person);
     assert_matches_reference("of_nothing person on Post", app, &nothing_person, true, &nothing_person_ans, broken);
     if !matches!(nothing_person_ans, ReadAnswer::Fields(ref f) if f.len() == 11) {
         broken.push("of_nothing did not permit person on Post".to_owned());
     }
-    let nothing_agent_ans = door.of_nothing().door().readable(&nothing_agent);
+    let nothing_agent_ans = authorizer.of_nothing().authorizer().readable(&nothing_agent);
     assert_matches_reference("of_nothing agent on Post", app, &nothing_agent, true, &nothing_agent_ans, broken);
     if nothing_agent_ans != ReadAnswer::Fields(Vec::new()) {
         broken.push("of_nothing did not withhold record-reading agent permit on Post".to_owned());
@@ -895,7 +895,7 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
         resource: post_resource("alice"),
         input: BTreeMap::new(),
     };
-    if door.decide(&move_req) != PolicyAnswer::Permit {
+    if authorizer.decide(&move_req) != PolicyAnswer::Permit {
         broken.push("move PostAdd was not permitted".to_owned());
     }
 }
@@ -903,11 +903,11 @@ fn check_silent_and_edges(app: &App, door: &CedarDoor, auth: &Authority, broken:
 fn main() -> ExitCode {
     let app = large_app();
     let auth = grants();
-    let door = CedarDoor::new(&app, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(&app, POLICY_WORK.value());
     let mut broken = Vec::new();
-    check_uniform_post(&app, &door, &auth, &mut broken);
-    check_mixed_note(&app, &door, &auth, &mut broken);
-    check_silent_and_edges(&app, &door, &auth, &mut broken);
+    check_uniform_post(&app, &authorizer, &auth, &mut broken);
+    check_mixed_note(&app, &authorizer, &auth, &mut broken);
+    check_silent_and_edges(&app, &authorizer, &auth, &mut broken);
     if broken.is_empty() {
         println!("policy-read-partition fixtures: ok");
         return ExitCode::SUCCESS;

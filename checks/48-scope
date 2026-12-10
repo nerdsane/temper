@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
 # only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
-# the scope types carry what they must, a handle comes only from the one door, from the name the runtime holds
+# the scope types carry what they must, a handle comes only from the one scope parser, from the name the runtime holds
 # the actor under, or in a create move from the id that move drew, or for the cluster and for a tenant a kept claim
 # names from the two mints only NodeClaims uses, and the host mints one for each move, whose reads and writes reach only
 # the database that name holds. It reads every kernel crate's source, and compiles
@@ -53,31 +53,31 @@ exit 0
 //! crates can each have a `Node`.
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private, and the
-//! kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing but the one door,
+//! kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing but the one scope parser,
 //! the two widenings, the two mints a create move calls, the cluster's mint and the claimed tenant's mint makes a
-//! handle, in a `fn` or outside one, nothing re-points one, the door reads a name as listed and takes no other way
+//! handle, in a `fn` or outside one, nothing re-points one, the scope parser reads a name as listed and takes no other way
 //! through, a `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one
 //! form and comes only from a handle. Each create move's mint is named only by its import and its one call, in its
 //! create move, right after that move draws the id, so no value from a request or a record picks a scope; the cluster's
-//! and the claimed tenant's are named only in the fns of NodeClaims, the second from a claim kept there. The door is
+//! and the claimed tenant's are named only in the fns of NodeClaims, the second from a claim kept there. The scope parser is
 //! named only by its import and its one call, which is the whole of the host's `running_scope`, on the runtime's `Ctx`,
 //! that file is one the compiler reads, and only the host's two bucket prefixes hand the runtime's path builders a
 //! name, each from a handle. In a crate that holds the runtime or touches files, no literal, string or char, holds a
 //! `/`, which is how a path is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
 //! key does, as 32 hex digits from one value in any spelling of the format spec (`{:032x}`, `{id:0>32X}`, `{:#034x}`,
-//! a width the call gives), since the door would mint whatever scope that text named, and nothing calls `.bits()`,
+//! a width the call gives), since the scope parser would mint whatever scope that text named, and nothing calls `.bits()`,
 //! which is how a key would drop part of its scope.
 //!
-//! The door is on the production path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
+//! The scope parser is on the production path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
 //! reaches state only through `Txn`, on the one database the runtime holds under that name. The seam's `send` is
 //! the one send there is, so a bare name stays under the handle and no move names an actor by its runtime name: a
 //! send to another app has to be added here openly. A handler's `ctx` makes its move's transaction, which does
 //! with it only what is listed here, and goes nowhere else, in that file or another of the host's, and nothing
-//! else in a kernel crate names `Ctx` or is an `Actor`. An activation stops at a name the door refused unless its
+//! else in a kernel crate names `Ctx` or is an `Actor`. An activation stops at a name the scope parser refused unless its
 //! machine says it runs in no scope, which only the platform machine does, for the cluster's own log: that log
 //! holds no tenant's or app's state
-//! (S-LOG-11), and its name is one the door refuses. No kernel code outside the two scope files builds a scope
+//! (S-LOG-11), and its name is one the scope parser refuses. No kernel code outside the two scope files builds a scope
 //! from values, which is the Rust form of the model's `scope_handle_from_the_request`.
 //!
 //! A key's id comes from a handle too. It holds its scope's prefix privately, every way of making one but the
@@ -94,10 +94,10 @@ exit 0
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
 //! scope's handle.
 //!
-//! By running the crate itself: every name the door takes comes back the same from its handle, distinct
+//! By running the crate itself: every name the scope parser takes comes back the same from its handle, distinct
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
 //! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
-//! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
+//! keeps of the cluster's claims, through the scope parser's own asks, is that log's found claim of a tenant read at that log:
 //! never a refusal, the platform issuer's keys, a claim read at another log, or the cluster's claim heard as the
 //! answer to a tenant log's ask; and of a claimed tenant's log, its answer of a fact, answered from only while the
 //! window handed in says so, ended by a refusal of it, a write that log applied or a Gone, and never a read that turns
@@ -190,7 +190,7 @@ const NODE_CATALOG_SCOPES: [(&str, &str); 2] = [
 const HANDLE: &str = "ScopeHandle";
 const RUNNING: &str = "RunningScope";
 const MAP: &str = "ScopedMap";
-const DOOR: &str = "mint_running";
+const MINT_SCOPE: &str = "mint_running";
 const RUNNING_CALL: &str = "running_scope";
 const RUNTIME_HOLDER: &str = "Activation";
 const SCOPES: [&str; 4] = ["TenantScope", "AppScope", "ActorScope", "ClusterScope"];
@@ -298,7 +298,7 @@ const KERNEL_FNS: [(&str, &str); 20] = [
         "ScopeHandle < ActorScope >",
         "pub fn app ( & self ) - > ScopeHandle < AppScope > { ScopeHandle { scope : self . scope . app_scope ( ) , } }",
     ),
-    // The door: the runtime's name and nothing else, read one way, and nothing but what a handle writes.
+    // The scope parser: the runtime's name and nothing else, read one way, and nothing but what a handle writes.
     (
         "",
         concat!(
@@ -360,9 +360,9 @@ const KERNEL_FNS: [(&str, &str); 20] = [
 ];
 /// A `ScopedMap`'s private field: named once where it is defined, and otherwise only in the fns above.
 const ENTRIES: &str = "entries";
-const HOST_DOOR_CALL: [&str; 8] = [DOOR, "(", "ctx", ".", "actor", "(", ")", ")"];
+const HOST_SCOPE_CALL: [&str; 8] = [MINT_SCOPE, "(", "ctx", ".", "actor", "(", ")", ")"];
 const HOST_CTX_TYPE: &str = "Ctx";
-/// The door's one call, as this whole fn: another body could make `ctx` something else, or never call it.
+/// The scope parser's one call, as this whole fn: another body could make `ctx` something else, or never call it.
 const HOST_RUNNING: &str =
     "pub fn running_scope ( ctx : & Ctx ) - > Result < RunningScope , InputError > { mint_running ( ctx . actor ( ) ) }";
 const HOST_CTX: &str = "use temperd_execution :: actor :: Ctx ;";
@@ -411,7 +411,7 @@ const TXN_MADE_FROM_CTX: [(&[&str], usize); 2] = [(&[RUNNING_CALL, "(", "ctx", "
 const HOST_FILE_CTX_USES: usize = 2;
 const HOST_CRATE: &str = "temper-host";
 /// An activation tells its machine the handle of its transaction, and goes no further on what the machine says
-/// about a name the door refused, whatever it does with `start`.
+/// about a name the scope parser refused, whatever it does with `start`.
 const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
      machine . runs_in ( txn . scope . clone ( ) ) . map_err ( | e | e . 0 ) ? ;";
 const MACHINE_FILE: &str = "crates/temper-kernel/src/lib.rs";
@@ -451,7 +451,7 @@ const CLUSTER_KEPT: [(&str, &str); 4] = [
 /// The caller file's free fns that say what `NodeClaims` keeps and answers from.
 const CLUSTER_FREE_FNS: [&str; 2] = ["keeps", "is_a_fact_ask"];
 /// Every fn of `NodeClaims` and of those free fns, whole. Under the cluster's scope: only the cluster log's found claim
-/// of a tenant, read at the log asked, answering the door's first ask, whose a pair is, which `CLAIM_ASK_FNS` holds,
+/// of a tenant, read at the log asked, answering the authenticator's first ask, whose a pair is, which `CLAIM_ASK_FNS` holds,
 /// never a refusal or the platform issuer's keys, since nothing changes a claim once it is written. Under a claimed
 /// tenant's scope: only that tenant's log's found answers of a binding, a standing or an app, read there, answered from
 /// only while the window the node hands in says so, and each ended by a refusal of it, and all of them by a write that
@@ -512,10 +512,10 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
 /// What says which ask a node answers from the cluster's claims it kept, each fn whole in its file (the review of
 /// 8e32dc21a, M2, and its second and third passes). What it keeps for its life `keeps` reads from the ask itself, an
 /// ask of `ResolveIssuer`, whatever these say (the fourth pass, option (a)); these hold which asks they are, so a node
-/// answers from its kept claim only the asks they name: the door's first ask says so by its stage, which only
-/// `CallerDoor::begin` gives it, with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the
-/// shell's ask says so by the door's, which only `go_on_from` hands it, with the door's own log and body
-/// (`THE_DOORS_ASK`, `DOORS_ASK_NAMED`); the shell hands that on as it asks and as it hears, its one caller of each
+/// answers from its kept claim only the asks they name: the authenticator's first ask says so by its stage, which only
+/// `Authenticator::begin` gives it, with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the
+/// shell's ask says so by the authenticator's, which only `go_on_from` hands it, with the authenticator's own log and body
+/// (`VERIFICATION_ASK`, `VERIFICATION_ASK_USES`); the shell hands that on as it asks and as it hears, its one caller of each
 /// (`CLAIM_ASK_CALLERS`); and serve's shell hands it to `NodeClaims`, which nothing else holds (`CLAIMS_NAMED`). So the
 /// claim ask is in text this check holds, with no name in it.
 const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
@@ -532,7 +532,7 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "Asking",
         concat!(
             "pub fn asks_whose_issuer ( & self ) - > bool { matches ! ( self . at . as_ref ( ) , At :: ",
-            "Verifying { door , . . } if door . asks_whose_issuer ( ) ) }",
+            "Verifying { verification , . . } if verification . asks_whose_issuer ( ) ) }",
         ),
     ),
     (
@@ -575,15 +575,15 @@ const CLAIM_ASK_CALLERS: &str = "temper-api";
 /// that CLAIM_ASK_FNS holds. So nothing else keeps claims or hands them a claim.
 const CLAIMS_NAMED: [(&str, usize); 1] = [(SERVE_FILE, 3)];
 const CLAIMS_REACHED_IN_SERVE: usize = 2;
-/// The one place the shell's ask is made from the door's, with the door's own log and body, and how many times
+/// The one place the shell's ask is made from the authenticator's, with the authenticator's own log and body, and how many times
 /// temper-api names what it is made as (`asks_whose_issuer`'s read of it, this making, and `heard`'s).
-const THE_DOORS_ASK: &str = concat!(
-    "Verifying :: Ask ( door ) = > { let ( actor , body ) = ( door . log . clone ( ) , door . body . clone ( ) ) ; ",
-    "asking ( actor , body , At :: Verifying { door , job , nonce } ) }",
+const VERIFICATION_ASK: &str = concat!(
+    "Verifying :: Ask ( verification ) = > { let ( actor , body ) = ( verification . log . clone ( ) , verification . body . clone ( ) ) ; ",
+    "asking ( actor , body , At :: Verifying { verification , job , nonce , } , ) }",
 );
-const DOORS_ASK_NAMED: usize = 3;
-/// How many times the caller file names the door's first stage: `asks_whose_issuer`'s read of it, `CallerDoor::begin`'s
-/// one making, and `CallerDoor::heard`'s. So no other ask is made at that stage.
+const VERIFICATION_ASK_USES: usize = 3;
+/// How many times the caller file names the authenticator's first stage: `asks_whose_issuer`'s read of it, `Authenticator::begin`'s
+/// one making, and `Authenticator::heard`'s. So no other ask is made at that stage.
 const WHOSE_STAGE_NAMED: usize = 3;
 /// The trait impls what keeps the claims may have, besides what they derive: which scope keeps each kind.
 const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "Scoped for HeardOfTheTenant"];
@@ -648,7 +648,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         found.extend(shared_holders(source, &types));
         found.extend(leaks(source));
         found.extend(forged_impls(source));
-        found.extend(door_uses(source));
+        found.extend(scope_parser_uses(source));
         found.extend(drawn_mint_uses(source));
         found.extend(hand_written_paths(source));
         found.extend(other_names(source));
@@ -1613,7 +1613,7 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
         for literal in string_literals(&source.text).iter().filter(|literal| writes_a_key(&literal.text)) {
             found.push(format!(
                 "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
-                 door would mint whatever scope this text named",
+                 scope parser would mint whatever scope this text named",
                 literal.text
             ));
         }
@@ -1719,7 +1719,7 @@ fn off_the_real_path(source: &Source) -> Vec<String> {
         };
         if !fine {
             found.push(format!(
-                "{RUNS_IN} here: the default in {MACHINE_FILE} is `{RUNS_IN_REFUSES}`, so an actor the door refused serves \
+                "{RUNS_IN} here: the default in {MACHINE_FILE} is `{RUNS_IN_REFUSES}`, so an actor the scope parser refused serves \
                  nothing, and only the platform machine, for the cluster's log, runs in no scope"
             ));
         }
@@ -1821,7 +1821,7 @@ fn real_path(source: &Source) -> Vec<String> {
     }
     let activate = functions.iter().find(|function| function.header == HOST_ACTOR && function.name == "activate");
     if !activate.is_some_and(|function| function.body.starts_with(ACTIVATE_STARTS)) {
-        broken.push(format!("activate must start `{ACTIVATE_STARTS}`, or an actor the door refused is served"));
+        broken.push(format!("activate must start `{ACTIVATE_STARTS}`, or an actor the scope parser refused is served"));
     }
     broken
 }
@@ -1980,7 +1980,7 @@ fn forged_impls(source: &Source) -> Vec<String> {
     for (at, token) in tokens.iter().enumerate() {
         if token == HANDLE && after_for(tokens, at) {
             found.push(format!(
-                "a trait impl for {HANDLE}: what it makes one from would be a second door"
+                "a trait impl for {HANDLE}: what it makes one from would be a second scope parser"
             ));
         }
         if token == MAP && after_for(tokens, at) && word(tokens, at.wrapping_sub(2)) != "Default" {
@@ -2175,7 +2175,7 @@ fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<
         if calls != ["crates/temper-api/src/shell.rs"] {
             broken.push(format!(
                 "a shell's {method} is called in {calls:?}: only `asked_or_kept`, in crates/temper-api/src/shell.rs, \
-                 calls it, once, with the door's own stage, so nothing else can say an ask is the claim ask. A new \
+                 calls it, once, with the authenticator's own stage, so nothing else can say an ask is the claim ask. A new \
                  caller hands the stage on as asked_or_kept does and goes in CLAIM_ASK_FNS, under a rule-11 review"
             ));
         }
@@ -2208,32 +2208,32 @@ fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<
         if held != times {
             broken.push(format!(
                 "{file}: {what} is named {held} times, and {times} may be: only the fns CLAIM_ASK_FNS holds, and the \
-                 door's one making of its first ask, reach what says which ask a node answers from the claims it kept. A \
+                 verification's one making of its first ask, reach what says which ask a node answers from the claims it kept. A \
                  change that only moves or renames one of those keeps the count; one that adds a place must say which \
                  and why, in CLAIMS_REACHED_IN_SERVE or WHOSE_STAGE_NAMED and in CLAIM_ASK_FNS, under a rule-11 review"
             ));
         }
     }
     let api: Vec<&Source> = sources.iter().filter(|source| source.krate == CLAIM_ASK_CALLERS).collect();
-    let made = api.iter().map(|source| spaced(&source.tokens).matches(THE_DOORS_ASK).count()).sum::<usize>();
+    let made = api.iter().map(|source| spaced(&source.tokens).matches(VERIFICATION_ASK).count()).sum::<usize>();
     let named = api.iter().map(|source| count(&source.tokens, "At :: Verifying")).sum::<usize>();
-    if made != 1 || named != DOORS_ASK_NAMED {
+    if made != 1 || named != VERIFICATION_ASK_USES {
         broken.push(format!(
-            "{CLAIM_ASK_CALLERS}: the shell's ask is made from the door's {made} times as THE_DOORS_ASK writes it, and \
-             `At :: Verifying` is named {named} times, where it is made once so, with the door's own log and body, and \
-             named {DOORS_ASK_NAMED} times. If go_on_from's arm is rewritten, write THE_DOORS_ASK as 48-scope's tokens \
-             now read it, still the door's own log and body; a new place that makes or reads that ask goes in \
-             DOORS_ASK_NAMED with why, under a rule-11 review"
+            "{CLAIM_ASK_CALLERS}: the shell's ask is made from the authenticator's {made} times as VERIFICATION_ASK writes it, and \
+             `At :: Verifying` is named {named} times, where it is made once so, with the authenticator's own log and body, and \
+             named {VERIFICATION_ASK_USES} times. If go_on_from's arm is rewritten, write VERIFICATION_ASK as 48-scope's tokens \
+             now read it, still the authenticator's own log and body; a new place that makes or reads that ask goes in \
+             VERIFICATION_ASK_USES with why, under a rule-11 review"
         ));
     }
     broken
 }
 
-/// Only the kernel's scope file defines the door, and only the host's scope file calls it.
-fn door_uses(source: &Source) -> Vec<String> {
+/// Only the kernel's scope file defines the verification, and only the host's scope file calls it.
+fn scope_parser_uses(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let mut found = Vec::new();
-    for at in (0..tokens.len()).filter(|&at| tokens[at] == DOOR) {
+    for at in (0..tokens.len()).filter(|&at| tokens[at] == MINT_SCOPE) {
         let fine = match source.file.as_str() {
             KERNEL_FILE => word(tokens, at.wrapping_sub(1)) == "fn",
             HOST_FILE => is_private_import(tokens, at) || is_runtime_call(tokens, at),
@@ -2242,7 +2242,7 @@ fn door_uses(source: &Source) -> Vec<String> {
         };
         if !fine {
             found.push(format!(
-                "{DOOR} here: the door is defined in {KERNEL_FILE} and called once in {HOST_FILE}, with the \
+                "{MINT_SCOPE} here: the scope parser is defined in {KERNEL_FILE} and called once in {HOST_FILE}, with the \
                  runtime's name for the running actor and nothing else"
             ));
         }
@@ -2250,7 +2250,7 @@ fn door_uses(source: &Source) -> Vec<String> {
     for at in (0..tokens.len()).filter(|&at| tokens[at] == HOST_CTX_TYPE && word(tokens, at + 1) == "::") {
         if matches!(word(tokens, at + 2), "handler" | "hook") {
             found.push(format!(
-                "a kernel crate makes a runtime {HOST_CTX_TYPE}: it could name any actor to the door"
+                "a kernel crate makes a runtime {HOST_CTX_TYPE}: it could name any actor to the scope parser"
             ));
         }
     }
@@ -2295,7 +2295,7 @@ fn is_private_import(tokens: &[String], at: usize) -> bool {
 }
 
 fn is_runtime_call(tokens: &[String], at: usize) -> bool {
-    tokens.len() >= at + HOST_DOOR_CALL.len() && HOST_DOOR_CALL.iter().zip(&tokens[at..]).all(|(a, b)| a == b)
+    tokens.len() >= at + HOST_SCOPE_CALL.len() && HOST_SCOPE_CALL.iter().zip(&tokens[at..]).all(|(a, b)| a == b)
 }
 
 /// Each scope, the handle and the map is defined once, where it belongs.
@@ -2430,7 +2430,7 @@ fn scope_types(source: &Source) -> Vec<String> {
     broken
 }
 
-/// A handle's scope is private, and nothing but the door, the two widenings, the two mints a create move calls, the
+/// A handle's scope is private, and nothing but the scope parser, the two widenings, the two mints a create move calls, the
 /// cluster's mint and the claimed tenant's mint makes one, in a `fn` or outside one. Every fn here is one of those
 /// listed, as it is listed.
 fn handle_rules(source: &Source) -> Vec<String> {
@@ -2489,7 +2489,7 @@ fn handle_rules(source: &Source) -> Vec<String> {
         let says = |name: &str| tokens[item.keyword..item.end].iter().any(|token| token == name);
         if says(HANDLE) || says(RUNNING) || says("Self") {
             broken.push(format!(
-                "{} makes a handle outside any fn, and only {DOOR}, the widenings to a handle's app and tenant, and the \
+                "{} makes a handle outside any fn, and only {MINT_SCOPE}, the widenings to a handle's app and tenant, and the \
                  mints a create move calls may",
                 item.name
             ));
@@ -2514,7 +2514,7 @@ fn handle_rules(source: &Source) -> Vec<String> {
         ));
     }
 
-    // Read with its literals, so that key text and what the door compares are listed too.
+    // Read with its literals, so that key text and what the scope parser compares are listed too.
     let with_literals = reading::source::scan(&source.text).tokens;
     let place = |header: &str| match header {
         "" => "at the top of the file".to_string(),
@@ -2529,7 +2529,7 @@ fn handle_rules(source: &Source) -> Vec<String> {
             }
             None => broken.push(format!(
                 "fn {} {} is not in KERNEL_FNS as written: `{}`. A new or changed fn here could re-point a handle, make \
-                 one from a value, widen the door or write key text with no handle, so the list is closed, and \
+                 one from a value, widen the scope parser or write key text with no handle, so the list is closed, and \
                  changing it needs the same words as loosening any check. If a path has no running actor to mint \
                  from, return blocked and say so",
                 function.name,
@@ -2558,13 +2558,13 @@ fn at_top_level(text: &str, item: &str) -> bool {
     })
 }
 
-/// The door's one call hands it the name the runtime gave this handler, and that is all `running_scope` does.
+/// The scope parser's one call hands it the name the runtime gave this handler, and that is all `running_scope` does.
 fn host_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let text = spaced(tokens);
     let mut broken = Vec::new();
     if !at_top_level(&text, HOST_RUNNING) {
-        broken.push(format!("the door's call must be this whole fn, at the top of the file: `{HOST_RUNNING}`"));
+        broken.push(format!("the scope parser's call must be this whole fn, at the top of the file: `{HOST_RUNNING}`"));
     }
     if !at_top_level(&text, HOST_CTX) {
         broken.push(format!("`ctx` must be the runtime's, at the top of the file: `{HOST_CTX}`"));
@@ -2584,11 +2584,11 @@ fn host_rules(source: &Source) -> Vec<String> {
         broken.push(format!("{RUNNING_CALL} is named {called} times: it is defined here, and called only in {HOST_LIB}"));
     }
     // Its import, and its one call in the fn above.
-    let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == DOOR).collect();
+    let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == MINT_SCOPE).collect();
     if named.len() != 2 || named.iter().filter(|&&at| is_private_import(tokens, at)).count() != 1 {
         broken.push(format!(
-            "{DOOR} is named {} times: only its one import by name and its one call in running_scope may name it, \
-             or a value a request supplies could reach the door",
+            "{MINT_SCOPE} is named {} times: only its one import by name and its one call in running_scope may name it, \
+             or a value a request supplies could reach the scope parser",
             named.len()
         ));
     }
@@ -2664,7 +2664,7 @@ const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = 
 const RUNS: &str = r#"
 use std::collections::BTreeSet;
 
-use temper_kernel::caller::{Arrival, CallerDoor, NodeClaims, Verifying, platform_asks, platform_read};
+use temper_kernel::caller::{Arrival, Authenticator, NodeClaims, Verifying, platform_asks, platform_read};
 use temper_kernel::commit::PlatformPosition;
 use temper_kernel::keys::{KeyId, TenantKey};
 use temper_kernel::platform::{
@@ -2702,7 +2702,7 @@ fn app_handle(tenant: u128, app: u128) -> Option<ScopeHandle<AppScope>> {
     actor_handle(tenant, app, "x").map(|handle| handle.app())
 }
 
-/// The door gives each name back as it read it, whole.
+/// The scope parser gives each name back as it read it, whole.
 fn names_come_back(say: &mut dyn FnMut(String)) {
     let mut scopes = BTreeSet::new();
     let mut tried = 0_usize;
@@ -2711,7 +2711,7 @@ fn names_come_back(say: &mut dyn FnMut(String)) {
         match mint_running(&log) {
             Ok(RunningScope::PlatformLog(handle)) => {
                 if handle.scope().tenant().bits() != tenant {
-                    say(format!("the door gives {log} the tenant {:x}", handle.scope().tenant().bits()));
+                    say(format!("the scope parser gives {log} the tenant {:x}", handle.scope().tenant().bits()));
                 }
                 if handle.platform_log_name() != log {
                     say(format!("{log} comes back from its handle as {}", handle.platform_log_name()));
@@ -2720,24 +2720,24 @@ fn names_come_back(say: &mut dyn FnMut(String)) {
                     say(format!("the tenant {tenant:x} writes its prefix as {}", handle.tenant_key_prefix()));
                 }
             }
-            _ => say(format!("the door does not give {log} a tenant's platform log")),
+            _ => say(format!("the scope parser does not give {log} a tenant's platform log")),
         }
         for app in IDS {
             for actor in ACTORS {
                 let name = format!("{}{actor}", app_text(tenant, app));
                 let Some(handle) = actor_handle(tenant, app, actor) else {
-                    say(format!("the door does not give {name} an actor"));
+                    say(format!("the scope parser does not give {name} an actor"));
                     continue;
                 };
                 let scope = handle.scope().clone();
                 if scope.app_scope().tenant_scope().tenant().bits() != tenant {
-                    say(format!("the door loses the tenant of {name}"));
+                    say(format!("the scope parser loses the tenant of {name}"));
                 }
                 if scope.app_scope().app().bits() != app {
-                    say(format!("the door loses the app of {name}"));
+                    say(format!("the scope parser loses the app of {name}"));
                 }
                 if scope.actor().as_str() != actor {
-                    say(format!("the door loses the actor of {name}"));
+                    say(format!("the scope parser loses the actor of {name}"));
                 }
                 if handle.runtime_name() != name {
                     say(format!("{name} comes back from its handle as {}", handle.runtime_name()));
@@ -2805,7 +2805,7 @@ fn prefixes_keep_apart(say: &mut dyn FnMut(String)) {
 /// What the kernel did not write is no name, the cluster's log included, which is in no scope.
 fn bad_names_refused(say: &mut dyn FnMut(String)) {
     if mint_running(CLUSTER_LOG).is_ok() {
-        say(format!("the door takes {CLUSTER_LOG:?}, the one log in no scope, so what the host lets past it is a scope's"));
+        say(format!("the scope parser takes {CLUSTER_LOG:?}, the one log in no scope, so what the host lets past it is a scope's"));
     }
     let zero = "0".repeat(32);
     let hex = format!("{:032x}", 0xabc_def_u128);
@@ -2840,7 +2840,7 @@ fn bad_names_refused(say: &mut dyn FnMut(String)) {
     }
     for name in &bad {
         if let Ok(minted) = mint_running(name) {
-            say(format!("the door takes {name:?}, which no handle writes, and gives {minted:?}"));
+            say(format!("the scope parser takes {name:?}, which no handle writes, and gives {minted:?}"));
         }
     }
 }
@@ -2866,7 +2866,7 @@ fn actor_ids_stay_one_segment(say: &mut dyn FnMut(String)) {
 /// A key's id sits under the prefix of the handle it came from, and under no other scope's.
 fn key_ids_sit_under_their_scope(say: &mut dyn FnMut(String)) {
     let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
-        say("the door gives no app to try a key's id with".to_string());
+        say("the scope parser gives no app to try a key's id with".to_string());
         return;
     };
     let own = |text: String, prefix: String, strangers: &[String], say: &mut dyn FnMut(String)| {
@@ -2887,7 +2887,7 @@ fn key_ids_sit_under_their_scope(say: &mut dyn FnMut(String)) {
 /// Each scope sees its own entry and no other, through every method.
 fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
     let (Some(first), Some(sibling), Some(stranger)) = (app_handle(1, 1), app_handle(1, 2), app_handle(2, 1)) else {
-        say("the door gives no app to try the map with".to_string());
+        say("the scope parser gives no app to try the map with".to_string());
         return;
     };
     let mut map = ScopedMap::<Kept>::new();
@@ -2965,7 +2965,7 @@ fn fact_of(fields: &[(&str, Value)]) -> Result<std::collections::BTreeMap<Name, 
 /// again. Of the claimed tenant's log it keeps what that log found of a fact, answered from only while the window the
 /// node hands in says so: a refusal of it, a write that log applied and a Gone from it each end that at once, and the
 /// cluster's own claim heard as the answer to the tenant's ask, or what a read that turns on who asks was answered, is
-/// never kept. Through the door's own asks, as a node's shell hands them over. What can't be built to try says so, and
+/// never kept. Through the authenticator's own asks, as a node's shell hands them over. What can't be built to try says so, and
 /// is no pass.
 fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
     if let Err(why) = found_claims_tried(say) {
@@ -2974,7 +2974,7 @@ fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
 }
 
 fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
-    let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
+    let authenticator = Authenticator::new(KeyMaterial::from_bytes([7; 32]));
     let header = base64url(b"{\"alg\":\"ES256\",\"kid\":\"k\"}");
     let claims = concat!(
         "{\"iss\":\"https://issuer.example\",\"aud\":\"records\",",
@@ -2986,16 +2986,16 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         headers: vec![("authorization".to_string(), credential)],
         ..Arrival::default()
     };
-    let Verifying::Ask(first) = door.begin(&arrival, 0) else {
-        return Err("the door asks the cluster's log nothing of a credential".to_string());
+    let Verifying::Ask(first) = authenticator.begin(&arrival, 0) else {
+        return Err("the authenticator asks the cluster's log nothing of a credential".to_string());
     };
-    // The door's first ask says it is, by its stage, as the shell hands it over (`Asking::asks_whose_issuer`).
+    // The authenticator's first ask says it is, by its stage, as the shell hands it over (`Asking::asks_whose_issuer`).
     let whose = first.asks_whose_issuer();
     if !whose {
-        say("the door's first ask does not say, by its stage, that it asks whose an issuer is".to_string());
+        say("the authenticator's first ask does not say, by its stage, that it asks whose an issuer is".to_string());
     }
     if first.log != CLUSTER_LOG {
-        say(format!("the door's first ask is of {}, not of the cluster's log", first.log));
+        say(format!("the authenticator's first ask is of {}, not of the cluster's log", first.log));
     }
     let tenant_log = "t00000000000000000000000000000007-platform";
     let claim = [
@@ -3020,17 +3020,17 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut kept = NodeClaims::default();
         kept.heard(&first.log, &first.body, &reply, whose, 0);
         if kept.reply_to(&first.log, &first.body, whose, ever).is_some() {
-            say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
+            say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the authenticator from it"));
         }
     }
     let claimed = found(CLUSTER_LOG, &claim)?;
-    // The same claim, heard for an ask of that log the shell says is not the door's first, keeps nothing.
+    // The same claim, heard for an ask of that log the shell says is not the authenticator's first, keeps nothing.
     let mut kept = NodeClaims::default();
     kept.heard(&first.log, &first.body, &claimed, false, 0);
     if kept.reply_to(&first.log, &first.body, true, ever).is_some() {
-        say("a node keeps the cluster log's claim heard for an ask that is not the door's first".to_string());
+        say("a node keeps the cluster log's claim heard for an ask that is not the authenticator's first".to_string());
     }
-    // And heard as the door's first ask for a body that asks no ResolveIssuer, it keeps nothing either: what a node
+    // And heard as the authenticator's first ask for a body that asks no ResolveIssuer, it keeps nothing either: what a node
     // keeps for its life the kernel reads from the ask itself, whatever its caller says the ask is (the review's fourth
     // pass, option (a)).
     let not_whose = platform_read(PlatformAction::ReadBinding, Vec::new()).ok_or("a read that won't encode")?;
@@ -3046,24 +3046,24 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         let what = "the cluster log's found claim of a tenant's pair, read at that log, for its life";
         say(format!("a node does not keep {what}"));
     }
-    let Verifying::Ask(binding) = door.heard(first, Some(claimed.as_slice())) else {
-        return Err("the door asks the tenant's log nothing after the cluster's claim".to_string());
+    let Verifying::Ask(binding) = authenticator.heard(first, Some(claimed.as_slice())) else {
+        return Err("the authenticator asks the tenant's log nothing after the cluster's claim".to_string());
     };
     // What the tenant's log answers of a fact is kept, heard at 5, and answered from only while the node's window,
     // which the kernel is handed, says 5 counts; a refusal, a write the log applied and a Gone each end it at once.
-    // The tenant's log's ask, by the door's own stage, which is not its first.
+    // The tenant's log's ask, by the authenticator's own stage, which is not its first.
     let (log, body, its_stage) = (binding.log.as_str(), binding.body.as_slice(), binding.asks_whose_issuer());
     if its_stage {
-        say("the door's ask of a tenant's log says, by its stage, that it is the door's first".to_string());
+        say("the authenticator's ask of a tenant's log says, by its stage, that it is the authenticator's first".to_string());
     }
     let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
     let at_five = |heard_ms: u64| heard_ms == 5;
     kept.heard(log, body, &bound, its_stage, 5);
     if kept.reply_to(log, body, its_stage, at_five) != Some(bound.clone()) {
-        say("a node does not answer the door's ask of a tenant's log from what it heard within its window".to_string());
+        say("a node does not answer the authenticator's ask of a tenant's log from what it heard within its window".to_string());
     }
     if kept.reply_to(log, body, its_stage, |_| false).is_some() {
-        say("a node answers the door's ask of a tenant's log from what it heard past its window".to_string());
+        say("a node answers the authenticator's ask of a tenant's log from what it heard past its window".to_string());
     }
     let refused_here = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(tenant_log) })?;
     let gone = reply_of(PlatformReply::Refused { reason: PlatformRefusal::Gone, read: read_at(tenant_log) })?;
@@ -3080,7 +3080,7 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         kept.heard(log, body, &bound, its_stage, 5);
         kept.heard(log, &asked, &reply, its_stage, 6);
         if kept.reply_to(log, body, its_stage, ever).is_some() {
-            say(format!("a node answers the door's ask of a tenant's log from what it kept after {what}"));
+            say(format!("a node answers the authenticator's ask of a tenant's log from what it kept after {what}"));
         }
     }
     // An answer read before a write the log applied, heard after it, which would keep the fact past its end; and one

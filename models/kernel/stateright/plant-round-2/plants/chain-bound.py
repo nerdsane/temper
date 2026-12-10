@@ -19,7 +19,7 @@ ACCOUNTED = prop("each_follow_on_made_is_on_its_way_or_committed", """|_: &Chain
                         Next::Message => [Why::Message(*p), Why::Message(*p)],
                         Next::TimerNow => [Why::TimerNow(*p), Why::TimerNow(*p)],
                         Next::TimerLater => [Why::TimerLater(*p), Why::TimerLater(*p)],
-                        Next::Call => [Why::Sent(*p), Why::RefusedByTheDoor(*p)],
+                        Next::Call => [Why::Sent(*p), Why::RefusedByEgress(*p)],
                     };
                     whys.iter().any(|w| s.on_their_way.contains(w) || s.decided.contains(w))
                 })
@@ -53,7 +53,7 @@ PLANTS = [
             "        let own = s.history.iter().rev().find(|c| c.actor == receiver).map_or(0, |c| c.count);\n"
             "        let carried = if starts_again { 0 } else { own.saturating_add(1) };")],
           "guard weakened: the count is read from the receiver's own log, not carried from the cause (S-WORK-16: 'carried with each follow-on ... since its receiver reads only its own log')"),
-    Plant("the-door-skips-the-fan-out", "check --size=default",
+    Plant("the-egress-skips-the-fan-out", "check --size=default",
           [(M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")],
           "guard weakened: an outside call is not counted in its move's fan-out (S-WORK-16)"),
     Plant("a-refused-commit-makes-follow-ons", "check --size=default",
@@ -68,14 +68,14 @@ PLANTS = [
     Plant("probe-accounted-holds-small", "check --size=small", [ACCOUNTED], "the candidate property, no plant, with a copy and a restart"),
 ]
 
-DOOR_FAN = (M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")
+EGRESS_FAN = (M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")
 REFUSED_MAKES = (M, "                if !s.history[parent as usize].refused {", "                if s.history.len() < 255 {")
 CAUSES_NOTHING = prop("a_refused_commit_causes_nothing", """|_: &ChainBound, s: &State| {
             s.made.iter().all(|(p, _)| !s.history[*p as usize].refused)
                 && s.history.iter().all(|c| c.why.parent().is_none_or(|p| !s.history[p as usize].refused))
         }""")
 PLANTS += [
-    Plant("the-door-skips-the-fan-out-two-commits", "check --size=default --set COMMITS=2", [DOOR_FAN],
+    Plant("the-egress-skips-the-fan-out-two-commits", "check --size=default --set COMMITS=2", [EGRESS_FAN],
           "the same plant at two commits, since at four the search passed the memory cap"),
     Plant("a-refused-commit-makes-follow-ons+probe", "check --size=default", [REFUSED_MAKES, CAUSES_NOTHING], "the plant, with the candidate property"),
     Plant("probe-causes-nothing-holds", "check --size=default", [CAUSES_NOTHING], "the candidate property, no plant"),

@@ -9,7 +9,7 @@
 # covers = ["S-VERIFY-06"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crates", "vendor", "checks/one-step", "checks/crates.txt", "checks/one-door/under_the_door.rs"]
+# reads = ["crates", "vendor", "checks/one-step", "checks/crates.txt", "checks/one-authorizer/with_authorizer.rs"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

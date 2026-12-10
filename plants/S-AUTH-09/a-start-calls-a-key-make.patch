@@ -23,4 +23,4 @@ index f38a07901..b9819a6f4 100644
 +
      const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
  
-     /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
+     /// A machine made with its authorizer keeps it. The authorizer is over the bundle this actor's app serves, so what can't be

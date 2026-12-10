@@ -4,7 +4,7 @@
 //! S-AUTH-06 is admission's proof of each bundle proposed, which no check covers yet, so this holds what that proof must say, not that it says it.
 //!
 //! Beside `permitted-follow-ons`, as C-11's default puts anything new, with what the second plant round found it doesn't read
-//! (P-1 to P-4): the door at fire is read through what the fire met, a record stuck is read by its shape and not by a label, an
+//! (P-1 to P-4): the authorizer at fire is read through what the fire met, a record stuck is read by its shape and not by a label, an
 //! owner's grant can be taken back as a member's can, and a grant taken back can be given back.
 
 use small::{Rule, Small};
@@ -61,10 +61,10 @@ pub struct State {
     /// What the owner holds: another owner can remove them before a fire (S-POLICY-09), so an owner's grant goes too.
     pub owner_holds_its_role: bool,
     pub revocations: u8,
-    /// Ghost: a follow-on committed without the door's yes.
+    /// Ghost: a follow-on committed without the authorizer's yes.
     pub through_with_no_permit: bool,
     /// Ghost: a fire passed although what it met, the follow-on's statement and what its armer held at that moment, didn't let
-    /// it. Set from the grants the fire meets, read apart from the door.
+    /// it. Set from the grants the fire meets, read apart from the authorizer.
     pub passed_without_the_role: bool,
     /// Ghost: the armer's grant was taken back and given back while its timer waited.
     pub given_back: bool,
@@ -111,9 +111,9 @@ pub const RULES: &[Rule] = &[
         size: "revocation",
     },
     Rule {
-        name: "a_fire_still_passes_the_door",
+        name: "a_timer_fire_requires_authorization",
         entry: "S-AUTH-06, S-AUTH-04",
-        says: "at fire time the follow-on still passes the one door, whatever admission proved",
+        says: "at fire time the follow-on still passes the one authorizer, whatever admission proved",
         breaks: &["no_follow_on_goes_through_with_no_permit"],
         size: "revocation",
     },
@@ -127,7 +127,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "a_fire_reads_what_an_owner_holds_now",
         entry: "S-AUTH-06, S-AUTH-04",
-        says: "at fire time the door reads the grants the armer holds then, an owner's as a member's",
+        says: "at fire time the authorizer reads the grants the armer holds then, an owner's as a member's",
         breaks: &["a_follow_on_passes_only_with_the_role_it_needs_at_fire"],
         size: "revocation",
     },
@@ -156,17 +156,17 @@ impl PermittedFollowOns {
         permitted && safe_when_refused
     }
 
-    pub fn door_permits(&self, s: &State, who: Who) -> bool {
+    pub fn policy_permits(&self, s: &State, who: Who) -> bool {
         let as_the_owner_holds = who != Who::Owner || s.owner_holds_its_role || !self.has("a_fire_reads_what_an_owner_holds_now");
         s.bundle.pass.lets(who) && (who != Who::Member || s.member_holds_its_role) && as_the_owner_holds
     }
 
-    /// Ghost, not the door: whether what a fire meets lets it pass, the follow-on's statement and what this armer holds now.
+    /// Ghost, not the authorizer: whether what a fire meets lets it pass, the follow-on's statement and what this armer holds now.
     pub fn met_at_fire(s: &State, who: Who) -> bool {
         Self::holds(s, who) && s.bundle.pass.lets(who)
     }
 
-    /// What this caller holds now. The door doesn't read this: it is the ghost's and the steps'.
+    /// What this caller holds now. The authorizer doesn't read this: it is the ghost's and the steps'.
     pub fn holds(s: &State, who: Who) -> bool {
         match who {
             Who::Owner => s.owner_holds_its_role,
@@ -227,10 +227,10 @@ impl Model for PermittedFollowOns {
             }
             Step::Fire => {
                 let Status::Armed(who) = s.status else { return None };
-                if self.door_permits(s, who) {
+                if self.policy_permits(s, who) {
                     next.status = Status::Passed;
                     next.passed_without_the_role |= !Self::met_at_fire(s, who);
-                } else if !self.has("a_fire_still_passes_the_door") {
+                } else if !self.has("a_timer_fire_requires_authorization") {
                     next.status = Status::Passed;
                     next.through_with_no_permit = true;
                 } else if s.bundle.refused_path {

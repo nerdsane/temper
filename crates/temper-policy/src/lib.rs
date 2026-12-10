@@ -5,7 +5,7 @@ mod statements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cedar_policy_core::ast as cedar;
-use cedar_policy_core::authorizer::{AuthorizationError, Authorizer, Decision};
+use cedar_policy_core::authorizer::{AuthorizationError, Authorizer as CedarEngine, Decision};
 use cedar_policy_core::entities::{Entities, NoEntitiesSchema, TCComputation};
 use cedar_policy_core::extensions::Extensions;
 
@@ -17,10 +17,10 @@ use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::{DoorOfNothing, MoveMachine, Serving};
+use temper_kernel::commit::{MoveMachine, Serving, StatelessAuthorizer};
 use temper_kernel::policy::{
-    ActingFor, Authority, ChangeRequest, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest,
-    ReadAnswer, ReadRequest, RequestPrincipal, RequestResource,
+    ActingFor, Authority, Authorizer, AuthorizerFactory, ChangeRequest, DecidedBy, PartRequest, PolicyAnswer,
+    PolicyRequest, ReadAnswer, ReadRequest, RequestPrincipal, RequestResource,
 };
 use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_step::TransitionTable;
@@ -44,7 +44,7 @@ enum Undecided {
 impl Undecided {
     fn why(&self) -> String {
         match self {
-            Self::TypesUnread => "the door's own types did not read".to_owned(),
+            Self::TypesUnread => "the authorizer's own types did not read".to_owned(),
             Self::StatementUnbuilt { name } => format!("{name} did not become Cedar's policy"),
             Self::Limit(limit) => format!("{limit:?}"),
             Self::PastTheBudget { work, budget } => {
@@ -200,7 +200,7 @@ pub struct EvalCount {
 }
 
 #[derive(Debug)]
-pub struct CedarDoor {
+pub struct CedarAuthorizer {
     compiled: Result<Compiled, Undecided>,
     budget: Count,
     converted: Vec<Name>,
@@ -331,7 +331,7 @@ fn count_values(value: &Value, depth: DepthLeft, counted: &mut u64) -> Result<()
     Ok(())
 }
 
-impl CedarDoor {
+impl CedarAuthorizer {
     pub fn new(app: &App, budget: Count) -> Self {
         Self::named_in(app, budget, "")
     }
@@ -356,7 +356,7 @@ impl CedarDoor {
         }
     }
 
-    /// Same answer as [`PolicyDoor::readable`], paired with the Cedar evaluation counts it took.
+    /// Same answer as [`Authorizer::readable`], paired with the Cedar evaluation counts it took.
     pub fn readable_counted(&self, request: &ReadRequest) -> (ReadAnswer, EvalCount) {
         let mut count = EvalCount::default();
         let answer = match self.fields_readable(request, &mut count) {
@@ -533,7 +533,7 @@ fn reached(
     };
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
-    let authorizer = Authorizer::new();
+    let authorizer = CedarEngine::new();
     count.authorizer_calls = count.authorizer_calls.saturating_add(1);
     count.statement_evaluations = count.statement_evaluations.saturating_add(*set_size);
     let response = authorizer.is_authorized(request.clone(), set, entities);
@@ -583,7 +583,7 @@ fn answered(decision: Result<bool, Undecided>) -> PolicyAnswer {
     }
 }
 
-impl PolicyDoor for CedarDoor {
+impl Authorizer for CedarAuthorizer {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer {
         answered(self.decide_move(request))
     }
@@ -633,29 +633,29 @@ impl PolicyDoor for CedarDoor {
         answered(self.change_allowed(request))
     }
 
-    fn of_nothing(&self) -> DoorOfNothing<'_> {
-        DoorOfNothing::new(match &self.of_nothing {
-            Some(door) => door.as_ref(),
+    fn of_nothing(&self) -> StatelessAuthorizer<'_> {
+        StatelessAuthorizer::new(match &self.of_nothing {
+            Some(authorizer) => authorizer.as_ref(),
             None => self,
         })
     }
 }
 
 #[derive(Debug, Default)]
-pub struct CedarDoors;
+pub struct CedarAuthorizers;
 
-impl MakesDoors for CedarDoors {
-    type Door = CedarDoor;
-    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarDoor {
-        CedarDoor::serving(app, POLICY_WORK.value(), serving_in)
+impl AuthorizerFactory for CedarAuthorizers {
+    type Authorizer = CedarAuthorizer;
+    fn authorizer_for(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarAuthorizer {
+        CedarAuthorizer::serving(app, POLICY_WORK.value(), serving_in)
     }
 }
 
 pub fn machine_for(app: App, authority: Authority, budget: Count) -> MoveMachine {
-    let door = CedarDoor::new(&app, budget);
+    let authorizer = CedarAuthorizer::new(&app, budget);
     let serving = Serving {
         bundle: String::new(),
         control_position: 0,
     };
-    MoveMachine::new(TransitionTable::new(app), serving).under_policy(Box::new(door), authority)
+    MoveMachine::new(TransitionTable::new(app), serving).under_policy(Box::new(authorizer), authority)
 }

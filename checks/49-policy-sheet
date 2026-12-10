@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # An app's policy sheet is rendered from its IR and what admission found, and says what the app actually does. Through
 # the production loader, on a fixture app read line by line and on every sample bundle: each section S-POLICY-08 lists
-# holds each thing the app declares, so nothing is silently left out. Through the production door: each cell of the
+# holds each thing the app declares, so nothing is silently left out. Through the production authorizer: each cell of the
 # sheet's tables of moves and reads decides what Cedar decides, for every kind of caller. Through the production install
 # checks and journal: a bundle with a guard or a rule with no sentence is refused and has no sheet, and any other the
 # loader took has its sheet in its one record, which comes back as written, with each rule's verdict from the actual

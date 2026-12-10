@@ -14,7 +14,7 @@ use temper_admission::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::IR_VERSION;
-use temper_ir::kinds::door::Door;
+use temper_ir::kinds::integration::Integration;
 use temper_ir::limits::Milliseconds;
 use temper_ir::verdict_record::{Basis, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
@@ -45,9 +45,9 @@ module routes_as_records {
 }
 ";
 /// The app module's lines that hold a route where no form looks.
-const A_LIST_OF_DOORS_NO_FORM_READS: &str = "  import route_record as route_record
-  pure val doors_not_read: List[DoorDecl] = [
-    RouteDoor({ name: \"in\", path: \"/in\", verifier: SignedBody({ digest: HmacSha256, prefix: \"sha256=\", signed_time: None }), key: \"k\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
+const A_LIST_OF_INTEGRATIONS_NO_FORM_READS: &str = "  import route_record as route_record
+  pure val integrations_not_read: List[IntegrationDecl] = [
+    Route({ name: \"in\", path: \"/in\", verifier: SignedBody({ digest: HmacSha256, prefix: \"sha256=\", signed_time: None }), key: \"k\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
   ]
 ";
 
@@ -79,6 +79,30 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut broken = Vec::new();
+    // Deployed specs must still produce the same canonical IR, including declaration order.
+    let legacy = spec.replace("pure val integrations: List[IntegrationDecl]", "pure val doors: List[DoorDecl]")
+        .replace("Route({", "RouteDoor({")
+        .replace("Destination({", "DestinationDoor({")
+        .replace("Secret({", "KeyDoor({");
+    let encode = |app: &Admitted| {
+        use temper_ir::limits::{DepthLeft, RECURSION};
+        temper_ir::encoding::value_to_ir_bytes(&app.ir, DepthLeft::of(RECURSION), DepthLeft::of(RECURSION))
+    };
+    match loaded(&legacy) {
+        Ok(old) if old.ir == base.ir && encode(&old).is_ok_and(|bytes| encode(&base) == Ok(bytes)) => {}
+        other => broken.push(format!("legacy integrations changed the IR: {:?}", other.err())),
+    }
+    let rule = legacy.replacen("val totals_and_customers:", "val integrations:", 1);
+    match loaded(&rule) {
+        Ok(app) if app.ir.rules.iter().any(|rule| rule.name.as_str() == "integrations")
+            && app.ir.integrations == base.ir.integrations => {}
+        other => broken.push(format!("a rule named integrations was lost: {:?}", other.err())),
+    }
+    let variants = A_RECORD_CALLED_ROUTE.replace("type Status = | Live", "type Status = Route | Destination | Secret");
+    match generate_marked_part(&variants) {
+        Ok(text) if load(&[file("variants.qnt", &text)], &CEILINGS).is_ok() => {}
+        _ => broken.push("integration constructors shadowed user status names".to_string()),
+    }
     let hash_of = |text: &str| bundle_hash(text.as_bytes());
 
     if hash_of(&spec) != hash_of(&spec) {
@@ -153,27 +177,27 @@ fn main() -> ExitCode {
 
     verdicts_name_the_hash(&spec, &comment, &mut broken);
 
-    // A route comes from the spec's `doors` and from nothing else.
-    if !base.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) {
+    // A route comes from the spec's `integrations` and from nothing else.
+    if !base.ir.integrations.iter().any(|integration| matches!(integration, Integration::Route(_))) {
         broken.push("the route the spec declares is not in the IR".to_string());
     }
-    // In a spec nothing else names a door in, so all there is to refuse is that no form reads the list.
-    let not_read = A_RECORD_CALLED_ROUTE.replacen("  import route_record as route_record\n", A_LIST_OF_DOORS_NO_FORM_READS, 1);
+    // In a spec nothing else names an integration in, so all there is to refuse is that no form reads the list.
+    let not_read = A_RECORD_CALLED_ROUTE.replacen("  import route_record as route_record\n", A_LIST_OF_INTEGRATIONS_NO_FORM_READS, 1);
     match generate_marked_part(&not_read).map(|text| load(&[file("spec.qnt", &text)], &CEILINGS)) {
         Ok(Err(LoadRefusal::Spec(Refusal { reason: Reason::UnusedDeclaration, .. }))) => {}
-        Ok(Ok(admitted)) if admitted.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) => {
-            broken.push("a route exists with no `doors` declaring it".to_string());
+        Ok(Ok(admitted)) if admitted.ir.integrations.iter().any(|integration| matches!(integration, Integration::Route(_))) => {
+            broken.push("a route exists with no `integrations` declaring it".to_string());
         }
-        Ok(Ok(_)) => broken.push("a list of doors no form reads is accepted and ignored".to_string()),
-        Ok(Err(refusal)) => broken.push(format!("a list of doors no form reads is refused for something else: {refusal:?}")),
-        Err(refusal) => broken.push(format!("a list of doors no form reads has no marked part to write: {refusal:?}")),
+        Ok(Ok(_)) => broken.push("a list of integrations no form reads is accepted and ignored".to_string()),
+        Ok(Err(refusal)) => broken.push(format!("a list of integrations no form reads is refused for something else: {refusal:?}")),
+        Err(refusal) => broken.push(format!("a list of integrations no form reads has no marked part to write: {refusal:?}")),
     }
     let record_called_route = generate_marked_part(A_RECORD_CALLED_ROUTE)
         .map_err(|refusal| format!("{refusal:?}"))
         .and_then(|text| load(&[file("spec.qnt", &text)], &CEILINGS).map_err(|refusal| format!("{refusal:?}")));
     match record_called_route {
-        Ok(admitted) if admitted.ir.doors.is_empty() => {}
-        Ok(_) => broken.push("a record called Route made a door".to_string()),
+        Ok(admitted) if admitted.ir.integrations.is_empty() => {}
+        Ok(_) => broken.push("a record called Route made an integration".to_string()),
         Err(why) => broken.push(format!("a record called Route is refused: {why}")),
     }
 

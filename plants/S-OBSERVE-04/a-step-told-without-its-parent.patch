@@ -1,6 +1,6 @@
 check: a_chain_is_one_trace
 line: names no parent, so it is a root of its own
-why: S-OBSERVE-04: a step of a node's outside work (a module's run, a door call) is told with no parent span, so each is a root of its own beside the request's trace: the scattered, orphaned piece of a chain Rita ruled out (hub, 26 Nov 9:41 PM ET).
+why: S-OBSERVE-04: a step of a node's outside work (a module's run, an egress call) is told with no parent span, so each is a root of its own beside the request's trace: the scattered, orphaned piece of a chain Rita ruled out (hub, 26 Nov 9:41 PM ET).
 
 diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
 index 0b337e49ca..9db7276e6e 100644

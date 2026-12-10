@@ -3,8 +3,8 @@
 # loader takes:
 # a member who can add itself to a group above it and two members who can add each other are refused, naming the move,
 # and a holder passing on what it holds, an owner giving anything and a giver who already has the use of what it gives
-# are not. Then an exhaustive check on the production Cedar door: every policy of a small vocabulary, with every kind of
-# principal that vocabulary can make, where a move the door permits gives its holder something the door refused them
+# are not. Then an exhaustive check on the production Cedar authorizer: every policy of a small vocabulary, with every kind of
+# principal that vocabulary can make, where a move the authorizer permits gives its holder something the authorizer refused them
 # until then and refuses its giver, who does not hold that grant, it is refused by the proof, every time, and where no
 # one's kind or a forbid is in the way, nothing else is.
 #

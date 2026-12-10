@@ -33,7 +33,7 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 
 ## The walk against the code
 
-`models/policy-first-tie` walks this model against the machine a node makes for an app's actor under its own Cedar door (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
+`models/policy-first-tie` walks this model against the machine a node makes for an app's actor under its own Cedar authorizer (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
 
 **Finding, in the model: a pin on a log with no commit.** The first walk that ran, at `5e07478e3`, stopped on seed 2 at the first step:
 
@@ -41,7 +41,7 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 policy-first-tie: default seed 2: Request { caller: Member, act: Open, input: ForMember, key: Some(1), if_match: Some(0) }: the model says IfMatch { at: 0 } and the machine (Applied { position: 0 }, Some(0))
 ```
 
-The model called a pin stale whenever it wasn't the log's last position, so a pin of 0 on an empty log was stale. S-READ-03 says a write is a conflict when "its record has moved past that position", and a record no commit wrote has moved past nothing, which is what `run_write` does. So the model was wrong, and `moved_past` now says a pin is stale only once its record's last commit is past it, in `door` and in `props.rs`'s reading. With that, a fresh write could no longer meet a stale pin at these sizes: two keys, each committing once, are both used by the time the record has moved twice, and the walk reached 0 stale pins in 12,000 steps. So the model has a third key, and a witness, `a_member_is_told_its_pin_is_stale`, that it's reached. The default size went from 13,209 states to 147,630, and every property still holds and every rule is still needed (13 races, 0 not as required). `checks/models-of-the-rest/results.txt` says the same.
+The model called a pin stale whenever it wasn't the log's last position, so a pin of 0 on an empty log was stale. S-READ-03 says a write is a conflict when "its record has moved past that position", and a record no commit wrote has moved past nothing, which is what `run_write` does. So the model was wrong, and `moved_past` now says a pin is stale only once its record's last commit is past it, in `authorizer` and in `props.rs`'s reading. With that, a fresh write could no longer meet a stale pin at these sizes: two keys, each committing once, are both used by the time the record has moved twice, and the walk reached 0 stale pins in 12,000 steps. So the model has a third key, and a witness, `a_member_is_told_its_pin_is_stale`, that it's reached. The default size went from 13,209 states to 147,630, and every property still holds and every rule is still needed (13 races, 0 not as required). `checks/models-of-the-rest/results.txt` says the same.
 
 **The walk at `238b56bc9`:**
 
@@ -76,10 +76,10 @@ The whole run, the walks and the eleven without, took 62 s of CPU (5 min of wall
 | `run_write` asks no `refused_first` of a used key | `a_conflict_goes_only_to_who_may_move` | a member's undeclared action under a used key: the model says `Undeclared`, the machine `KeyConflict` with position 0 |
 | `run_write` asks the policy before a repeat's receipt | `a_repeat_comes_before_the_policy` | seed 12, a member's repeat after its grant went: the model says `FirstReceipt { position: 0 }`, the machine `PolicyRefused` |
 | `asked_first` reads a first move against what is there | `a_first_move_is_asked_of_what_it_would_make` | the owner's `Open` for the member: the model says `PolicyRefused`, the machine `KeyConflict` with position 0 |
-| `asked_first` asks a move on nothing of the door itself, not `of_nothing` | `a_statement_of_nothing_holds_nothing` | a stranger's pinned `Close`: the model says `PolicyRefused`, the machine an engine error, "could not be evaluated" |
+| `asked_first` asks a move on nothing of the authorizer itself, not `of_nothing` | `a_statement_of_nothing_holds_nothing` | a stranger's pinned `Close`: the model says `PolicyRefused`, the machine an engine error, "could not be evaluated" |
 | `commit_journaling` journals a refused request's refusal | `a_refusal_writes_nothing` | the owner's refused `Open`: "was answered PolicyRefused and the machine wrote rows" |
 | `as_its_caller_hears` keeps the position for a caller the policy stopped | `a_refusal_names_no_position` | the owner's `Reopen`: the model says `PolicyRefused { at: None }`, the caller hears position 0 |
 | `read_of_nothing` answers a read of nothing to anyone | `a_read_is_refused_the_same_on_nothing` | the owner's read of nothing: the model says `Refused`, the machine `Absent` |
-| `CedarDoor::reach_move` spends past its budget and decides | `an_engine_error_never_permits` | a member's `Close` with the deep input: the model says `EngineError`, the machine `NoSuchRecord` |
+| `CedarAuthorizer::reach_move` spends past its budget and decides | `an_engine_error_never_permits` | a member's `Close` with the deep input: the model says `EngineError`, the machine `NoSuchRecord` |
 
 All 8 fail the walk. `policy_decides_before_the_step`, `a_repeat_comes_before_if_match` and `a_permit_is_decided_again_at_its_commit` have no one guard in the code to take out: the order is `run_write`'s whole shape, and a commit runs the one `decide` whether a task asked first or not. They are walked from the model's side only.

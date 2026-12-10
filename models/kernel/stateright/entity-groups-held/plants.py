@@ -84,17 +84,17 @@ PLANTS = [
     Plant("registry-names-the-actor-by-its-raw-id", "check --size=default",
           [(M, REGISTRY_INSERT, """                next.registry.insert(value, format!("Parent-{}", parent.replace('.', "")));""")],
           "the registry names the actor from the raw id, the dot dropped (S-LOG-01, S-IR-05)"),
-    Plant("door-reads-a-roots-id-from-the-right-too", "check --size=default",
+    Plant("actor-name-reads-a-roots-id-from-the-right-too", "check --size=default",
           [(M, "            Set::Parent => self.name_of(id),", "            Set::Parent => self.name_of(&self.root_of(id)),")],
-          "the door splits a root's own id at a dot"),
+          "the actor name encoder splits a root's own id at a dot"),
     Plant("send-reads-the-id-from-the-left", "check --size=default",
           [(M, """        if self.has("a_send_goes_to_the_groups_actor") {
-            self.door(record)""", """        if self.has("a_send_goes_to_the_groups_actor") {
+            self.actor_name(record)""", """        if self.has("a_send_goes_to_the_groups_actor") {
             match record.0 {
-                Set::Parent => self.door(record),
+                Set::Parent => self.actor_name(record),
                 Set::Child => self.name_of(record.1.split_once('.').map_or(record.1.as_str(), |(root, _)| root)),
             }""")],
-          "a send reads a child's root from the left, the door from the right (S-WORK-05)"),
+          "a send reads a child's root from the left, the actor name encoder from the right (S-WORK-05)"),
     Plant("own-part-with-a-dot-under-a-plain-root", "check --size=default",
           [(M, """if part.contains('.') && self.has("an_own_part_holds_no_dot") {""",
             """if part.contains('.') && parent.contains('.') && self.has("an_own_part_holds_no_dot") {""")],

@@ -146,12 +146,12 @@ module waits {
   // Four inbound routes for scenarios/hooks, three of them one of each verifier: a delivery signed over its body that
   // opens a wait once per event, one signed over its time and body that settles one, and one that carries a shared token
   // and pokes one; and a fourth that carries a token under a key the platform never writes, so nothing it carries verifies.
-  pure val doors: List[DoorDecl] = [
-    KeyDoor({ name: "signing_key" }),
-    KeyDoor({ name: "stamping_key" }),
-    KeyDoor({ name: "token_key" }),
-    KeyDoor({ name: "unwritten_key" }),
-    RouteDoor({
+  pure val integrations: List[IntegrationDecl] = [
+    Secret({ name: "signing_key" }),
+    Secret({ name: "stamping_key" }),
+    Secret({ name: "token_key" }),
+    Secret({ name: "unwritten_key" }),
+    Route({
       name: "opened",
       path: "/opened",
       verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }),
@@ -160,7 +160,7 @@ module waits {
       event_id: Some(FromHeader("x-github-delivery")),
       moves: [{ when: [{ part: FromHeader("x-github-event"), is: "opened" }], move: "open", id: FromBody("/wait/id"), inputs: [] }],
     }),
-    RouteDoor({
+    Route({
       name: "stamped",
       path: "/stamped",
       verifier: SignedBody({ digest: HmacSha1, prefix: "", signed_time: Some(FromHeader("x-signed-at")) }),
@@ -169,7 +169,7 @@ module waits {
       event_id: None,
       moves: [{ when: [], move: "settle", id: FromBody("/id"), inputs: [] }],
     }),
-    RouteDoor({
+    Route({
       name: "poked",
       path: "/poked",
       verifier: SharedToken,
@@ -178,7 +178,7 @@ module waits {
       event_id: Some(FromBody("/event")),
       moves: [{ when: [], move: "poke", id: FromBody("/id"), inputs: [] }],
     }),
-    RouteDoor({
+    Route({
       name: "unkeyed",
       path: "/unkeyed",
       verifier: SharedToken,

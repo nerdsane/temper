@@ -8,8 +8,8 @@ index 3601409a32..26e04b7966 100644
 +++ b/crates/temper-host/src/node_task.rs
 @@ -1153,18 +1153,24 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
      let started = seam.now_ms();
-     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
-     let ran = seam.run_module(actor, &module, &input, door).await;
+     let egress = runs_egress(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+     let ran = seam.run_module(actor, &module, &input, egress).await;
 -    let told = ran.as_ref().ok().map(|(ended, instructions)| (ended, *instructions));
 -    tell_module(&seam, step.as_ref(), (&module, started), told);
 +    let told = ran

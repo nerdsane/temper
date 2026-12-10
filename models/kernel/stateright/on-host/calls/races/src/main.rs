@@ -9,14 +9,14 @@ mod harness;
 
 mod a_differing_request_ends_the_run_with_nothing_sent;
 mod a_function_reads_only_its_journal;
-mod a_late_door_call_keeps_its_key;
+mod a_late_egress_call_keeps_its_key;
 mod a_module_runs_after_its_commit;
 mod a_new_holder_never_sends_an_attempt_it_did_not_begin;
 mod a_replay_hands_back_the_journal;
 mod a_run_counts_as_one_effect;
 mod a_start_with_no_end_is_journaled_unknown;
 mod at_most_once_wins_over_the_status_query;
-mod every_call_goes_through_the_door;
+mod every_call_uses_egress;
 mod key_names_the_actor_and_the_position;
 mod last_unknown_goes_to_the_status_query;
 mod lost_ownership_stops_the_runner;
@@ -44,7 +44,7 @@ const RACES: &[(&str, &str, Run)] = &[
     race!(last_unknown_goes_to_the_status_query, "F2, R-23, E-6, D29-2c"),
     race!(second_effect_waits_in_log_order, "F3, S-WORK-07, X-3"),
     race!(a_start_with_no_end_is_journaled_unknown, "F4, R-7, S-DOOR-12's at least once"),
-    race!(a_late_door_call_keeps_its_key, "F5, G-KEY, E-2, D29-2a"),
+    race!(a_late_egress_call_keeps_its_key, "F5, G-KEY, E-2, D29-2a"),
     race!(key_names_the_actor_and_the_position, "R-13, E-4 with a finite WINDOW, D29-2a"),
     race!(the_go_ahead_rechecks_after_the_store, "G-RECHECK on Begin, E-1, D29-1"),
     race!(a_new_holder_never_sends_an_attempt_it_did_not_begin, "R-7, G-BEGIN, E-4, D29-2b"),
@@ -52,7 +52,7 @@ const RACES: &[(&str, &str, Run)] = &[
     race!(a_module_runs_after_its_commit, "decision 29's first rule, D29-1"),
     race!(a_replay_hands_back_the_journal, "decision 29's second rule, D29-2b"),
     race!(unknown_call_goes_to_the_status_query, "decision 29's second rule, D29-2c, E-6"),
-    race!(every_call_goes_through_the_door, "decision 29's third rule, D29-3"),
+    race!(every_call_uses_egress, "decision 29's third rule, D29-3"),
     race!(the_spec_picks_the_move, "decision 29's fourth rule, D29-4"),
     race!(a_function_reads_only_its_journal, "decision 29's fifth rule, D29-5"),
     race!(a_differing_request_ends_the_run_with_nothing_sent, "S-MODULE-11's digest, D29-5"),

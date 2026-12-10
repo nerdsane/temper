@@ -22,10 +22,10 @@
 //!
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule.
 
-#[path = "../one-door/under_the_door.rs"]
-mod under_the_door;
+#[path = "../one-authorizer/with_authorizer.rs"]
+mod with_authorizer;
 
-use under_the_door::under_the_door;
+use with_authorizer::with_authorizer;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -201,7 +201,7 @@ fn app_of(record: Record, actions: Vec<Action>) -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),
@@ -314,7 +314,7 @@ fn arming_of(one: &MoveRequest, armed_at: u64, moved: Option<(Name, OpaqueId)>) 
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
-        door_journal: Vec::new(),
+        egress_journal: Vec::new(),
         moved,
     }
 }
@@ -353,7 +353,7 @@ fn row_of_schema_5(commit: &CommitRecord) -> Result<Vec<u8>, MachineError> {
 /// moved, and its arming fires under the seam row named by its timer alone; a row of this version under version 5's
 /// number is refused, so version 5's reader reads nothing past version 5's form (S-EVOLVE-04, S-WORK-01).
 fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
     let mut rows = Rows::default();
     let opened = asked(&mut machine, &request("Open", "old"), &mut rows)?;
     if opened != (MoveReply::Applied { position: 0 }) {
@@ -392,7 +392,7 @@ fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<
 /// An arming a commit of schema version 5 left is one per name, so a record's later arming of its timer replaces it, as
 /// a later arming of the name did under version 5, and its delivery fires nothing (S-WORK-01).
 fn an_old_arming_ends_when_its_name_is_armed_again(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
     let mut rows = Rows::default();
     let ship = request("Ship", "old");
     asked(&mut machine, &request("Open", "old"), &mut rows)?;
@@ -493,7 +493,7 @@ fn moves_leave_only_the_log(broken: &mut Vec<String>) -> Result<Rows, MachineErr
     if let Err(why) = check_app(&app, &CEILINGS) {
         broken.push(format!("the loader refused the fixture app: {why:?}"));
     }
-    let mut machine = under_the_door(TransitionTable::new(app), serving());
+    let mut machine = with_authorizer(TransitionTable::new(app), serving());
     let mut rows = Rows::default();
     let wanted = |position| MoveReply::Applied { position };
     for (one, reply) in [
@@ -578,7 +578,7 @@ fn the_schema_is_versioned(rows: &Rows, broken: &mut Vec<String>) {
 
 // ---- journaled moves on the stores outside ----
 
-/// A handle from the one door, on the name the runtime would hold an actor under.
+/// A handle from the one authorizer, on the name the runtime would hold an actor under.
 fn app_handle(tenant: u128, app: u128) -> ScopeHandle<AppScope> {
     match mint_running(&format!("t{tenant:032x}-a{app:032x}-actor")) {
         Ok(RunningScope::Actor(actor)) => actor.app(),
@@ -888,7 +888,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     }
 
     // A later move decides as it would have, and lands after them.
-    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
     let next = next_position(&rows);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {

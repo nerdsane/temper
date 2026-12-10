@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Admission builds a calling module (S-MODULE-11, S-MODULE-02, S-MODULE-08). Through the production build step, the
-# pinned Verus and rustc and the production engine: a calling module's Rust source that calls the door's one function,
+# pinned Verus and rustc and the production engine: a calling module's Rust source that calls the egress adapter's one function,
 # in a loop of two calls, is proved for any reply its type holds and built; admission's reading takes it as a calling
 # module and refuses it as a pure one; the program that compiles makes what a node loads; the production host loads it,
-# as its door function is of the kernel's one form, and runs it with a door that answers as a stand-in: each request
-# reaches the door as the source makes it, each reply reaches the module as the door gave it, and each arm of the
+# as its egress function is of the kernel's one form, and runs it with an egress adapter that answers as a stand-in: each request
+# reaches the egress adapter as the source makes it, each reply reaches the module as the egress adapter gave it, and each arm of the
 # source's match answers what it says.
-# A door told the run is not to go on stops it with no answer, and the same replies handed back give the same requests
+# An egress adapter told the run is not to go on stops it with no answer, and the same replies handed back give the same requests
 # again.
 # covers = ["S-MODULE-02"]
 # route = "structure"

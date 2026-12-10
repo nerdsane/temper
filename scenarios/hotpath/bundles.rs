@@ -2,19 +2,19 @@
 //!
 //! Under `--stores`, a bundle's store is written once and never changes. Before finding 286's P0 fix,
 //! `Given::table_of` (`BundleStore::read`) had no cache, `AdmissionStores` re-parsed the verdict and
-//! re-decoded the IR on every API request, and every actor start and door check rebuilt `CedarDoor`
+//! re-decoded the IR on every API request, and every actor start and request handler check rebuilt `CedarAuthorizer`
 //! from scratch.
 //!
 //! This scenario boots a five-node cluster under the seed's faults with a `BundleStore` whose `read` counts
 //! calls through the real seam, deploys the counter bundle, creates several records, runs warm moves and warm
 //! reads on an existing record, exercises the HTTP API describe routes (`$metadata`, `openapi.json`, `$sheet`)
-//! through `temper_api::Api` backed by production's `StoreBundles`, and exercises `CachedDoors::door_of_bundle`
+//! through `temper_api::Api` backed by production's `StoreBundles`, and exercises `CachedAuthorizers::authorizer_for_bundle`
 //! on one node life's `FoundBundles`, holding the run to:
 //! - every cold create, warm move, warm read, and API describe route ran (non-vacuity);
 //! - `BundleStore::read` was called at most once per node life across the run (strict `reads <= lives`);
 //! - API describe requests on one node life parsed the stored verdict at most once (`api_reads == 1`) without
 //!   mutating the actor-path `last` bundle;
-//! - `CachedDoors::door_of_bundle` reused the same compiled `CachedDoor` across repeated door checks;
+//! - `CachedAuthorizers::authorizer_for_bundle` reused the same compiled `CachedAuthorizer` across repeated request handler checks;
 //! - rolling back `A -> B -> A` on the actor path updates `bundle_of` / `last_of` back to `A` on cache hit without
 //!   re-reading the store, and an API lookup of `B` does not overwrite `last`.
 //!
@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use temper_api::{Api, ApiRequest, FindsBundles, Turn};
 use temper_host::modules::{BundleOutcome, FoundBundles, StoreBundles};
-use temper_host::{CachedDoors, Given};
+use temper_host::{CachedAuthorizers, Given};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -36,7 +36,7 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
-use temper_kernel::policy::MakesDoors;
+use temper_kernel::policy::AuthorizerFactory;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyMaterial, Nonce};
 use temper_kernel::served::{share_bundle, table_of_stored};
@@ -48,7 +48,7 @@ use crate::suite::caller::{Claims, Issuer};
 
 /// The nodes of the cluster.
 const NODES: [u64; 5] = [1, 2, 3, 4, 5];
-/// Candidate distinct counter records tried so multiple cold activations and door checks run under one bundle.
+/// Candidate distinct counter records tried so multiple cold activations and request handler checks run under one bundle.
 const RECORDS: usize = 16;
 /// Minimum distinct counter records that must commit their cold create (non-vacuity).
 const MIN_CREATED: usize = 6;
@@ -343,7 +343,7 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
     })
     .map_err(|why| fail_step(&sim, &watcher, "Deploy failed", why))?;
 
-    // 2. Cold-create at least MIN_CREATED distinct counter actors through the door and start hook.
+    // 2. Cold-create at least MIN_CREATED distinct counter actors through the request handler and start hook.
     let mut created = Vec::new();
     let mut last_err = String::new();
     for idx in 0..RECORDS {
@@ -477,12 +477,12 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
     watcher
         .check_reads(&sim.world())
         .map_err(|message| make_err(&sim, message))?;
-    check_api_and_door_caches(seed, &store, &prefix, &loaded.hash, &loaded_b.hash)
+    check_api_and_authorizer_caches(seed, &store, &prefix, &loaded.hash, &loaded_b.hash)
         .map_err(|msg| make_err(&sim, msg))?;
     Ok(sim.trace_hash())
 }
 
-fn check_api_and_door_caches(
+fn check_api_and_authorizer_caches(
     seed: u64,
     store: &BundleStore,
     prefix: &str,
@@ -644,17 +644,19 @@ fn check_api_and_door_caches(
         .ok_or_else(|| "nothing tested: FoundBundles did not keep loaded bundle after API describe".to_owned())?;
     let app_ir = loaded.app();
     let given = Given::default().keeping_what_it_finds_in(found.clone());
-    let doors = CachedDoors(&given);
-    let first_door = doors.door_of_bundle(bundle, app_ir, &app);
+    let authorizers = CachedAuthorizers(&given);
+    let first_authorizer = authorizers.authorizer_for_bundle(bundle, app_ir, &app);
     for _ in 0..MIN_CREATED {
-        let next_door = doors.door_of_bundle(bundle, app_ir, &app);
-        if !first_door.same_compiled(&next_door) {
-            return Err("a node life compiled a fresh Cedar door instead of reusing its cached door".to_owned());
+        let next_authorizer = authorizers.authorizer_for_bundle(bundle, app_ir, &app);
+        if !first_authorizer.same_compiled(&next_authorizer) {
+            return Err(
+                "a node life compiled a fresh Cedar authorizer instead of reusing its cached authorizer".to_owned(),
+            );
         }
     }
-    let other_door = doors.door_of_bundle(bundle_b, app_ir, &app);
-    if first_door.same_compiled(&other_door) {
-        return Err("distinct bundles reused the same Cedar door allocation".to_owned());
+    let other_authorizer = authorizers.authorizer_for_bundle(bundle_b, app_ir, &app);
+    if first_authorizer.same_compiled(&other_authorizer) {
+        return Err("distinct bundles reused the same Cedar authorizer allocation".to_owned());
     }
 
     // A -> B -> A rollback on the actor path: cache hit on A must update `last` back to A without re-reading the

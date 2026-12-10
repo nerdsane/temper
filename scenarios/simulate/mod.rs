@@ -1,7 +1,7 @@
 //! A forecast is what the moves then do (S-READ-10, docs/design/sim-anywhere.md). A caller asks the node to simulate
 //! moves of its own (`POST /apps/{app}/simulations`) and sends only the moves: the node reads the bundle, the grants
 //! and each actor the run reaches itself, runs the moves through its own decisions off the serving path, and answers
-//! only what the read door lets the caller read of the run's end state. The node is the oracle: the same moves, then
+//! only what the read authorizer lets the caller read of the run's end state. The node is the oracle: the same moves, then
 //! made for real by the same caller, must come to what the forecast said, record for record and refusal for refusal.
 //!
 //! Two apps are installed by the storm's own setup with the seed's faults held, which then begin
@@ -30,7 +30,7 @@
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
 //! the person may not read.
 //!
-//! On the pager (apps/pager.qnt), whose one move asks its calling module's run (pager.rs, two door calls), by the same
+//! On the pager (apps/pager.qnt), whose one move asks its calling module's run (pager.rs, two egress calls), by the same
 //! person: a simulation of a fresh page's ask, with the two replies its destination is stated to give, must be answered
 //! a forecast in which the module ran on what admission compiled of it, as serving runs it, and its answer, the second
 //! reply's status, ended the page: `Answered` with that status. A route that hands the program no module, so the run
@@ -389,7 +389,7 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
             run,
             format!(
                 "the forecast of {record}'s amend, whose caller may read no entry, holds the entry: S-READ-10, an \
-                 answer holds only what the read door mints for its caller ({})",
+                 answer holds only what the read authorizer mints for its caller ({})",
                 text_of(&answer)
             ),
         ));

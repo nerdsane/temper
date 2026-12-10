@@ -1,6 +1,6 @@
 //! One actor, one record and one run. A journal entry commits in one step here, since `calls` holds what a fence and a late write do
 //! to a start and an end. What this holds is what the run's journal has to say: a module is run again from its first line after any
-//! crash, and each door call it asks for is compared with what the journal holds at its place.
+//! crash, and each egress call it asks for is compared with what the journal holds at its place.
 //!
 //! module-run-held is `module-run` with what the second plant round (`../plant-round-2/RESULTS-2.md`, MR-1 to MR-5) found it
 //! doesn't read: which life journals a start unknown, a take before the final outcome, a send after the run ended or to a
@@ -10,7 +10,7 @@
 use small::{Rule, Small};
 use stateright::{Model, Property};
 
-/// What a door call comes back with. `More` asks for a next call.
+/// What an egress call comes back with. `More` asks for a next call.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Reply {
     More,
@@ -91,7 +91,7 @@ pub struct State {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    /// The runner gets to its next door call, and asks to claim its budget's use.
+    /// The runner gets to its next egress call, and asks to claim its budget's use.
     Claim(u8),
     /// The runner journals a call's start, its request's digest in it.
     Start(u8),
@@ -197,7 +197,7 @@ pub const RULES: &[Rule] = &[
         size: "cancel",
     },
     Rule {
-        name: "the_door_decides_each_call_under_what_its_node_adopted",
+        name: "egress_checks_each_call_under_the_adopted_bundle",
         entry: "S-EVOLVE-10, S-DOOR-10",
         says: "a destination a deploy removed answers refused, with nothing sent",
         breaks: &["nothing_goes_to_a_removed_destination"],
@@ -240,9 +240,9 @@ pub const RULES: &[Rule] = &[
         size: "cancel",
     },
     Rule {
-        name: "the_door_decides_each_send_under_what_its_node_adopted",
+        name: "egress_checks_each_send_under_the_adopted_bundle",
         entry: "S-EVOLVE-10, S-DOOR-10",
-        says: "the door decides each call when it sends it, so a call journaled before a deploy removed its destination is refused, with nothing sent",
+        says: "egress checks each destination at send time, so a call journaled before a deploy removed its destination is refused, with nothing sent",
         breaks: &["nothing_is_sent_to_a_removed_destination"],
         size: "removal",
     },
@@ -432,7 +432,7 @@ impl ModuleRun {
                 {
                     return None;
                 }
-                if s.destination_removed && self.has("the_door_decides_each_call_under_what_its_node_adopted") {
+                if s.destination_removed && self.has("egress_checks_each_call_under_the_adopted_bundle") {
                     if Self::end_of(s, place).is_some() {
                         return None;
                     }
@@ -465,7 +465,7 @@ impl ModuleRun {
                 if s.sent.contains(&this) {
                     return None;
                 }
-                if s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {
+                if s.destination_removed && self.has("egress_checks_each_send_under_the_adopted_bundle") {
                     if ended {
                         return None;
                     }

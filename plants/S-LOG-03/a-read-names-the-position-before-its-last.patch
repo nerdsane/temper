@@ -4,18 +4,22 @@ by: v2-dst-claims
 why: S-LOG-03, derived state matches the log at the position it names: a record read names the position before its log's last (an off-by-one between the log's next and last position), so a read of a record the log's last commit wrote shows that commit's fields under a position whose log holds the record as an earlier commit left it, or not at all.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 1260ee87e3..3fd38cec30 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -3633,7 +3633,10 @@ impl MoveMachine {
+@@ -3842,12 +3842,10 @@
          };
          let named = (&request.record, &request.id);
          let reply = match log.stored(&request.record, &request.id) {
--            Some(stored) => ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref())),
+-            Some(stored) => ReadReply::of(AuthorizedRead::mint(
+-                stored,
+-                &request.principal,
+-                at,
+-                self.authorizer.as_ref(),
+-            )),
 +            Some(mut stored) => {
 +                stored.position = stored.position.saturating_sub(1);
-+                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
++                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.authorizer.as_ref()))
 +            }
-             None => match read_of_nothing(named, &request.principal, at, self.door.as_ref()) {
+             None => match read_of_nothing(named, &request.principal, at, self.authorizer.as_ref()) {
                  ReadOfNothing::MayHear => ReadReply::Absent {
                      position: log.last_position(),

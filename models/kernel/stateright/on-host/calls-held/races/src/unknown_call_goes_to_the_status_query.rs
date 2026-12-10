@@ -1,4 +1,4 @@
-//! Decision 29's second rule, D29-2c, E-6 (S-MODULE-11). A door call with a start and no end, found
+//! Decision 29's second rule, D29-2c, E-6 (S-MODULE-11). An egress call with a start and no end, found
 //! by a replay, is journaled unknown and put to the status query before any resend, with the
 //! same key. A status query's done settles it, and the function gets unknown.
 //! Removed: the replay resends at once, so a destination that performed it performs it again.

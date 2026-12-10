@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A module is a WebAssembly component whose one import is the kernel's debug-message function, and a calling module's only
-# other import is the door's one call function. Through the production engine on actual components: admission's reading
+# other import is the egress-call function. Through the production engine on actual components: admission's reading
 # of a component refuses http_call, a clock or anything of WASI, a store or a kernel call, a pure module that imports
-# the door's function, a debug-message of another type, and anything that is not a component, whatever a linker could
+# the egress-call function, a debug-message of another type, and anything that is not a component, whatever a linker could
 # satisfy, and the host loads none of them. The fixtures are written in WebAssembly's text form, since the one build of
 # modules from Rust (S-MODULE-03) is not there yet.
 # covers = ["S-MODULE-01"]

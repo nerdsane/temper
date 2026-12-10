@@ -7,7 +7,7 @@ model does not have, to show whether the model as it stands allows what SPEC rul
 """
 
 SIZES = ["--size=default", "--size=two-versions", "--size=lost-tail", "--size=adoption", "--size=lease"]
-DOOR = ["--size=default", "--size=two-versions"]
+EGRESS = ["--size=default", "--size=two-versions"]
 NODES = ["--size=lost-tail", "--size=adoption", "--size=lease"]
 
 M = "src/model.rs"
@@ -86,14 +86,14 @@ CATCH_UP = (P, LAST_PROPERTY, LAST_PROPERTY + """        Property::always("a_nod
 PLANTS = [
     Plant("control", "check", [], "no plant: every property holds, and which witnesses each size reaches", SIZES + ["--size=long"]),
 
-    # The door: who may answer, and what an answer is bound to.
+    # The authorizer: who may answer, and what an answer is bound to.
     Plant(
         "anyone-answers-a-role-ask",
         "check",
         [(M, "other => other.is_a_person() && (owner_powers(other) || held.roles.contains(&other)),", "other => other.is_a_person(),")],
-        "S-POLICY-05 (its planted variant: one that holds no grant gives a permission), S-POLICY-03: the door lets any person, "
+        "S-POLICY-05 (its planted variant: one that holds no grant gives a permission), S-POLICY-03: the authorizer lets any person, "
         "with no grant at all, answer a pending ask for the role, so a member can give itself the role",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "approvers-answer-not-bound-to-content",
@@ -102,7 +102,7 @@ PLANTS = [
                     Asked::Role(who) => who == Who::Approver""")],
         "S-POLICY-05: every approval commits only if the content it names is still what would take effect. The approver's path "
         "forgets the content check (the journaled input hash taken for it), while a person's answer keeps it",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "a-person-answers-what-the-approver-answered",
@@ -112,7 +112,7 @@ PLANTS = [
             "if seen.iter().any(|e| matches!(*e, Entry::Answer { decision: d, .. } if d == decision)) && self.has(\"an_answer_is_journaled_once\") {"))],
         "S-POLICY-05 (an approval names one pending decision), S-POLICY-10 (the answer is journaled): a person's answer checks "
         "only earlier persons' answers, so a decision the approver already answered is answered again",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "an-agent-deploys-for-an-erased-owner",
@@ -120,9 +120,9 @@ PLANTS = [
         [(M, "Entry::Deploy { by, content } => !by_owner(by) || content == held.content,",
           "Entry::Deploy { by, content } => !(by_owner(by) || (matches!(by, Who::AgentForFirstOwner | Who::TimerOfFirstOwner) && held.owners.contains(&Who::FirstOwner))) || content == held.content,")],
         "S-POLICY-10 (the standing policy changes only by an owner's move), S-POLICY-09 (an erased owner's grant is a pseudonym no "
-        "one acts as), decision 134: the door gives an agent or a timer of the first owner that person's deploy, reading the owner "
+        "one acts as), decision 134: the authorizer gives an agent or a timer of the first owner that person's deploy, reading the owner "
         "rows without the erasure",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "an-agent-for-an-owner-adds-an-owner",
@@ -135,7 +135,7 @@ PLANTS = [
                     return self.has("only_the_platform_records_a_new_owner_after_the_last_is_erased");
                 }
                 self.has("only_an_owner_changes_the_owners") && !(by_owner(by) || (by == Who::AgentForFirstOwner && held.is_owner(Who::FirstOwner)))""")],
-        "decision 134 read at the owners: an agent acting for a live owner holds that person's ownership at the door, so it adds an "
+        "decision 134 read at the owners: an agent acting for a live owner holds that person's ownership at the authorizer, so it adds an "
         "owner. S-POLICY-09 says owners change only by a move a current owner makes; whether the agent's move is one is a reading",
         ["--size=default"],
     ),
@@ -152,7 +152,7 @@ PLANTS = [
                     }""")],
         "S-POLICY-10 (its planted variant: the kernel commits a lasting grant wider than the request asked; the move writes only "
         "the grant the answer approves), S-POLICY-09: the projection takes the approver's yes on a role as ownership too",
-        DOOR,
+        EGRESS,
     ),
     Plant(
         "approver-called-about-an-ask-on-its-way",
@@ -243,7 +243,7 @@ PLANTS = [
     Plant("reading-the-approvers-answer-commits-to-what-it-was-sent", "check", SENT_TO_THE_APPROVER,
           "S-POLICY-10: the approver's answer is committed to the decision it was sent, by id and content. A ghost keeps each call's "
           "position and ask; the property reads that each approver's answer on the log answers the ask its call was about. No plant",
-          DOOR + ["--size=default --set TAILS_LOST=1"]),
+          EGRESS + ["--size=default --set TAILS_LOST=1"]),
     Plant("reading-the-approvers-answer-commits-to-what-it-was-sent-with-the-early-call", "check",
           SENT_TO_THE_APPROVER + [CALL_ON_ITS_WAY],
           "the same property beside approver-called-about-an-ask-on-its-way",

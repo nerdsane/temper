@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A module call starts only from exactly the inputs its contract declares, as typed values the kernel built. Through the
-# production read door on a production machine: a record with a 4 MiB field the contract does not declare gives a call
+# production read authorizer on a production machine: a record with a 4 MiB field the contract does not declare gives a call
 # that holds none of it. Each way the kernel can't give an input is a typed refusal that names that input: no value, a
-# record that is not there, a read the door refused or let through without the field, an effect response that does not
+# record that is not there, a read the egress adapter refused or let through without the field, an effect response that does not
 # decode, a value not of its type, and inputs past the size limit. No module runs here: checks/49-module-host runs them.
 # covers = ["S-MODULE-04"]
 # route = "runtime"

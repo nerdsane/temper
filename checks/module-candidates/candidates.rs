@@ -2,7 +2,7 @@
 //! module call names an ordered list of candidate moves, and the first whose guard holds over the result is taken.
 //!
 //! The fixture's app goes through the one generator and the one loader, and runs on the kernel machine under the one
-//! Cedar door, one machine per actor. Each record's first move asks the module; the module's answer is handed to its
+//! Cedar authorizer, one machine per actor. Each record's first move asks the module; the module's answer is handed to its
 //! actor as the node-local task that ran it hands it (`EffectAsk::ModuleEnded`), and what that answer came to is read
 //! from the commit it left:
 //! - a Job's answer that worked takes `done`, and one that did not takes `failed`, the second candidate, whose guard
@@ -33,7 +33,7 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::policy::Authority;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::CedarDoor;
+use temper_policy::CedarAuthorizer;
 use temper_step::TransitionTable;
 
 const CEILINGS: Ceilings = Ceilings {
@@ -99,7 +99,7 @@ struct Came {
     status: String,
 }
 
-/// One move of one record, by ann, on the kernel machine under the one door: where it was applied.
+/// One move of one record, by ann, on the kernel machine under the one authorizer: where it was applied.
 fn move_by_ann(
     (machine, rows): (&mut MoveMachine, &mut Rows),
     (set, id, action): (&str, &str, &str),
@@ -129,16 +129,16 @@ fn move_by_ann(
     }
 }
 
-/// One record's first move, by ann, on the kernel machine under the one door, then each of these moves of ann's; then
+/// One record's first move, by ann, on the kernel machine under the one authorizer, then each of these moves of ann's; then
 /// the module's answer, as the task that ran it hands it to the actor.
 fn ask_and_answer(app: &App, (set, id): (&str, &str), then: &[&str], answer: Value) -> Result<Came, String> {
     let serving = Serving {
         bundle: "candidates".to_string(),
         control_position: 1,
     };
-    let door = CedarDoor::new(app, POLICY_WORK.value());
+    let authorizer = CedarAuthorizer::new(app, POLICY_WORK.value());
     let mut machine =
-        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(door), Authority::default());
+        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(authorizer), Authority::default());
     let mut rows = Rows::default();
     let seven = vec![("n".to_string(), Value::Int(Int::from_i128(7)))];
     let position = move_by_ann((&mut machine, &mut rows), (set, id, "ask"), seven)?;

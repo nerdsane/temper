@@ -2,7 +2,7 @@
 # What docs/used-as-a-user/wire-node-a.md ran: docs/used-as-a-user/wire-node-a.sh <run directory> <bucket endpoint>
 # <bucket name> <file of the bucket's keys>. From a checkout with temper-serve and temper-admission built, as
 # tools/first-run/run.sh says, in a bucket no earlier run used. Admission is asked of an app that hands a member's email to a
-# door not declared to carry personal data, and of the same app with that door declared. Then a first move on a node whose
+# authorizer not declared to carry personal data, and of the same app with that authorizer declared. Then a first move on a node whose
 # disk takes no new actor fails, says what failed, and goes through under the same key once it can. A first move the app's
 # policy refuses is policy-first's, and is here only to show what the bucket holds after it. Every key is made here, for
 # this run, and nothing prints one.
@@ -68,7 +68,7 @@ in_the_bucket() {
     curl -sS --config "$keys/bucket.conf" "$endpoint/$bucket?list-type=2&prefix=actors/$1" | grep -o '<Key>' | wc -l
 }
 
-echo "---- admission, of a personal value by a door not declared to carry it"
+echo "---- admission, of a personal value by an authorizer not declared to carry it"
 # An author's tool writes the marked part with the production generator before a bundle is proposed. The one on main is the
 # authoring pilot's, checks/authoring-pilot/fill.rs, built here against this checkout's own build.
 rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" \

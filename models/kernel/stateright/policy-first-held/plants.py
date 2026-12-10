@@ -29,8 +29,8 @@ Plant = harness.Plant
 M = "src/model.rs"
 
 COMMIT_REDECIDES_ONLY_THE_POLICY = [(M, """                let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
-                    matches!(self.door(s, &r), Answer::Committed { .. })""", """                let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
-                    self.door_permits(s, &r) == Ok(true)""")]
+                    matches!(self.authorizer(s, &r), Answer::Committed { .. })""", """                let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
+                    self.policy_permits(s, &r) == Ok(true)""")]
 ASK_ANY_ACTION = [(M, "            if r.act == Act::Open && s.asked.len() < self.size.max_asked as usize && !s.asked.contains(&r) {",
                    "            if s.asked.len() < self.size.max_asked as usize && !s.asked.contains(&r) {")]
 
@@ -49,14 +49,14 @@ PLANTS = [
             "        let same = |row: &Row| row.act == r.act && row.input == r.input;")],
           "guard weakened: a repeat is matched on key, action and params, not its principal, so another caller gets the first receipt (S-COMMIT-03)"),
     Plant("receipt-body-by-the-grant-at-the-commit", "check --size=default --threads=4",
-          [(M, "            body: !self.has(\"a_receipt_shows_what_may_be_read_now\") || self.door_reads(s, r.caller),",
-            "            body: !self.has(\"a_receipt_shows_what_may_be_read_now\") || self.door_reads(s, r.caller) || s.log[i].permitted_then,")],
+          [(M, "            body: !self.has(\"a_receipt_shows_what_may_be_read_now\") || self.authorized_reads(s, r.caller),",
+            "            body: !self.has(\"a_receipt_shows_what_may_be_read_now\") || self.authorized_reads(s, r.caller) || s.log[i].permitted_then,")],
           "guard weakened: a receipt's body follows what the caller could read when it first committed, not now (S-COMMIT-03, D43)"),
     Plant("an-engine-error-is-a-refusal", "check --size=default --threads=4",
           [(M, """        if first {
-            match self.door_permits(s, r) {
+            match self.policy_permits(s, r) {
                 Err(()) => return Answer::EngineError,""", """        if first {
-            match self.door_permits(s, r) {
+            match self.policy_permits(s, r) {
                 Err(()) => return refused,""")],
           "guard weakened: a statement that ran out is heard as a refusal (S-AUTH-11: an engine error, never a permit and never a refusal)"),
     Plant("pin-checked-before-the-policy", "check --size=default --threads=4",
@@ -76,8 +76,8 @@ PLANTS = [
           [(M, "            return ReadAnswer::Refused { at: None };", "            return ReadAnswer::Refused { at: if s.record.is_some() { Some(at) } else { None } };")],
           "guard weakened: a refused read on a record that is there says how far its log has come (decision 99)"),
     Plant("a-read-of-nothing-reads-no-person-as-its-owner", "check --size=default --threads=4",
-          [(M, "        caller == Caller::Member && s.member_holds || s.record.is_some_and(|record| record.owner == caller)\n    }\n\n    pub fn door_read",
-            "        caller == Caller::Member && s.member_holds || s.record.map_or(caller == Caller::NoPerson, |record| record.owner == caller)\n    }\n\n    pub fn door_read")],
+          [(M, "        caller == Caller::Member && s.member_holds || s.record.is_some_and(|record| record.owner == caller)\n    }\n\n    pub fn authorized_read",
+            "        caller == Caller::Member && s.member_holds || s.record.map_or(caller == Caller::NoPerson, |record| record.owner == caller)\n    }\n\n    pub fn authorized_read")],
           "guard weakened: a read of a record that is not there reads its owner as no person, so an app or anonymous caller may read nothing (S-AUTH-05)"),
     Plant("commit-redecides-only-the-policy", "check --size=default --threads=4", COMMIT_REDECIDES_ONLY_THE_POLICY,
           "reorder: a task's commit decides its permit again at its position but not its step: a first move after another made the record, a key another commit took (S-COMMIT-04, 'each attempt decided again at its position')"),
@@ -104,7 +104,7 @@ PLANTS = [
     Plant("close-commits-on-a-closed-record", "check --size=default --threads=4",
           [(M, "            (Act::Close, Some(Record { status: Status::Closed, .. })) => Answer::Guard { at, status: Status::Closed },\n            (Act::Reopen",
             "            (Act::Reopen")],
-          "new: guard out at the door: a close commits on a record already closed (section 0: every move is checked against its actor's state at the log position it fills); who_may_move_hears_why reads the same table, so this checks the log properties read it too"),
+          "new: guard out at the authorizer: a close commits on a record already closed (section 0: every move is checked against its actor's state at the log position it fills); who_may_move_hears_why reads the same table, so this checks the log properties read it too"),
     Plant("a-commit-writes-the-wrong-owner", "check --size=default --threads=4",
           [(M, "                owner: if r.input == Input::ForOwner { Caller::Owner } else { Caller::Member },",
             "                owner: Caller::Member,")],

@@ -66,7 +66,7 @@ Each account is an actor, `account/42`, holding one saved value, `AccountState`,
 
 **The timer always fires.** `crates/temperd/tests/transfer.rs` cancels its timer in the `Response`. This bank doesn't, for the same reason `apps/bank` doesn't: every transfer's timer firing is one of the run's checks.
 
-## The front door
+## The request handler
 
 `System`'s calls run inside a node, so each node has a client port on loopback, with no TLS or authentication: `CALL <tag> <timeout_ms> <actor> <message>` answers `END <tag> OK|HANDLER|NEVERRAN|UNKNOWN|TIMEDOUT|BADREPLY|NOTREGISTERED <text>`. It turns a line of text into one typed call and the typed reply into the text `apps/bank` answers with, so that the script's checks read the same words. It's not the thing under test.
 

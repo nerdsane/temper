@@ -1,11 +1,11 @@
 //! One run of a simulation: the moves asked, on a virtual clock, through what a node's actor machine runs for each, and
 //! what a commit leaves, run as the node runs it. Each move goes through the kernel's [`move_of`], the policy's
-//! [`asked_first`], the read door's check of what its guard reads ([`guard_may_read`]), the one step ([`step`],
-//! [`step_on_message`]) and [`through_the_door`], called here and copied from nowhere; a refusal is told as a node's
+//! [`asked_first`], the read authorizer's check of what its guard reads ([`guard_may_read`]), the one step ([`step`],
+//! [`step_on_message`]) and [`authorize`], called here and copied from nowhere; a refusal is told as a node's
 //! caller hears it ([`heard`]). What a commit leaves runs as `crates/temper-kernel/src/commit/delivery.rs` runs it:
 //! intents before messages, a message's end back on its sender by the path it names, makes, timers by due time, and a
 //! module call by temper-wasm's [`AppModules::run`], its answer coming to the first move its spec names whose guard holds
-//! ([`guard_holds`]). Nothing leaves: a module's door call and an outside call hear what the run's [`DoorReplies`] say,
+//! ([`guard_holds`]). Nothing leaves: a module's egress call and an outside call hear what the run's [`EgressReplies`] say,
 //! for a node's simulation the request's stated reply for its destination, in order, or `refused`, and for the app
 //! runner (`temper-sim-app run`) its oracles. A grant, a move to another app, a give-up and a minted make are named in
 //! what is left, never guessed. A move that reaches an actor the request did not carry is not run: that actor is named,
@@ -26,16 +26,16 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::claims::{actor_at_the_door, root_of};
+use temper_kernel::claims::{actor_name_of, root_of};
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
 use temper_kernel::grants::AdoptedGrants;
-use temper_kernel::module_call::{DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input};
-use temper_kernel::policy::{Authority, PolicyAnswer, PolicyDoor};
+use temper_kernel::module_call::{EgressReply, EgressRequest, ModuleEnded, RunStopped, answer_as_input};
+use temper_kernel::policy::{Authority, Authorizer, PolicyAnswer};
 use temper_kernel::read::{GuardRead, ReadAt, UnderPolicy, guard_may_read_in_a_simulation, read_of_a_simulation};
-use temper_step::authorized::{NotAuthorized, through_the_door};
+use temper_step::authorized::{NotAuthorized, authorize};
 use temper_step::interpret::Planned;
 use temper_step::one_move::{ActorRecords, Moved, StepOutcome, TransitionTable, step, step_on_message};
-use temper_wasm::{AppModules, ModuleDoor};
+use temper_wasm::{AppModules, ModuleEgress};
 
 /// One actor as the run holds it: its records, and the position of its log they stand at, none for no log yet.
 #[derive(Clone)]
@@ -67,7 +67,7 @@ pub enum Actors<'a> {
     Fresh,
 }
 
-/// Where a calling module's door call is made: the app's modules, whose signer signs a call to a destination that names
+/// Where a calling module's egress call is made: the app's modules, whose signer signs a call to a destination that names
 /// one, the virtual clock's time, and the run's own key, as its stored key names it on a node.
 pub struct CallAt<'a> {
     pub modules: &'a AppModules,
@@ -75,31 +75,31 @@ pub struct CallAt<'a> {
     pub run: &'a str,
 }
 
-/// What a door call hears, since nothing leaves a run: a calling module's, at its place in the module's run, and an
+/// What an egress call hears, since nothing leaves a run: a calling module's, at its place in the module's run, and an
 /// outside call's.
-pub trait DoorReplies {
-    fn module_call(&mut self, place: u32, request: &DoorRequest, at: &CallAt<'_>) -> DoorReply;
-    fn outside_call(&mut self, destination: &Name) -> DoorReply;
+pub trait EgressReplies {
+    fn module_call(&mut self, place: u32, request: &EgressRequest, at: &CallAt<'_>) -> EgressReply;
+    fn outside_call(&mut self, destination: &Name) -> EgressReply;
 }
 
 /// The replies a request states, by destination, in order: a call past them, or to a destination with none, is refused.
-pub struct Stated(pub BTreeMap<Name, VecDeque<DoorReply>>);
+pub struct Stated(pub BTreeMap<Name, VecDeque<EgressReply>>);
 
 impl Stated {
-    fn next(&mut self, destination: &Name) -> DoorReply {
+    fn next(&mut self, destination: &Name) -> EgressReply {
         self.0
             .get_mut(destination)
             .and_then(VecDeque::pop_front)
-            .unwrap_or(DoorReply::Refused)
+            .unwrap_or(EgressReply::Refused)
     }
 }
 
-impl DoorReplies for Stated {
-    fn module_call(&mut self, _place: u32, request: &DoorRequest, _at: &CallAt<'_>) -> DoorReply {
+impl EgressReplies for Stated {
+    fn module_call(&mut self, _place: u32, request: &EgressRequest, _at: &CallAt<'_>) -> EgressReply {
         self.next(&request.destination)
     }
 
-    fn outside_call(&mut self, destination: &Name) -> DoorReply {
+    fn outside_call(&mut self, destination: &Name) -> EgressReply {
         self.next(destination)
     }
 }
@@ -149,12 +149,12 @@ pub enum Event {
         record: (Name, OpaqueId),
         ended: Option<ModuleEnded>,
     },
-    /// One door call of a calling module's run, at its place in the run, by its destination and digest, and its reply.
-    Door {
+    /// One egress call of a calling module's run, at its place in the run, by its destination and digest, and its reply.
+    Egress {
         place: u32,
         destination: Name,
         digest: String,
-        reply: DoorReply,
+        reply: EgressReply,
     },
 }
 
@@ -173,7 +173,7 @@ enum Stopped {
 
 pub struct World<'a, R> {
     shared: &'a Shared<'a>,
-    door: Option<UnderPolicy>,
+    authorizer: Option<UnderPolicy>,
     /// Each actor the run reached, as it stands now.
     actors: BTreeMap<String, Held>,
     /// Each arming, by its actor, the record that armed it and the timer's name: a timer is "fire action A on record R
@@ -297,11 +297,11 @@ fn others_of_type(held: &Held, table: &Name, (own_type, own): (&Name, &OpaqueId)
     ids.filter(|id| table != own_type || *id != own).cloned().collect()
 }
 
-impl<'a, R: DoorReplies> World<'a, R> {
-    pub fn new(shared: &'a Shared<'a>, door: UnderPolicy, most_steps: u64, replies: R) -> Self {
+impl<'a, R: EgressReplies> World<'a, R> {
+    pub fn new(shared: &'a Shared<'a>, authorizer: UnderPolicy, most_steps: u64, replies: R) -> Self {
         Self {
             shared,
-            door: Some(door),
+            authorizer: Some(authorizer),
             actors: BTreeMap::new(),
             timers: BTreeMap::new(),
             work: VecDeque::new(),
@@ -340,15 +340,15 @@ impl<'a, R: DoorReplies> World<'a, R> {
         self.actors.get(actor)
     }
 
-    /// The door, deciding under the grants as they stand at this time, as a node decides a move at its commit's time.
-    fn door_at(&mut self, now: &Time) -> Option<&UnderPolicy> {
+    /// The authorizer, deciding under the grants as they stand at this time, as a node decides a move at its commit's time.
+    fn policy_at(&mut self, now: &Time) -> Option<&UnderPolicy> {
         let authority = match self.shared.grants {
             Grants::Adopted(adopted) => adopted.authority_at(now),
             Grants::Fixed(fixed) => fixed.clone(),
         };
-        let door = self.door.take()?.under(authority);
-        self.door = Some(door);
-        self.door.as_ref()
+        let authorizer = self.authorizer.take()?.under(authority);
+        self.authorizer = Some(authorizer);
+        self.authorizer.as_ref()
     }
 
     /// One asked move at its time, with everything it leaves that runs then.
@@ -424,24 +424,24 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 why: format!("{why:?}"),
             })
         })?;
-        let actor = actor_at_the_door(app, &declared.record, &request.record);
+        let actor = actor_name_of(app, &declared.record, &request.record);
         let held = self
             .reached(&actor, (&declared.record, &request.record))
             .cloned()
             .ok_or(Stopped::Unreached)?;
         let refused = |why: RefusedFor| Stopped::Refused(why);
-        let under = self.door_at(&now).ok_or_else(|| {
+        let under = self.policy_at(&now).ok_or_else(|| {
             refused(RefusedFor::EngineError {
-                why: "no policy door".to_owned(),
+                why: "no authorizer".to_owned(),
             })
         })?;
         let stands = held.records.record(&declared.record, &request.record);
-        let door: &dyn PolicyDoor = under.door();
+        let authorizer: &dyn Authorizer = under.authorizer();
         let first = asked_first(
             table,
-            (door, under.authority()),
+            (authorizer, under.authority()),
             (declared, &one, &held.records, stands.as_ref()),
-            |door, asked| door.decide(asked),
+            |authorizer, asked| authorizer.decide(asked),
             |said| *said == PolicyAnswer::Permit,
         );
         match first {
@@ -480,11 +480,10 @@ impl<'a, R: DoorReplies> World<'a, R> {
         }
         // The position the next commit of this actor fills.
         let position = held.position.map_or(0, |position| position.saturating_add(1));
-        let authorized =
-            through_the_door(moved, &held.records, &one, position, under).map_err(|stopped| match stopped {
-                NotAuthorized::Refused => refused(RefusedFor::PolicyRefused),
-                NotAuthorized::Undecided { why } => refused(RefusedFor::EngineError { why }),
-            })?;
+        let authorized = authorize(moved, &held.records, &one, position, under).map_err(|stopped| match stopped {
+            NotAuthorized::Refused => refused(RefusedFor::PolicyRefused),
+            NotAuthorized::Undecided { why } => refused(RefusedFor::EngineError { why }),
+        })?;
         let moved = authorized.into_moved();
         let next = Held {
             records: moved.next_records().clone(),
@@ -511,7 +510,7 @@ impl<'a, R: DoorReplies> World<'a, R> {
         };
         let own = declared.record.clone();
         let here = (&own, &request.record);
-        let actor = actor_at_the_door(self.shared.app, &own, &request.record);
+        let actor = actor_name_of(self.shared.app, &own, &request.record);
         let principal = &request.principal;
         let mut intents = Vec::new();
         let mut messages = Vec::new();
@@ -589,17 +588,17 @@ impl<'a, R: DoorReplies> World<'a, R> {
                     // Nothing leaves (S-DOOR-12). A call with no stated reply, or one stated refused, is refused by the
                     // path that names it; any other stated reply is left named, as what this does not run.
                     match self.replies.outside_call(destination) {
-                        DoorReply::Refused => {
+                        EgressReply::Refused => {
                             if let Some(action) = &paths.refused {
                                 let refused = request_of(&own, action, &request.record, Vec::new(), principal);
                                 messages.push(work_of(refused, Cause::EffectAnswer));
                             }
                         }
-                        DoorReply::Answered { .. }
-                        | DoorReply::Failed { .. }
-                        | DoorReply::Unknown
-                        | DoorReply::TooLarge { .. }
-                        | DoorReply::KeyWithoutMiddleware => {
+                        EgressReply::Answered { .. }
+                        | EgressReply::Failed { .. }
+                        | EgressReply::Unknown
+                        | EgressReply::TooLarge { .. }
+                        | EgressReply::KeyWithoutMiddleware => {
                             self.left_over(vec![("outside_call", said(destination.as_str()))], here);
                         }
                     }
@@ -662,13 +661,13 @@ impl<'a, R: DoorReplies> World<'a, R> {
     }
 
     /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]). As a
-    /// node's door asks its actor, the run asks this world: each door call goes over a channel with one of its own for the
+    /// node's request handler asks its actor, the run asks this world: each egress call goes over a channel with one of its own for the
     /// reply, and the world answers it between polls of the run, from its replies. None is a run told not to go on. `run`
     /// names the run, as its stored key does on a node.
     fn run_module(&mut self, run: &str, module: &Name, input: &Value) -> Option<ModuleEnded> {
         let modules = self.shared.modules?;
-        let (asking, asks) = mpsc::channel::<(u32, DoorRequest, mpsc::Sender<DoorReply>)>();
-        let door: ModuleDoor = Box::new(move |place, request, _ran| {
+        let (asking, asks) = mpsc::channel::<(u32, EgressRequest, mpsc::Sender<EgressReply>)>();
+        let egress: ModuleEgress = Box::new(move |place, request, _ran| {
             let (replying, reply) = mpsc::channel();
             let sent = asking.send((place, request, replying));
             Box::pin(poll_fn(move |_| match (&sent, reply.try_recv()) {
@@ -677,7 +676,7 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 (Err(_), _) | (Ok(()), Err(mpsc::TryRecvError::Disconnected)) => Poll::Ready(Err(RunStopped)),
             }))
         });
-        let mut running = pin!(modules.run(module, input, door));
+        let mut running = pin!(modules.run(module, input, egress));
         let mut turn = Context::from_waker(Waker::noop());
         let ran = loop {
             if let Poll::Ready(ran) = running.as_mut().poll(&mut turn) {
@@ -690,7 +689,7 @@ impl<'a, R: DoorReplies> World<'a, R> {
                     run,
                 };
                 let reply = self.replies.module_call(place, &request, &at);
-                self.events.push(Event::Door {
+                self.events.push(Event::Egress {
                     place,
                     destination: request.destination.clone(),
                     digest: hex_of(&request.digest()),
@@ -723,7 +722,7 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 .shared
                 .app
                 .action(&request.set, &request.action)
-                .map(|declared| actor_at_the_door(self.shared.app, &declared.record, &request.record));
+                .map(|declared| actor_name_of(self.shared.app, &declared.record, &request.record));
             let records = actor
                 .and_then(|actor| self.actors.get(&actor))
                 .map(|held| held.records.clone())
@@ -778,13 +777,13 @@ impl<'a, R: DoorReplies> World<'a, R> {
         self.now_ms = self.now_ms.max(until_ms);
     }
 
-    /// What the read door lets this caller read of this record as the run left it, decided at the run's end.
+    /// What the read authorizer lets this caller read of this record as the run left it, decided at the run's end.
     pub fn read_by(&mut self, caller: &Principal, (set, id): (&Name, &OpaqueId)) -> Option<Json> {
         let app = self.shared.app;
-        let actor = actor_at_the_door(app, set, id);
+        let actor = actor_name_of(app, set, id);
         let held = self.actors.get(&actor)?.clone();
         let now = time_of(self.now_ms);
-        let under = self.door_at(&now)?;
+        let under = self.policy_at(&now)?;
         let at = ReadAt {
             cause: Cause::Request,
             now: &now,
@@ -826,9 +825,9 @@ impl<'a, R: DoorReplies> World<'a, R> {
         self.actors.values().map(|held| &held.records)
     }
 
-    /// The door, for the next run.
-    pub fn into_door(self) -> Option<UnderPolicy> {
-        self.door
+    /// The authorizer, for the next run.
+    pub fn into_policy(self) -> Option<UnderPolicy> {
+        self.authorizer
     }
 }
 

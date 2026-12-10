@@ -1,6 +1,6 @@
 //! `stream-tie walk [rule ...]`: seeded walks of the stream model's history steps (S-READ-05), each asked of production code too: a
 //! record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, handed the production Cedar
-//! doors as `temper_host` hands them), over rows in memory, and what the node adopts of that app's grants (`AdoptedGrants::heard`),
+//! destinations as `temper_host` hands them), over rows in memory, and what the node adopts of that app's grants (`AdoptedGrants::heard`),
 //! handed to each machine before each run as a host hands it. At each step the two must agree on what was written and landed,
 //! whether the caller still holds its grant in the log and on the node, and on each page: refused or not, the position it reflects
 //! and the moves it holds. Then each rule named, or else each `walks.txt` names for
@@ -24,7 +24,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::claims::name_at_the_door;
+use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::AdoptedGrants;
@@ -35,7 +35,7 @@ use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, ServedMachine};
 use temper_kernel::start::BundleUnreadable;
 use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
-use temper_policy::CedarDoors;
+use temper_policy::CedarAuthorizers;
 use temper_step::TransitionTable;
 
 const WALKS: u64 = 300;
@@ -247,7 +247,7 @@ fn app() -> App {
         rules: vec![],
         timers: vec![],
         imports: vec![],
-        doors: vec![],
+        integrations: vec![],
         module_contracts: vec![],
         converters: vec![],
         policy: Policy { groups: vec![name(READERS)], roles: vec![], statements },
@@ -255,10 +255,10 @@ fn app() -> App {
     }
 }
 
-/// The order's actor, as the door names it for its type and id (decision 135, DST findings 171): what a request to
+/// The order's actor, as the actor names it for its type and id (decision 135, DST findings 171): what a request to
 /// the order reaches in production, and the one name the kernel takes for the actor that holds it.
 fn order_actor() -> String {
-    name_at_the_door(&name(ORDER), THE_ORDER)
+    actor_name(&name(ORDER), THE_ORDER)
 }
 
 fn runtime_name(actor: &str) -> String {
@@ -274,7 +274,7 @@ fn holds_the_grant(gives: &Grantable, holder: &OpaqueId) -> bool {
 }
 
 /// A machine as a host makes one and starts it (`temper_host`'s `activate`): in the scope its name mints, told what its node holds
-/// of its app, handed the node's doors, and started on what its restore holds. One bundle for good has no pointer to follow.
+/// of its app, handed the node's authorizers, and started on what its restore holds. One bundle for good has no pointer to follow.
 fn started(given: &Given, rows: &Rows) -> Result<ServedMachine, MachineError> {
     let Some(RunningScope::Actor(actor)) = &rows.running else {
         return Err(MachineError("an actor's name is no actor's".into()));
@@ -286,7 +286,7 @@ fn started(given: &Given, rows: &Rows) -> Result<ServedMachine, MachineError> {
     if !machine.can_serve(&mut rows.clone()) {
         return Err(MachineError("the machine waits for a pointer, and no node row holds one".into()));
     }
-    machine.answers_through(&CedarDoors, &running);
+    machine.answers_through(&CedarAuthorizers, &running);
     machine.recovered(Some(&running), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
     Ok(machine)
 }
@@ -296,8 +296,8 @@ fn started(given: &Given, rows: &Rows) -> Result<ServedMachine, MachineError> {
 /// log first.
 fn answer(machine: &mut ServedMachine, given: &Given, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
     let running = txn.running().cloned();
-    machine.follow_the_pointer(None, given, &CedarDoors, running.as_ref())?;
-    match machine.handle_on_node(request, given, &CedarDoors, txn) {
+    machine.follow_the_pointer(None, given, &CedarAuthorizers, running.as_ref())?;
+    match machine.handle_on_node(request, given, &CedarAuthorizers, txn) {
         Some(replied) => replied,
         None => machine.handle(request, txn),
     }
@@ -470,8 +470,8 @@ struct Reached {
     takes_refused: usize,
 }
 
-/// Would the model's door let a page go now? Asked of the model's own step, on this state with a page's room and a move landed to
-/// read, so nothing but the door can stop it.
+/// Would the model's egress let a page go now? Asked of the model's own step, on this state with a page's room and a move landed to
+/// read, so nothing but the egress adapter can stop it.
 fn the_model_lets_a_page_go(m: &Stream, s: &State) -> bool {
     let mut probe = s.clone();
     probe.pages.clear();
@@ -495,7 +495,7 @@ fn keeps_to_itself(page: &HistoryPage) -> Result<(), String> {
     Ok(())
 }
 
-/// The page both gave, or neither: refused where the model's door refuses, and otherwise the move at the model's cursor, at the
+/// The page both gave, or neither: refused where the model's egress refuses, and otherwise the move at the model's cursor, at the
 /// position the model decided it at. The model counts positions from 1 and the machine from 0.
 fn pages_agree(m: &Stream, s: &State, next: &Option<State>, real: &mut Real, reached: &mut Reached) -> Result<(), String> {
     let outcome = real.page().map_err(|why| format!("the machine could not serve a page: {why:?}"))?;
@@ -543,8 +543,8 @@ fn pages_agree(m: &Stream, s: &State, next: &Option<State>, real: &mut Real, rea
             reached.with_a_write_on_its_way += usize::from(s.commits[0] > s.confirmed[0]);
         }
         (None, other) => {
-            let door = if the_model_lets_a_page_go(m, s) { "lets one go" } else { "refuses it" };
-            return Err(format!("the model gives no page, its door {door}, with the cursor at {}, and the machine said {other:?}", s.page_cursor));
+            let egress = if the_model_lets_a_page_go(m, s) { "lets one go" } else { "refuses it" };
+            return Err(format!("the model gives no page, its egress {egress}, with the cursor at {}, and the machine said {other:?}", s.page_cursor));
         }
     }
     Ok(())

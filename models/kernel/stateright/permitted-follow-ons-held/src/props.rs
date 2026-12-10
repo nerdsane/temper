@@ -1,5 +1,5 @@
 //! What S-AUTH-06 promises of a bundle it admits, by running that bundle: nothing here reads `admits`, and nothing reads the
-//! door: a passed fire is judged by what it met, a stuck record by its shape, and a refused fire by what its armer held.
+//! authorizer: a passed fire is judged by what it met, a stuck record by its shape, and a refused fire by what its armer held.
 
 use crate::model::*;
 use stateright::{Model, Property};
@@ -27,8 +27,8 @@ fn a_refused_path_is_journaled(_: &M, s: &State) -> bool {
     s.status != Status::RefusedPath || s.refusal_journaled
 }
 
-/// P-1. S-AUTH-06: "at fire time the follow-on still passes the one door". A fire that passed met, at that moment, a statement
-/// that lets its armer and a grant its armer still held, whatever the door read.
+/// P-1. S-AUTH-06: "at fire time the follow-on still passes the one authorizer". A fire that passed met, at that moment, a statement
+/// that lets its armer and a grant its armer still held, whatever the authorizer read.
 fn a_follow_on_passes_only_with_the_role_it_needs_at_fire(_: &M, s: &State) -> bool {
     !s.passed_without_the_role
 }
@@ -44,7 +44,7 @@ fn an_armed_record_is_moved_by_its_fire(m: &M, s: &State) -> bool {
 /// Plant round 3's finding, S-AUTH-06 (admission proves the follow-on "permitted, for the identity it will act as, in every
 /// reachable state where it can fire") and S-AUTH-07 (a fire meets the decision it would meet without a restart): an armed
 /// record whose armer, at that moment, holds a grant the follow-on's statement lets is moved by its fire to `Passed`. Read
-/// through the model's own step and `met_at_fire`, not the door, so a door that refuses a fire its armer may make (asking for
+/// through the model's own step and `met_at_fire`, not the authorizer, so an authorizer that refuses a fire its armer may make (asking for
 /// another identity, reading another principal's grant, or keeping a denial past a grant given back) fails here. The other
 /// properties judge a fire that passed, or one that didn't move, and a wrong refusal that takes the declared path is neither.
 fn a_fire_its_armer_may_make_passes(m: &M, s: &State) -> bool {

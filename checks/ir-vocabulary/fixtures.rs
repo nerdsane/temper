@@ -27,8 +27,8 @@ use temper_ir::json::{
 };
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, StatusQuery,
+use temper_ir::kinds::integration::{
+    Destination, Digest, Integration, WireHint, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, StatusQuery,
     StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
@@ -270,8 +270,8 @@ fn stated_destination(destination_name: &str, reach: Reach) -> Destination {
     }
 }
 
-fn destination(destination_name: &str, reach: Reach) -> Door {
-    Door::Destination(stated_destination(destination_name, reach))
+fn destination(destination_name: &str, reach: Reach) -> Integration {
+    Integration::Destination(stated_destination(destination_name, reach))
 }
 
 fn keys_of(table: &str) -> Expr {
@@ -764,14 +764,14 @@ fn whole_app() -> App {
                 }],
             },
         }],
-        doors: vec![
-            Door::Route(signed_route("hook", "/hooks/pay", "Order", "Pay")),
-            Door::Route(signed_route("closing_hook", "/hooks/close", "Order", "Close")),
-            Door::KeyHandle(KeyHandle {
+        integrations: vec![
+            Integration::Route(signed_route("hook", "/hooks/pay", "Order", "Pay")),
+            Integration::Route(signed_route("closing_hook", "/hooks/close", "Order", "Close")),
+            Integration::KeyHandle(KeyHandle {
                 name: name("hook_key"),
             }),
             destination("payments", Reach::Endpoint(endpoint())),
-            Door::Destination(Destination {
+            Integration::Destination(Destination {
                 honours_keys: false,
                 keeps_keys_for: None,
                 at_most_once: true,
@@ -791,18 +791,18 @@ fn whole_app() -> App {
                     tool: name("send_invite"),
                 },
             ),
-            Door::Mark(DoorMark::KeepsTextForm {
+            Integration::Mark(WireHint::KeepsTextForm {
                 record: name("Order"),
                 field: name("ledger_number"),
             }),
-            Door::Mark(DoorMark::ShortLivedReply {
+            Integration::Mark(WireHint::ShortLivedReply {
                 of: name("mailer"),
                 mark: ShortLived {
                     destroyed_by: Some(name("Close")),
                     expires_after: None,
                 },
             }),
-            Door::Mark(DoorMark::ShortLivedReply {
+            Integration::Mark(WireHint::ShortLivedReply {
                 of: name("score"),
                 mark: ShortLived {
                     destroyed_by: None,
@@ -941,20 +941,20 @@ fn the_rule<'a>(app: &'a mut App, rule_name: &str) -> &'a mut Rule {
         .expect("the fixture declares this rule")
 }
 
-/// The fixture's first route, which is its first door.
+/// The fixture's first route, which is its first integration.
 fn the_route(app: &mut App) -> &mut Route {
-    match &mut app.doors[0] {
-        Door::Route(route) => route,
-        _ => unreachable!("the fixture's first door is a route"),
+    match &mut app.integrations[0] {
+        Integration::Route(route) => route,
+        _ => unreachable!("the fixture's first integration is a route"),
     }
 }
 
 fn the_destination<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Destination {
     let wanted = name(destination_name);
-    app.doors
+    app.integrations
         .iter_mut()
-        .find_map(|door| match door {
-            Door::Destination(destination) if destination.name == wanted => Some(destination),
+        .find_map(|integration| match integration {
+            Integration::Destination(destination) if destination.name == wanted => Some(destination),
             _ => None,
         })
         .expect("the fixture declares this destination")
@@ -970,10 +970,10 @@ fn the_endpoint<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Endpoin
 /// This reply's mark, and no other, is the one given.
 fn mark_reply(app: &mut App, of: &str, mark: ShortLived) {
     let wanted = name(of);
-    app.doors.retain(
-        |door| !matches!(door, Door::Mark(DoorMark::ShortLivedReply { of: marked, .. }) if *marked == wanted),
+    app.integrations.retain(
+        |integration| !matches!(integration, Integration::Mark(WireHint::ShortLivedReply { of: marked, .. }) if *marked == wanted),
     );
-    app.doors.push(Door::Mark(DoorMark::ShortLivedReply { of: wanted, mark }));
+    app.integrations.push(Integration::Mark(WireHint::ShortLivedReply { of: wanted, mark }));
 }
 
 fn the_contract<'a>(app: &'a mut App, contract_name: &str) -> &'a mut ModuleContract {
@@ -1074,8 +1074,8 @@ fn proof_methods(broken: &mut Vec<String>) {
         (Kind::Action, "StepObligationsVacuityWitnessAndTemplate"),
         (Kind::Rule, "ExploreThenCheckedProof"),
         (Kind::Timer, "SeparateLaterMove"),
-        (Kind::Message, "SeparateLaterMoveAsDoor"),
-        (Kind::Door, "LoaderMarkChecksWithOutcomesAsInputs"),
+        (Kind::Message, "SeparateLaterMoveAsIntegration"),
+        (Kind::Integration, "LoaderMarkChecksWithOutcomesAsInputs"),
         (Kind::ModuleContract, "VerusAgainstGeneratedSpecification"),
         (Kind::Converter, "ObligationOverOldAndNewIrAndStepRun"),
         (Kind::Policy, "CedarDifferentialAndRaisingProof"),
@@ -1166,8 +1166,8 @@ fn whole_app_loads(broken: &mut Vec<String>) {
 }
 
 fn destination_of<'a>(app: &'a App, destination_name: &str) -> &'a Destination {
-    match app.door(&name(destination_name)) {
-        Some(Door::Destination(destination)) => destination,
+    match app.integration(&name(destination_name)) {
+        Some(Integration::Destination(destination)) => destination,
         _ => unreachable!("the fixture declares this destination"),
     }
 }
@@ -1752,7 +1752,7 @@ fn action_breaks() -> Vec<Break> {
                 close_follows(app, granting(what));
             },
             kind: Kind::Action,
-            problem: Problem::WrongKindOfDoor(name("hook_key")),
+            problem: Problem::WrongIntegrationKind(name("hook_key")),
         },
         Break {
             what: "an action with a blank sentence",
@@ -2378,7 +2378,7 @@ fn action_breaks() -> Vec<Break> {
                 });
             },
             kind: Kind::Action,
-            problem: Problem::WrongKindOfDoor(name("hook_key")),
+            problem: Problem::WrongIntegrationKind(name("hook_key")),
         },
         Break {
             what: "a call of an undeclared module",
@@ -2924,38 +2924,38 @@ fn other_kind_breaks() -> Vec<Break> {
             kind: Kind::Message,
             problem: Problem::Undeclared(name("Ghost")),
         },
-        // Door
+        // Integration
         Break {
             what: "a field that keeps a text form and holds text",
             change: |app| {
-                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                app.integrations.push(Integration::Mark(WireHint::KeepsTextForm {
                     record: name("Order"),
                     field: name("code"),
                 }));
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::TextFormOnNoNumber(name("code")),
         },
         Break {
             what: "a text form on an undeclared record type",
             change: |app| {
-                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                app.integrations.push(Integration::Mark(WireHint::KeepsTextForm {
                     record: name("Ghost"),
                     field: name("total"),
                 }));
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
             what: "a text form on an undeclared field",
             change: |app| {
-                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                app.integrations.push(Integration::Mark(WireHint::KeepsTextForm {
                     record: name("Order"),
                     field: name("ghost"),
                 }));
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("ghost")),
         },
         Break {
@@ -2967,7 +2967,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "mailer", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::NothingDestroysItsKey(name("mailer")),
         },
         Break {
@@ -2979,7 +2979,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "mailer", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
@@ -2991,7 +2991,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "ghost", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("ghost")),
         },
         Break {
@@ -3003,13 +3003,13 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "hook_key", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("hook_key")),
         },
         Break {
             what: "two marks on one reply",
             change: |app| {
-                app.doors.push(Door::Mark(DoorMark::ShortLivedReply {
+                app.integrations.push(Integration::Mark(WireHint::ShortLivedReply {
                     of: name("mailer"),
                     mark: ShortLived {
                         destroyed_by: None,
@@ -3017,163 +3017,163 @@ fn other_kind_breaks() -> Vec<Break> {
                     },
                 }));
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Repeated(name("mailer")),
         },
         Break {
-            what: "two doors with one name",
+            what: "two integrations with one name",
             change: |app| {
-                let again = app.doors[0].clone();
-                app.doors.push(again);
+                let again = app.integrations[0].clone();
+                app.integrations.push(again);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Repeated(name("hook")),
         },
         Break {
             what: "a route that runs an undeclared action",
             change: |app| {
-                let Door::Route(route) = &mut app.doors[0] else {
-                    unreachable!("the fixture's first door is a route")
+                let Integration::Route(route) = &mut app.integrations[0] else {
+                    unreachable!("the fixture's first integration is a route")
                 };
                 route.moves[0].action = name("Ghost");
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
             what: "a verifier with an undeclared key handle",
             change: |app| {
-                let Door::Route(route) = &mut app.doors[0] else {
-                    unreachable!("the fixture's first door is a route")
+                let Integration::Route(route) = &mut app.integrations[0] else {
+                    unreachable!("the fixture's first integration is a route")
                 };
                 route.verifier.key = name("ghost");
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("ghost")),
         },
         Break {
             what: "a verifier whose key is a destination",
             change: |app| {
-                let Door::Route(route) = &mut app.doors[0] else {
-                    unreachable!("the fixture's first door is a route")
+                let Integration::Route(route) = &mut app.integrations[0] else {
+                    unreachable!("the fixture's first integration is a route")
                 };
                 route.verifier.key = name("payments");
             },
-            kind: Kind::Door,
-            problem: Problem::WrongKindOfDoor(name("payments")),
+            kind: Kind::Integration,
+            problem: Problem::WrongIntegrationKind(name("payments")),
         },
         Break {
             what: "a route's path with no slash at its start",
             change: |app| the_route(app).path = "no/slash".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that goes up",
             change: |app| the_route(app).path = "/hooks/../pay".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that stays where it is",
             change: |app| the_route(app).path = "/hooks/./pay".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a query",
             change: |app| the_route(app).path = "/hooks/pay?q=1".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a fragment",
             change: |app| the_route(app).path = "/hooks/pay#x".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a backslash",
             change: |app| the_route(app).path = "/hooks\\pay".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "every shape of a route's path at once",
             change: |app| the_route(app).path = "no/slash/../?q=1#x".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "no route's path at all",
             change: |app| the_route(app).path = String::new().into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "two routes on one path, running two actions",
             change: |app| the_route(app).path = "/hooks/close".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
         Break {
             what: "two routes on two spellings of one path",
             change: |app| the_route(app).path = "/hooks//close/".into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
         Break {
             what: "a destination with no deadline",
             change: |app| the_destination(app, "payments").deadline = Milliseconds(0),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::NoDeadline,
         },
         Break {
             what: "a deadline over the host's ceiling",
             change: |app| the_destination(app, "payments").deadline = Milliseconds(30_001),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::DeadlineOverCeiling,
         },
         Break {
             what: "a connection service's deadline over the host's ceiling",
             change: |app| the_destination(app, "calendar").deadline = Milliseconds(30_001),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::DeadlineOverCeiling,
         },
         Break {
             what: "how long a target keeps keys it does not honour",
             change: |app| the_destination(app, "payments").honours_keys = false,
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::KeepsKeysItDoesNotHonour,
         },
         Break {
             what: "how long a connection service keeps keys it does not honour",
             change: |app| the_destination(app, "calendar").honours_keys = false,
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::KeepsKeysItDoesNotHonour,
         },
         Break {
             what: "a host that says more than a host",
             change: |app| the_endpoint(app, "payments").host = "pay.example.com/other@evil".to_string().into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::HostNotFixed,
         },
         Break {
             what: "no host",
             change: |app| the_endpoint(app, "payments").host = String::new().into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::HostNotFixed,
         },
         Break {
             what: "a path prefix that is not absolute",
             change: |app| the_endpoint(app, "payments").path_prefix = "v1".to_string().into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::PathPrefixNotFixed,
         },
         Break {
             what: "a path prefix that climbs out",
             change: |app| the_endpoint(app, "payments").path_prefix = "/v1/../admin".to_string().into(),
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::PathPrefixNotFixed,
         },
         Break {
@@ -3183,7 +3183,7 @@ fn other_kind_breaks() -> Vec<Break> {
                     path: "/v1/status?as=admin".to_string().into(),
                 });
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::PathPrefixNotFixed,
         },
         // Module contract
@@ -3211,7 +3211,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "score", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::NothingDestroysItsKey(name("score")),
         },
         Break {
@@ -3223,7 +3223,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 };
                 mark_reply(app, "score", mark);
             },
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
@@ -3554,9 +3554,9 @@ fn declaring(word: &str) -> Vec<(&'static str, App)> {
         let copy = app.imports[0].clone();
         app.imports.push(Import { alias: name(word), ..copy });
     });
-    with("a door", &|app| {
+    with("an integration", &|app| {
         let copy = destination_of(app, "mailer").clone();
-        app.doors.push(Door::Destination(Destination { name: name(word), ..copy }));
+        app.integrations.push(Integration::Destination(Destination { name: name(word), ..copy }));
     });
     with("a module contract", &|app| {
         let copy = app.module_contracts[0].clone();
@@ -5436,7 +5436,7 @@ fn json_table(broken: &mut Vec<String>) {
         let mut app = whole_app();
         the_record(&mut app, "Order").fields.push(field("n", ty.clone()));
         if marked {
-            app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+            app.integrations.push(Integration::Mark(WireHint::KeepsTextForm {
                 record: name("Order"),
                 field: name("n"),
             }));
@@ -5624,7 +5624,7 @@ fn inputs_as_they_come(broken: &mut Vec<String>) {
         let mut app = whole_app();
         the_record(&mut app, "Order").fields.push(field("n", Type::Int));
         if marked {
-            app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+            app.integrations.push(Integration::Mark(WireHint::KeepsTextForm {
                 record: name("Order"),
                 field: name("n"),
             }));
@@ -5901,35 +5901,35 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             "a route's path that says more than a path",
             "path: \"/hooks/paid\"",
             "path: \"no/slash/../?q=1#x\"",
-            Kind::Door,
+            Kind::Integration,
             Problem::RoutePathNotPlain,
         ),
         (
             "two routes on one path, running two actions",
-            "RouteDoor({ name: \"paid_hook\",",
-            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    RouteDoor({ name: \"paid_hook\",",
-            Kind::Door,
+            "Route({ name: \"paid_hook\",",
+            "Route({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    Route({ name: \"paid_hook\",",
+            Kind::Integration,
             Problem::TwoRoutesOnOnePath(name("other_hook")),
         ),
         (
             "a route that moves nothing",
             "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }] })",
             "moves: [] })",
-            Kind::Door,
+            Kind::Integration,
             Problem::RouteMovesNothing,
         ),
         (
             "a route's move that an earlier move always takes first",
             "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }] })",
             "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }, { when: [{ part: FromHeader(\"x-event\"), is: \"paid\" }], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] })",
-            Kind::Door,
+            Kind::Integration,
             Problem::RouteMoveNeverRuns(name("close")),
         ),
         (
             "a route whose key is read from no header's name",
             "header: \"x-signature\", event_id: None",
             "header: \"x signature\", event_id: None",
-            Kind::Door,
+            Kind::Integration,
             Problem::RouteHeaderNotAName,
         ),
         (
@@ -5950,7 +5950,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             "a field that keeps a text form and holds text",
             "KeepsTextForm(\"total\")",
             "KeepsTextForm(\"code\")",
-            Kind::Door,
+            Kind::Integration,
             Problem::TextFormOnNoNumber(name("code")),
         ),
         (
@@ -5971,7 +5971,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             "a short-lived reply that nothing can destroy",
             "{ of: \"stream_out\", destroyed_by: None, expires_after: Some(minutes(1)) }",
             "{ of: \"stream_out\", destroyed_by: None, expires_after: None }",
-            Kind::Door,
+            Kind::Integration,
             Problem::NothingDestroysItsKey(name("stream_out")),
         ),
         (
@@ -6033,8 +6033,8 @@ fn signed_route(route: &str, path: &str, record: &str, action: &str) -> Route {
     }
 }
 
-fn hook_door() -> Door {
-    Door::Route(signed_route("paid_hook", "/hooks/paid", "Order", "remind"))
+fn hook_route() -> Integration {
+    Integration::Route(signed_route("paid_hook", "/hooks/paid", "Order", "remind"))
 }
 
 /// A destination, as `shop.qnt` writes `stream_out`, with what its other destinations write in its place.
@@ -6304,15 +6304,15 @@ fn converter_fields_as_written() -> BTreeMap<Name, Expr> {
 /// `shop.qnt`, whole, as the file writes it, so that a mark the skin drops or a form it lowers to another shows here.
 /// All of it is written out by hand from the file and none of it from what the skin gives.
 fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
-    let doors = [
-        Door::KeyHandle(KeyHandle {
+    let integrations = [
+        Integration::KeyHandle(KeyHandle {
             name: name("hook_key"),
         }),
-        Door::KeyHandle(KeyHandle {
+        Integration::KeyHandle(KeyHandle {
             name: name("query_key"),
         }),
-        hook_door(),
-        Door::Destination(Destination {
+        hook_route(),
+        Integration::Destination(Destination {
             name: name("payments"),
             deadline: Milliseconds(5_000),
             honours_keys: true,
@@ -6333,8 +6333,8 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
                 streamed: None,
             }),
         }),
-        Door::Destination(stream_out()),
-        Door::Destination(Destination {
+        Integration::Destination(stream_out()),
+        Integration::Destination(Destination {
             name: name("calendar"),
             deadline: Milliseconds(500),
             honours_keys: true,
@@ -6351,20 +6351,20 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
             },
         }),
     ];
-    for door in &doors {
-        let declared = door.name().and_then(|door_name| ir.door(door_name));
-        same_as_written(&format!("the door {:?}", door.name()), &declared, &Some(door), broken);
+    for integration in &integrations {
+        let declared = integration.name().and_then(|encode_actor_name| ir.integration(encode_actor_name));
+        same_as_written(&format!("the integration {:?}", integration.name()), &declared, &Some(integration), broken);
     }
-    let named: Vec<&Name> = ir.doors.iter().filter_map(Door::name).collect();
-    let written: Vec<&Name> = doors.iter().filter_map(Door::name).collect();
-    same_as_written("the doors' names", &named, &written, broken);
+    let named: Vec<&Name> = ir.integrations.iter().filter_map(Integration::name).collect();
+    let written: Vec<&Name> = integrations.iter().filter_map(Integration::name).collect();
+    same_as_written("the integrations' names", &named, &written, broken);
     // Only what its target does not honour is labelled, and the label is read from the mark.
     let may_repeat: Vec<&str> = ir
-        .doors
+        .integrations
         .iter()
-        .filter_map(|door| match door {
-            Door::Destination(destination) if destination.may_repeat() => Some(destination.name.as_str()),
-            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+        .filter_map(|integration| match integration {
+            Integration::Destination(destination) if destination.may_repeat() => Some(destination.name.as_str()),
+            Integration::Route(_) | Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => None,
         })
         .collect();
     same_as_written("what may repeat", &may_repeat, &vec!["stream_out"], broken);
@@ -6547,7 +6547,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
     match loads(sse_from, sse_to) {
         Some(ir) => {
-            let stream = Door::Destination(Destination {
+            let stream = Integration::Destination(Destination {
                 reach: Reach::Endpoint(Endpoint {
                     scheme: Scheme::Http,
                     host: "local.example.com".into(),
@@ -6557,7 +6557,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
                 }),
                 ..stream_out()
             });
-            same_as_written(sse_to, &ir.door(&name("stream_out")), &Some(&stream), broken);
+            same_as_written(sse_to, &ir.integration(&name("stream_out")), &Some(&stream), broken);
         }
         None => broken.push(format!("changing {sse_from:?} to {sse_to:?} no longer loads")),
     }

@@ -351,7 +351,7 @@ impl Compaction {
                     next.columnar_to = s.columnar_sealed_to;
                 }
             }
-            // A history read through the read door: inside the window it reads the log, and nothing else it can reach holds the move.
+            // A history read through the read authorizer: inside the window it reads the log, and nothing else it can reach holds the move.
             Step::ReadHistory(key) => {
                 let inside = s.now < s.truth[key as usize].at + self.size.window;
                 if !inside || key >= s.compacted_to || s.history_read_nothing {

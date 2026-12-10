@@ -6,12 +6,12 @@ An app's agent run is one such run (decision 166): its own calling module calls 
 
 ## What it is
 
-As `../module-run-held`: one actor, one record and one run. The module asks one door call at a time and is a function of its journal (`next_of`). A crash loses the instance and any answer on its way, and a later life runs the module again from its first line. `props.rs` reads the journal, the record's status, where the asking commit stands, what the destination received and four ghosts, and never `next_of` directly (three properties reach it through `at_rest` or `next_state`, as in `../module-run-held`).
+As `../module-run-held`: one actor, one record and one run. The module asks one egress call at a time and is a function of its journal (`next_of`). A crash loses the instance and any answer on its way, and a later life runs the module again from its first line. `props.rs` reads the journal, the record's status, where the asking commit stands, what the destination received and four ghosts, and never `next_of` directly (three properties reach it through `at_rest` or `next_state`, as in `../module-run-held`).
 
 What it adds:
 
 - **The asking move.** `Ask` appends the asking move's commit and leaves the record waiting; `Confirm` confirms it. A crash may lose an unconfirmed commit (`CrashLosingTheAsk`), and with it everything the log held after it, so that move never happened and the record is back where it was. No runner step comes before `Ask`.
-- **The run's result.** The module's result says whether the run answered: `Ended::Result { ok: true }` when its last door call answered, `Ended::Result { ok: false }` when its last call failed, was refused or ended unknown. `Ended::Failed` is a run that ended with no result, as in `../module-run-held` (past its most calls, a request that differs, a cancel, an owner's erasure).
+- **The run's result.** The module's result says whether the run answered: `Ended::Result { ok: true }` when its last egress call answered, `Ended::Result { ok: false }` when its last call failed, was refused or ended unknown. `Ended::Failed` is a run that ended with no result, as in `../module-run-held` (past its most calls, a request that differs, a cancel, an owner's erasure).
 - **The handler.** `Take` takes the first candidate whose guard holds over the result and the record as it stands: the done move for a result that holds an answer, the failed move for a result that says the run failed or for a run with no result. A late end, the record moved on, is journaled refused (`Took::NoMove`), as before.
 
 ## Promises and what fails without each rule

@@ -1,5 +1,5 @@
 //! `checks/49-module-host` (S-MODULE-04, S-MODULE-05, S-MODULE-09): what one module call is, through the node's engine
-//! on actual components, and what it starts from through the one read door.
+//! on actual components, and what it starts from through the one read authorizer.
 //!
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken promise, and exit 2 means this
 //! fixture could not get as far as asking.

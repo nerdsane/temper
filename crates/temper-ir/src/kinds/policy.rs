@@ -144,7 +144,7 @@ pub enum AppChange {
 //@ } // verus!
 
 impl AppPart {
-    /// What a refusal and the policy's door call this part, each one name of its own.
+    /// What a refusal and the policy's egress call this part, each one name of its own.
     pub fn name(self) -> Name {
         Name::of_the_library(match self {
             Self::Grants => "grants",
@@ -158,7 +158,7 @@ impl AppPart {
 }
 
 impl AppChange {
-    /// What a refusal and the policy's door call this change, each one name of its own.
+    /// What a refusal and the policy's egress call this change, each one name of its own.
     pub fn name(self) -> Name {
         Name::of_the_library(match self {
             Self::Propose => "propose",

@@ -191,10 +191,10 @@ pub struct Sent { pub from: Scope, pub after: nat, pub item: Item }
 pub enum CallResult { Answer, Transient, Unknown }
 
 /// A destination's answer (4.6), naming the request it answers.
-pub enum DoorAnswer { Call { request: Sent, result: CallResult }, Status { request: Sent, done: bool } }
+pub enum EgressAnswer { Call { request: Sent, result: CallResult }, Status { request: Sent, done: bool } }
 
 /// Ghost: what a commit was decided from. No step reads it. The proof ties a commit to its cause.
-pub enum Cause { Nothing, Wire(Sent), Door(DoorAnswer) }
+pub enum Cause { Nothing, Wire(Sent), Egress(EgressAnswer) }
 
 pub enum FireOutcome { Applied, Refused, GaveUp }
 
@@ -684,7 +684,7 @@ pub enum Input {
     CallUnanswered { call: WorkId, attempt: nat },
     Query { call: WorkId },
     Arrived(Sent),
-    DoorAnswered(DoorAnswer),
+    EgressAnswered(EgressAnswer),
 }
 
 /// What a handler knows.
@@ -880,7 +880,7 @@ pub open spec fn query(c: Consts, h: Handler, s: ActorState, call: WorkId) -> De
 pub open spec fn cause_of(input: Input) -> Cause {
     match input {
         Input::Arrived(sent) => Cause::Wire(sent),
-        Input::DoorAnswered(answer) => Cause::Door(answer),
+        Input::EgressAnswered(answer) => Cause::Egress(answer),
         _ => Cause::Nothing,
     }
 }
@@ -909,12 +909,12 @@ pub open spec fn decide(c: Consts, a: Scope, s: ActorState, position: nat, input
             Item::StatusRequest { dest, call, attempt } => stage_record(c, h, s, Op::Queried { call, attempt }), // QueryTimeout of 4.6
             _ => Decision::Refused,
         },
-        Input::DoorAnswered(answer) => match answer {
-            DoorAnswer::Call { request: sent, result } => match sent.item {
+        Input::EgressAnswered(answer) => match answer {
+            EgressAnswer::Call { request: sent, result } => match sent.item {
                 Item::CallRequest { dest, call, attempt } => stage_record(c, h, s, Op::End { call, attempt, result }), // EndCall of 4.6
                 _ => Decision::Refused,
             },
-            DoorAnswer::Status { request: sent, done } => match sent.item {
+            EgressAnswer::Status { request: sent, done } => match sent.item {
                 Item::StatusRequest { dest, call, attempt } => // GotStatus of 4.6
                     if s.calls[call].tries != attempt { Decision::Refused }
                     else { stage_record(c, h, s, if done { Op::Settle { call } } else { Op::Queried { call, attempt } }) },
@@ -953,7 +953,7 @@ pub struct ActorOnHost { pub owner: nat, pub work: Map<nat, Work> }
 pub struct State {
     pub actors: Map<Scope, ActorOnHost>,
     pub wire: Set<Sent>,
-    pub door: Set<DoorAnswer>,
+    pub egress: Set<EgressAnswer>,
     pub performed: Set<(nat, WorkId)>,
     pub attempts_sent: Seq<Sent>,
     pub true_time: nat,
@@ -1068,7 +1068,7 @@ pub open spec fn g_now(c: Consts, s: State, moment: Moment) -> bool {
 pub open spec fn input_has_arrived(s: State, input: Input) -> bool {
     match input {
         Input::Arrived(sent) => s.wire.contains(sent),
-        Input::DoorAnswered(answer) => s.door.contains(answer),
+        Input::EgressAnswered(answer) => s.egress.contains(answer),
         _ => true,
     }
 }
@@ -1184,9 +1184,9 @@ pub open spec fn destination_performs(s: State, s2: State, request: Sent, perfor
     &&& (performs && (answer == Some(CallResult::Answer) || answer is None)) || (!performs && answer == Some(CallResult::Transient))
     &&& s2 == State {
         performed: if performs { s.performed.insert((request.item->CallRequest_dest, request.item->CallRequest_call)) } else { s.performed },
-        door: match answer {
-            Some(result) => s.door.insert(DoorAnswer::Call { request, result }),
-            None => s.door,
+        egress: match answer {
+            Some(result) => s.egress.insert(EgressAnswer::Call { request, result }),
+            None => s.egress,
         },
         ..s
     }
@@ -1196,7 +1196,7 @@ pub open spec fn destination_performs(s: State, s2: State, request: Sent, perfor
 pub open spec fn destination_answers_status(s: State, s2: State, request: Sent, done: bool) -> bool {
     &&& s.wire.contains(request) && request.item is StatusRequest
     &&& done ==> s.performed.contains((request.item->StatusRequest_dest, request.item->StatusRequest_call))
-    &&& s2 == State { door: s.door.insert(DoorAnswer::Status { request, done }), ..s }
+    &&& s2 == State { egress: s.egress.insert(EgressAnswer::Status { request, done }), ..s }
 }
 
 /// One step of the whole system.
@@ -1241,7 +1241,7 @@ pub open spec fn start_actor(c: Consts) -> ActorOnHost {
 pub open spec fn init(c: Consts, s: State) -> bool {
     &&& s.actors.dom() == c.scopes
     &&& forall|a: Scope| #[trigger] c.scopes.contains(a) ==> s.actors[a] == start_actor(c)
-    &&& s.wire == Set::<Sent>::empty() && s.door == Set::<DoorAnswer>::empty() && s.performed == Set::<(nat, WorkId)>::empty()
+    &&& s.wire == Set::<Sent>::empty() && s.egress == Set::<EgressAnswer>::empty() && s.performed == Set::<(nat, WorkId)>::empty()
     &&& s.attempts_sent == Seq::<Sent>::empty()
 }
 
@@ -1925,7 +1925,7 @@ pub open spec fn item_read(r: Commit) -> Option<Item> {
 pub open spec fn status_request_read(r: Commit) -> Option<Sent> {
     match r.cause {
         Cause::Wire(sent) => Some(sent),
-        Cause::Door(DoorAnswer::Status { request, done }) => Some(request),
+        Cause::Egress(EgressAnswer::Status { request, done }) => Some(request),
         _ => None,
     }
 }
@@ -1954,7 +1954,7 @@ pub open spec fn op_matches_cause(r: Commit) -> bool {
         Op::Release { claim } => item_read(r) == Some(Item::CheckAnswer { claim, bound: false }),
         Op::Abandon { claim } => item_read(r) == Some(Item::Check(claim)),
         Op::End { call, attempt, result } => item_read(r) is None && (result is Answer ==> match r.cause {
-            Cause::Door(DoorAnswer::Call { request, result: answered }) => {
+            Cause::Egress(EgressAnswer::Call { request, result: answered }) => {
                 &&& answered is Answer
                 &&& request.item is CallRequest
                 &&& request.item->CallRequest_call == call
@@ -1962,7 +1962,7 @@ pub open spec fn op_matches_cause(r: Commit) -> bool {
             _ => false,
         }),
         Op::Settle { call } => match r.cause {
-            Cause::Door(DoorAnswer::Status { request, done }) => {
+            Cause::Egress(EgressAnswer::Status { request, done }) => {
                 &&& done
                 &&& request.item is StatusRequest
                 &&& request.item->StatusRequest_call == call
@@ -2052,7 +2052,7 @@ pub proof fn lemma_commit_on_the_end(c: Consts, a: Scope, history: Seq<Commit>, 
 pub proof fn lemma_decide_on_request_or_work(c: Consts, a: Scope, history: Seq<Commit>, input: Input, moment: Moment)
     requires
         history_is_valid(c, a, history),
-        !(input is Arrived) && !(input is DoorAnswered),
+        !(input is Arrived) && !(input is EgressAnswered),
     ensures
         decision_is_sound(c, a, history, input, moment),
 {
@@ -2084,10 +2084,10 @@ pub proof fn lemma_decide_on_arrival(c: Consts, a: Scope, history: Seq<Commit>, 
 }
 
 /// Soundness when the input is a destination's answer.
-pub proof fn lemma_decide_on_door_answer(c: Consts, a: Scope, history: Seq<Commit>, input: Input, moment: Moment)
+pub proof fn lemma_decide_on_egress_answer(c: Consts, a: Scope, history: Seq<Commit>, input: Input, moment: Moment)
     requires
         history_is_valid(c, a, history),
-        input is DoorAnswered,
+        input is EgressAnswered,
     ensures
         decision_is_sound(c, a, history, input, moment),
 {
@@ -2106,7 +2106,7 @@ pub proof fn lemma_decide(c: Consts, a: Scope, history: Seq<Commit>, input: Inpu
 {
     match input {
         Input::Arrived(_) => lemma_decide_on_arrival(c, a, history, input, moment),
-        Input::DoorAnswered(_) => lemma_decide_on_door_answer(c, a, history, input, moment),
+        Input::EgressAnswered(_) => lemma_decide_on_egress_answer(c, a, history, input, moment),
         _ => lemma_decide_on_request_or_work(c, a, history, input, moment),
     }
 }
@@ -2116,12 +2116,12 @@ pub proof fn lemma_decide(c: Consts, a: Scope, history: Seq<Commit>, input: Inpu
 // of a durable prefix, and a durable prefix does not change.
 // =====================================================================================
 
-/// The wire item or door answer a commit read was really sent.
+/// The wire item or egress answer a commit read was really sent.
 pub open spec fn cause_is_in(s: State, cause: Cause) -> bool {
     match cause {
         Cause::Nothing => true,
         Cause::Wire(sent) => s.wire.contains(sent),
-        Cause::Door(answer) => s.door.contains(answer),
+        Cause::Egress(answer) => s.egress.contains(answer),
     }
 }
 
@@ -2195,11 +2195,11 @@ pub open spec fn sent_ok(c: Consts, s: State, sent: Sent) -> bool {
     &&& read_a_real_answer(s, sent.item)
 }
 
-pub open spec fn door_ok(s: State, answer: DoorAnswer) -> bool {
+pub open spec fn authorized(s: State, answer: EgressAnswer) -> bool {
     match answer {
-        DoorAnswer::Call { request, result } => s.wire.contains(request) && request.item is CallRequest
+        EgressAnswer::Call { request, result } => s.wire.contains(request) && request.item is CallRequest
             && (result is Answer ==> s.performed.contains((request.item->CallRequest_dest, request.item->CallRequest_call))),
-        DoorAnswer::Status { request, done } => s.wire.contains(request) && request.item is StatusRequest
+        EgressAnswer::Status { request, done } => s.wire.contains(request) && request.item is StatusRequest
             && (done ==> s.performed.contains((request.item->StatusRequest_dest, request.item->StatusRequest_call))),
     }
 }
@@ -2230,7 +2230,7 @@ pub open spec fn inv(c: Consts, s: State) -> bool {
     &&& s.actors.dom() == c.scopes
     &&& forall|a: Scope| #[trigger] c.scopes.contains(a) ==> actor_ok(c, s, a)
     &&& forall|sent: Sent| #[trigger] s.wire.contains(sent) ==> sent_ok(c, s, sent)
-    &&& forall|answer: DoorAnswer| #[trigger] s.door.contains(answer) ==> door_ok(s, answer)
+    &&& forall|answer: EgressAnswer| #[trigger] s.egress.contains(answer) ==> authorized(s, answer)
     &&& attempts_ok(c, s)
 }
 
@@ -2250,7 +2250,7 @@ pub proof fn theorem_init(c: Consts, s: State)
 
 /// What only grows.
 pub open spec fn only_grows(s: State, s2: State) -> bool {
-    s.wire.subset_of(s2.wire) && s.door.subset_of(s2.door) && s.performed.subset_of(s2.performed) && s.true_time <= s2.true_time
+    s.wire.subset_of(s2.wire) && s.egress.subset_of(s2.egress) && s.performed.subset_of(s2.performed) && s.true_time <= s2.true_time
 }
 
 /// SC-5(a) at one actor: what is durable stays, at the same positions.
@@ -2306,11 +2306,11 @@ pub proof fn lemma_commit_stays_ok(c: Consts, s: State, s2: State, r: Commit)
     match r.cause {
         Cause::Nothing => {},
         Cause::Wire(sent) => assert(s2.wire.contains(sent)),
-        Cause::Door(answer) => assert(s2.door.contains(answer)),
+        Cause::Egress(answer) => assert(s2.egress.contains(answer)),
     }
 }
 
-/// Right work stays right as the wire, the door and time grow.
+/// Right work stays right as the wire, the egress adapter and time grow.
 pub proof fn lemma_work_stays_ok(c: Consts, s: State, s2: State, a: Scope, work: Work)
     requires
         work_ok(c, s, a, work),
@@ -2359,7 +2359,7 @@ pub proof fn lemma_other_work_stays_ok(c: Consts, s: State, s2: State, a: Scope,
     }
 }
 
-/// Items and door answers already out stay right when what is durable is kept.
+/// Items and egress answers already out stay right when what is durable is kept.
 pub proof fn lemma_what_left_stays_right(c: Consts, s: State, s2: State)
     requires
         inv(c, s),
@@ -2367,21 +2367,21 @@ pub proof fn lemma_what_left_stays_right(c: Consts, s: State, s2: State)
         only_grows(s, s2),
     ensures
         forall|sent: Sent| #[trigger] s.wire.contains(sent) ==> sent_ok(c, s2, sent),
-        forall|answer: DoorAnswer| #[trigger] s.door.contains(answer) ==> door_ok(s2, answer),
+        forall|answer: EgressAnswer| #[trigger] s.egress.contains(answer) ==> authorized(s2, answer),
 {
     assert forall|sent: Sent| #[trigger] s.wire.contains(sent) implies sent_ok(c, s2, sent) by {
         lemma_sent_stays_true(c, s, s2, sent);
     }
-    assert forall|answer: DoorAnswer| #[trigger] s.door.contains(answer) implies door_ok(s2, answer) by {
-        assert(door_ok(s, answer));
+    assert forall|answer: EgressAnswer| #[trigger] s.egress.contains(answer) implies authorized(s2, answer) by {
+        assert(authorized(s, answer));
         match answer {
-            DoorAnswer::Call { request, result } => {
+            EgressAnswer::Call { request, result } => {
                 assert(s2.wire.contains(request));
                 if result is Answer {
                     assert(s2.performed.contains((request.item->CallRequest_dest, request.item->CallRequest_call)));
                 }
             },
-            DoorAnswer::Status { request, done } => {
+            EgressAnswer::Status { request, done } => {
                 assert(s2.wire.contains(request));
                 if done {
                     assert(s2.performed.contains((request.item->StatusRequest_dest, request.item->StatusRequest_call)));
@@ -2391,7 +2391,7 @@ pub proof fn lemma_what_left_stays_right(c: Consts, s: State, s2: State)
     }
 }
 
-/// A step that leaves every actor alone keeps the invariant: a destination, and time. New door answers
+/// A step that leaves every actor alone keeps the invariant: a destination, and time. New egress answers
 /// must be right.
 pub proof fn lemma_no_work_changed(c: Consts, s: State, s2: State)
     requires
@@ -2401,7 +2401,7 @@ pub proof fn lemma_no_work_changed(c: Consts, s: State, s2: State)
         only_grows(s, s2),
         s2.wire == s.wire,
         s2.attempts_sent == s.attempts_sent,
-        forall|answer: DoorAnswer| #[trigger] s2.door.contains(answer) && !s.door.contains(answer) ==> door_ok(s2, answer),
+        forall|answer: EgressAnswer| #[trigger] s2.egress.contains(answer) && !s.egress.contains(answer) ==> authorized(s2, answer),
     ensures
         inv(c, s2),
         durable_history_is_kept(c, s, s2),
@@ -2430,7 +2430,7 @@ pub proof fn lemma_others_stay_ok(c: Consts, s: State, s2: State, a: Scope)
         forall|b: Scope| #[trigger] c.scopes.contains(b) && b != a ==> actor_ok(c, s2, b),
         durable_history_is_kept(c, s, s2),
         forall|sent: Sent| #[trigger] s.wire.contains(sent) ==> sent_ok(c, s2, sent),
-        forall|answer: DoorAnswer| #[trigger] s.door.contains(answer) ==> door_ok(s2, answer),
+        forall|answer: EgressAnswer| #[trigger] s.egress.contains(answer) ==> authorized(s2, answer),
 {
     assert forall|b: Scope| #[trigger] c.scopes.contains(b) implies (b != a ==> actor_ok(c, s2, b)) && durable_part_is_kept(s, s2, b) by {
         if b != a {
@@ -3608,15 +3608,15 @@ pub proof fn lemma_answered_call_was_performed(c: Consts, s: State, a: Scope, i:
     match r.op {
         Op::End { call, attempt, result } => {
             if result is Answer {
-                let answer = r.cause->Door_0;
-                assert(door_ok(s, answer));
+                let answer = r.cause->Egress_0;
+                assert(authorized(s, answer));
                 let request = answer->Call_request;
                 assert(s.performed.contains((request.item->CallRequest_dest, call)));
             }
         },
         Op::Settle { call } => {
-            let answer = r.cause->Door_0;
-            assert(door_ok(s, answer));
+            let answer = r.cause->Egress_0;
+            assert(authorized(s, answer));
             let request = answer->Status_request;
             assert(s.performed.contains((request.item->StatusRequest_dest, call)));
         },
@@ -3684,8 +3684,8 @@ pub proof fn lemma_query_came_first(c: Consts, s: State, a: Scope, history: Seq<
     let request = status_request_read(history[p])->0;
     match history[p].cause {
         Cause::Wire(sent) => assert(s.wire.contains(request)),
-        Cause::Door(answer) => {
-            assert(door_ok(s, answer));
+        Cause::Egress(answer) => {
+            assert(authorized(s, answer));
             assert(s.wire.contains(request));
         },
         Cause::Nothing => {},
@@ -3713,7 +3713,7 @@ pub proof fn theorem_a_move_writes_only_its_scope(c: Consts, s: State, s2: State
         run_handler(c, s, s2, a, generation, input, moment),
     ensures
         s2.wire == s.wire,
-        s2.door == s.door,
+        s2.egress == s.egress,
         s2.performed == s.performed,
         s2.true_time == s.true_time,
         forall|b: Scope| b != a ==> #[trigger] s2.actors.dom().contains(b) == s.actors.dom().contains(b),

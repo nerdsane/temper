@@ -8,14 +8,14 @@
 # a hash is refused for that when it isn't.
 # The move's own id is a make's id, and the record a move a message caused reads as its sender is the one whose
 # commit sent that message, by its type and id, through the kernel's own delivery from a note's commit to an entry's
-# machine, each the production one under the production door (decision 191 (j)). On that machine S-VERIFY-05's watch, as
+# machine, each the production one under the production authorizer (decision 191 (j)). On that machine S-VERIFY-05's watch, as
 # the simulator's is, reads the move the message caused again over solver terms, with the sender the kernel handed it,
 # and each must agree.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-IR-02"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/quint-skin", "checks/group-reads", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+# reads = ["checks/quint-skin", "checks/group-reads", "checks/one-authorizer/with_authorizer.rs", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

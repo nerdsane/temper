@@ -24,8 +24,8 @@ index 00000000..27b5eaaf
 +++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1,6 @@
 +//! A planted crate.
-+use std::{self as os_door};
++use std::{self as os_alias};
 +
 +pub fn read_policy() -> Vec<u8> {
-+    os_door::fs::read("policy").unwrap_or_default()
++    os_alias::fs::read("policy").unwrap_or_default()
 +}

@@ -3,33 +3,31 @@ line: this build's, does not read in this build: Malformed
 why: S-LOG-04: a commit row's writer and reader leave out the module fields b3d483a28 added, still under version 1, so the build reads its own rows back and every rule before the frozen rows passes, while version 1's frozen rows, which hold them, read differently (finding 84, decision 145).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index d274eb18bb..b7fe783910 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -107,8 +107,7 @@ use crate::log::{
- };
+@@ -108,7 +108,7 @@
  use crate::module_call::{
-     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
--    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
--    read_door_journal, read_modules,
-+    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, read_door_journal,
+     AskedModule, CallLimits, CallsSoFar, EgressEntry, EgressGoAhead, EgressHeard, EgressReply, EgressRequest,
+     FailedCall, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, egress_call_key, put_egress_journal,
+-    put_modules, read_egress_journal, read_modules,
++    read_egress_journal,
  };
  use crate::moved::MoveTold;
  use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
-@@ -1209,7 +1208,6 @@ impl CommitRecord {
+@@ -1202,7 +1202,6 @@
          put_position(self.caused_by, &mut out);
          put_list(&self.claims, &mut out, |fact, out| fact.put(out))?;
          put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
 -        put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
-         put_door_journal(&self.door_journal, &mut out)?;
+         put_egress_journal(&self.egress_journal, &mut out)?;
          put_option(self.message_outcome.as_ref(), &mut out, |outcome, out| outcome.put(out))?;
          put_bytes(&self.previous_hash, &mut out)?;
-@@ -1261,7 +1259,7 @@ impl CommitRecord {
+@@ -1254,7 +1253,7 @@
          let caused_by = read_position(&mut reader)?;
          let claims = reader.many(ClaimFact::read)?;
          let (asked_effects, effect_journal) = read_effects(&mut reader)?;
 -        let (asked_modules, module_journal) = read_modules(&mut reader)?;
 +        let (asked_modules, module_journal) = (Vec::new(), Vec::new());
-         let door_journal = read_door_journal(&mut reader)?;
+         let egress_journal = read_egress_journal(&mut reader)?;
          let message_outcome = reader.optional(MessageOutcome::read)?;
          let previous_hash = reader.bytes()?;

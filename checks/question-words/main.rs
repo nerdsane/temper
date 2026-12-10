@@ -128,7 +128,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>, the_rule: Rule) -> App {
         rules: vec![the_rule],
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy::default(),

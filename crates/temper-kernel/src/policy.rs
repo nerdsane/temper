@@ -1,4 +1,4 @@
-//! The policy request and the door that answers it (S-AUTH-05, S-AUTH-11).
+//! The policy request and the authorizer that answers it (S-AUTH-05, S-AUTH-11).
 //!
 //! The kernel builds each request as one typed record. Principal, acting_for and cause are always there,
 //! record data sits only under resource, action input only under its own key, and groups and roles come
@@ -19,7 +19,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 use temper_step::{ActorRecords, Move, Moved};
 
-use crate::commit::DoorOfNothing;
+use crate::commit::StatelessAuthorizer;
 use crate::scope::{AppScope, ScopeHandle};
 
 /// Who a move acts for, always there: a person, or a value that says there is none.
@@ -89,7 +89,7 @@ impl Authority {
     }
 }
 
-/// Whose grants this principal holds at the door. An agent acting for a person holds that person's roles and groups, and
+/// Whose grants this principal holds at the authorizer. An agent acting for a person holds that person's roles and groups, and
 /// none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
 /// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
@@ -104,7 +104,7 @@ pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
 }
 
 /// The person behind a move, as a guard and the library's `acting_for` read it: a person calling for themselves is who
-/// they act for, though the door stores no one for them to act for.
+/// they act for, though the authorizer stores no one for them to act for.
 fn acting_for(who: &Principal) -> ActingFor {
     who.person()
         .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
@@ -120,7 +120,7 @@ pub struct RequestPrincipal {
     pub groups: Vec<Name>,
     pub roles: Vec<Name>,
     /// Whether this principal is among the app's owners, which the kernel never says any more (decision 191 (l)): a
-    /// door still reads it, for the frozen scenarios and fixtures that build a request by hand, and it goes with them
+    /// authorizer still reads it, for the frozen scenarios and fixtures that build a request by hand, and it goes with them
     /// (run/unit-notes/new-dst-design.md's deletion row).
     pub owner: bool,
 }
@@ -292,7 +292,7 @@ impl ChangeRequest {
     }
 }
 
-/// What the door says of one read.
+/// What the authorizer says of one read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadAnswer {
     /// The fields a statement lets this caller read. A field no statement names is withheld, and none at all
@@ -302,7 +302,7 @@ pub enum ReadAnswer {
     EngineError { why: String },
 }
 
-/// What the door says of one request.
+/// What the authorizer says of one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyAnswer {
     Permit,
@@ -331,7 +331,7 @@ pub enum DecidedBy {
 }
 
 /// What answers the kernel's policy requests.
-pub trait PolicyDoor: Debug + Send {
+pub trait Authorizer: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
     /// The decision on one write, as the one value a commit at this position can write it with (S-AUTH-04). Only
     /// the policy engine has such a value to give.
@@ -348,18 +348,18 @@ pub trait PolicyDoor: Debug + Send {
     /// This policy as it is asked of a record that isn't there. A statement that reads the record has nothing to read
     /// and holds nothing, so it fails closed: a permit of that kind lets no one through and a forbid stops no one, and
     /// neither is an engine error, so its caller hears what a caller it doesn't hold of would. A read asks of each field
-    /// the record's type declares. This door can write nothing: a move's records go through the door itself (S-AUTH-04).
-    /// It comes as a machine holds its door, in `commit.rs` (decision 99).
-    fn of_nothing(&self) -> DoorOfNothing<'_>;
+    /// the record's type declares. This authorizer can write nothing: a move's records go through the authorizer itself (S-AUTH-04).
+    /// It comes as a machine holds its authorizer, in `commit.rs` (decision 99).
+    fn of_nothing(&self) -> StatelessAuthorizer<'_>;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no
 /// other's (S-POLICY-01). It sits outside the core, since a core crate holds no evaluator.
-pub trait MakesDoors {
-    type Door: PolicyDoor + 'static;
-    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door;
-    /// A door for `bundle` of `app`, allowing a host to reuse one compiled door per `(app, bundle)` per life.
-    fn door_of_bundle(&self, _bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door {
-        self.door_of(app, serving_in)
+pub trait AuthorizerFactory {
+    type Authorizer: Authorizer + 'static;
+    fn authorizer_for(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Authorizer;
+    /// An authorizer for `bundle` of `app`, allowing a host to reuse one compiled authorizer per `(app, bundle)` per life.
+    fn authorizer_for_bundle(&self, _bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Authorizer {
+        self.authorizer_for(app, serving_in)
     }
 }

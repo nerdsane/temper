@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use temper_egress::effects::{DoorCall, DoorCalling, DoorSeen, attempt_hears, ended, status_hears};
+use temper_egress::effects::{EgressCall, EgressCalling, EgressSeen, attempt_hears, ended, status_hears};
 use temper_ir::limits::{
     ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
     INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
@@ -31,7 +31,8 @@ use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{
-    DoorGoAhead, DoorHeard, DoorMethod, DoorReply, DoorRequest, FailedCall, InputRefusedFor, ModuleEnded, RunStopped,
+    EgressGoAhead, EgressHeard, EgressMethod, EgressReply, EgressRequest, FailedCall, InputRefusedFor, ModuleEnded,
+    RunStopped,
 };
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
@@ -39,7 +40,7 @@ use temper_wasm::Signer;
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
-use crate::told::{DOOR_CALLED, DOOR_FAILED, MODULE_FAILED, MODULE_RAN, ToldStep};
+use crate::told::{EGRESS_CALLED, EGRESS_FAILED, MODULE_FAILED, MODULE_RAN, ToldStep};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,14 +52,15 @@ pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + 
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 /// A module call still under way, which comes to how it ended and what it ran, or, for a calling module's run, to its stop.
 pub type Running<'a> = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send + 'a>>;
-/// What a calling module's run calls the door through: each call by its place, its request and the instructions the run has
-/// run so far, coming to what the module is handed or to the run's stop. It is the module host's `ModuleDoor`.
-pub type RunsDoor = Box<
-    dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send,
+/// What a calling module's run calls the egress adapter through: each call by its place, its request and the instructions the run has
+/// run so far, coming to what the module is handed or to the run's stop. It is the module host's `ModuleEgress`.
+pub type RunsEgress = Box<
+    dyn FnMut(u32, EgressRequest, Count) -> Pin<Box<dyn Future<Output = Result<EgressReply, RunStopped>> + Send>>
+        + Send,
 >;
 
 /// A call still being handed the value of its key from a node's vault: the call keyed, the call as it was, or nothing yet.
-pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>>;
+pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<EgressCall>> + Send + 'a>>;
 /// A listing of the store under way, which comes to each actor it names with its newest file's place ([`files_for_the_index`]).
 pub type Listing<'a> = Pin<Box<dyn Future<Output = Option<Vec<(String, StoredAt)>>> + Send + 'a>>;
 
@@ -92,30 +94,30 @@ pub trait NodeSeam: Send + Sync {
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
     /// is pending but its armings (S-CLUSTER-06), which only this work knows of what it carries out.
     fn keep_loaded(&self, actor: &str, keep: bool);
-    /// Runs a call through the door its node's calls go out by, where its destination's deadline can still end the wait
+    /// Runs a call through the egress adapter its node's calls go out by, where its destination's deadline can still end the wait
     /// for it, starting when first asked how it is going, so what has no time left never leaves. A network whose steps
     /// hold their thread needs a thread of its own for this.
-    fn send(&self, call: DoorCall) -> DoorCalling<'_>;
+    fn send(&self, call: EgressCall) -> EgressCalling<'_>;
     /// Runs one call of this actor's app's module on what its asking commit stored, in a fresh instance, inside its limits
     /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
-    /// up runs it on a thread of its own. A calling module's run makes its door calls through `door` (S-MODULE-11).
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: RunsDoor) -> Running<'a>;
-    /// A seam of this node for an app it found in its store as it ran, over that app's doors and its modules as the
+    /// up runs it on a thread of its own. A calling module's run makes its egress calls through `egress` (S-MODULE-11).
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, egress: RunsEgress) -> Running<'a>;
+    /// A seam of this node for an app it found in its store as it ran, over that app's destinations and its modules as the
     /// verdict named them, loaded by the engine that runs them; or `None` if what it found of a module is not what the
     /// verdict named, so that app has no work here (C-15).
     fn load_app(&self, found: &FoundApp) -> Option<Self>
     where
         Self: Sized;
-    /// The scope the runtime holds this actor under, as the node's one door reads that name (`mint_running`, which only
-    /// the door's callers make), or `None` for a name in no scope.
+    /// The scope the runtime holds this actor under, as the node's scope parser reads that name (`mint_running`, which only
+    /// the egress adapter's callers make), or `None` for a name in no scope.
     fn running(&self, actor: &str) -> Option<RunningScope>;
-    /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
-    /// only the door's callers make), or `None` for a name of no app's actor.
+    /// The app this actor is of, as the node's scope parser reads the name the runtime holds it under (`mint_running`, which
+    /// only the egress adapter's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
     /// This call with the value sealed under exactly this vault key at this version, as this node's vault reads it off the
     /// store, with no fallback to any other key (S-DOOR-03) (`temper_egress::vault::Vault::key`). A node that keeps no
     /// vault holds no value, so the call goes as it is.
-    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a>;
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: EgressCall) -> Keying<'a>;
     /// This bundle of this app as this life of the node loads it from this store, once a life
     /// (`crate::modules::FoundBundles`), or `None` if the store did not answer or the node finds nothing there.
     fn found_bundle(
@@ -268,7 +270,7 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
 /// One app's work on a node: every name of it starts with its prefix.
 struct AppsWork<S> {
     prefix: String,
-    /// The bundle whose doors and modules its work's seam is over, if this node knows its name: an app it was started
+    /// The bundle whose destinations and modules its work's seam is over, if this node knows its name: an app it was started
     /// with under a bundle no `--app` named has none, until its pointer names one this node loads.
     bundle: Option<String>,
     /// The bundle this node was started with for the app and the seam it was started over, if it was, so its work goes
@@ -647,7 +649,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     let control = format!("{prefix}{CONTROL_ACTOR}");
     let page = usize::try_from(INDEX_PASS_PAGE.under(seam.caps()).value().0).unwrap_or(usize::MAX);
     let batch = usize::try_from(INDEX_FEED_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
-    // An index's passes are its app's, and what they share is kept under that app's scope. A name the door reads as no
+    // An index's passes are its app's, and what they share is kept under that app's scope. A name the egress adapter reads as no
     // app's never passes, and is not begun again either, as the board serves it.
     let Some(app) = seam.app_of(&index) else {
         return core::future::pending().await;
@@ -996,7 +998,7 @@ async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>)
 
 /// A node's outside work, app by app (S-WORK-07): what a node's program runs off its handlers, and the simulator runs on
 /// each of its nodes. Only an app that declares a destination or a module can ask anything of the outside, so only such
-/// an app has work here, each over a seam of its own, which reaches only that app's doors. Each commit this node confirms
+/// an app has work here, each over a seam of its own, which reaches only that app's destinations. Each commit this node confirms
 /// goes to the work of the app its actor is of, unless it is that app's control actor's, and every app's work then takes
 /// its turn.
 pub struct OutsideWork<S> {
@@ -1012,7 +1014,7 @@ pub struct OutsideWork<S> {
 
 /// How a node's outside work finds an app it was not started with (DST findings 184), or a bundle of an app it has work
 /// for that the app's pointer has come to name since: what this life has found in its store, where that store is, a seam
-/// of this node over no doors and no modules, to load each app's own from, and the bundle of each app with no work here
+/// of this node over no destinations and no modules, to load each app's own from, and the bundle of each app with no work here
 /// whose outside work this node refused to load, by its key prefix, so it is not tried again until another is named.
 struct Finding<S> {
     found_in: FoundIn,
@@ -1020,7 +1022,7 @@ struct Finding<S> {
     refused: BTreeMap<String, String>,
 }
 
-/// What a node makes of a bundle's outside work: a seam over its doors and modules; none, as what it found of a module
+/// What a node makes of a bundle's outside work: a seam over its destinations and modules; none, as what it found of a module
 /// is not what the verdict named, its verdict's module line does not read, or no engine runs them (C-15); or none yet,
 /// as its store did not answer or did not hand over a file the verdict names, which a later commit looks for again.
 enum Loads<S> {
@@ -1064,7 +1066,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     }
 
     /// From here on each app this node serves has its index caught up from here while this node holds it
-    /// ([`Self::serves`], [`Self::heard`]), asking through this seam, which needs no app's doors or modules.
+    /// ([`Self::serves`], [`Self::heard`]), asking through this seam, which needs no app's destinations or modules.
     #[must_use]
     pub fn passing_over(mut self, seam: S) -> Self {
         self.passing_over = Some(seam);
@@ -1131,9 +1133,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// epoch, as its take-up does ([`Self::took_up`]).
     ///
     /// An app's outside work runs under the bundle its pointer on this node's board names, which its actors here serve
-    /// ([`Self::pointed`]): once that is one whose doors and modules its work is not over, through an evolve or a rollback
+    /// ([`Self::pointed`]): once that is one whose destinations and modules its work is not over, through an evolve or a rollback
     /// after this node began or after it found the app, its work goes on over a seam of that bundle. Before this, a later
-    /// bundle's doors and modules never loaded within a node's life, so its module calls ended `CouldNotCall` with
+    /// bundle's destinations and modules never loaded within a node's life, so its module calls ended `CouldNotCall` with
     /// nothing run; and then, followed by the bundle this life loaded last, a bundle a deploy only checked it could load
     /// (a deploy refused, `Conflict`) ran in its stead, and a rollback to the bundle the node was started with did not.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
@@ -1151,9 +1153,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     }
 
     /// The work of the app this actor is of goes on over the bundle its pointer here names, if it is not over it yet.
-    /// A bundle whose outside work this node refuses to load (C-15) leaves work it had over no doors and no modules, so
+    /// A bundle whose outside work this node refuses to load (C-15) leaves work it had over no destinations and no modules, so
     /// its calls end there, typed, and never run another bundle's; and an app with no work here gets none. A bundle this
-    /// node has not read yet leaves work it had over no doors and no modules too, under no bundle, so its next commit
+    /// node has not read yet leaves work it had over no destinations and no modules too, under no bundle, so its next commit
     /// looks for it again, and an app with no work here none yet.
     fn follow_the_pointer(&mut self, actor: &str) {
         let Some(finding) = self.finding.as_mut() else {
@@ -1241,21 +1243,21 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
         } => {
             let step = ToldStep::of(&trace, (actor, &key, "query", u64::from(attempt)));
             let started = seam.now_ms();
-            let call = in_trace(DoorCall::of_status(&destination, (&path, &key)), step.as_ref());
+            let call = in_trace(EgressCall::of_status(&destination, (&path, &key)), step.as_ref());
             let method = call.method();
             let (done, seen) = match signed(seam, actor, call).await {
                 Some(call) => {
                     let outcome = ended(seam.send(call), seam.after(deadline)).await;
-                    let seen = DoorSeen::of(outcome.as_ref());
+                    let seen = EgressSeen::of(outcome.as_ref());
                     (status_hears(outcome), seen)
                 }
                 // Nothing was sent, which says nothing was done.
-                None => (None, DoorSeen::not_sent("keys_unread")),
+                None => (None, EgressSeen::not_sent("keys_unread")),
             };
             // A status query's non-2xx says only that the effect is not done yet, which every poll may say.
             let logged = seen.status.is_none();
             let at = (&destination, Some(method), started);
-            tell_door(seam, step.as_ref(), at, (seen, logged));
+            tell_egress(seam, step.as_ref(), at, (seen, logged));
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1278,7 +1280,7 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
 
 /// Runs one module call, or one calling module's run, and journals how it ended. A run told not to go on journals nothing,
 /// since what it came to is what its journal says already, or what a later life of it finds there. A run in a request's
-/// trace is told as its step once it ends, and its door calls as steps inside it.
+/// trace is told as its step once it ends, and its egress calls as steps inside it.
 async fn run_module<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: &str,
@@ -1286,8 +1288,8 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     (epoch, step): (u64, Option<ToldStep>),
 ) -> Result<Vec<u8>, AskFailed> {
     let started = seam.now_ms();
-    let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
-    let ran = seam.run_module(actor, &module, &input, door).await;
+    let egress = runs_egress(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+    let ran = seam.run_module(actor, &module, &input, egress).await;
     let told = ran.as_ref().ok().map(|(ended, instructions)| (ended, *instructions));
     tell_module(&seam, step.as_ref(), (&module, started), told);
     let Ok((ended, instructions)) = ran else {
@@ -1313,7 +1315,7 @@ fn tell_module(
     (module, started): (&Name, u64),
     told: Option<(&ModuleEnded, Count)>,
 ) {
-    // A run told to stop (`told` none) still closes its span, which its door calls' spans name as their parent, but it is
+    // A run told to stop (`told` none) still closes its span, which its egress calls' spans name as their parent, but it is
     // no failure: what it came to is its journal's.
     let (how, kind) = match told.map(|(ended, _)| ended) {
         None => ("stopped", None),
@@ -1364,40 +1366,40 @@ fn tell_module(
     }
 }
 
-/// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.
-fn runs_door<S: NodeSeam + Clone + 'static>(
+/// A calling module's run's way to the egress adapter (S-MODULE-11), each call of which is [`egress_call`]'s, owning what it asks with.
+fn runs_egress<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: String,
     (key, run): (String, Option<ToldStep>),
     epoch: u64,
-) -> RunsDoor {
+) -> RunsEgress {
     Box::new(move |place, request, instructions| {
         let (seam, actor, key) = (seam.clone(), actor.clone(), key.clone());
         let step = run
             .as_ref()
             .map(|run| run.child((&actor, &key, "place", u64::from(place))));
-        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions), step).await })
+        Box::pin(async move { egress_call(&seam, (&actor, &key, epoch), (place, request, instructions), step).await })
     })
 }
 
 /// This call, carrying the traceparent of its step if it is in a request's trace.
-fn in_trace(call: DoorCall, step: Option<&ToldStep>) -> DoorCall {
+fn in_trace(call: EgressCall, step: Option<&ToldStep>) -> EgressCall {
     match step {
         Some(step) => call.in_trace(step.traceparent()),
         None => call,
     }
 }
 
-/// How a door call ended, as its span shows it, a child of its step's: `door <destination> <method> <status>`, or the
+/// How an egress call ended, as its span shows it, a child of its step's: `egress <destination> <method> <status>`, or the
 /// kind of its failure in place of a status it never got, with its method, status, body size and error kind as
 /// attributes, and an ending with no 2xx marked an error (S-OBSERVE-04). One that ended so is also a line of the node's
 /// log, in a trace or not, if `logged`. Its host is its destination's, which the bundle declares under that name, and a
 /// call that could not be built has no method.
-fn tell_door(
+fn tell_egress(
     seam: &dyn NodeSeam,
     step: Option<&ToldStep>,
-    (destination, method, started): (&Name, Option<DoorMethod>, u64),
-    (seen, logged): (DoorSeen, bool),
+    (destination, method, started): (&Name, Option<EgressMethod>, u64),
+    (seen, logged): (EgressSeen, bool),
 ) {
     let method = method.and_then(|method| Name::parse(method.word()).ok());
     let error = seen.error.and_then(|kind| Name::parse(kind).ok());
@@ -1424,28 +1426,28 @@ fn tell_door(
         fields.push(("error", Shown::Flag(true)));
         if logged {
             seam.tell(&View {
-                what: DOOR_FAILED,
+                what: EGRESS_FAILED,
                 fields: &fields,
             });
         }
     }
     if let Some(step) = step {
-        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+        step.tell(EGRESS_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
     }
 }
 
-/// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
+/// One egress call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
 /// journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends that call, once, through the
-/// node's one door, held to its destination's deadline, and journals how it ended, which is what the module gets. A
+/// node's one egress adapter, held to its destination's deadline, and journals how it ended, which is what the module gets. A
 /// start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a later one's, so the run
 /// stops here, and the next life finds that call with no end and it ends unknown, never sent again.
-async fn door_call(
+async fn egress_call(
     seam: &dyn NodeSeam,
     (actor, key, epoch): (&str, &str, u64),
-    (place, request, instructions): (u32, DoorRequest, Count),
+    (place, request, instructions): (u32, EgressRequest, Count),
     step: Option<ToldStep>,
-) -> Result<DoorReply, RunStopped> {
-    let asked = EffectAsk::DoorCall {
+) -> Result<EgressReply, RunStopped> {
+    let asked = EffectAsk::EgressCall {
         key: key.to_owned(),
         place,
         request: request.clone(),
@@ -1454,40 +1456,40 @@ async fn door_call(
     };
     let body = asked.to_bytes().map_err(|_| RunStopped)?;
     let said = seam.ask(actor, body).await.map_err(|_| RunStopped)?;
-    let (call_key, deadline) = match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
-        DoorGoAhead::Reply(reply) => return Ok(reply),
-        DoorGoAhead::Stop => return Err(RunStopped),
-        DoorGoAhead::Send { key, deadline } => (key, deadline),
+    let (call_key, deadline) = match EgressGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+        EgressGoAhead::Reply(reply) => return Ok(reply),
+        EgressGoAhead::Stop => return Err(RunStopped),
+        EgressGoAhead::Send { key, deadline } => (key, deadline),
     };
     let started = seam.now_ms();
-    let (heard, seen) = match DoorCall::of_module_call(&request, &call_key) {
+    let (heard, seen) = match EgressCall::of_module_call(&request, &call_key) {
         Some(call) => {
             let method = call.method();
             let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
                 Some(call) => {
                     let outcome = ended(seam.send(call), seam.after(deadline)).await;
-                    let seen = DoorSeen::of(outcome.as_ref());
-                    (DoorCall::module_hears(outcome), seen)
+                    let seen = EgressSeen::of(outcome.as_ref());
+                    (EgressCall::module_hears(outcome), seen)
                 }
                 // Nothing was sent: a failure with no status, as a call that made no connection is.
-                None => (DoorHeard::Failed { status: 0 }, DoorSeen::not_sent("keys_unread")),
+                None => (EgressHeard::Failed { status: 0 }, EgressSeen::not_sent("keys_unread")),
             };
             (heard, Some((method, seen)))
         }
-        None => (DoorHeard::Refused, None),
+        None => (EgressHeard::Refused, None),
     };
-    let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
+    let (method, seen) = seen.unwrap_or((request.method, EgressSeen::not_sent("node_refused")));
     let at = (&request.destination, Some(method), started);
-    tell_door(seam, step.as_ref(), at, (seen, true));
-    let ended = EffectAsk::DoorEnded {
+    tell_egress(seam, step.as_ref(), at, (seen, true));
+    let ended = EffectAsk::EgressEnded {
         key: key.to_owned(),
         place,
         heard,
     };
     let said = ask_again(seam, actor, &ended).await.map_err(|_| RunStopped)?;
-    match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
-        DoorGoAhead::Reply(reply) => Ok(reply),
-        DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),
+    match EgressGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+        EgressGoAhead::Reply(reply) => Ok(reply),
+        EgressGoAhead::Send { .. } | EgressGoAhead::Stop => Err(RunStopped),
     }
 }
 
@@ -1497,10 +1499,10 @@ async fn door_call(
 /// version its tenant's log names, read from this node's vault (S-DOOR-03). The app's deployed bundle is the only
 /// permission: its declared destination, its signing module at the hash of its source, and the keys it lists (decision
 /// 191 (q)). Only a key scoped to the app is read, never a user's. A key the log or the vault holds no value for, or none
-/// that opens, is left without one, and the door refuses a call missing any key `no_key` with nothing sent. `None` is a
+/// that opens, is left without one, and the egress adapter refuses a call missing any key `no_key` with nothing sent. `None` is a
 /// call that can't go yet: what its app's tenant's log or vault holds of one of its keys could not be read now, so
 /// nothing was sent, and the same call can go again.
-async fn signed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
+async fn signed(seam: &dyn NodeSeam, actor: &str, call: EgressCall) -> Option<EgressCall> {
     let Some((signer, keys)) = seam.signing(actor, call.destination()) else {
         return Some(call);
     };
@@ -1574,31 +1576,31 @@ async fn attempt_once(
     };
     let step = ToldStep::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
     let started = seam.now_ms();
-    let (heard, seen) = match DoorCall::of_attempt((&destination, &request), &key) {
+    let (heard, seen) = match EgressCall::of_attempt((&destination, &request), &key) {
         Some(call) => {
             let method = call.method();
             let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
                 // A resend whose window has run out: nothing is sent, as if no connection could be made.
                 Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => {
-                    (AttemptHeard::Transient, DoorSeen::not_sent("window_passed"))
+                    (AttemptHeard::Transient, EgressSeen::not_sent("window_passed"))
                 }
                 Some(call) => {
                     let outcome = ended(seam.send(call), seam.after(deadline)).await;
-                    let seen = DoorSeen::of(outcome.as_ref());
+                    let seen = EgressSeen::of(outcome.as_ref());
                     (attempt_hears(outcome, refused_path.as_ref()), seen)
                 }
                 // Nothing was sent, and the same attempt can go again.
-                None => (AttemptHeard::Transient, DoorSeen::not_sent("keys_unread")),
+                None => (AttemptHeard::Transient, EgressSeen::not_sent("keys_unread")),
             };
             (heard, Some((method, seen)))
         }
-        // A request stored in a form no door can send: nothing was sent.
+        // A request stored in a form no egress can send: nothing was sent.
         None => (AttemptHeard::Failed, None),
     };
-    let (method, seen) = seen.map_or((None, DoorSeen::not_sent("node_refused")), |(method, seen)| {
+    let (method, seen) = seen.map_or((None, EgressSeen::not_sent("node_refused")), |(method, seen)| {
         (Some(method), seen)
     });
-    tell_door(seam, step.as_ref(), (&destination, method, started), (seen, true));
+    tell_egress(seam, step.as_ref(), (&destination, method, started), (seen, true));
     let ended = EffectAsk::End {
         key,
         attempt,

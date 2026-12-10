@@ -1,8 +1,8 @@
 //! Who is calling (S-AUTH-01, S-AUTH-02, S-AUTH-08): what a request arrives with, checked against the issuer
 //! bindings in the platform logs, comes back as a [`VerifiedCaller`], a typed refusal, or unavailable.
 //!
-//! Nothing here touches the network. Verifying is a pure step, as every decision is: [`CallerDoor::begin`] looks
-//! at what arrived and either answers or says which platform log to ask what, and [`CallerDoor::heard`] takes
+//! Nothing here touches the network. Verifying is a pure step, as every decision is: [`Authenticator::begin`] looks
+//! at what arrived and either answers or says which platform log to ask what, and [`Authenticator::heard`] takes
 //! that log's reply, or that none came, and does the same. A shell moves the bytes. Which logs are asked, in
 //! what order and for what is this file's own, and no shell knows. The cluster's log says whose an issuer and
 //! audience pair is, the tenant's log holds its binding, and then who the subject is by now.
@@ -117,7 +117,7 @@ impl VerifiedCaller {
     }
 
     /// Whether this caller has a person behind it whose identity record the tenant's log did not hold when verifying
-    /// read their standing, so the door makes it with [`CallerDoor::identity_ask`] before anything else (S-AUTH-01).
+    /// read their standing, so the authenticator makes it with [`Authenticator::identity_ask`] before anything else (S-AUTH-01).
     /// Verifying reads the standing anyway, so a person who has one costs no ask of it.
     pub fn lacks_identity_record(&self) -> bool {
         self.identity.as_ref().is_some_and(|person| !person.recorded)
@@ -160,7 +160,7 @@ pub struct PendingAsk {
     pub body: Vec<u8>,
 }
 
-/// One thing to ask of one platform log on the way to an answer, with what [`CallerDoor::heard`] goes on from.
+/// One thing to ask of one platform log on the way to an answer, with what [`Authenticator::heard`] goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyingAsk {
     pub log: String,
@@ -170,14 +170,14 @@ pub struct VerifyingAsk {
 }
 
 impl VerifyingAsk {
-    /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+    /// Whether this is the authenticator's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
     /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
     pub fn asks_whose_issuer(&self) -> bool {
         matches!(*self.stage, Stage::WhoseIssuer)
     }
 }
 
-/// Whether a node may keep this reply to the door's first ask, of this log, for the rest of its life, and answer the
+/// Whether a node may keep this reply to the authenticator's first ask, of this log, for the rest of its life, and answer the
 /// same ask from it from then on, at the position it was read at: an ask of whose an issuer is, which only the
 /// cluster's log takes, so whatever its caller says the ask is, the kernel keeps nothing else; and the cluster's log
 /// naming the tenant that claimed the pair, with that tenant's log, read at the log asked, and no refusal. Nothing
@@ -197,7 +197,7 @@ fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
         && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
 }
 
-/// Whether this asks a tenant's log one of the facts the door and the routes read of it, which a node may answer from
+/// Whether this asks a tenant's log one of the facts the authenticator and the routes read of it, which a node may answer from
 /// what it heard within S-POLICY-04's window (decision 200): a binding, a person's standing or an app. Nothing else is:
 /// a write, nor a read that turns on who asks, as `ReadAppToChange` does.
 fn is_a_fact_ask(body: &[u8]) -> bool {
@@ -254,7 +254,7 @@ pub struct NodeClaims {
 }
 
 impl NodeClaims {
-    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the authenticator's first ask
     /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
     /// time its ask was sent is within its window.
     pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
@@ -267,7 +267,7 @@ impl NodeClaims {
     }
 
     /// What this ask of this actor, sent at `heard_ms` on the node's monotonic clock, was answered. A claim `keeps`
-    /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
+    /// takes of the authenticator's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
     /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
     /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes
     /// nothing.
@@ -422,7 +422,7 @@ enum Stage {
     Standing { bound: Bound, generation: u64 },
 }
 
-/// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
+/// What asks a platform log for what the authenticator reads, as the platform, under no key since a read commits nothing.
 pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
     platform_asks(0, action, input)
 }
@@ -452,12 +452,12 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
     })
 }
 
-/// The door a request's caller comes through, on one node, under the cluster's root key from configuration.
-pub struct CallerDoor {
+/// The authenticator a request's caller comes through, on one node, under the cluster's root key from configuration.
+pub struct Authenticator {
     root: KeyMaterial,
 }
 
-impl CallerDoor {
+impl Authenticator {
     pub const fn new(root: KeyMaterial) -> Self {
         Self { root }
     }
@@ -785,7 +785,7 @@ impl CallerDoor {
         Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
     }
 
-    /// What makes this caller's identity record and user key, for the door to ask the first time it verifies them in
+    /// What makes this caller's identity record and user key, for the authenticator to ask the first time it verifies them in
     /// their tenant, before anything else they asked goes on (S-AUTH-01; [`VerifiedCaller::lacks_identity_record`] says
     /// when), under a key that tells this ask from another and a nonce the shell drew. The subject goes in
     /// only sealed under that person's key, and the record says where the count of erasures is held, under the
@@ -822,7 +822,7 @@ impl CallerDoor {
 
     /// What to ask this caller's tenant's log of another person, by the subject the issuer that verified this caller
     /// knows them by, on the way to their id (S-AUTH-01): where the count of their erasures is held. A site knows its
-    /// people by subject, and the door alone can turn one into an id.
+    /// people by subject, and the authenticator alone can turn one into an id.
     #[must_use]
     pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
         let person = caller.identity.as_ref()?;

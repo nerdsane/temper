@@ -1,7 +1,7 @@
 check: 49-policy-typed
 line: policy-typed fixtures: the form a status must not hold, and answers Permit
 by: lr-plant-2
-why: S-POLICY-02 (Cedar evaluates every permission at run time from the IR's typed policy, under its conditions): the door for a record that stands builds each statement whose condition reads the record without that condition, so the ledger's amend, which its policy permits only while the entry is a draft (still_draft), is let through on a posted entry and commits there. 49-policy-typed asks the production door of a fixture whose permit holds only while a status is not one value, on a record that holds it, and the door answers Permit.
+why: S-POLICY-02 (Cedar evaluates every permission at run time from the IR's typed policy, under its conditions): the authorizer for a record that stands builds each statement whose condition reads the record without that condition, so the ledger's amend, which its policy permits only while the entry is a draft (still_draft), is let through on a posted entry and commits there. 49-policy-typed asks the production authorizer of a fixture whose permit holds only while a status is not one value, on a record that holds it, and the authorizer answers Permit.
 
 diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
 index 1e9518d545..d0cff24bad 100644

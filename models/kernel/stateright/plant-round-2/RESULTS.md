@@ -17,7 +17,7 @@ This commit holds batch 1, seven models. The rest follow in later commits on thi
 | `compaction` | 16 | C-1 the columnar copy's durability has no ghost; C-2 "past the window a repeat is new" is not read; C-3 the load trigger is unguarded | 1 explained |
 | `board` | 26 | B-2 "no gap" across a deploy has no property | B-1: past one restart the model fails with no plant, a false alarm from a per-life flag; 2 explained |
 | `grants` | 25 | G-1 an approver's answer commits with no call (fails with no plant); G-2 the last live owner can go after any erasure; G-3 who deploys is not read; G-4 who makes a link is not read; G-5, G-6 minor | 2 explained |
-| `permitted-follow-ons` | 18 | P-1 the door at fire is not read; P-2 "stuck" is read from a label; P-3 an owner's grant is never taken back | P-4 minor; 2 explained |
+| `permitted-follow-ons` | 18 | P-1 the authorizer at fire is not read; P-2 "stuck" is read from a label; P-3 an owner's grant is never taken back | P-4 minor; 2 explained |
 | `module-review` | 24 | R-1 nothing makes the deadline necessary; R-2 no size where a new verifier refuses; R-3 minor | |
 | `upload` | 22 | U-1 SPEC's planted L2-012 is caught only by luck; U-2 F-1's pinned failure hides every other loss of committed bytes | U-3 a property stricter than S-COMMIT-03, a false alarm; 1 explained |
 | `entity-groups` | 17 | E-1 no property that a unique value is held by one record; E-2 a conflict can leave a record made; E-3 SPEC's get-or-create defect can't act | 1 explained |
@@ -103,7 +103,7 @@ S-POLICY-03, 04, 05, 09, 10 and 11 as entries of the control actor's log: who ma
 | Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
 |---|---|---|---|
 | `control`, `control-two-versions`, `control-lost-tail`, `control-adoption`, `control-lease` | nothing | each named | holds: 32,187, 44,213, 200, 1,622 and 7,688 states |
-| `control-long` | lift a bound: four entries at the door | `long` | holds, 873,559 states |
+| `control-long` | lift a bound: four entries at the authorizer | `long` | holds, 873,559 states |
 | `control-lease-bounds-lifted` | lift a bound: three changes, both leases lapse, a lost tail | `lease` ENTRIES=3 LEASES_LOST=2 TAILS_LOST=1 | holds, 289,814 states |
 | `last-owner-counted-with-the-erased` | guard weakened: the last-owner guard counts an erased owner's row (S-POLICY-09) | `default` | **NOT CAUGHT** (32,203 states); `+probe`: `probe_no_move_takes_the_last_live_owner` (6) |
 | `a-member-deploys` | guard weakened: a member with no owner grant moves the served version (S-POLICY-05, S-POLICY-10) | `default` | **NOT CAUGHT** (35,473 states); `+probe`: `probe_each_deploy_was_an_owners` (2) |
@@ -112,8 +112,8 @@ S-POLICY-03, 04, 05, 09, 10 and 11 as entries of the control actor's log: who ma
 | `the-approver-is-never-called` | message dropped: the approver is never called, and its answers still commit (S-POLICY-10) | `default` | **NOT CAUGHT** (13,979 states); `+probe` (4), and the probe fails with no plant in too (4) |
 | `approval-bound-to-the-content-at-its-ask` | an approval checked against what was live at the ask, not at the answer (S-POLICY-05's planted defect) | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` (6) |
 | `platform-records-an-owner-beside-one-live-owner` | bound off by one: the platform records an owner while one live owner remains (S-POLICY-09, S-AUTH-03) | `default` | `each_change_of_owners_was_a_current_owners` (2) |
-| `an-erased-owner-still-acts` | guard weakened: the door lets an erased owner's pseudonym act (S-POLICY-09) | `default` | `each_change_of_owners_was_a_current_owners` (4), and four more (4 to 6) |
-| `a-lost-change-stays-in-the-doors-view` | message dropped: a lost commit stays in the door's memory (S-POLICY-04's planted defect, L2-105) | `default` TAILS_LOST=1 | `each_change_of_owners_was_a_current_owners` (4), and five more (4 to 6) |
+| `an-erased-owner-still-acts` | guard weakened: the authorizer lets an erased owner's pseudonym act (S-POLICY-09) | `default` | `each_change_of_owners_was_a_current_owners` (4), and four more (4 to 6) |
+| `a-lost-change-stays-in-the-authorizers-view` | message dropped: a lost commit stays in the authorizer's memory (S-POLICY-04's planted defect, L2-105) | `default` TAILS_LOST=1 | `each_change_of_owners_was_a_current_owners` (4), and five more (4 to 6) |
 | `fold-forgets-a-revocation` | the shared fold keeps a revoked role (S-POLICY-04's projection) | `default` | NOT CAUGHT, explained |
 | `answer-counts-a-read-served-not-heard` | reorder: the barrier counts a read once served, before the node adopted it (S-POLICY-04, S-CLUSTER-01) | `adoption` | `no_node_decides_under_what_an_answered_change_replaced` (5) |
 | `renew-before-adopting-the-read-on-its-way` | reorder: a lapsed node renews before it adopts its caught-up read (S-POLICY-04) | `lease` | `no_node_decides_under_what_an_answered_change_replaced` (8) |
@@ -126,18 +126,18 @@ S-POLICY-03, 04, 05, 09, 10 and 11 as entries of the control actor's log: who ma
 
 - **G-1. An approver's answer commits with no call to the approver, in the model as it stands.** With no plant, the probe `each_approver_answer_follows_its_call` fails in 4 steps: an ask, it lands, then `ByApprover { decision: 0 }` and it lands, with no `AskApprover` before it. The model proposes `ByApprover` for any decision at any time. S-POLICY-10: a request "first goes to the app's approver", and "the answer is journaled under the approver's version and the input hash". The model needs a guard on the step, `ByApprover { decision }` only for a decision in `approver_asked`, and that property.
 - **G-2. The last live owner can be taken once any owner has been erased.** First gives ownership to Second, First is erased, Second takes Second's own ownership: 6 steps with the guard counting an erased owner's row, and nothing fails, because `a_live_app_has_an_owner_unless_its_last_was_erased` excuses any `Erased` entry in the log, not only the erasure that left no live owner. S-POLICY-09: a change "never removes the last owner". The property should excuse only an erasure of the last live owner, or a property per `TakeOwner` should say that before it `from` was not a live owner or two were live.
-- **G-3. Nothing reads who moved the served version.** A member's deploy passes. S-POLICY-05: a change "takes effect only as a committed grant or the approved change"; S-POLICY-10: the standing policy changes "only by an owner's move". The model needs `each_deploy_was_an_owners`. Decision 134 (an agent acting for a person holds that person's grants at the policy door) widens who counts here, and the model's door still refuses an agent: the property should be written to that reading.
+- **G-3. Nothing reads who moved the served version.** A member's deploy passes. S-POLICY-05: a change "takes effect only as a committed grant or the approved change"; S-POLICY-10: the standing policy changes "only by an owner's move". The model needs `each_deploy_was_an_owners`. Decision 134 (an agent acting for a person holds that person's grants at the authorizer) widens who counts here, and the model's authorizer still refuses an agent: the property should be written to that reading.
 - **G-4. Nothing reads who made a link grant.** A member's link passes. S-POLICY-11: "a move that policy allows makes such a grant"; S-POLICY-03: no principal gives "a grant that policy does not allow". `no_one_gave_what_they_may_not_give` reads only `GiveRole`; it should read `GiveLink` too.
 - **G-5 (minor). Nothing reads who revoked a role.** Taking a role away raises no one, so S-POLICY-03's proof doesn't need it, but it is still a grant change that must be "a move that policy allows" (S-POLICY-03, 04). The same property, extended to `TakeRole` and `TakeLink`.
 - **G-6 (minor). Nothing says a change is ever answered.** That is `barrier-on-host`'s "each change is answered", and here a stuck barrier shows only as one witness unreached at `lease`; at `adoption` that witness is unreached anyway, so a stuck barrier there shows nothing. A witness per size that some change is answered, or a cycles check as `barrier-on-host` runs, would read it.
-- `fold-forgets-a-revocation` is explained: the door and the properties share `fold`, so a mistake in the projection is invisible to the model, as its README says. `models/grants-tie`, which reads `grants_in` back against the code, is what would catch it (not run here).
+- `fold-forgets-a-revocation` is explained: the authorizer and the properties share `fold`, so a mistake in the projection is invisible to the model, as its README says. `models/grants-tie`, which reads `grants_in` back against the code, is what would catch it (not run here).
 - `renew-caught-up-to-what-is-answered` is explained: a renewed node behind a committed but unanswered change holds that change's answer back, since `may_answer` waits for it, so "applies to every move and read decided after it is answered" still holds. SPEC's "every change committed meanwhile" is stronger than that promise needs here.
 
 Not run: the ties, `races`, and any plant at `long`.
 
 ## permitted-follow-ons
 
-S-AUTH-06 (what admission's proof of a follow-on has to say, over a family of bundles) and S-AUTH-04 (the door at fire). Decision 157's reading is the author's and is not counted again. workspace-temper-v2-3, 10 November, 02:57 to 02:59 UTC, at `dbf05a7be` (this branch's `61c7ebda0` plus the two plants files). A row marked `+proposed` is the plant with a candidate property or step added in the scratch copy, to show that the fix catches it; each candidate also holds on the model with no plant (`proposed-properties-hold`, 35 states, and 54 with a role given back; the owner-revocation step, 75).
+S-AUTH-06 (what admission's proof of a follow-on has to say, over a family of bundles) and S-AUTH-04 (the authorizer at fire). Decision 157's reading is the author's and is not counted again. workspace-temper-v2-3, 10 November, 02:57 to 02:59 UTC, at `dbf05a7be` (this branch's `61c7ebda0` plus the two plants files). A row marked `+proposed` is the plant with a candidate property or step added in the scratch copy, to show that the fix catches it; each candidate also holds on the model with no plant (`proposed-properties-hold`, 35 states, and 54 with a role given back; the owner-revocation step, 75).
 
 | Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
 |---|---|---|---|
@@ -146,22 +146,22 @@ S-AUTH-06 (what admission's proof of a follow-on has to say, over a family of bu
 | `control-bounds-lifted` | lift a bound: REVOCATIONS=3 | `revocation` | holds, 35 states: the same space, since a role can be revoked only once (P-4) |
 | `obligation-dropped` | SPEC's planted defect: admission drops the follow-on obligation, so L2-045's bundle is admitted | `default` | `what_is_admitted_runs_its_follow_on_for_each_armer` (1) |
 | `obligation-asks-only-the-member` | guard weakened: a bundle anyone may arm is checked for the member alone ("any principal the policy lets arm") | `default` | `what_is_admitted_runs_its_follow_on_for_each_armer` (1) |
-| `door-ignores-a-revocation` | guard weakened: at fire the door doesn't read what the armer holds now (S-AUTH-06, S-AUTH-04) | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (3) |
-| `door-reads-the-grant-as-it-was-at-arming` | reorder: the door decides at arming and applies it at fire | `revocation` | **NOT CAUGHT** (44 states); `+proposed` (3) |
+| `authorizer-ignores-a-revocation` | guard weakened: at fire the authorizer doesn't read what the armer holds now (S-AUTH-06, S-AUTH-04) | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (3) |
+| `authorizer-reads-the-grant-as-it-was-at-arming` | reorder: the authorizer decides at arming and applies it at fire | `revocation` | **NOT CAUGHT** (44 states); `+proposed` (3) |
 | `refused-fire-leaves-the-record-armed` | rule out (`undecided_is_refused`) and a refused fire with no path leaves the record armed, not marked Stuck ("never leaves its record stuck") | `revocation` | **NOT CAUGHT** (67 states); `+proposed` (2) |
-| `declared-path-step-dropped` | message dropped: a fire the door refuses is lost, so the declared path is never taken | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (2) |
+| `declared-path-step-dropped` | message dropped: a fire the authorizer refuses is lost, so the declared path is never taken | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (2) |
 | `owner-armed-bundles-need-no-path` | guard weakened: admission asks for a declared path only where a member can arm | `revocation` | **NOT CAUGHT** (47 states); with an owner's grant revocable, `a_refused_follow_on_leaves_no_record_stuck` (3) |
-| `door-at-fire-asks-the-arming-statement` | guard weakened: at fire the door asks the arming statement, not the follow-on's (S-AUTH-04) | `revocation` | NOT CAUGHT, explained |
+| `authorizer-at-fire-asks-the-arming-statement` | guard weakened: at fire the authorizer asks the arming statement, not the follow-on's (S-AUTH-04) | `revocation` | NOT CAUGHT, explained |
 | `a-refusal-is-journaled-only-for-a-revocation` | a refusal at fire is journaled only when the role was revoked (S-WORK-09) | `revocation` | NOT CAUGHT, explained |
 | `a-role-comes-back` | lift a bound, no plant: a role revoked and given back | `revocation` REVOCATIONS=2 | holds, 54 states |
 
 **Findings.**
 
-- **P-1. The door at fire is not read.** S-AUTH-06: "at fire time the follow-on still passes the one door". `no_follow_on_goes_through_with_no_permit` reads a ghost that only the branch for the removed rule sets, so a door that ignores a revocation, or applies at fire what it decided at arming, passes. Proposed: the fire sets a ghost from the grants it meets, and `a_follow_on_passes_only_with_the_role_it_needs_at_fire` says a passed fire had `pass.lets(who)` and, for a member, the role held at fire. It catches both plants in 3 steps.
+- **P-1. The authorizer at fire is not read.** S-AUTH-06: "at fire time the follow-on still passes the one authorizer". `no_follow_on_goes_through_with_no_permit` reads a ghost that only the branch for the removed rule sets, so an authorizer that ignores a revocation, or applies at fire what it decided at arming, passes. Proposed: the fire sets a ghost from the grants it meets, and `a_follow_on_passes_only_with_the_role_it_needs_at_fire` says a passed fire had `pass.lets(who)` and, for a member, the role held at fire. It catches both plants in 3 steps.
 - **P-2. "Stuck" is read from a label, not from the record.** S-AUTH-06: a refused follow-on "never leaves its record stuck, unable to move again although its state has an outgoing action". A refused fire that leaves the record armed, or a refusal path that is lost, is never labelled Stuck, so `a_refused_follow_on_leaves_no_record_stuck` holds. Proposed: `an_armed_record_is_moved_by_its_fire`, that the status is never Stuck and an armed record's fire gives it another status. It catches both in 2 steps.
 - **P-3. An owner's grant is never taken back.** Decision 157 reads that a path is needed "since a grant can be taken back between arming and firing", and the model takes back only a member's role, so admission excusing owner-armed bundles from a declared path is not caught. Proposed: a step that takes back an owner's grant (another owner removes them, as in `grants`). With it the plant is caught in 3 steps and the model holds without it.
 - **P-4 (minor).** REVOCATIONS above 1 changes nothing, since nothing gives a role back; `a-role-comes-back` shows the model holds when one can.
-- `door-at-fire-asks-the-arming-statement` is explained: in an admitted bundle the follow-on's statement allows everyone the arming statement allows, and the policy doesn't change between arming and fire here. A redeploy between them is S-POLICY-04's barrier, not this model's.
+- `authorizer-at-fire-asks-the-arming-statement` is explained: in an admitted bundle the follow-on's statement allows everyone the arming statement allows, and the policy doesn't change between arming and fire here. A redeploy between them is S-POLICY-04's barrier, not this model's.
 - `a-refusal-is-journaled-only-for-a-revocation` is explained: in this family a revocation is the only way a fire can be refused.
 
 ## module-review
@@ -226,7 +226,7 @@ S-READ-08's naming, move and sweep, with S-COMMIT-03's key and S-TENANT-11's dea
 
 ## entity-groups
 
-S-COMMIT-04 with S-LOG-01, S-IR-05 and S-WORK-05: one actor for one id, whoever reads it (the step, the door, a send), a root's dot and a digest in a name, and a conflict naming a child. workspace-temper-v2-4, 10 November, 02:57 to 03:06 UTC, at `0d5c73c52`.
+S-COMMIT-04 with S-LOG-01, S-IR-05 and S-WORK-05: one actor for one id, whoever reads it (the step, the authorizer, a send), a root's dot and a digest in a name, and a conflict naming a child. workspace-temper-v2-4, 10 November, 02:57 to 03:06 UTC, at `0d5c73c52`.
 
 | Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
 |---|---|---|---|
@@ -240,8 +240,8 @@ S-COMMIT-04 with S-LOG-01, S-IR-05 and S-WORK-05: one actor for one id, whoever 
 | `conflict-names-the-groups-root` | a conflict names the claiming actor's first record, not the holder | `default` | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-childs-own-actor` | the registry records the claim as made by the child's own actor | `default` | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-actor-by-its-raw-id` | the registry names the actor from the raw id, the dot dropped (S-LOG-01, S-IR-05) | `default` | `a_conflict_names_who_holds_the_value` (4) |
-| `door-reads-a-roots-id-from-the-right-too` | the door splits a root's own id at a dot | `default` | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), and one more (3) |
-| `send-reads-the-id-from-the-left` | reorder of a parse: a send reads a child's root from the left, the door from the right (S-WORK-05) | `default` | `a_message_lands_where_its_record_is` (4) |
+| `actor-name-reads-a-roots-id-from-the-right-too` | the actor name encoder splits a root's own id at a dot | `default` | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), and one more (3) |
+| `send-reads-the-id-from-the-left` | reorder of a parse: a send reads a child's root from the left, the actor name encoder from the right (S-WORK-05) | `default` | `a_message_lands_where_its_record_is` (4) |
 | `own-part-with-a-dot-under-a-plain-root` | an own part may hold a dot under a root whose id has none | `default` | `what_the_step_made_is_reached_by_its_id` (2), and three more (3 to 4) |
 | `a-message-is-dropped` | message dropped: a message lands nowhere (S-WORK-05) | `default` | NOT CAUGHT, explained |
 | `get-or-create-on-a-request` | SPEC's planted defect (L2-066): a request on a record its actor doesn't hold creates it | `default` | NOT CAUGHT: it can't act here (E-3) |

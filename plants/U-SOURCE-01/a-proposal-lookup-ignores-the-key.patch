@@ -7,7 +7,7 @@ diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/cont
 index 9b9e8bcd66..d30d2f3aef 100644
 --- a/crates/temper-kernel/src/control.rs
 +++ b/crates/temper-kernel/src/control.rs
-@@ -1614,7 +1614,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+@@ -1614,7 +1614,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
              .map(|key| CommitKey::of_caller(&key))
              .collect();
          let own = self.log.commits.iter().filter(|commit| {

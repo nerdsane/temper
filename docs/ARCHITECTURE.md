@@ -19,7 +19,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
 | Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, the recheck before each reply leaves, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
-| Door | The one way out: destinations, redirects, secrets, keys | `temper-egress` |
+| Egress | Enforces destination and redirect restrictions and sends outbound HTTP requests with the configured credentials | `temper-egress` |
 | Modules | The WASM host, with no compiler: it runs what admission compiled, through the one crate that may use `unsafe` to load it, with what both engines share and what a module may import in a crate of its own | `temper-wasm`, `temper-module-load`, `temper-module-engine` |
 | Policy | Evaluates the IR's typed policy with Cedar | `temper-policy` |
 | I/O | The only crate that touches files, environment, processes or clocks | `temper-io` |
@@ -30,6 +30,13 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Module compiler | Compiles a module for the engine a node runs it on, a program in a workspace of its own, so no feature in the root workspace can bring a compiler into serving | `tools/module-compile` |
 
 Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and so Verus can read them. Much of them is not proved yet: `checks/49-core-proofs` prints what is not, and `docs/TRUSTED-BASE.md` lists what a proof trusts.
+
+## Following a request
+
+- **App declarations.** Quint's `integrations` lists inbound routes, outbound destinations and secret handles. `temper-quint` lowers these to `App::integrations` in `temper-ir`. The policy sheet lists outbound destinations in `PolicySheet::destinations`.
+- **Authentication and authorization.** `temper_kernel::caller::Authenticator` verifies the caller's identity. `temper_kernel::policy::Authorizer` decides what that caller may do or read. `temper-policy` implements it with Cedar.
+- **Node requests.** `temper_host::intercept::intercept` can answer a request before activating its actor. `temper_kernel::claims` encodes the actor's name. The simulator handles incoming requests in `temper-sim/src/ingress.rs` and implements `InterceptIo` in `temper-sim/src/egress_io.rs`. Bucket listings use `IoId::Listing`.
+- **Outbound calls.** A calling module imports `egress-call` through WIT. `temper_egress::egress::Egress` checks the destination and sends the request. The simulator supplies the network in `temper-sim/src/outside.rs`.
 
 ## The seam
 

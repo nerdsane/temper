@@ -1,0 +1,16 @@
+check: a_chain_is_one_trace
+line: Some("intercept.listing")
+why: S-OBSERVE-04: the request handler lists the actor's files in the bucket and tells no span of it, so a cold request's listing is time no span shows, and a slow listing reads as the actor's own latency.
+
+diff --git a/crates/temper-host/src/intercept.rs b/crates/temper-host/src/intercept.rs
+index 8cdc1995c2..0155f9b13d 100644
+--- a/crates/temper-host/src/intercept.rs
++++ b/crates/temper-host/src/intercept.rs
+@@ -121,7 +121,6 @@ pub async fn handle_request<M: MakesMachine, N: InterceptIo>(
+     } else {
+         let listing_ms = io.now_ms();
+         let listed = io.has_files(actor).await;
+-        stage("intercept.listing", listing_ms);
+         listed
+     };
+     let named = scope_names(&running);

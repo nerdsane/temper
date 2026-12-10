@@ -16,7 +16,7 @@
 //! - the platform names the key `b` alone, which is done, and a credential signed by `a` is then not verified: the set is
 //!   written whole, so it drops a key as it adds one.
 //!
-//! After each change the run lets the window a node's door may answer a binding from what it last heard pass, under the
+//! After each change the run lets the window a node's request handler may answer a binding from what it last heard pass, under the
 //! faults while they are on, as agent_kinds_follow_the_binding does. Each request is sent again while it is told 503 or
 //! nothing, or, for an ask, while its actor's answer is not known, as there.
 //!
@@ -348,7 +348,7 @@ impl Ends {
     }
 }
 
-/// The window a node's door may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
+/// The window a node's request handler may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
 /// and twice the widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

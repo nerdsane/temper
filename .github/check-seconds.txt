@@ -80,7 +80,7 @@
 49-no-evolution-in-kernel 928
 49-no-raising 4
 49-no-waits-in-a-step 58
-49-one-door 1163
+49-one-authorizer 1163
 49-one-loader 2
 49-one-log-schema 23
 49-one-log-schema-frozen 1
@@ -96,7 +96,7 @@
 49-quint-parser 69
 49-quint-skin 708
 49-quint-walks-the-step 483
-49-read-door 876
+49-read-authorization 876
 49-rules-on-every-move 2
 49-status-timers 1
 49-vault-write-names-its-decision 0
