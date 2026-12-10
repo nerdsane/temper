@@ -41,7 +41,7 @@ pub fn scratch_dir(prefix: &str, name: &str) -> PathBuf {
 /// The threads the proxies run on.
 #[must_use]
 pub fn proxies() -> Runtime {
-    temperd_runtime::net::use_ring();
+    temperd_runtime::net::use_aws_lc();
     Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("test-proxies")

@@ -25,7 +25,7 @@ all of them. A test past its time limit shows as hung, which is not counted as a
     python3 scripts/actor_planted_bugs.py --work DIR --check-build    every patched library compiles, on one copy
     python3 scripts/actor_planted_bugs.py --work DIR --tally     the table of a finished run
 
-Needs Quint on the path. Run it with `ulimit -Sn 524288`, because the real-thread tests open many files.
+Needs Quint on the path. The real-thread tests open many files, so it raises its soft limit on open files to the hard one.
 """
 
 import argparse
@@ -34,6 +34,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import resource
 import shutil
 import subprocess
 import sys
@@ -52,7 +53,7 @@ REQUESTS = "crates/temperd/src/requests.rs"
 DISPATCH = "crates/temperd/src/dispatch.rs"
 CTX = "crates/temperd/src/ctx.rs"
 ADDRESS = "crates/temperd/src/address.rs"
-SYSTEM = "crates/temperd/src/system.rs"
+BUILDER = "crates/temperd/src/builder.rs"
 LIB = "crates/testing/src/lib.rs"
 STORM = "crates/testing/src/storm.rs"
 TURN = "crates/testing/src/turn.rs"
@@ -68,11 +69,11 @@ G_FRAME = "Frames and what they decode to"
 G_REQUESTS = "Requests and Responses"
 G_DISPATCH = "Dispatch"
 G_CTX = "Ctx"
-G_SYSTEM = "System, ready, stopped and the boot counter"
+G_SYSTEM = "The builder, call endings, the boot counter and the runtime's events"
 G_DEPLOY = "The deploy rules in Messaging"
 G_TESTING = "The test harness and its audit"
 
-# A check that says nothing of a second release or of `System` isn't run on these, unless nothing else notices.
+# A check that says nothing of a second release or of a real node isn't run on these, unless nothing else notices.
 NO_MODEL_1 = {G_SYSTEM, G_DEPLOY, G_TESTING}
 REAL_FIRST = {G_SYSTEM, G_DEPLOY}
 LOWER_FIRST = {G_DEPLOY}
@@ -81,12 +82,6 @@ ACTIVATE_BACK = """let built = A::activate(&mut ctx).await;
         *inner = ctx.into_inner();"""
 HANDLER_BACK = """let result = self.0.dispatch(tag, incoming, &mut ctx).await;
             *inner = ctx.into_inner();"""
-STOP_TAIL = """node.take(event);
-        if let Some(why) = stopped {"""
-ANSWERS = """while let Ok(event) = events.try_recv() {
-                node.take(event);
-            }
-"""
 FULL_INSERT = """y.full
                     .insert(refused_target.node().unwrap_or(self.process.node));"""
 CANNOT_INSERT = """y.cannot
@@ -353,102 +348,20 @@ BUGS = [
     ]),
 
     (G_SYSTEM, "two-types-pass", "The check for two types with one name always passes", [
-        (SYSTEM, "if let Some(first) = names.insert(name, entry.rust_type) {", "if let Some(first) = names.insert(name, entry.rust_type).filter(|_| false) {"),
+        (BUILDER, "if let Some(first) = names.insert(name, entry.rust_type) {", "if let Some(first) = names.insert(name, entry.rust_type).filter(|_| false) {"),
     ]),
     (G_SYSTEM, "two-items-pass", "The check for two items with one name always passes", [
-        (SYSTEM, "if !tags.insert(tag) {", "if false && !tags.insert(tag) {"),
-    ]),
-    (G_SYSTEM, "no-end-waiting-calls", "A call nothing will answer waits forever", [
-        (SYSTEM, "node.end_waiting_calls();\n", ""),
-    ]),
-    (G_SYSTEM, "no-last-answers", "A stopped node drops what its core said last", [
-        (SYSTEM, ANSWERS, ""),
-    ]),
-    (G_SYSTEM, "never-told-of-stop", "The application is never told of a stop", [
-        (SYSTEM, "node.tell_of_stop(why);", "let _ = why;"),
-    ]),
-    (G_SYSTEM, "told-before-closed", "The application is told before the node has closed", [
-        (SYSTEM, STOP_TAIL, """if let Some(why) = &stopped {
-            node.tell_of_stop(why.clone());
-        }
-        node.take(event);
-        if let Some(why) = stopped {"""),
-    ]),
-    (G_SYSTEM, "one-reason", "Every stop gives one reason", [
-        (SYSTEM, "            reason,\n        }));", '            reason: { let _ = reason; "stopped".to_owned() },\n        }));'),
-    ]),
-    (G_SYSTEM, "keeps-its-port", "A stopped node keeps its port", [
-        (SYSTEM, """                self.stopped();
-                return;""", """                return;"""),
-    ]),
-    (G_SYSTEM, "ready-from-the-start", "A node is ready from its start", [
-        (SYSTEM, """            process,
-            life: watch::channel(Life::Starting).0,""", """            process,
-            life: watch::channel(Life::Ready).0,"""),
-    ]),
-    (G_SYSTEM, "stopped-says-ready", "A stopped node says it is ready", [
-        (SYSTEM, """Life::Stopped(stopped) => Err(stopped),
-            Life::Starting | Life::Ready => Ok(()),""", """_ => Ok(()),"""),
-    ]),
-    (G_SYSTEM, "every-boot-is-one", "Every start is boot 1", [
-        (SYSTEM, "boot: raise_boot(&bucket, node_number)?,", "boot: {\n                raise_boot(&bucket, node_number)?;\n                1\n            },"),
+        (BUILDER, "if !tags.insert(tag) {", "if false && !tags.insert(tag) {"),
     ]),
     (G_SYSTEM, "boot-trusts-a-lost-write", "A start trusts a write whose answer it never got", [
         (BOOT, "Response::Failed(why) => self.again(&why),", "Response::Failed(_) => Next::Boot(boot),"),
     ]),
     (G_SYSTEM, "boot-trusts-a-conflict", "A start that lost the race takes the number anyway", [
-        (BOOT, 'Response::Conflict => self.again("another start wrote the counter first"),', "Response::Conflict => Next::Boot(boot),"),
-    ]),
-    (G_SYSTEM, "bad-settings-pass", "A setting a node can't run with is not stopped", [
-        (SYSTEM, "self.check_settings()?;\n        let (shared, table)", "let (shared, table)"),
-    ]),
-    (G_SYSTEM, "idle-after-ignored", "`idle_after` does nothing", [
-        (SYSTEM, "self.execution.idle_ms = millis(idle);", "let _ = idle;"),
-    ]),
-    (G_SYSTEM, "loaded-limit-misses-messaging", "`max_loaded_actors` does not reach Messaging", [
-        (SYSTEM, "messaging.config.loaded_limit = limit;", "let _ = limit;"),
-    ]),
-    (G_SYSTEM, "loaded-limit-misses-execution", "`max_loaded_actors` does not reach Execution", [
-        (SYSTEM, "self.execution.loaded_limit = limit;\n", ""),
-    ]),
-    (G_SYSTEM, "mailbox-ignored", "`mailbox_limit` does nothing", [
-        (SYSTEM, "self.execution.mailbox_limit = limit;", "let _ = limit;"),
-    ]),
-    (G_SYSTEM, "scan-every-ignored", "`TimerScan::every` does nothing", [
-        (SYSTEM, "timers.scan_ms = millis(scan.every);\n", ""),
-    ]),
-    (G_SYSTEM, "scan-rewake-ignored", "`TimerScan::rewake` does nothing", [
-        (SYSTEM, "timers.rewake_ms = millis(scan.rewake);\n", ""),
-    ]),
-    (G_SYSTEM, "max-bytes-ignored", "`Storage::max_actor_bytes` does nothing", [
-        (SYSTEM, "self.storage.max_db_bytes = storage.max_actor_bytes;\n", ""),
-    ]),
-    (G_SYSTEM, "snapshot-files-ignored", "`Storage::snapshot_after_files` does nothing", [
-        (SYSTEM, "self.storage.snapshot_files = storage.snapshot_after_files;\n", ""),
-    ]),
-    (G_SYSTEM, "threads-ignored", "`threads` does nothing", [
-        (SYSTEM, "self.threads = threads;", "let _ = threads;"),
-    ]),
-    (G_SYSTEM, "stopped-call-says-never-ran", "A call the node dropped says it never ran", [
-        (SYSTEM, 'Err(SendError::Unknown("the node stopped".to_owned()))', "Err(SendError::NeverRan(NeverRan::NoConnection))"),
+        (BOOT, "Response::Conflict | Response::Contended => {\n                self.again(\"another start wrote the counter first\")\n            }",
+         "Response::Conflict | Response::Contended => Next::Boot(boot),"),
     ]),
     (G_SYSTEM, "timeout-reads-unknown", "A call's own timeout reads as unknown", [
-        (SYSTEM, "Err(SendError::Unknown(why)) if why == CALLER_LIMIT => Err(CallError::TimedOut),\n", "Err(SendError::Unknown(why)) if why == CALLER_LIMIT && false => Err(CallError::TimedOut),\n"),
-    ]),
-    (G_SYSTEM, "retrying-ignored", "`.retrying()` does nothing", [
-        (SYSTEM, "let retry_ms = self.retrying.then_some(node.budget_ms);", "let retry_ms = self.retrying.then_some(node.budget_ms).filter(|_| false);"),
-    ]),
-    (G_SYSTEM, "timeout-ignored", "`.timeout()` does nothing", [
-        (SYSTEM, "let wait_ms = self.timeout.map(millis);", "let wait_ms = self.timeout.map(millis).filter(|_| false);"),
-    ]),
-    (G_SYSTEM, "call-limit-dropped", "A message's time limit does not leave with a call", [
-        (SYSTEM, "let limit_ms = M::LIMIT.map(millis);", "let limit_ms = M::LIMIT.map(millis).filter(|_| false);"),
-    ]),
-    (G_SYSTEM, "call-to-unregistered", "A call to a type this node did not register leaves", [
-        (SYSTEM, "if !node.table.runs(self.actor_type) {", "if false && !node.table.runs(self.actor_type) {"),
-    ]),
-    (G_SYSTEM, "response-gets-no-budget", "A node gives a Response no time", [
-        (SYSTEM, "send_with_budget(call, to, body, None, budget_ms)", "send_with_budget(call, to, body, None, budget_ms * 0)"),
+        (BUILDER, "Err(SendError::Unknown(why)) if why == CALLER_LIMIT => Err(CallError::TimedOut),\n", "Err(SendError::Unknown(why)) if why == CALLER_LIMIT && false => Err(CallError::TimedOut),\n"),
     ]),
     (G_SYSTEM, "runtime-drops-ready", "`crates/runtime` drops the ready event", [
         (RUNTIME, "let _ = self.to_owner.send(Event::LeaseReady);", ""),
@@ -502,7 +415,8 @@ BUGS = [
         (CORE, "RefuseReason::CannotRun => {\n                self.reached.hit(Probe::CannotRunHeard);", "RefuseReason::Moved { node: 0, .. } => {\n                self.reached.hit(Probe::CannotRunHeard);"),
     ]),
     (G_DEPLOY, "no-skip-own", "A sender with no such type tries its own node and spends a refusal", [
-        (CORE, "Found::Free { own: None } if !runs_here => {", "Found::Free { own: None } if !runs_here && false => {"),
+        (CORE, "Found::Free { own: None } | Found::Absent if !runs_here || y.leaving => {",
+         "Found::Free { own: None } | Found::Absent if (!runs_here && false) || y.leaving => {"),
     ]),
     (G_DEPLOY, "no-node-never-ends", "With no capable node, a client with no budget does not end at once", [
         (CORE, "Pick::NoNode if Self::ends_now(y) => {", "Pick::NoNode if false && Self::ends_now(y) => {"),
@@ -580,9 +494,8 @@ TESTS_WRITTEN = [["-p", "temperd", "--test", "ctx", "--test", "dispatch", "--tes
                  ["-p", "temperd-testing", "--test", "names", "--test", "releases", "--test", "schedules", "--test", "transfer",
                   "--test", "turns", "--test", "determinism", "--test", "model"]]
 TESTS_LOWER = [["-p", "temperd-dst", "--test", "messaging", "--test", "wakes", "--test", "messaging_storm", "--test", "wakes_storm"]]
-TESTS_STORM = [["-p", "temperd-testing", "--test", "storm", "--test", "release_storm"]]
-TESTS_REAL = [["-p", "temperd", "--profile", "timed", "--test", "real_threads", "--test", "transfer"],
-              ["-p", "temperd-testing", "--profile", "timed", "--test", "outside"]]
+TESTS_STORM = [["-p", "temperd-testing", "--test", "storm", "--test", "release_storm"], ["-p", "temperd-dst", "--test", "boot_storm"]]
+TESTS_REAL = [["-p", "temperd-testing", "--profile", "timed", "--test", "outside"]]
 COLUMNS = ["compiler", "compile", "unit", "written", "lower", "storm", "soak", "model_based", "journals", "real"]
 NOT_A_CATCH = {"probe_list"}
 TEST_LIMIT = 300
@@ -854,6 +767,10 @@ def tally(work):
 
 
 def main():
+    # A loaded actor holds about 7 files, and one test loads a thousand, as in run_tests.py. Asking for a fixed number
+    # fails where the hard limit is lower (65,536 on the warm boxes), so take as many as the machine allows.
+    _, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--work", type=Path)
     p.add_argument("--workers", type=int, default=4)

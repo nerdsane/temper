@@ -13,6 +13,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant};
@@ -203,6 +204,7 @@ impl World {
             record: name(ORDER),
             id: id(record),
             principal: caller,
+            under: 0,
         };
         let reply = self.machine.handle(&asked.to_bytes()?, &mut self.rows)?;
         Ok(read_outcome(A_RECORD, CallEnded::Replied(&reply)))
@@ -232,6 +234,9 @@ impl World {
             trace_context: vec![],
             platform_positions: vec![],
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let reply = world.machine.handle(&asked.to_bytes()?, &mut world.rows)?;
         match MoveReply::from_bytes(&reply)? {

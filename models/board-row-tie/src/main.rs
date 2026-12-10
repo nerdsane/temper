@@ -2,11 +2,12 @@
 //! `Pointers::turn` in `temper_host::pointers`, its handlers' starts of the start hook, and its control steps of the control
 //! actor, with the node's board between them as rows in memory. No node is in memory: a turn is a function of the board and
 //! of what `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row
-//! names, what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches
-//! and what it doesn't.
-#[path = "../../kernel/stateright/board-held/src/model.rs"]
+//! names, what is drained, what each handler serves under, when a deploy is answered, and when the wait for an older life
+//! ends: the model's clock is the code's, a tick a third of the code's window at the model's WINDOW and FLIGHT of 1.
+//! `README.md` says what this reaches and what it doesn't.
+#[path = "../../kernel/stateright/board-fence-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/board-held/src/props.rs"]
+#[path = "../../kernel/stateright/board-fence-held/src/props.rs"]
 mod props;
 
 use model::{Board, Entry, Position, State, Step};
@@ -14,8 +15,9 @@ use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
-use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key, told_key};
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, barrier_key, board_key, told_key};
 use temper_ir::kinds::App;
+use temper_ir::limits::older_life_uploads_land_within_ms;
 use temper_ir::kinds::policy::{AppChange, Decision, Policy, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::OpaqueId;
@@ -30,14 +32,55 @@ use temper_policy::CedarAuthorizers;
 /// Long enough to deploy, drain and answer with a restart among them, and short enough that there are many.
 const WALKS: u64 = 300;
 const LONGEST_WALK: usize = 100;
-/// Each size of the model's the walks take, with what each sets: two actors an older life names, so that an ask for the answer
-/// comes while one isn't claimed again.
-const SIZES: [(&str, &[(&str, u32)]); 4] = [("default", &[]), ("restart", &[]), ("two-asks", &[]), ("restart", &[("ACTORS", 2)])];
+/// Each size of the model's the walks take, with what each sets: two actors an older life names, and two restarts, so that a
+/// clean end and a fence carried over one are walked too.
+const SIZES: [(&str, &[(&str, u32)]); 5] =
+    [("default", &[]), ("restart", &[]), ("two-asks", &[]), ("restart", &[("ACTORS", 2)]), ("two-restarts", &[])];
 const TENANT: u128 = 7;
 const APP: u128 = 1;
-/// What the clock moves by before a turn with room for another ask: past any wait of the code's for an ask out to come back,
-/// which is how the simulator's driver has two out.
+/// What the clock moves by before a turn with room for another ask, at a size with two asks out: past any wait of the code's
+/// for an ask out to come back, which is how the simulator's driver has two out. No such size restarts, so no jump comes
+/// while a fence is ahead.
 const LONG_AFTER_MS: u64 = 3_600_000;
+/// The code's clock at the walk's first life's first turn.
+const FIRST_MS: u64 = 1_000;
+/// How many turns one of the model's may take to take up the listings of the store it asked, each one turn on, with room
+/// to spare. A turn still asking past them never ends its reads.
+const READ_TURNS: usize = 8;
+
+/// What a turn reads of the node, for it and for the turns that take up its reads of the store, which come at the same
+/// instant, before the turn's work is done. Once the turn has moved a row of the board, only a look at the execution asked
+/// after that row is on the board says what is open (`open_work_is_read_after_the_row_moves`), so a look those turns ask
+/// is not answered yet, and the drain waits for a later turn. Otherwise they look at the execution as the turn did.
+struct SameInstant<'a, F> {
+    facts: &'a F,
+    /// The turn moved a row of the board, which its work has yet to put there.
+    moved: core::cell::Cell<bool>,
+}
+
+impl<'a, F: NodeFacts> SameInstant<'a, F> {
+    fn new(facts: &'a F) -> Self {
+        Self { facts, moved: false.into() }
+    }
+}
+
+impl<F: NodeFacts> NodeFacts for SameInstant<'_, F> {
+    fn now_ms(&self) -> u64 {
+        self.facts.now_ms()
+    }
+    fn open_under(&self, prefix: &str, issued_after: u64) -> (u64, Option<BTreeMap<String, OpenWork>>) {
+        if self.moved.get() {
+            return (issued_after, None);
+        }
+        self.facts.open_under(prefix, issued_after)
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        self.facts.held_under(prefix)
+    }
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        self.facts.stored_under(prefix)
+    }
+}
 
 /// A run's own told rows, by kind.
 type Told = Vec<(NodeRow, Vec<u8>)>;
@@ -226,13 +269,15 @@ impl NodeFacts for Facts<'_> {
     fn now_ms(&self) -> u64 {
         self.now_ms
     }
-    /// Each handler running or held, a read until it replies, by its id.
-    fn open_work(&self, actor: &str) -> OpenWork {
-        let Some(at) = self.actor(actor) else {
-            return OpenWork::default();
+    /// Each handler running or held, a read until it replies, by its id, on each actor held: the model's execution
+    /// answers every look at once.
+    fn open_under(&self, prefix: &str, issued_after: u64) -> (u64, Option<BTreeMap<String, OpenWork>>) {
+        let open = |at: usize| {
+            let messages = self.s.open.iter().filter(|one| usize::from(one.actor) == at).map(|one| u64::from(one.id)).collect();
+            OpenWork { messages, no_caller: false }
         };
-        let messages = self.s.open.iter().filter(|one| usize::from(one.actor) == at).map(|one| u64::from(one.id)).collect();
-        OpenWork { messages, no_caller: false }
+        let held = self.held_under(prefix).into_iter().filter_map(|name| Some((self.actor(&name)?, name)));
+        (issued_after + 1, Some(held.map(|(at, name)| (name, open(at))).collect()))
     }
     /// What this life has claimed.
     fn held_under(&self, prefix: &str) -> Vec<String> {
@@ -247,37 +292,26 @@ impl NodeFacts for Facts<'_> {
         let actors = self.actors.iter().enumerate().filter(|(at, _)| self.s.actors[*at].stored_by.is_some());
         Some(control.into_iter().chain(actors.map(|(_, name)| name.clone())).filter(|name| name.starts_with(prefix)).collect())
     }
-    fn standing(&self, actor: &str) -> Standing {
-        let (claimed, snapshot, older) = match self.actor(actor) {
-            Some(at) => {
-                let held = &self.s.actors[at];
-                (held.claimed, held.snapshot, held.named_by_an_older_life)
-            }
-            None => (self.s.control.claimed, self.s.control.snapshot, self.s.node.life > 0),
-        };
-        match (snapshot, claimed, older) {
-            (true, _, _) => Standing::Stored,
-            (false, true, _) => Standing::Claimed,
-            (false, false, true) => Standing::Older,
-            (false, false, false) => Standing::Clean,
-        }
-    }
 }
 
 /// What the code's turn keeps of the drain and the older life, read off its `Debug`, since nothing it writes shows them before
 /// the barrier row moves.
 struct Kept {
     unread: bool,
-    settled: bool,
     drained: BTreeSet<u64>,
-    /// What the code says of when it looks at the older life again, which a look moves.
-    look_again: String,
+    /// When this life's wait for an older life ends, on the code's clock (`older_life_ends_ms`).
+    ends_ms: Option<u64>,
 }
 
 fn kept(pointers: &Pointers) -> Result<Kept, String> {
     let text = format!("{pointers:?}");
+    let ends = text.split("older_life_ends_ms: ").nth(1).ok_or_else(|| format!("the code's turn keeps no older_life_ends_ms: {text}"))?;
+    let ends_ms = match ends.strip_prefix("Some(") {
+        Some(rest) => Some(rest.split(')').next().and_then(|at| at.parse::<u64>().ok()).ok_or_else(|| format!("older_life_ends_ms reads as {ends}"))?),
+        None => None,
+    };
     if text.contains("apps: {}") {
-        return Ok(Kept { unread: false, settled: false, drained: BTreeSet::new(), look_again: String::from("0") });
+        return Ok(Kept { unread: false, drained: BTreeSet::new(), ends_ms });
     }
     let flag = |name: &str| -> Result<bool, String> {
         let at = text.find(&format!("{name}: ")).ok_or_else(|| format!("the code's turn keeps no {name}: {text}"))?;
@@ -291,8 +325,7 @@ fn kept(pointers: &Pointers) -> Result<Kept, String> {
             drained.insert(id.parse::<u64>().map_err(|_| format!("the code's drain reads as {text}"))?);
         }
     }
-    let look_again = text.split("look_again_ms: ").nth(1).and_then(|rest| rest.split(',').next()).unwrap_or_default().to_owned();
-    Ok(Kept { unread: flag("drain_unread")?, settled: text.contains("older_life: Some({})"), drained, look_again })
+    Ok(Kept { unread: flag("drain_unread")?, drained, ends_ms })
 }
 
 /// The production code on one node: the control actor on its holder and what the model's commit steps have done with its
@@ -319,6 +352,9 @@ struct Real {
     board: BTreeMap<Vec<u8>, Vec<u8>>,
     pointers: Pointers,
     now_ms: u64,
+    /// The code's clock is `offset_ms` plus the model's ticks, `tick_ms` each.
+    offset_ms: u64,
+    tick_ms: u64,
     /// An ask the node's last turn gave, which the model's node hasn't sent yet.
     unsent: Option<Asked>,
     /// Each ask sent and the reply the control actor gave it, in the order the model's node asked.
@@ -328,7 +364,7 @@ struct Real {
 }
 
 impl Real {
-    fn new(actors: u8) -> Result<Self, String> {
+    fn new(actors: u8, tick_ms: u64) -> Result<Self, String> {
         let prefix = format!("t{TENANT:032x}-a{APP:032x}-");
         let mint = |name: &str| mint_running(name).map_err(|why| format!("{name}: {why:?}"));
         let control_name = format!("{prefix}{CONTROL_ACTOR}");
@@ -366,7 +402,9 @@ impl Real {
             proposals: BTreeMap::new(),
             board: BTreeMap::new(),
             pointers: Pointers::default(),
-            now_ms: 1_000,
+            now_ms: FIRST_MS,
+            offset_ms: FIRST_MS,
+            tick_ms,
             unsent: None,
             out: vec![],
             held: None,
@@ -444,6 +482,11 @@ impl Real {
                 NodeRow::Pointer | NodeRow::Barrier | NodeRow::WaitsForGrants => {
                     return Err(format!("a run wrote its node's {row:?} row"));
                 }
+                // A hold or serve and its pass (S-EVOLVE-15, 702294064f): the board model has none, so a run that tells
+                // one is a row the model never walks, and the tie stops on it rather than pass it by.
+                NodeRow::Settle | NodeRow::Settled => {
+                    return Err(format!("a run told its node a {row:?} row: row not modelled (the board model has no hold or serve)"));
+                }
             }
         }
         if tells && !heard {
@@ -463,6 +506,28 @@ impl Real {
 
     fn running_of(&self, actor: u8) -> Result<RunningScope, String> {
         Ok(self.actors.get(usize::from(actor)).ok_or("no such actor")?.0.clone())
+    }
+
+    /// The code's clock at the model's tick.
+    fn clock(&self, s: &State) -> u64 {
+        self.offset_ms + u64::from(s.now) * self.tick_ms
+    }
+
+    /// A life of the node begins: whatever drives it takes its first turn as the node starts, on an empty board
+    /// (`PointerTurns::begin`), and its wait for an older life is counted from there.
+    fn begin_life(&mut self, s: &State) -> Result<(), String> {
+        self.now_ms = self.clock(s);
+        let facts = Facts { s, control: &self.control_name, actors: &self.names, now_ms: self.now_ms };
+        let work = self.pointers.turn(&[], vec![], &facts).map_err(|why| format!("the node's first turn could not run: {why:?}"))?;
+        if !work.is_empty() {
+            return Err(format!("the node's first turn, on an empty board, does {work:?}"));
+        }
+        Ok(())
+    }
+
+    /// Whether the code's wait for an older life has ended, on its clock now.
+    fn older_life_ended(&self) -> Result<bool, String> {
+        Ok(kept(&self.pointers)?.ends_ms.is_some_and(|ends| self.now_ms >= ends))
     }
 
     /// What the row on the board names, in the model's numbers.
@@ -490,13 +555,14 @@ struct Reached {
     passes: usize,
     answers: usize,
     waits: usize,
-    loads: usize,
-    /// Looks the code took at an older life, which wait for the row to have caught up.
-    looks: usize,
+    /// Turns where both held a deploy's answer back for the older life's fence alone: adopted, drained, the fence ahead.
+    fenced: usize,
+    /// Barrier passes in a life after a restart or a clean end, once its fence had passed.
+    later_passes: usize,
     /// Positions the code's control actor told its node, ahead of what the model's node knows (finding F-4).
     told_ahead: usize,
-    /// Turns where the model's older life was settled and the code's had not been asked to look (finding F-3).
-    asked_later: usize,
+    /// Turns where the model's fence had passed and the code's wait, counted from its life's start, had not (finding F-3).
+    waited_longer: usize,
 }
 
 /// One turn of the node's, and the model's steps it comes to, in the order the code takes them: the reply heard, what was on
@@ -505,9 +571,13 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     let failed = |why: MachineError| format!("the node's turn could not run: {why:?}");
     reached.turns += 1;
     let out_after = s.node.asking.len() - usize::from(hear.is_some());
-    if real.unsent.is_none() && out_after < usize::from(m.size.asks_out) {
-        real.now_ms += LONG_AFTER_MS;
+    if m.size.asks_out > 1 && real.unsent.is_none() && out_after < usize::from(m.size.asks_out) {
+        if m.size.restarts > 0 {
+            return Err(String::from("a size with two asks out and a restart: the clock's jump for an ask would cross a fence"));
+        }
+        real.offset_ms += LONG_AFTER_MS;
     }
+    real.now_ms = real.clock(s);
     let replies = match hear {
         Some(at) => {
             let (asked, reply) = real.out.remove(usize::from(at));
@@ -520,21 +590,36 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     let had_row = real.board.contains_key(&pointer_key);
     let wants_kind = real.key(NodeRow::Wants)?;
     let took_wants = real.board.keys().any(|key| key.starts_with(&wants_kind));
-    let looked_before = kept(&real.pointers)?.look_again;
     let board: Vec<Row> = real.board.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
     let facts = Facts { s, control: &real.control_name, actors: &real.names, now_ms: real.now_ms };
-    let work = real.pointers.turn(&board, replies, &facts).map_err(failed)?;
-    let (mut moved, mut passed, mut loads, mut asked, mut removed) = (None, None, BTreeSet::new(), None, vec![]);
+    let instant = SameInstant::new(&facts);
+    let mut work = real.pointers.turn(&board, replies, &instant).map_err(failed)?;
+    instant.moved.set(work.iter().any(|one| matches!(one, NodeWork::Put { .. })));
+    // The reads of the store the turn asked (445637bcc7) are made off the turn by whoever drives the node, and a later turn
+    // takes them up. Here they come back at once, and the turns that take them up, on no new rows and no reply, are this
+    // one's: the model's pass lists its app in one step.
+    for _ in 0..READ_TURNS {
+        let reads = real.pointers.store_reads();
+        if reads.is_empty() {
+            break;
+        }
+        for read in reads {
+            real.pointers.store_read(read.made(&instant));
+        }
+        work.extend(real.pointers.turn(&[], vec![], &instant).map_err(failed)?);
+    }
+    if !real.pointers.store_reads().is_empty() {
+        return Err(format!("the turn still asks reads of the store after {READ_TURNS} turns that took up the last"));
+    }
+    let (mut moved, mut passed, mut asked, mut removed) = (None, None, None, vec![]);
     for one in work {
         match one {
             NodeWork::Put { key, value } if key == pointer_key => moved = Some(value),
             NodeWork::Put { key, value } if key == barrier => passed = Some(value),
             NodeWork::Put { key, .. } => return Err(format!("the turn put {}", String::from_utf8_lossy(&key))),
             NodeWork::Remove { key } => removed.push(key),
-            NodeWork::Load { actor } => {
-                let at = facts.actor(&actor).ok_or_else(|| format!("the turn loads {actor}, no actor of the model's"))?;
-                loads.insert(at);
-            }
+            // The older life is a wait on the clock alone, and the model's node loads nothing.
+            NodeWork::LoadToRead { actor } => return Err(format!("the turn loads {actor}, and the model's node loads nothing")),
             NodeWork::Ask { asked: one, actor, body } => {
                 if actor != real.control_name || body != ControlRequest::Pointer.to_bytes().map_err(failed)? {
                     return Err(format!("the turn asks {actor} for something other than the pointer"));
@@ -590,23 +675,18 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     } else if t.node.wants_row.is_some() {
         return Err(format!("the model's node has {:?} to take and the board had nothing", t.node.wants_row));
     }
-    // The code looks at the older life once asked, at most once a POINTER_ASK_AGAIN, and its look moves when it looks again.
-    if kept(&real.pointers)?.look_again != looked_before {
-        reached.looks += 1;
-        let settles = m.next_state(&t, Step::OlderLifeSettles);
-        let claims: BTreeSet<usize> = match &settles {
-            Some(next) => (0..next.actors.len()).filter(|at| next.actors[*at].claimed && !t.actors[*at].claimed).collect(),
-            None => BTreeSet::new(),
-        };
-        if claims != loads {
-            return Err(format!("for an older life the code loads {loads:?} and the model's node claims {claims:?}"));
-        }
-        reached.loads += loads.len();
-        if let Some(next) = settles {
-            t = next;
-        }
-    } else if !loads.is_empty() {
-        return Err(format!("the code loads {loads:?} with no one asking"));
+    // The older life: the model's node settles once its clock has passed the fence, as the code's turn reads its own clock
+    // against `older_life_ends_ms`. The code counts from its life's start, never sooner than the model's fence: its wait may
+    // end later (F-3), never before.
+    if let Some(next) = m.next_state(&t, Step::OlderLifeSettles) {
+        t = next;
+    }
+    let code_ended = real.older_life_ended()?;
+    if code_ended && !t.node.older_life_settled {
+        return Err(format!(
+            "the code's wait for the older life has ended at {} ms and the model's fence is at tick {}, its clock at {}",
+            real.now_ms, t.node.fence_until, t.now
+        ));
     }
     // The ask: the code gives one exactly when the model's node would ask, and the model's node sends it on its own step.
     let would = would_ask(m, &t, real.unsent.is_some());
@@ -620,6 +700,10 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     let code = kept(&real.pointers)?;
     let gives = m.next_state(&t, Step::GiveTheAnswer);
     let model_passes = gives.as_ref().is_some_and(|next| next.node.passed != t.node.passed);
+    let fence_holds = !t.node.older_life_settled && t.now < t.node.fence_until && t.node.older.is_empty() && t.node.moving.is_none();
+    if passed.is_none() && !model_passes && fence_holds && t.node.adopted.is_some_and(|adopted| t.node.passed.is_none_or(|at| at < adopted)) {
+        reached.fenced += 1;
+    }
     match (&passed, gives) {
         (Some(value), Some(gives)) if model_passes => {
             let at = position_on_board(value).map(model_position).transpose()?;
@@ -627,6 +711,7 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
                 return Err(format!("the code's barrier passes {at:?} and the model's {:?}", gives.node.passed));
             }
             reached.passes += 1;
+            reached.later_passes += usize::from(t.node.life > 0);
             t = gives;
         }
         (Some(value), _) => {
@@ -640,7 +725,7 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
         }
         // A turn that moved the row reads what is open on the next.
         (None, Some(_)) if model_passes && swapped => {}
-        (None, Some(_)) if model_passes && t.node.older_life_settled && !code.settled => reached.asked_later += 1,
+        (None, Some(_)) if model_passes && t.node.older_life_settled && !code_ended => reached.waited_longer += 1,
         (None, Some(_)) if model_passes => {
             return Err(format!(
                 "the model's node gives the answer for {:?} and the code's barrier doesn't pass, the model's drain {:?} and its older life settled {}",
@@ -746,9 +831,13 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
             }
             Ok(after)
         }
-        // The process dies: its control actor's holder and its node's life go with it, and the next life's board is empty.
-        Step::Restart if next.is_some() => {
+        // The process dies, or ends clean with nothing of its own on the wire: its control actor's holder and its node's life
+        // go with it, the next life's board is empty, and that life's wait for an older one begins at its first turn.
+        Step::Restart | Step::CleanStop if next.is_some() => {
             if let Some(tail) = real.tail.take() {
+                if step == Step::CleanStop {
+                    return Err(String::from("the model's process ends clean and the code's control actor has a write on the wire"));
+                }
                 real.late.push(tail);
             }
             real.rows.epoch += 1;
@@ -758,6 +847,16 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
             real.unsent = None;
             real.out.clear();
             real.held = None;
+            real.begin_life(&after)?;
+            Ok(after)
+        }
+        // A tick: what an older life left on the wire past its window can no longer land, oldest first.
+        Step::Tick if next.is_some() => {
+            let dropped = s.control.late.len() - after.control.late.len();
+            if dropped > real.late.len() || real.late.len() != s.control.late.len() {
+                return Err(format!("the model has {} control writes on the wire and the walk {}", s.control.late.len(), real.late.len()));
+            }
+            real.late.drain(..dropped);
             Ok(after)
         }
         // A handler's start: the model's reads the row, and the code's hook serves only on a row, which is what it serves under.
@@ -844,15 +943,23 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
         }
         // What the model alone keeps: the control log's checks and claims, the actors' claims, snapshots and logs. Anything else
         // here is a step the model or the driver doesn't take now.
-        Step::ControlChecks | Step::ClaimControl | Step::ControlSnapshot | Step::Claim(_) | Step::Snapshot(_) | Step::Lands(_) | Step::Reply(_) | Step::LateLands(_) => {
-            Ok(after)
-        }
+        Step::ControlChecks
+        | Step::ClaimControl
+        | Step::ControlSnapshot
+        | Step::Claim(_)
+        | Step::Snapshot(_)
+        | Step::Lands(_)
+        | Step::Reply(_)
+        | Step::LateLands(_)
+        | Step::ZombieSigns(_) => Ok(after),
         Step::Propose(_)
         | Step::EndAdmission(..)
         | Step::Deploy(_)
         | Step::ControlLands
         | Step::ControlLateLands
         | Step::Restart
+        | Step::CleanStop
+        | Step::Tick
         | Step::Start { .. }
         | Step::HearPointer(_)
         | Step::TakeSignals
@@ -898,7 +1005,15 @@ fn walk((size, sets): (&str, &[(&str, u32)]), seed: u64, without: Option<&'stati
     let m = Board::at(size, &sets, without).ok_or("no such size")?;
     let size = m.size.name.clone();
     let mut s = m.init_states().remove(0);
-    let mut real = Real::new(m.size.actors)?;
+    // The model's fence is its window and flight and one tick, which is the code's whole wait for an older life.
+    let (window_ms, fence_ticks) = (older_life_uploads_land_within_ms(), u64::from(m.size.window) + u64::from(m.size.flight) + 1);
+    if window_ms % fence_ticks != 0 {
+        return Err(format!("the code's wait of {window_ms} ms is no whole number of the model's {fence_ticks} ticks"));
+    }
+    let mut real = Real::new(m.size.actors, window_ms / fence_ticks)?;
+    // The model's first life has no older life to wait for: the walk's node began a whole wait before its first step.
+    real.begin_life(&s)?;
+    real.offset_ms += window_ms;
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut draw = move |range: usize| {
         random ^= random << 13;
@@ -907,19 +1022,14 @@ fn walk((size, sets): (&str, &[(&str, u32)]), seed: u64, without: Option<&'stati
         (random % range.max(1) as u64) as usize
     };
     let mut taken = vec![];
-    // Half the walks hold a restart until a deploy has landed, so that a later life has a deploy to answer while an older one
-    // names what it held.
+    // Half the walks hold a restart and a clean end until a deploy has landed, so that a later life has a deploy to answer
+    // while an older life's fence is ahead.
     let restart_late = seed % 2 == 0;
-    // A third leave each actor an older life names to the node's look, which claims it, so a look finds one to load.
-    let looks_claim = seed % 3 == 0;
     for _ in 0..LONGEST_WALK {
         let mut steps = vec![];
         m.actions(&s, &mut steps);
         if restart_late && !s.control.log.iter().any(|entry| matches!(entry, Entry::Deploy { .. })) {
-            steps.retain(|step| *step != Step::Restart);
-        }
-        if looks_claim {
-            steps.retain(|step| !matches!(step, Step::Claim(at) if s.actors[usize::from(*at)].named_by_an_older_life));
+            steps.retain(|step| !matches!(step, Step::Restart | Step::CleanStop));
         }
         // Mostly what can go on, so a walk gets somewhere, and sometimes anything, so a refusal and an idle turn are asked for too.
         let can_go: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some_and(|t| t != s)).collect();
@@ -957,13 +1067,13 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let Reached { steps, turns, swaps, drains, between, passes, answers, waits, loads, looks, told_ahead, asked_later } = reached;
+    let Reached { steps, turns, swaps, drains, between, passes, answers, waits, fenced, later_passes, told_ahead, waited_longer } = reached;
     println!(
-        "board-row-tie: {WALKS} walks at each of {} sizes, {steps} steps, {turns} turns, {swaps} swaps, {drains} drains, {between} handlers between a turn and its row, {passes} barrier passes, {answers} answers, {waits} waiting starts, {looks} looks at an older life and {loads} loads for it, the model and the code at one on each; {told_ahead} positions told ahead of what the model's node hears (F-4), and {asked_later} turns where the code's older life waited for an ask the model's didn't (F-3)",
+        "board-row-tie: {WALKS} walks at each of {} sizes, {steps} steps, {turns} turns, {swaps} swaps, {drains} drains, {between} handlers between a turn and its row, {passes} barrier passes ({later_passes} in a later life), {answers} answers, {waits} waiting starts, {fenced} turns an answer waited on the older life's fence alone, the model and the code at one on each; {told_ahead} positions told ahead of what the model's node hears (F-4), and {waited_longer} turns where the model's fence had passed and the code's wait, counted from its life's start, had not (F-3)",
         SIZES.len()
     );
     // Walks that never got there would agree with anything.
-    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || looks < 10 || loads < 1;
+    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || fenced < 10 || later_passes < 10;
     if failed {
         println!("board-row-tie: that says too little");
     }

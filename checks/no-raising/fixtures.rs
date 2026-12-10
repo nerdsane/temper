@@ -434,6 +434,7 @@ fn asker(groups: &[&str], owner: bool) -> RequestPrincipal {
         groups: groups.iter().map(|one| name(one)).collect(),
         roles: Vec::new(),
         owner,
+        only_roles: None,
     }
 }
 

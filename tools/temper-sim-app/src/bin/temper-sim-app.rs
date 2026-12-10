@@ -492,6 +492,8 @@ fn journal_of(events: &[Event], oracles: &BTreeMap<Name, Oracle>) -> (Vec<Json>,
                 });
                 line
             }
+            // The app runner's moves name no one by subject, so the route refuses none of them.
+            Event::Intercepted { .. } => continue,
             Event::ModuleCall { module, record, ended } => vec![
                 ("module_call", said(module.as_str())),
                 ("record", said(&record_name(&record.0, &record.1))),

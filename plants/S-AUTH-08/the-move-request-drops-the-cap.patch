@@ -1,0 +1,18 @@
+check: an_agent_moves_only_by_the_roles_it_was_hired_for
+line: an agent claiming watcher bumping a crew counter, its subject holding bumper,
+by: v2-agent-cap
+why: S-AUTH-08: a capped agent's move is permitted only by a permit naming a role both in its claim and held by its person. The patch has the front build the move it hands the actor machine with no cap, dropping the credential's only_roles, so the commit asks the door as the person and a hire claiming watcher makes the bump its person's bumper permits; the committed bump that must be refused not_allowed is told 200.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 0ec8558af..a1f124aea 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -3969,7 +3969,7 @@ impl Api {
+             return self.subjects_next(resuming, subjects, now_ms);
+         }
+         let by_version = Self::refused_by_version(held.as_ref(), (&moving.set, &action));
+-        let only_roles = moving.caller.as_ref().and_then(|caller| caller.only_roles.clone());
++        let only_roles: Option<Vec<temper_ir::values::Name>> = None;
+         // A hook's move has no verified caller, and a hook can't change an app (S-AUTH-02).
+         let standing = moving
+             .caller

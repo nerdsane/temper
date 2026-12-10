@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# The bucket's client on this host's OS sockets, as a node runs it: a store that needs each upload's length takes its
+# upload with an empty body, as a timer's wake entry is (vendor/temperd/crates/timers/src/names.rs, entry_body). When it
+# doesn't, the run that waits on its wake entry fails and its caller hears nothing for as long as the entry is asked
+# again. The simulated bucket takes an operation and never its HTTP framing, so no scenario sees this. The store is
+# temperd's own loopback S3 server, built by temperd's lock, and the client is built by this tree's, as a node's is. The
+# server refuses an upload that names no length as R2 does. Two controls: an upload on a bare socket that names no length
+# is refused, and the client's upload of one byte is stored. If either fails, this could not run.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-14"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/empty-upload", "vendor/temperd", ".cargo", "version:python3"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+server=
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+# temperd's own workspace builds apart from this tree's, by its own lock.
+theirs="$libs/temperd"
+mkdir -p "$libs" "$theirs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temperd-s3 -p temperd-ownership -p tokio \
+    --message-format=json-render-diagnostics >"$built/client" || exit 2
+CARGO_BUILD_BUILD_DIR="$theirs" CARGO_TARGET_DIR="$theirs" cargo build -q --locked --manifest-path vendor/temperd/Cargo.toml \
+    -p temperd-loopback -p tokio --message-format=json-render-diagnostics >"$built/server" || exit 2
+# The words that link these libraries, each by the file that build's own messages name: a shared build directory holds
+# others' too.
+externs() {
+    python3 -I -c '
+import json, sys
+wanted = sys.argv[2:]
+for line in open(sys.argv[1]):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    if message.get("reason") != "compiler-artifact" or message["target"]["name"].replace("-", "_") not in wanted:
+        continue
+    for name in message["filenames"]:
+        if name.endswith(".rlib"):
+            print("--extern", message["target"]["name"].replace("-", "_") + "=" + name)
+' "$@"
+}
+client=($(externs "$built/client" temperd_s3 temperd_ownership tokio)) || exit 2
+serving=($(externs "$built/server" temperd_loopback tokio)) || exit 2
+if [ "${#client[@]}" -ne 6 ] || [ "${#serving[@]}" -ne 4 ]; then
+    echo "empty-upload: cargo named ${#client[@]} of the client's 6 words and ${#serving[@]} of the server's 4"
+    exit 2
+fi
+rustc --edition 2024 -o "$built/puts" -L "dependency=$shared/debug/deps" "${client[@]}" \
+    checks/empty-upload/puts.rs || exit 2
+rustc --edition 2024 -o "$built/serve" -L "dependency=$theirs/debug/deps" "${serving[@]}" \
+    checks/empty-upload/serve.rs || exit 2
+exec 3< <(exec "$built/serve")
+server=$!
+read -r -t 30 -u 3 address || { echo "empty-upload: the loopback server gave no address, so this can't run"; exit 2; }
+timeout 120 "$built/puts" "$address"

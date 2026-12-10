@@ -15,10 +15,12 @@ use temper_egress::client::Client;
 use temper_egress::secret::inbound::Delivery;
 use temper_egress::vault::Vault;
 use temper_host::VaultDraws;
-use temper_ir::kinds::integration::VerifierKind;
+use temper_ir::sorted::SortedMap;
+use temper_ir::values::{Name, Text};
 use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};
+use temper_wasm::Verifier;
 
 use crate::outside::Outside;
 
@@ -46,6 +48,16 @@ impl Debug for VaultAt {
 
 /// A vault's work on the store under way, as the run's caller polls it while the run moves.
 pub type OnTheStore<T> = Pin<Box<dyn Future<Output = T>>>;
+
+/// One delivery handed to `NodeVault::verifying`: HTTP method, path, headers, body, route parameters, and node time.
+pub type HookDelivery = (
+    String,
+    String,
+    Vec<(String, String)>,
+    Vec<u8>,
+    SortedMap<Name, Text>,
+    u64,
+);
 
 /// A node's vault, as its program makes one from what it is told.
 pub(crate) type NodesVault = Vault<RootKey, VaultDraws>;
@@ -89,22 +101,26 @@ impl NodeVault {
         Box::pin(async move { vault.file(&object).await.ok() })
     }
 
-    /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell runs
-    /// `Vault::verifies`: `None` is a store that could not be read now. The delivery is its verifier's kind, then its
-    /// body, what it carries and its signed time.
+    /// Whether a delivery to an inbound route verifies under its sealed verifying module and the route's keys at
+    /// their tenant-log versions, as serve's shell runs `Vault::verifies`: `None` is a store that could not be read
+    /// now.
     pub fn verifying(
         &self,
-        (key, version): (VaultKey, u64),
-        (kind, body, carried, signed_time): (VerifierKind, Vec<u8>, Vec<u8>, Option<Vec<u8>>),
+        verifier: Verifier,
+        keys: Vec<(VaultKey, Option<u64>)>,
+        (method, path, headers, body, params, now_ms): HookDelivery,
     ) -> Pin<Box<dyn Future<Output = Option<bool>>>> {
         let vault = Arc::clone(&self.0);
         Box::pin(async move {
             let delivery = Delivery {
+                method: &method,
+                path: &path,
+                headers: &headers,
                 body: &body,
-                carried: &carried,
-                signed_time: signed_time.as_deref(),
+                params: &params,
+                now_ms,
             };
-            vault.verifies(&key, version, &kind, &delivery).await
+            vault.verifies(&verifier, &keys, &delivery).await
         })
     }
 }

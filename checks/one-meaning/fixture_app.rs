@@ -143,11 +143,11 @@ module counter_record {
   action counter_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids)
     any {
-      { nondet k_start = oneOf(Set(0, 1)) do_create(id, { start: k_start, }, c) },
-      { nondet k_by = oneOf(Set(0, 1)) do_increment(id, { by: k_by, }, c) },
-      { nondet k_by = oneOf(Set(0, 1)) do_decrement(id, { by: k_by, }, c) },
+      { nondet k_start = oneOf(Set(0, 1, 2)) do_create(id, { start: k_start, }, c) },
+      { nondet k_by = oneOf(Set(0, 1, 2)) do_increment(id, { by: k_by, }, c) },
+      { nondet k_by = oneOf(Set(0, 1, 2)) do_decrement(id, { by: k_by, }, c) },
       { do_toggle(id, Nothing, c) },
-      { nondet k_item = oneOf(Set(0, 1)) do_push(id, { item: k_item, }, c) },
+      { nondet k_item = oneOf(Set(0, 1, 2)) do_push(id, { item: k_item, }, c) },
       { do_close(id, Nothing, c) },
       { do_reset(id, Nothing, c) },
     }

@@ -341,7 +341,7 @@ fn with_one_answer(key: &str, nth: usize, answer: &Response) -> (Vec<String>, bo
         heard: false,
         trace: vec![],
     };
-    run.step(Event::Start);
+    run.step(Event::Start { nonce: 1 });
     let notices = run.step(Event::Claim {
         actor: A.into(),
         known: None,
@@ -410,7 +410,7 @@ fn a_give_up_for_an_actor_this_node_holds_writes_nothing() {
     let mut bucket = MemoryBucket::default();
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
-    settle(&mut bucket, &mut core, now, Event::Start);
+    settle(&mut bucket, &mut core, now, Event::Start { nonce: 2 });
     let notices = settle(
         &mut bucket,
         &mut core,
@@ -456,7 +456,7 @@ fn handoff_waits_for_durability_and_for_held_replies() {
     let mut bucket = MemoryBucket::default();
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
-    settle(&mut bucket, &mut core, now, Event::Start);
+    settle(&mut bucket, &mut core, now, Event::Start { nonce: 3 });
     let notices = settle(
         &mut bucket,
         &mut core,
@@ -511,7 +511,7 @@ fn eviction_waits_for_held_replies_and_keeps_the_owner_record() {
     let mut bucket = MemoryBucket::default();
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
-    settle(&mut bucket, &mut core, now, Event::Start);
+    settle(&mut bucket, &mut core, now, Event::Start { nonce: 4 });
     let claim = Event::Claim {
         actor: A.into(),
         known: None,
@@ -574,7 +574,7 @@ fn eviction_is_ignored_during_a_handoff() {
     let mut bucket = MemoryBucket::default();
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
-    settle(&mut bucket, &mut core, now, Event::Start);
+    settle(&mut bucket, &mut core, now, Event::Start { nonce: 5 });
     let notices = settle(
         &mut bucket,
         &mut core,
@@ -614,7 +614,7 @@ fn second_process_under_one_name_stops_the_first() {
     };
     let mut old = Ownership::new(Process { node: 1, boot: 1 }, "a");
     let mut new = Ownership::new(Process { node: 1, boot: 2 }, "b");
-    settle(&mut bucket, &mut old, at(0), Event::Start);
+    settle(&mut bucket, &mut old, at(0), Event::Start { nonce: 6 });
     assert!(old.is_live());
     let claim = Event::Claim {
         actor: A.into(),
@@ -643,7 +643,7 @@ fn second_process_under_one_name_stops_the_first() {
         },
     );
 
-    settle(&mut bucket, &mut new, at(1), Event::Start);
+    settle(&mut bucket, &mut new, at(1), Event::Start { nonce: 7 });
     assert!(new.is_live(), "the restart must not wait for the old lease");
     let notices = settle(&mut bucket, &mut new, at(1), claim);
     assert!(
@@ -1056,4 +1056,142 @@ fn a_renewal_after_a_clock_jump_with_one_millisecond_left_gets_a_limit() -> Resu
     c.step(Step::Timer(1))?;
     assert!(!c.live(1), "the lease has run out");
     Ok(())
+}
+
+/// A start whose `nth` store request of its startup check (the four probe writes, then the lease read) is told it
+/// failed, having been applied or not, and is driven on through its timers: what it reported.
+fn start_with_one_check_request_failed(
+    nth: usize,
+    applied: bool,
+    bucket: &mut MemoryBucket,
+    mark: u64,
+) -> Vec<Effect> {
+    let failed = Response::Failed("request timed out".into());
+    start_with_one_check_request_answered(nth, applied, &failed, bucket, mark)
+}
+
+/// A start whose `nth` store request of its startup check (the four probe writes, the lease read, the lease write)
+/// gets `answer`, having been applied or not, driven on through its timers: what it reported.
+fn start_with_one_check_request_answered(
+    nth: usize,
+    applied: bool,
+    answer: &Response,
+    bucket: &mut MemoryBucket,
+    mark: u64,
+) -> Vec<Effect> {
+    let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
+    let mut seen = 0;
+    let mut notices = vec![];
+    let mut now = Now {
+        wall_ms: mark,
+        mono_ms: 0,
+    };
+    let mut event = Some(Event::Start {
+        nonce: u128::from(mark),
+    });
+    for _ in 0..20 {
+        let mut queue: Vec<Event> = event.take().into_iter().collect();
+        while let Some(event) = queue.pop() {
+            for effect in core.step(now, event) {
+                let Effect::Send(Request { id, operation }) = effect else {
+                    notices.push(effect);
+                    continue;
+                };
+                let of_the_check =
+                    operation.key().starts_with("probes/") || operation.key() == lease_key(1);
+                let response = if of_the_check && seen == nth {
+                    seen += 1;
+                    if applied {
+                        bucket.execute(&operation);
+                    }
+                    answer.clone()
+                } else {
+                    if of_the_check {
+                        seen += 1;
+                    }
+                    bucket.execute(&operation)
+                };
+                queue.push(Event::Completed(id, response));
+            }
+        }
+        if notices
+            .iter()
+            .any(|e| matches!(e, Effect::LeaseReady | Effect::Stopped(_)))
+        {
+            break;
+        }
+        now.mono_ms += 60_000;
+        now.wall_ms += 60_000;
+        event = Some(Event::Timer);
+    }
+    notices
+}
+
+// t-v2-startup-check-stops-on-one-store-failure: one store request of the startup check told it failed stopped the
+// node, which under a store with timeouts boots, checks, and stops again. The check asks again, and goes on from a
+// write of its own that landed unseen (models/startup_probe.qnt).
+#[test]
+fn a_start_rides_out_one_failed_request_of_its_startup_check() {
+    for nth in 0..6 {
+        for applied in [false, true] {
+            let notices = start_with_one_check_request_failed(
+                nth,
+                applied,
+                &mut MemoryBucket::default(),
+                1_000,
+            );
+            assert!(
+                notices.iter().any(|e| matches!(e, Effect::LeaseReady)),
+                "request {nth} of the check failed (applied: {applied}): {notices:?}"
+            );
+        }
+    }
+}
+
+// The check still stops a start under a number that ran before, when its Create's answer is lost: the probe there is
+// an earlier start's, with another mark.
+#[test]
+fn a_start_under_a_used_number_stops_though_its_create_was_lost() {
+    let mut bucket = MemoryBucket::default();
+    let earlier = start_with_one_check_request_failed(usize::MAX, false, &mut bucket, 1_000);
+    assert!(
+        earlier.iter().any(|e| matches!(e, Effect::LeaseReady)),
+        "{earlier:?}"
+    );
+    let later = start_with_one_check_request_failed(0, false, &mut bucket, 2_000);
+    assert!(
+        later.iter().any(
+            |e| matches!(e, Effect::Stopped(r) if r == "S3 startup conditional-write probe failed")
+        ),
+        "{later:?}"
+    );
+}
+
+// A store that refuses a request of the start for good (AccessDenied, a store without conditional writes) stops it
+// with what the store said, and asks nothing again: before, the retry would have asked forever (v2-kernel's ruling on
+// the Opus review, a Forum post).
+#[test]
+fn a_start_stops_when_the_store_refuses_its_check_for_good() {
+    let refused = Response::Refused("AccessDenied".into());
+    for nth in 0..6 {
+        let notices = start_with_one_check_request_answered(
+            nth,
+            false,
+            &refused,
+            &mut MemoryBucket::default(),
+            1_000,
+        );
+        assert!(
+            notices
+                .iter()
+                .any(|e| matches!(e, Effect::Stopped(r) if r.contains("AccessDenied"))),
+            "request {nth}: {notices:?}"
+        );
+        assert!(
+            !notices
+                .iter()
+                .any(|e| matches!(e, Effect::CheckAskedAgain { .. } | Effect::LeaseReady)),
+            "request {nth} went on: {notices:?}"
+        );
+    }
 }

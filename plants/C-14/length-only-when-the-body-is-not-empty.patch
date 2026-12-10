@@ -1,0 +1,23 @@
+check: 44-empty-upload
+line: a store that needs each upload's length did not take an upload with an empty body
+why: the bucket's client names its upload's length after signing only when the body has bytes, so an empty upload goes out with no length (hyper sends none for an empty body on HTTP/1.1) and a store that needs one, as R2 does, refuses it.
+
+diff --git a/vendor/temperd/crates/s3/src/lib.rs b/vendor/temperd/crates/s3/src/lib.rs
+index 6e2b4faba6..9a828d761c 100644
+--- a/vendor/temperd/crates/s3/src/lib.rs
++++ b/vendor/temperd/crates/s3/src/lib.rs
+@@ -104,9 +104,11 @@ impl Intercept for SignedToExpire {
+             let Some(length) = request.body().content_length() else {
+                 return Err("an upload signed to expire has a body of no known length".into());
+             };
+-            request
+-                .headers_mut()
+-                .insert("content-length", length.to_string());
++            if length != 0 {
++                request
++                    .headers_mut()
++                    .insert("content-length", length.to_string());
++            }
+         }
+         Ok(())
+     }

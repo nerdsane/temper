@@ -19,6 +19,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::log_key;
 use temper_kernel::module_call::DeclaredInputs;
@@ -94,6 +95,9 @@ fn asked_input(app: &App, set: &str) -> Result<Value, String> {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let asked = request.to_bytes().map_err(|why| format!("{set}: {why:?}"))?;
     let body = AskedOfASet { set: name(set), asked }

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{Process, actor_prefix, is_shortened, named_in};
 use temperd_storage::names::{Name, parse_stored};
 
 use crate::MessageId;
@@ -82,14 +82,33 @@ impl Woken {
     }
 }
 
+/// What a look at every actor a node's execution holds said: the number the look was asked under on this node, later
+/// looks under higher numbers, and its answer, nothing while it is unanswered.
+#[derive(Clone, Debug, Default)]
+pub struct Looked {
+    pub issued: u64,
+    pub views: Option<BTreeMap<String, View>>,
+}
+
 /// What a node's facts read of the node they are about: its clock, what its execution holds, and its store.
 pub trait NodeReads {
     /// This node's wall clock, in milliseconds.
     fn now_ms(&self) -> u64;
     /// What this node's execution holds of this actor now, if it holds it.
     fn view_of(&self, actor: &str) -> Option<View>;
-    /// Every actor this node's execution holds now, with what it holds of each.
-    fn views(&self) -> BTreeMap<String, View>;
+    /// Every actor this node's execution holds now, with what it holds of each, or nothing if the execution did not
+    /// answer in time, which says nothing of what it holds.
+    fn views(&self) -> Option<BTreeMap<String, View>>;
+    /// The same, never waiting: the look asked under a number past `issued_after`, asked now if none is out, and its
+    /// answer once it has come. At most one look is out. By default a waiting read, asked now.
+    /// The default numbers every look `issued_after + 1`, the same each turn, so a fake that keeps it must number each
+    /// look higher than the last, or no load to read ever gives its slot back (`temper_host::pointers`).
+    fn views_answered(&self, issued_after: u64) -> Looked {
+        Looked {
+            issued: issued_after.saturating_add(1),
+            views: self.views(),
+        }
+    }
     /// One operation on this node's store, and its answer: nothing if the store did not answer.
     fn of_store(&self, operation: Operation) -> Option<Response>;
     /// This life of this node, as its owner records name it: nothing if no process of it is running.
@@ -105,37 +124,42 @@ pub struct OpenWork {
     pub no_caller: bool,
 }
 
-/// How an actor stands in the store, as far as an older life of its holder goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// No owner record names a holder, so it was handed off clean.
-    Clean,
-    /// Its owner record names this life, and a snapshot is stored under the epoch it names, whether or not this life
-    /// holds it in memory now.
-    Stored,
-    /// This life holds it under the epoch its owner record names, and its first snapshot there is on its way.
-    Claimed,
-    /// A holder other than this life is named, this life's claim has no snapshot stored and is not held, or the store
-    /// did not say.
-    Older,
-}
-
 /// What is open on this actor now.
 #[must_use]
 pub fn open_work<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> OpenWork {
-    reads.view_of(actor).map_or_else(OpenWork::default, |view| {
-        let held_with_a_caller = view.tickets.len();
-        OpenWork {
-            messages: view.running.into_iter().chain(view.tickets).collect(),
-            no_caller: view.running_timer || view.held > held_with_a_caller,
-        }
-    })
+    reads.view_of(actor).map_or_else(OpenWork::default, open_in)
 }
 
-/// The actors this node holds whose names start with this.
+/// What is open on each actor this node holds whose name starts with this, from one view of every actor: one round
+/// trip to the core however many it holds, where [`open_work`] makes one an actor (a production node, 30 November: a drain over
+/// about 14,500 actors that way never ended its turn). Nothing if the execution did not answer in time: that is not that
+/// nothing is open.
+#[must_use]
+pub fn open_under<R: NodeReads + ?Sized>(
+    reads: &R,
+    start: &str,
+) -> Option<BTreeMap<String, OpenWork>> {
+    let views = reads.views()?;
+    let open = views
+        .into_iter()
+        .filter(|(actor, _)| actor.starts_with(start))
+        .map(|(actor, view)| (actor, open_in(view)));
+    Some(open.collect())
+}
+
+fn open_in(view: View) -> OpenWork {
+    let held_with_a_caller = view.tickets.len();
+    OpenWork {
+        messages: view.running.into_iter().chain(view.tickets).collect(),
+        no_caller: view.running_timer || view.held > held_with_a_caller,
+    }
+}
+
+/// The actors this node holds whose names start with this. A view not answered in time names none; a reader that must
+/// tell that from holding none reads [`open_under`].
 #[must_use]
 pub fn held_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String> {
-    let views = reads.views();
+    let views = reads.views().unwrap_or_default();
     views
         .into_keys()
         .filter(|actor| actor.starts_with(start))
@@ -143,7 +167,7 @@ pub fn held_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String> 
 }
 
 /// The actors the store has an owner record for, whose names start with this. A listing that failed names none, and
-/// so settles nothing for whoever asked it to wait for them: see [`standing`].
+/// so settles nothing for whoever asked it to wait for them.
 #[must_use]
 pub fn stored_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String> {
     let keys = listed(reads, &actor_prefix(start));
@@ -199,46 +223,11 @@ pub fn newest_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Option<Vec
             | Response::Contended
             | Response::Listed { .. }
             | Response::Deleted
-            | Response::Failed(_) => return None,
+            | Response::Failed(_)
+            | Response::Refused(_) => return None,
         }
     }
     Some(found)
-}
-
-/// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
-#[must_use]
-pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
-    let asked = reads.of_store(Operation::get(owner_key(actor)));
-    let Some(read) = asked.map(Response::object::<Owner>) else {
-        return Standing::Older;
-    };
-    let owner = match read {
-        Ok(Some((owner, _))) => owner,
-        Ok(None) => return Standing::Clean,
-        Err(_) => return Standing::Older,
-    };
-    if owner.holder.is_none() {
-        return Standing::Clean;
-    }
-    // By the owner record, not by what is in memory: an actor put out idle or to make room keeps its record naming this
-    // life, and a claim only moves its epoch on, so a snapshot under the epoch the record names now was stored by this
-    // life's latest claim (a production node, 30 November: read by memory, every actor put out read older and was loaded again).
-    if owner.holder != reads.life() {
-        return Standing::Older;
-    }
-    let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
-    if listed(reads, &epoch_files)
-        .iter()
-        .any(|key| key.ends_with(".snapshot"))
-    {
-        return Standing::Stored;
-    }
-    let holds = reads.view_of(actor).and_then(|view| view.activation);
-    if holds.is_some_and(|held| held.epoch == owner.epoch) {
-        Standing::Claimed
-    } else {
-        Standing::Older
-    }
 }
 
 /// Every key under this, page by page, as far as the store answers.

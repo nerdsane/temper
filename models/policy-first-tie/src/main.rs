@@ -23,6 +23,7 @@ use temper_ir::limits::Count;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::asked::{AskedAnswer, AskedMove};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, Authorizer};
@@ -294,6 +295,10 @@ fn sent(r: &Request) -> MoveRequest {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        // A plain move by a verified person: no role cap, nothing asked beyond its input.
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -437,7 +442,7 @@ impl Real {
     }
 
     fn read(&mut self, caller: Caller) -> Result<ReadOutcome, String> {
-        let body = ReadRequest { record: name(RECORD), id: id(ID), principal: principal(caller) }.to_bytes().map_err(|why| format!("{why:?}"))?;
+        let body = ReadRequest { record: name(RECORD), id: id(ID), principal: principal(caller), under: 0 }.to_bytes().map_err(|why| format!("{why:?}"))?;
         let mut rows = self.rows.clone();
         let reply = self.machine.ask(&body, &mut rows).map_err(|why| format!("the machine could not read for {caller:?}: {why:?}"))?;
         Ok(read_outcome("", CallEnded::Replied(&reply)))

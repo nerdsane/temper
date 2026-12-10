@@ -23,6 +23,24 @@ use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply,
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_list, put_text, write};
 
+/// How many buckets a record actor's dedup entries past its checkpoint are kept in, one row each: at 80,000 keys in the
+/// window, about 80 to a row, so a lookup reads one row of a few KiB and never the whole index (focus, Forum
+/// a Forum post). On 4 December a MemberActivityDay record's 82,933 entries made a 12.35 MB checkpoint that every
+/// move decoded, 674 ms each.
+pub const DEDUP_BUCKETS: u64 = 1024;
+
+/// The bucket this key's entry is kept in: the first eight bytes of the SHA-256 of its encoding, as a number, modulo
+/// [`DEDUP_BUCKETS`], so every build, platform and simulation puts it in the same one.
+pub fn bucket_of(key: &CommitKey) -> Result<u64, MachineError> {
+    let mut fed = Vec::new();
+    key.put(&mut fed)?;
+    let digest = sha256(&fed).0;
+    let first = digest.first_chunk::<8>().copied().unwrap_or_default();
+    u64::from_be_bytes(first)
+        .checked_rem(DEDUP_BUCKETS)
+        .ok_or_else(|| MachineError(String::from("no dedup buckets")))
+}
+
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
     Ok(first_inside(now, HISTORY_WINDOW.value().0)?)
@@ -210,10 +228,12 @@ pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Val
     Ok(sha256(&fed).0.to_vec())
 }
 
-/// A request's digest: its set, its record and its params, as [`params_digest`] takes them, and an upload's stored bytes,
-/// so that other bytes under its key are another request, a conflict (S-READ-08). Only a request has one.
+/// A request's digest: its set, its record and its params as asked (`MoveRequest::asked`, else its input), as
+/// [`params_digest`] takes them, and an upload's stored bytes, so that other bytes under its key are another request, a
+/// conflict (S-READ-08). Only a request has one.
 pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
-    let params = params_digest(&request.set, &request.record, &request.input)?;
+    let asked = request.asked.as_deref().unwrap_or(&request.input);
+    let params = params_digest(&request.set, &request.record, asked)?;
     let Some(blob) = &request.stored_bytes else {
         return Ok(params);
     };

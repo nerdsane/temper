@@ -29,6 +29,9 @@ pub enum NodeAsk {
     /// The simulation program's answer to the ask's body (S-READ-10), which the node runs apart from every serving
     /// process (`ShellsNode::simulate`).
     Simulate,
+    /// Reads and hashes a streamed `PUT /$value` upload body up to its field budget without buffering it in memory
+    /// (S-READ-08, `ShellsNode::read_upload`).
+    ReadUpload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +138,10 @@ pub struct TenantAsked {
 pub struct Waiting {
     pub(crate) request: ApiRequest,
     /// The apps it reads, by the prefix of their actors' names.
-    pub(crate) apps: Vec<String>,
+    apps: Vec<String>,
+    /// The apps whose control actors its node asks while it is held: the one app's whose status it waits on, and none
+    /// for the list, as a read of it asks none (`reported`).
+    pub(crate) asked: Vec<String>,
     logs: Vec<String>,
 }
 
@@ -157,8 +163,6 @@ impl Waiting {
 pub struct Pointing {
     reading: Box<Reading>,
     nodes: Vec<NodeReport>,
-    pointers: Vec<(String, Serving)>,
-    left: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,7 +170,7 @@ pub enum StatusAt {
     Tenants(StatusAsked),
     AppsOf(TenantAsked),
     Reports(Box<Reading>),
-    Pointers(Box<Pointing>),
+    Pointer(Box<Pointing>),
     Change(Waiting),
 }
 
@@ -175,7 +179,7 @@ impl StatusAt {
         match self {
             Self::Reports(_) => Some(NodeAsk::Reports),
             Self::Change(_) => Some(NodeAsk::Change),
-            Self::Tenants(_) | Self::AppsOf(_) | Self::Pointers(_) => None,
+            Self::Tenants(_) | Self::AppsOf(_) | Self::Pointer(_) => None,
         }
     }
 }
@@ -292,41 +296,27 @@ fn heard_apps(mut at: TenantAsked, reply: Option<PlatformReply>) -> Turn {
 }
 
 pub fn heard(at: StatusAt, reply: Option<&[u8]>) -> Turn {
-    if let StatusAt::Pointers(pointing) = at {
-        return heard_pointer(pointing, reply.and_then(|bytes| ControlReply::from_bytes(bytes).ok()));
+    if let StatusAt::Pointer(pointing) = at {
+        let reply = reply.and_then(|bytes| ControlReply::from_bytes(bytes).ok());
+        return heard_pointer(&pointing, reply);
     }
     let reply = reply.and_then(|bytes| PlatformReply::from_bytes(bytes).ok());
     match at {
         StatusAt::Tenants(asked) => heard_tenants(asked, reply),
         StatusAt::AppsOf(at) => heard_apps(at, reply),
-        StatusAt::Reports(_) | StatusAt::Pointers(_) | StatusAt::Change(_) => done(unavailable()),
+        StatusAt::Reports(_) | StatusAt::Pointer(_) | StatusAt::Change(_) => done(unavailable()),
     }
 }
 
-fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Turn {
-    let asked = pointing.left.pop();
-    match (asked, reply) {
-        (Some(actors), Some(ControlReply::Pointer { bundle, position })) => {
-            let adopted = Serving {
-                bundle,
-                control_position: position,
-            };
-            pointing.pointers.push((actors, adopted));
-        }
-        _ => return done(unavailable()),
-    }
-    next_pointer(pointing)
-}
-
-fn next_pointer(pointing: Box<Pointing>) -> Turn {
-    let Some(actors) = pointing.left.last() else {
-        return answered(&pointing.reading, &pointing.nodes, &pointing.pointers);
-    };
-    let Ok(body) = ControlRequest::Adopted.to_bytes() else {
+fn heard_pointer(pointing: &Pointing, reply: Option<ControlReply>) -> Turn {
+    let Some((bundle, position)) = reply.as_ref().and_then(ControlReply::pointer_named) else {
         return done(unavailable());
     };
-    let control = format!("{actors}{CONTROL_ACTOR}");
-    status_ask(&control, body, StatusAt::Pointers(pointing))
+    let adopted = Serving {
+        bundle: bundle.to_owned(),
+        control_position: position,
+    };
+    answered(&pointing.reading, &pointing.nodes, Some(&adopted))
 }
 
 fn list_of(items: impl IntoIterator<Item = String>) -> String {
@@ -387,17 +377,11 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     ));
     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
-    // How the answering node looks at an older life of it for this app (S-EVOLVE-03): null until it was asked a
-    // deploy's answer, and `left` "not listed" until a listing of the app came back whole.
+    // How the answering node's wait for an older life of it stands for this app (S-EVOLVE-03): null until it was asked
+    // a deploy's answer, then how long until no older write can land, and the older work it waits on.
     let older_life = |look: OlderLife| {
         written(&[
-            (
-                "left",
-                look.left.map_or_else(|| quoted("not listed"), |left| left.to_string()),
-            ),
-            ("claimed", look.claimed.to_string()),
-            ("older", look.older.to_string()),
-            ("looking", look.looking.to_string()),
+            ("left_ms", look.left_ms.to_string()),
             ("older_work", look.older_work.to_string()),
         ])
     };
@@ -408,18 +392,16 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
 fn fields_of_status(
     reading: &Reading,
     nodes: &[NodeReport],
-    pointers: &[(String, Serving)],
+    adopted: Option<&Serving>,
 ) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
-    let named = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors);
-    let pointer_of = |app: &ListedApp| named(app).map(|(_, adopted)| adopted);
-    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
-            Some(app) => Ok(read(app)),
+            Some(app) => Ok(app_fields(app, &reading_of(&app.actors, nodes, adopted))),
             None if reading.unread.is_empty() => Err(of_platform(&PlatformRefusal::NoSuch)),
             None => Err(unavailable()),
         };
     }
+    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, None));
     let apps = reading.apps.iter().map(|app| written(&read(app)));
     let each_node = nodes.iter().map(|node| {
         node_written(&NodeCommit {
@@ -442,33 +424,41 @@ fn waiting_on(reading: &Reading) -> Waiting {
         return Waiting {
             request,
             apps: vec![app.actors.clone()],
+            asked: vec![app.actors.clone()],
             logs: vec![app.log.clone()],
         };
     }
     Waiting {
         request,
         apps: reading.apps.iter().map(|app| app.actors.clone()).collect(),
+        asked: Vec::new(),
         logs: reading.logs.clone(),
     }
 }
 
+/// Once the nodes have said what they hold: a read of one app no node holds asks its control actor what its node has
+/// adopted (decision 198 (d)), which takes up that actor. A read of the list asks none, so it waits for no take-up,
+/// however many of its apps no node holds, as after a restart (DST-FINDINGS 308).
 pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     let mut nodes = nodes.to_vec();
     nodes.sort_by_key(|node| node.node);
-    let read = |app: &&ListedApp| reading.asked.app.is_none_or(|wanted| app.app == wanted);
-    let held_by_none = |app: &&ListedApp| !nodes.iter().any(|node| holds_any_of(node, &app.actors));
-    let unheld = reading.apps.iter().filter(read).filter(held_by_none);
-    let left = unheld.map(|app| app.actors.clone()).collect();
-    next_pointer(Box::new(Pointing {
+    let one = reading.apps.iter().find(|app| Some(app.app) == reading.asked.app);
+    let Some(unheld) = one.filter(|app| !nodes.iter().any(|node| holds_any_of(node, &app.actors))) else {
+        return answered(reading, &nodes, None);
+    };
+    let Ok(body) = ControlRequest::Adopted.to_bytes() else {
+        return done(unavailable());
+    };
+    let control = format!("{}{CONTROL_ACTOR}", unheld.actors);
+    let pointing = Box::new(Pointing {
         reading: Box::new(reading.clone()),
         nodes,
-        pointers: Vec::new(),
-        left,
-    }))
+    });
+    status_ask(&control, body, StatusAt::Pointer(pointing))
 }
 
-fn answered(reading: &Reading, nodes: &[NodeReport], pointers: &[(String, Serving)]) -> Turn {
-    let mut fields = match fields_of_status(reading, nodes, pointers) {
+fn answered(reading: &Reading, nodes: &[NodeReport], adopted: Option<&Serving>) -> Turn {
+    let mut fields = match fields_of_status(reading, nodes, adopted) {
         Ok(fields) => fields,
         Err(refused) => return done(refused),
     };

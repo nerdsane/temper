@@ -14,7 +14,7 @@
 # covers = ["B-04"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/explorer", "proofs/budget", "proofs/checker", "checks/admission-binary", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["checks/explorer", "checks/vacuity-and-seeds/read-inputs.qnt", "proofs/budget", "proofs/checker", "checks/admission-binary", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 tools="${TEMPER_V2_SOLVERS:-}"
 if [ -z "$tools" ]; then

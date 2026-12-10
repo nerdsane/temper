@@ -34,6 +34,9 @@ pub enum ModuleForm {
     /// Signs one call to the destination that names it, at send time, with that destination's keys, and touches nothing
     /// else (S-DOOR-10): its input is [`signing_input`] and its answer the request to send.
     Signing,
+    /// Verifies one delivery to the inbound route that names it, with that route's keys, and touches nothing else
+    /// (S-DOOR-05, decision 224): its input is [`verifying_input`] and its answer [`verifying_answer`].
+    Verifying,
 }
 
 /// One constraint a rule uses, over the module's answer, which `answer` holds. By default a guard at the
@@ -79,6 +82,27 @@ pub fn signing_input() -> Type {
     ])
 }
 
+/// What a verifying module is handed: the inbound HTTP delivery, its route's plain parameters, the values of its
+/// route's present keys by handle, and the node's current time in milliseconds since the Unix epoch.
+pub fn verifying_input() -> Type {
+    record([
+        ("request", http_request()),
+        ("params", params()),
+        ("secrets", Type::Map(Box::new(Type::Text), Box::new(Type::Bytes))),
+        ("now", Type::Time),
+    ])
+}
+
+/// What a verifying module answers: `Refused`, `Verified` (no timestamp freshness check), or `VerifiedAt(Time)` (the
+/// signed timestamp in milliseconds since the Unix epoch, which the kernel checks against `HOOK_FRESHNESS`).
+pub fn verifying_answer() -> Type {
+    let mut variants = SortedMap::default();
+    variants.insert(Name::of_the_library("Refused"), None);
+    variants.insert(Name::of_the_library("Verified"), None);
+    variants.insert(Name::of_the_library("VerifiedAt"), Some(Type::Time));
+    Type::Sum(variants)
+}
+
 /// A record type of these fields.
 fn record<const N: usize>(fields: [(&'static str, Type); N]) -> Type {
     let mut made = SortedMap::default();
@@ -94,6 +118,7 @@ impl ModuleForm {
     pub fn fixed_types(&self) -> Option<(Type, Type)> {
         match self {
             ModuleForm::Signing => Some((signing_input(), http_request())),
+            ModuleForm::Verifying => Some((verifying_input(), verifying_answer())),
             ModuleForm::Pure | ModuleForm::Calling { .. } => None,
         }
     }

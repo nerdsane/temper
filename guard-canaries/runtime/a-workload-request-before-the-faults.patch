@@ -4,10 +4,10 @@
 # (`scheduled_step`). checks/60-no-phase-without-faults runs it on storm seed 0.
 # expect: an ask entered a node before the faults began, by the scheduler's draw of the workload: Counter-r0
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
-index 85f79700a..648c53580 100644
+index b3ee6098a6..852f002692 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
-@@ -429,6 +429,13 @@ impl Judge {
+@@ -936,6 +936,13 @@ impl Judge {
  }
  
  impl Scenario for Judge {
@@ -18,6 +18,6 @@ index 85f79700a..648c53580 100644
 +        })
 +    }
 +
-     /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
-     /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
-     /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
+     fn caps(&self) -> Caps {
+         self.profile
+     }

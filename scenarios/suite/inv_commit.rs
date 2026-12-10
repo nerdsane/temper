@@ -719,7 +719,8 @@ pub struct ARepeatGetsItsFirstReceipt {
 }
 
 /// A caller's write, as S-COMMIT-03 compares a repeat with it: its action, by its record type and name, the record it
-/// moves, its principal and its input.
+/// moves, its principal and its input as asked: the input the door says it was asked (`MoveRequest::asked`), each
+/// person it names by subject in an input not typed `User` standing as their id, or the input where it says none.
 #[derive(Clone, Debug, PartialEq)]
 struct KeyedWrite {
     set: Name,
@@ -909,7 +910,7 @@ fn receipt_of(heard: &Heard) -> Option<(u64, KeyedWrite, String)> {
         action: asked.action,
         record: asked.record,
         principal: asked.principal,
-        input: asked.input,
+        input: asked.asked.unwrap_or(asked.input),
     };
     Some((position, write, asked.key))
 }
@@ -927,7 +928,7 @@ fn a_reuse_of(one: &Heard, first: &BTreeMap<(String, String), (u64, KeyedWrite)>
         action: asked.action,
         record: asked.record,
         principal: asked.principal,
-        input: asked.input,
+        input: asked.asked.unwrap_or(asked.input),
     };
     first
         .get(&(one.actor.clone(), asked.key))

@@ -1,5 +1,8 @@
 'Link.accepted_proof_means_the_question_is_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.accepted_proofs_mean_the_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Link.accepted_proof_with_distinct_means_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Link.accepted_proofs_with_distinct_mean_the_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Link.distinctLiterals_hold' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.eval_print' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.Example.sameAmount_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.Billing.paid_is_never_negative' depends on axioms: [propext, Classical.choice, Quot.sound]

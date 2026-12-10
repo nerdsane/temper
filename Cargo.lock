@@ -3428,6 +3428,7 @@ version = "0.1.0"
 dependencies = [
  "temper-ir",
  "temper-kernel",
+ "temper-load",
 ]
 
 [[package]]
@@ -3435,7 +3436,7 @@ name = "temper-check"
 version = "0.1.0"
 dependencies = [
  "temper-ir",
- "temper-quint",
+ "temper-load",
  "temper-step",
 ]
 
@@ -3485,6 +3486,15 @@ dependencies = [
  "chacha20poly1305",
  "p256",
  "temper-ir",
+ "temper-step",
+]
+
+[[package]]
+name = "temper-load"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-quint",
  "temper-step",
 ]
 
@@ -3545,7 +3555,10 @@ dependencies = [
  "temper-sim",
  "temper-simulate",
  "temper-step",
+ "temper-stores",
  "temper-wasm",
+ "temperd-dst",
+ "temperd-execution",
 ]
 
 [[package]]
@@ -3562,6 +3575,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-load",
  "temper-wasm",
  "temperd-runtime",
  "temperd-s3",
@@ -3580,7 +3594,9 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-load",
  "temper-policy",
+ "temper-simulate",
  "temper-step",
  "temper-wasm",
  "temperd-dst",
@@ -3614,6 +3630,7 @@ dependencies = [
  "temper-api",
  "temper-ir",
  "temper-kernel",
+ "temper-load",
  "temper-policy",
  "temper-step",
  "temper-wasm",
@@ -3632,6 +3649,14 @@ dependencies = [
 name = "temper-step"
 version = "0.1.0"
 dependencies = [
+ "temper-ir",
+]
+
+[[package]]
+name = "temper-stores"
+version = "0.1.0"
+dependencies = [
+ "temper-io",
  "temper-ir",
 ]
 
@@ -3698,6 +3723,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "temper-ir",
  "temper-sdk",
  "temperd-probe",
 ]
@@ -3721,6 +3747,7 @@ version = "0.1.0"
 dependencies = [
  "http 1.5.0",
  "rustls 0.23.46",
+ "temper-sdk",
  "temperd-execution",
  "temperd-messaging",
  "temperd-ownership",
@@ -3737,7 +3764,9 @@ dependencies = [
 name = "temperd-s3"
 version = "0.1.0"
 dependencies = [
+ "aws-runtime",
  "aws-sdk-s3",
+ "aws-sigv4",
  "temperd-ownership",
 ]
 

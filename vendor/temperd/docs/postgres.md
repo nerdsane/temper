@@ -97,7 +97,7 @@ The simulator never runs the SQL. The contract scripts tie the two together by r
 
 The Postgres store is made by one constructor that takes a database URL and the commit setting. The crate sets the commit setting on each connection it opens, so no server configuration changes. The pool has a fixed number of connections, `CONNECTIONS`, which is 8 and is to be tuned. Every connection asks for a server that takes writes. **Connections are not encrypted**: the crate has no TLS (transport encryption) library. `target()` gives the host and port for messages, never the password, `commit()` the setting, and `session_commit()` reads it back from a live session.
 
-The two example apps, `apps/bank` and `apps/bank-actor`, take three flags:
+The two example apps, `apps/bank` and `apps/bank-actor` (removed from temper-v2's vendored copy on 1 December 2026), take three flags:
 
 | Flag | Values | Default |
 | --- | --- | --- |

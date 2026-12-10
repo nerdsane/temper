@@ -59,7 +59,13 @@ const REACHED: [&str; 37] = [
 /// mean a bug (a regressing TXID); the engine evicts only idle actors, and its uploader
 /// is free whenever its capturer runs. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 19] = [
+const NEVER_TAKEN: [&str; 21] = [
+    // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
+    // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
+    // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.
+    "ownership: startup probe failed",
+    "ownership: lease read failed at startup",
+    "ownership: the store refused the startup check for good",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
     "ownership: epoch exhausted",
@@ -73,7 +79,6 @@ const NEVER_TAKEN: [&str; 19] = [
     "ownership: give-up read-back retried",
     "ownership: give-up write could not be confirmed",
     // Rare, not unreachable: 4 of 2,000 seeds take it. See `soak-execution`.
-    "ownership: handoff write conflicted",
     "storage: listing held an unknown name",
     "storage: a listed object was gone",
     "storage: a file waited behind an upload",

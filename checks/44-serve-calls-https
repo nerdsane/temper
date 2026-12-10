@@ -47,6 +47,7 @@ mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/n
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf"
     openssl rand -hex 32 >"$keys/root")
 read -r ox oy < <($token key "$keys/operator.pem")

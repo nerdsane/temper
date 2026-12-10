@@ -53,5 +53,8 @@ timers | INVARIANT=witness_a_cancel_stops_a_due_timer | witness_a_cancel_stops_a
 timers | INVARIANT=witness_a_replace_races_a_fire | witness_a_replace_races_a_fire | 16 states of trace
 timers | INVARIANT=witness_a_second_fire_is_written_and_stays_hidden | witness_a_second_fire_is_written_and_stays_hidden | 17 states of trace
 timers | INVARIANT=witness_a_give_up_follows_a_takeover | witness_a_give_up_follows_a_takeover | 21 states of trace
+timers | HOLD_FROM=1 SERVE_AT=2 PROPERTY=every_timer_ends_under_a_fair_schedule | nothing | 109890 states, depth 35
+timers | HOLD_FROM=1 SERVE_AT=2 REMOVED=HOLD-WAITS | no_fire_while_held | 11 states of trace
+timers | HOLD_FROM=1 SERVE_AT=2 INVARIANT=witness_a_timer_due_while_held_fires_once_served | witness_a_timer_due_while_held_fires_once_served | 12 states of trace
 log_port | NODES={0,1} KEYS={0} MAX_DROPS=0 MAX_UNLOADS=0 | nothing | 22046 states, depth 24
 timers_port | WORKLOAD="arm" MAX_FAILURES=0 | nothing | 19134 states, depth 28

@@ -40,6 +40,7 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
+use crate::caller::CauseStanding;
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
@@ -49,11 +50,11 @@ use crate::commit::{
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::effects::{put_input, read_input};
 use crate::facts::{
-    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
-    Registered, SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, ClaimableRoles, Fact, IssuerUrl, KeySet, NodeCertificate, Person,
+    ReadableName, Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
-use crate::log::{Reader, commit_rows, feed, put_option, put_text, read_value, write_value};
+use crate::log::{Reader, commit_rows, commit_rows_from, feed, log_key, put_option, put_text, read_value, write_value};
 use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
 use crate::policy::AuthorizerFactory;
@@ -80,6 +81,10 @@ pub mod field {
     pub const MANAGES_APPS: &str = "manages_apps";
     /// The agent types a binding lets a verified claim name (S-AUTH-08).
     pub const AGENT_KINDS: &str = "agent_kinds";
+    /// The binding's mark that every credential verified against it says its cap, the claim `only_roles`, and the roles
+    /// that claim may name, a list kept apart from its agent kinds (S-AUTH-08). Only `set_cap` sets them, never a bind.
+    pub const CAP_REQUIRED: &str = "cap_required";
+    pub const CLAIMABLE_ROLES: &str = "claimable_roles";
     /// The position in the cluster's log of the claim a binding commits under.
     pub const CLAIM_POSITION: &str = "claim_position";
     pub const TENANT: &str = "tenant";
@@ -158,6 +163,10 @@ pub enum PlatformAction {
     /// The platform sets a binding's agent kinds to the list it names, whole, so a kind can be added or taken away
     /// (S-AUTH-08). Its keys, marks and app are kept.
     SetAgentKinds,
+    /// The platform sets a binding's cap, whole: whether every credential on it must say one, and the roles one may
+    /// claim (S-AUTH-08). Its keys, marks, kinds and app are kept. A bind never sets it, so a release that has no such
+    /// move can't read a log a cap is in and ignore the cap: it refuses the whole log.
+    SetCap,
     ReadBinding,
     RecordIdentity,
     ReadIdentity,
@@ -190,7 +199,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -200,6 +209,7 @@ impl PlatformAction {
         Self::BindIssuer,
         Self::RotateKeys,
         Self::SetAgentKinds,
+        Self::SetCap,
         Self::ReadBinding,
         Self::RecordIdentity,
         Self::ReadIdentity,
@@ -235,6 +245,7 @@ impl PlatformAction {
             Self::BindIssuer => "bind_issuer",
             Self::RotateKeys => "rotate_keys",
             Self::SetAgentKinds => "set_agent_kinds",
+            Self::SetCap => "set_cap",
             Self::ReadBinding => "read_binding",
             Self::RecordIdentity => "record_identity",
             Self::ReadIdentity => "read_identity",
@@ -660,6 +671,7 @@ impl Log<'_> {
             PlatformAction::BindIssuer
             | PlatformAction::RotateKeys
             | PlatformAction::SetAgentKinds
+            | PlatformAction::SetCap
             | PlatformAction::ReadBinding
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
@@ -684,7 +696,7 @@ impl Log<'_> {
 }
 
 /// A log's rows, folded: everything a decision on this log reads.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Facts {
     next_position: u64,
     last_time: Option<Time>,
@@ -708,7 +720,35 @@ impl Facts {
     /// rows before it.
     fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = Self::default();
-        for (_, row) in commit_rows(txn)? {
+        facts.fold_rows(commit_rows(txn)?)?;
+        Ok(facts)
+    }
+
+    /// The log as this transaction sees it, from what an earlier request of this holder folded when the last row it
+    /// folded is still the log's row there, so a request folds only the rows committed since and not the log's whole
+    /// history (on 4 December Rita's node's tenant log held 3,900 commits, folded again for every request). A log only
+    /// grows, and each row carries the chain's head, so that row being the same says every row before it is. Anything
+    /// else, or nothing kept, folds the whole log.
+    fn folded_on(kept: Option<Self>, txn: &mut impl Txn) -> Result<Self, MachineError> {
+        let mut facts = match kept {
+            Some(kept) if kept.ends_the_log_of(txn)? => kept,
+            _ => Self::default(),
+        };
+        facts.fold_rows(commit_rows_from(facts.next_position, txn)?)?;
+        Ok(facts)
+    }
+
+    /// Whether the last row this folded is the log's row at its position in this transaction.
+    fn ends_the_log_of(&self, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        let Some(last) = self.next_position.checked_sub(1) else {
+            return Ok(true);
+        };
+        Ok(txn.get(&log_key(last))?.as_ref() == self.rows.get(&last))
+    }
+
+    fn fold_rows(&mut self, rows: Vec<crate::Row>) -> Result<(), MachineError> {
+        let facts = self;
+        for (_, row) in rows {
             let commit = CommitRecord::from_row(&row)?;
             facts.next_position = commit
                 .position
@@ -748,7 +788,7 @@ impl Facts {
             facts.rows.insert(commit.position, row);
             facts.receipts.entry(commit.key.clone()).or_insert(commit);
         }
-        Ok(facts)
+        Ok(())
     }
 
     fn fact(&self, kind: &str, id: &OpaqueId) -> Option<&Fields> {
@@ -796,15 +836,20 @@ enum Standing<'a> {
 
 impl<'a> Standing<'a> {
     fn of(request: &'a PlatformRequest, facts: &Facts) -> Self {
-        let principal = &request.principal;
         let under = request.verified_under.as_ref().and_then(|pair| facts.binding(pair));
+        Self::under(&request.principal, request.verified_under.is_some(), under)
+    }
+
+    /// Who this principal is here, verified under a pair (`verified`) whose binding this log holds as `under`, or under
+    /// none: the one rule a platform request and a move's cause are both read by (S-AUTH-02, [`cause_standing`]).
+    fn under(principal: &'a Principal, verified: bool, under: Option<&Fields>) -> Self {
         let marked = |word| under.is_some_and(|binding| is_set(binding, word));
         // A pair bound to one app is good for that app, and can't make or change an app (S-AUTH-02).
         if under.is_some_and(|binding| field_in(binding, field::APP).is_some()) {
             return Self::Other;
         }
         match (principal.kind(), principal.acting_for()) {
-            (CallerKind::Platform, None) if request.verified_under.is_none() => Self::Platform,
+            (CallerKind::Platform, None) if !verified => Self::Platform,
             (CallerKind::Person, None) if marked(field::SIGNS_PEOPLE_IN) => Self::Person(principal.id()),
             (CallerKind::AgentForPerson, Some(person)) if marked(field::MANAGES_APPS) => Self::AgentFor(person),
             (
@@ -819,6 +864,14 @@ impl<'a> Standing<'a> {
         }
     }
 
+    /// Whether this caller may change an app itself: the one rule a move's cause is kept by ([`cause_standing`]).
+    const fn cause_standing(self) -> CauseStanding {
+        match self {
+            Self::Platform | Self::Person(_) | Self::AgentFor(_) => CauseStanding::MayChangeApps,
+            Self::Other => CauseStanding::MayNot,
+        }
+    }
+
     /// The person behind this caller, who owns what this caller makes.
     const fn person(self) -> Option<&'a OpaqueId> {
         match self {
@@ -826,6 +879,25 @@ impl<'a> Standing<'a> {
             Self::Platform | Self::Other => None,
         }
     }
+}
+
+/// Whether this principal, verified under a pair (`verified`) whose binding is `under`, or under none, may change an
+/// app itself: the platform's own caller, a person under a binding that signs people in, or an agent under one that
+/// manages apps, never under a pair bound to one app (S-AUTH-02). A direct change of a grant asks exactly this of the
+/// tenant's log (`ReadAppToChange`), and a move's commit keeps it, so a grant its follow-on gives or takes is decided as
+/// its cause's own direct change would be (S-POLICY-09). A caller hired for only some roles (`only_roles`, S-AUTH-08)
+/// changes no app, directly or through what its moves set going, so it may not, whatever its binding's marks: the same
+/// rule the API's door applies to its direct changes, decided here for its follow-ons.
+pub(crate) fn cause_standing(
+    principal: &Principal,
+    verified: bool,
+    under: Option<&Fields>,
+    only_roles: Option<&[Name]>,
+) -> CauseStanding {
+    if only_roles.is_some() {
+        return CauseStanding::MayNot;
+    }
+    Standing::under(principal, verified, under).cause_standing()
 }
 
 /// Who may ask what of a platform log, the one closed table (S-LOG-11, S-TENANT-09). A row may leave more to its
@@ -846,6 +918,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::BindIssuer
         | PlatformAction::RotateKeys
         | PlatformAction::SetAgentKinds
+        | PlatformAction::SetCap
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
@@ -1248,6 +1321,8 @@ impl Asked<'_> {
             signs_people_in,
             manages_apps,
             agent_kinds,
+            cap_required: false,
+            claimable_roles: None,
             app: app.map(bound_to).transpose()?,
         };
         Ok(Decided::Moved {
@@ -1286,6 +1361,28 @@ impl Asked<'_> {
         let agent_kinds = AgentKinds::of(kinds)?;
         Ok(Decided::moved(vec![Fact::Binding(Binding {
             agent_kinds: Some(agent_kinds),
+            ..Binding::held(binding)?
+        })]))
+    }
+
+    /// The binding with its cap as named, whole: whether it requires one, and the roles a cap may claim, its keys, marks,
+    /// kinds and app as they were. From then on every credential verified against a binding that requires a cap says
+    /// one, of roles on its list, and one that says a cap under a binding that requires none is refused (S-AUTH-08).
+    fn set_cap(&self) -> Result<Decided, PlatformRefusal> {
+        let [issuer, audience, required, roles] = taken(
+            self.request,
+            [
+                field::ISSUER,
+                field::AUDIENCE,
+                field::CAP_REQUIRED,
+                field::CLAIMABLE_ROLES,
+            ],
+        )?;
+        let (_, binding) = self.the_binding(issuer, audience)?;
+        let (cap_required, claimable_roles) = (a_mark(Some(required))?, ClaimableRoles::of(roles)?);
+        Ok(Decided::moved(vec![Fact::Binding(Binding {
+            cap_required,
+            claimable_roles: Some(claimable_roles),
             ..Binding::held(binding)?
         })]))
     }
@@ -1633,6 +1730,7 @@ impl Asked<'_> {
             PlatformAction::BindIssuer => self.bind_issuer(),
             PlatformAction::RotateKeys => self.rotate_keys(),
             PlatformAction::SetAgentKinds => self.set_agent_kinds(),
+            PlatformAction::SetCap => self.set_cap(),
             PlatformAction::ReadBinding => self.read_binding(),
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
@@ -1698,6 +1796,8 @@ pub struct PlatformMachine {
     /// What that start read through its transaction, which its node reports.
     read_by_start: StartRead,
     apps: ServedMachine,
+    /// The platform log as the last request here folded it, which the next request folds on from (`Facts::folded_on`).
+    folded: Option<Facts>,
 }
 
 impl Default for PlatformMachine {
@@ -1707,6 +1807,7 @@ impl Default for PlatformMachine {
             read_at_start: Ok(ReadAnswer::Absent),
             read_by_start: StartRead { rows: 0, bytes: 0 },
             apps: ServedMachine::empty(),
+            folded: None,
         }
     }
 }
@@ -1806,6 +1907,7 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        self.folded = None;
         Ok(())
     }
 
@@ -1816,6 +1918,7 @@ impl ActorMachine for PlatformMachine {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
         }
+        self.folded = None;
         let read = PlatformRequest {
             key: key_named(START_READ),
             action: PlatformAction::ReadPlatformIssuer,
@@ -1933,9 +2036,9 @@ impl ActorMachine for PlatformMachine {
             return app.handle(request, txn);
         }
         let request = PlatformRequest::from_bytes(request)?;
+        let facts = Facts::folded_on(self.folded.take(), txn)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
-        let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
         // The set its commit names, which its repeat is digested under too, so every try under a key is one write.
@@ -1967,6 +2070,7 @@ impl ActorMachine for PlatformMachine {
             who: Standing::of(&request, &facts),
             epoch: txn.epoch(),
         };
+        let standing = asked.who.cause_standing();
         let reply = match asked.decide() {
             Err(reason) => PlatformReply::Refused { reason, read },
             Ok(Decided::Found(fact)) => PlatformReply::Found { read, fact },
@@ -1986,6 +2090,9 @@ impl ActorMachine for PlatformMachine {
                     trace_context: Vec::new(),
                     platform_positions: read.clone(),
                     stored_bytes: None,
+                    only_roles: None,
+                    standing,
+                    asked: None,
                 };
                 let time = commit_time_after(facts.last_time.as_ref(), txn.now());
                 // A platform log runs under no bundle and no control actor, so its commits name neither.
@@ -2002,7 +2109,9 @@ impl ActorMachine for PlatformMachine {
                 }
             }
         };
-        reply.naming_its_head(txn)
+        let answer = reply.naming_its_head(txn);
+        self.folded = Some(facts);
+        answer
     }
 
     /// A platform log arms no timer.
@@ -2010,6 +2119,13 @@ impl ActorMachine for PlatformMachine {
         match self.of_an_app() {
             Some(app) => app.on_timer(timer, txn),
             None => Ok(()),
+        }
+    }
+
+    fn waits_while_held(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.waits_while_held(timer, txn),
+            None => Ok(false),
         }
     }
 

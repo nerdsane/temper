@@ -14,7 +14,7 @@
 //! out held stays in the store's files of the transactions that wrote them, which the runtime keeps; history reads say
 //! where the log now starts (S-READ-05).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -23,30 +23,70 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::App;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use super::{ArmedTimer, CommitKey, CommitRecord, LogSoFar, RefusedFor, delivery::Pending, under_this_bundle_fields};
-use crate::MachineError;
+use super::{
+    ArmedTimer, CommitKey, CommitRecord, LogSoFar, RefusedFor, converter_of, delivery::Pending,
+    under_this_bundle_fields,
+};
 use crate::chain::chain_head;
 use crate::claims::ClaimsSoFar;
-use crate::dedup::{DedupEntry, Settled, window_opens};
+use crate::dedup::{DedupEntry, Settled, bucket_of, window_opens};
 use crate::effects::EffectsSoFar;
 use crate::log::{Reader, malformed, put_bytes, put_list, put_option, put_text, read_value, write, write_value};
 use crate::module_call::CallsSoFar;
+use crate::read_models::dedup_bucket_key;
+use crate::{MachineError, Txn};
 
 /// The checkpoint a log that starts at its first commit keeps at the last of these commits, in order, folding from the
 /// first: what a check compares an actor's stored checkpoint row with, so the row is what folding the log gives and no
 /// second journal beside it (S-LOG-04).
 pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, MachineError> {
-    let mut log = LogSoFar::default();
+    let (log, last) = folded(app, commits)?;
+    let row = log.checkpoint_row(&last.commit_time, Inline::ours(), |position| head_in(commits, position))?;
+    row.map_err(no_head)
+}
+
+/// The dedup buckets the checkpoint a log that starts at its first commit keeps at the last of these commits writes,
+/// with no bucket row before it, each by its number with its row: what a check compares an actor's stored bucket rows
+/// with, so they are what folding the log gives (S-LOG-04). None in a release that keeps its entries inline.
+pub fn dedup_buckets_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<(u64, Vec<u8>)>, MachineError> {
+    dedup_buckets_after(app, None, commits, |_| Ok(None))
+}
+
+/// The same from `checkpoint`, the row of the checkpoint at the commit before the first of these if the log has one,
+/// with `existing` giving each bucket's row before them: what every checkpoint after an actor's first writes, merging
+/// into its buckets' rows, so a check can fold a log in two checkpoints and compare what they leave with one fold.
+pub fn dedup_buckets_after(
+    app: &App,
+    checkpoint: Option<&[u8]>,
+    commits: &[CommitRecord],
+    existing: impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
+) -> Result<Vec<(u64, Vec<u8>)>, MachineError> {
+    if !WRITES_DEDUP_BUCKETS {
+        return Ok(Vec::new());
+    }
+    let mut log = checkpoint.map_or_else(|| Ok(LogSoFar::default()), |row| LogSoFar::from_checkpoint(app, row))?;
     for commit in commits {
         log.fold_commit(app, commit)?;
     }
     let last = commits.last().ok_or_else(no_commit)?;
-    let row = log.checkpoint_row(&last.commit_time, |position| {
-        let at = commits.iter().find(|commit| commit.position == position);
-        at.map(|commit| commit.to_row().map(|row| chain_head(&commit.previous_hash, &row)))
-            .transpose()
-    })?;
-    row.map_err(no_head)
+    let rows = log.bucket_rows(&last.commit_time, |position| head_in(commits, position), existing)?;
+    rows.map_err(no_head)
+}
+
+/// The fold of these commits from the first, and the last of them.
+fn folded<'a>(app: &App, commits: &'a [CommitRecord]) -> Result<(LogSoFar, &'a CommitRecord), MachineError> {
+    let mut log = LogSoFar::default();
+    for commit in commits {
+        log.fold_commit(app, commit)?;
+    }
+    Ok((log, commits.last().ok_or_else(no_commit)?))
+}
+
+/// The chain head at this position, from the commit among these that holds it, if one does.
+fn head_in(commits: &[CommitRecord], position: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    let at = commits.iter().find(|commit| commit.position == position);
+    at.map(|commit| commit.to_row().map(|row| chain_head(&commit.previous_hash, &row)))
+        .transpose()
 }
 
 /// A checkpoint row read under this bundle and written again with no log beside it: the row itself, if each part of
@@ -54,7 +94,34 @@ pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, Mac
 pub fn checkpoint_again(app: &App, row: &[u8]) -> Result<Vec<u8>, MachineError> {
     let log = LogSoFar::from_checkpoint(app, row)?;
     let now = log.last_time.clone().ok_or_else(no_commit)?;
-    log.checkpoint_row(&now, |_| Ok(None))?.map_err(no_head)
+    log.checkpoint_row(&now, Inline::Kept, |_| Ok(None))?.map_err(no_head)
+}
+
+/// Whether a record actor's checkpoint writes its dedup entries into their buckets' rows (`dedup/<bucket>`) and keeps
+/// none inline. This release, the writer, does: on 4 December a MemberActivityDay record's 82,933 inline entries made a
+/// 12.35 MB checkpoint that every move decoded, 674 ms each. The release before it, the reader (429a819e4), reads an
+/// entry from either, and is live on every node, so a rollback from here lands on a release that answers every key
+/// this one stored (focus, a Forum post). False writes them inline and no bucket, as the reader does.
+pub const WRITES_DEDUP_BUCKETS: bool = true;
+
+/// What a fold gives for a checkpoint or its buckets, or the position of a dedup entry whose chain head is in no row.
+type OrNoHead<T> = Result<Result<T, u64>, MachineError>;
+
+/// Whether a checkpoint row keeps the fold's dedup entries in itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Inline {
+    /// Each entry that still answers, with its chain head: the form before [`WRITES_DEDUP_BUCKETS`], and a row read
+    /// back as it was read.
+    Kept,
+    /// None: each is in its bucket's row.
+    None,
+}
+
+impl Inline {
+    /// What this release's checkpoints keep.
+    pub(super) const fn ours() -> Self {
+        if WRITES_DEDUP_BUCKETS { Self::None } else { Self::Kept }
+    }
 }
 
 /// Why a check's checkpoint is refused, never written with an empty head: a dedup entry's commit is in no log row
@@ -84,9 +151,20 @@ fn no_commit() -> MachineError {
 /// check reads it, so it holds this release to storing one.
 pub const WRITES_CHECKPOINTS: bool = true;
 
-/// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
+/// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one. Form 2
+/// keeps each piece of pending work's cause's standing (log schema 7); form 1, which the release before wrote, is read
+/// too, its causes as ones that may not change apps.
 const fn checkpoint_form() -> u8 {
-    1
+    2
+}
+
+/// Which of the checkpoint forms this build reads a row was written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckpointForm {
+    /// [`checkpoint_form`], this build's.
+    Ours,
+    /// Form 1, before a cause's standing was kept.
+    Before,
 }
 
 impl LogSoFar {
@@ -97,6 +175,7 @@ impl LogSoFar {
     pub(super) fn checkpoint_row(
         &self,
         now: &Time,
+        inline: Inline,
         mut head_of: impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
     ) -> Result<Result<Vec<u8>, u64>, MachineError> {
         let opens = window_opens(now)?;
@@ -127,31 +206,16 @@ impl LogSoFar {
             write_u64(armed.armed_at, out);
             armed.key.put(out)
         })?;
-        let mut answering: Vec<(&DedupEntry, Vec<u8>)> = Vec::new();
-        for entry in self.seen.values().filter(|entry| entry.time >= opens) {
-            let head = self.heads.get(&entry.position).cloned();
-            let Some(head) = head.map_or_else(|| head_of(entry.position), |head| Ok(Some(head)))? else {
-                return Ok(Err(entry.position));
-            };
-            answering.push((entry, head));
-        }
-        put_list(answering, &mut out, |(entry, head), out| {
-            entry.key.put(out)?;
-            write_u64(entry.position, out);
-            put_bytes(&entry.fingerprint, out)?;
-            write(&entry.time, out)?;
-            match &entry.settled {
-                Settled::Applied => {
-                    out.push(0);
-                    Ok(())
-                }
-                Settled::Refused(why) => {
-                    out.push(1);
-                    why.write(out)
-                }
-            }?;
-            put_bytes(&head, out)
-        })?;
+        // A release that writes dedup buckets keeps no entry here: each is in its bucket's row (`bucket_rows`), so the
+        // checkpoint a move decodes stays the size of what the log holds and not of its keys.
+        let answering = match inline {
+            Inline::Kept => match self.answering_with_heads(&opens, &mut head_of)? {
+                Ok(answering) => answering,
+                Err(position) => return Ok(Err(position)),
+            },
+            Inline::None => Vec::new(),
+        };
+        put_list(answering, &mut out, |(entry, head), out| put_entry(entry, &head, out))?;
         self.claims.put(&mut out)?;
         put_list(self.pending.values(), &mut out, Pending::put)?;
         self.effects.put(&mut out)?;
@@ -163,12 +227,16 @@ impl LogSoFar {
     /// under it, with the fields it declares since and their first values, and each converter of it set again.
     pub(super) fn from_checkpoint(app: &App, row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
-        if reader.byte()? != checkpoint_form() {
-            return Err(InputError::Malformed {
-                reading: "a checkpoint's form",
+        let form = match reader.byte()? {
+            ours if ours == checkpoint_form() => CheckpointForm::Ours,
+            1 => CheckpointForm::Before,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a checkpoint's form",
+                }
+                .into());
             }
-            .into());
-        }
+        };
         let mut log = Self {
             next_position: reader.number()?,
             last_time: reader.optional(Reader::read)?,
@@ -191,10 +259,8 @@ impl LogSoFar {
             let fields = under_this_bundle_fields(app, &record, fields);
             let records = core::mem::take(&mut log.records);
             log.records = records.with_stored(&record, &id, fields);
-            for (place, converter) in app.converters.iter().enumerate() {
-                if converter.record == record && converter.from_version.as_slice() == bundle.as_bytes() {
-                    log.converts.insert((record.clone(), id.clone()), place);
-                }
+            if let Some(place) = converter_of(app, &record, &bundle) {
+                log.converts.insert((record.clone(), id.clone()), place);
             }
             log.wrote_as.insert((record.clone(), id.clone()), (bundle, named));
             log.wrote.insert((record, id), at);
@@ -210,33 +276,87 @@ impl LogSoFar {
             log.timers.insert((record, name), armed);
         }
         for _ in 0..reader.number()? {
-            let key = CommitKey::read(&mut reader)?;
-            let entry = DedupEntry {
-                key: key.clone(),
-                position: reader.number()?,
-                fingerprint: reader.bytes()?,
-                time: reader.read()?,
-                settled: if reader.present()? {
-                    Settled::Refused(RefusedFor::read(&mut reader)?)
-                } else {
-                    Settled::Applied
-                },
-            };
-            let head = reader.bytes()?;
-            if head.is_empty() {
-                return Err(malformed("a checkpoint's chain head").into());
-            }
+            let (entry, head) = read_entry(&mut reader)?;
             log.heads.insert(entry.position, head);
-            log.seen.insert(key, entry);
+            log.seen.insert(entry.key.clone(), entry);
         }
         log.claims = ClaimsSoFar::read(&mut reader)?;
-        for one in reader.many(Pending::read)? {
+        for one in reader.many(|reader| Pending::read(reader, form))? {
             log.pending.insert(one.place(), one);
         }
-        log.effects = EffectsSoFar::read(&mut reader)?;
-        log.calls = CallsSoFar::read(&mut reader)?;
+        log.effects = EffectsSoFar::read(&mut reader, form)?;
+        log.calls = CallsSoFar::read(&mut reader, form)?;
         reader.finished()?;
         Ok(log)
+    }
+
+    /// Each dedup entry that still answers once the window opens at `opens`, with the chain head at its commit, as the
+    /// checkpoint this fold started from kept it or else as `head_of` reads it from the log; or the position of an
+    /// entry whose head neither has, since a row with an empty head only looks valid.
+    fn answering_with_heads(
+        &self,
+        opens: &Time,
+        head_of: &mut impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
+    ) -> OrNoHead<Vec<(&DedupEntry, Vec<u8>)>> {
+        let mut answering = Vec::new();
+        for entry in self.seen.values().filter(|entry| entry.time >= *opens) {
+            let head = self.heads.get(&entry.position).cloned();
+            let Some(head) = head.map_or_else(|| head_of(entry.position), |head| Ok(Some(head)))? else {
+                return Ok(Err(entry.position));
+            };
+            answering.push((entry, head));
+        }
+        Ok(Ok(answering))
+    }
+
+    /// The numbers of the dedup buckets an entry of the fold that still answers at `now` falls in: those
+    /// [`Self::bucket_rows`] writes, so their rows can be read first.
+    pub(super) fn buckets_touched(&self, now: &Time) -> Result<BTreeSet<u64>, MachineError> {
+        let opens = window_opens(now)?;
+        let answering = self.seen.values().filter(|entry| entry.time >= opens);
+        answering.map(|entry| bucket_of(&entry.key)).collect()
+    }
+
+    /// The dedup buckets a checkpoint at this fold writes, each by its number with its whole new row: every bucket an
+    /// entry of the fold that still answers at `now` falls in, holding that bucket's entries as `existing` gives its
+    /// row, less those the window has closed on, with the fold's on top. A fold read from a checkpoint that keeps no
+    /// entry holds only the commits since it, so a checkpoint writes the buckets of at most those commits; one read
+    /// from a checkpoint that kept its entries inline writes them all, once. Or the position of an entry with no head.
+    pub(super) fn bucket_rows(
+        &self,
+        now: &Time,
+        mut head_of: impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
+        mut existing: impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
+    ) -> OrNoHead<Vec<(u64, Vec<u8>)>> {
+        let opens = window_opens(now)?;
+        let answering = match self.answering_with_heads(&opens, &mut head_of)? {
+            Ok(answering) => answering,
+            Err(position) => return Ok(Err(position)),
+        };
+        let mut touched: BTreeMap<u64, Vec<(DedupEntry, Vec<u8>)>> = BTreeMap::new();
+        for (entry, head) in answering {
+            touched
+                .entry(bucket_of(&entry.key)?)
+                .or_default()
+                .push((entry.clone(), head));
+        }
+        let mut rows = Vec::new();
+        for (bucket, fresh) in touched {
+            let mut held: BTreeMap<CommitKey, (DedupEntry, Vec<u8>)> = BTreeMap::new();
+            if let Some(row) = existing(bucket)? {
+                for (entry, head) in dedup_bucket_entries(&row)? {
+                    if entry.time >= opens {
+                        held.insert(entry.key.clone(), (entry, head));
+                    }
+                }
+            }
+            for (entry, head) in fresh {
+                held.insert(entry.key.clone(), (entry, head));
+            }
+            let entries: Vec<(DedupEntry, Vec<u8>)> = held.into_values().collect();
+            rows.push((bucket, dedup_bucket_row(&entries)?));
+        }
+        Ok(Ok(rows))
     }
 
     /// What a checkpoint holds, counted as a start's fold counts it: each record, timer, dedup entry and piece of work.
@@ -249,4 +369,73 @@ impl LogSoFar {
             .saturating_add(self.pending.len());
         u64::try_from(held).unwrap_or(u64::MAX)
     }
+}
+
+/// One dedup entry with the chain head at its commit, as a checkpoint and a dedup bucket's row both keep it.
+fn put_entry(entry: &DedupEntry, head: &[u8], out: &mut Vec<u8>) -> Result<(), InputError> {
+    entry.key.put(out)?;
+    write_u64(entry.position, out);
+    put_bytes(&entry.fingerprint, out)?;
+    write(&entry.time, out)?;
+    match &entry.settled {
+        Settled::Applied => out.push(0),
+        Settled::Refused(why) => {
+            out.push(1);
+            why.write(out)?;
+        }
+    }
+    put_bytes(head, out)
+}
+
+/// One dedup entry and its chain head, as [`put_entry`] wrote them; an empty head is refused, since a repeat could
+/// name none (S-LOG-07).
+fn read_entry(reader: &mut Reader<'_>) -> Result<(DedupEntry, Vec<u8>), InputError> {
+    let entry = DedupEntry {
+        key: CommitKey::read(reader)?,
+        position: reader.number()?,
+        fingerprint: reader.bytes()?,
+        time: reader.read()?,
+        settled: if reader.present()? {
+            Settled::Refused(RefusedFor::read(reader)?)
+        } else {
+            Settled::Applied
+        },
+    };
+    let head = reader.bytes()?;
+    if head.is_empty() {
+        return Err(malformed("a dedup entry's chain head"));
+    }
+    Ok((entry, head))
+}
+
+/// The first byte of every dedup bucket's row: its form, so a row of another is refused and never read as this one.
+const BUCKET_FORM: u8 = 1;
+
+/// A dedup bucket's row (`read_models::dedup_bucket_key`): its form, then each entry with its chain head.
+pub fn dedup_bucket_row(entries: &[(DedupEntry, Vec<u8>)]) -> Result<Vec<u8>, MachineError> {
+    let mut out = alloc::vec![BUCKET_FORM];
+    put_list(entries, &mut out, |(entry, head), out| put_entry(entry, head, out))?;
+    Ok(out)
+}
+
+/// Every entry a dedup bucket's row holds, each with its chain head; a row of another form, or one that doesn't
+/// read whole, is refused.
+pub fn dedup_bucket_entries(row: &[u8]) -> Result<Vec<(DedupEntry, Vec<u8>)>, MachineError> {
+    let mut reader = Reader::over(row);
+    if reader.byte()? != BUCKET_FORM {
+        return Err(malformed("a dedup bucket's form").into());
+    }
+    let entries = reader.many(read_entry)?;
+    reader.finished()?;
+    Ok(entries)
+}
+
+/// This key's entry, with its chain head, as its dedup bucket's row keeps it, if the row is there and holds it: one
+/// row read, whatever the window holds.
+pub(super) fn bucket_entry(key: &CommitKey, txn: &mut impl Txn) -> Result<Option<(DedupEntry, Vec<u8>)>, MachineError> {
+    let Some(row) = txn.get(&dedup_bucket_key(bucket_of(key)?))? else {
+        return Ok(None);
+    };
+    let entries = dedup_bucket_entries(&row)?;
+    Ok(entries.into_iter().find(|(entry, _)| entry.key == *key))
 }

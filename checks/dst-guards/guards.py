@@ -135,16 +135,29 @@ HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "
            # A cluster the release before left, up again with nothing installed (W-ir17-upgrade-red, 22 November).
            (f"{SUITE}/storm.rs", "start_upgraded"),
            # A written schedule's start under the small-cap profile (t-v2-dst-small-caps, 29 November).
-           (f"{SUITE}/storm.rs", "start_under_small_caps")}
+           (f"{SUITE}/storm.rs", "start_under_small_caps"),
+           # A written schedule's start that runs its own setup moves before the faults (focus's ruling on decision
+           # 207, a Forum post, t-v2-deploy-accepted-never-served).
+           (f"{SUITE}/storm.rs", "start_set_up_with_its_own_before_the_faults")}
 # Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
 # faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
 # that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
              "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults"),
-                              (f"{SUITE}/storm.rs", "start_upgraded"), (f"{SUITE}/storm.rs", "start_under_small_caps")},
+                              (f"{SUITE}/storm.rs", "start_upgraded"), (f"{SUITE}/storm.rs", "start_under_small_caps"),
+                              (f"{SUITE}/storm.rs", "start_set_up_with_its_own_before_the_faults")},
              # The upgrade scenario's (W-ir17-upgrade-red, Sesh and Rita, hub chat, 22 November).
              "start_upgraded": {("scenarios/upgrade/mod.rs",
-                                 "a_cluster_upgraded_from_the_release_before_serves_its_apps")},
+                                 "a_cluster_upgraded_from_the_release_before_serves_its_apps"),
+                                # A timer armed on log schema 6 fires once upgraded (S-WORK-03, task
+                                # t-v2-b6-roles-from-records, Rita's yes to the timers audit's preload fix, Forum
+                                # a Forum post, 1 December).
+                                ("scenarios/armed_timer_upgrade/mod.rs", "an_armed_timer_survives_an_upgrade"),
+                                # Rows of log schema 6 (schema 5 held whole under t-v2-schema5-load-checkpoints-at-1)
+                                # upgraded to 7, each follow-on judged by its cause's standing (S-POLICY-09, task
+                                # t-v2-b6-roles-from-records, the lead's ruling F1, a Forum post,
+                                # 1 December).
+                                ("scenarios/upgrade_standing/mod.rs", "upgraded_from")},
              # Every written schedule's, task t-v2-dst-setup-first (Sesh and Rita, hub chat, 21 November: every
              # schedule sets up before its faults; the install path under faults is the installs storm's).
              "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled"),
@@ -155,6 +168,34 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 (f"{SUITE}/schedules.rs", "scheduled_on_lives"),
                                                 (f"{SUITE}/schedules.rs", "scheduled"),
                                                 ("scenarios/authorize_turns/mod.rs", "an_authorize_asks_a_record_once"),
+                                                # An authorize whose record's actor was never heard (S-READ-02, task
+                                                # t-v2-authorize-200-with-nothing-decided, 1 December).
+                                                # Reviewed: run/reviews/v2-authorize-503-7e3796e29c.md (decision 165).
+                                                ("scenarios/authorize_turns/undecided.rs",
+                                                 "an_authorize_that_decided_nothing_is_unavailable"),
+                                                # A refused caller's bad input, whose app is installed before the faults (S-POLICY-06,
+                                                # task t-v2-offered-moves, 1 December).
+                                                ("scenarios/bad_input/mod.rs",
+                                                 "a_refused_caller_s_bad_input_says_no_position"),
+                                                # A policy that reads input refused at admission, its suite's apps
+                                                # installed before the faults (S-AUTH-05, task
+                                                # t-v2-admission-refuses-policy-input, 1 December).
+                                                ("scenarios/policy_input/mod.rs",
+                                                 "a_policy_that_reads_input_is_refused_at_admission"),
+                                                # A V1 app's people, its app installed before the faults (S-EVOLVE-05,
+                                                # task t-v2-subject-inputs, 1 December).
+                                                ("scenarios/migrate/people.rs", "a_v1_apps_people_come_in_by_subject"),
+                                                # The same cards' retries by subject (S-COMMIT-03, task
+                                                # t-v2-retry-receipt-across-nodes, 1 December).
+                                                ("scenarios/migrate/retried.rs",
+                                                 "a_retry_naming_a_person_by_subject_gets_its_first_receipt"),
+                                                # The same cards' description, read under the faults (S-READ-03,
+                                                # task t-v2-openapi-user-format, 1 December).
+                                                ("scenarios/migrate/described_people.rs",
+                                                 "a_person_field_is_described_as_a_user"),
+                                                # An older life's late write, whose app is installed before the faults
+                                                # (S-EVOLVE-03, task t-v2-evolve-never-scans-actors, 1 December).
+                                                ("scenarios/status/older_life_late_write.rs", "ending"),
                                                 # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 (f"{SUITE}/verdict_end.rs", "run_of"),
@@ -168,6 +209,18 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-imported-times-review).
                                                 ("scenarios/migrate/before_the_epoch.rs",
                                                  "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
+                                                # A held app's imports, its cards installed before the faults
+                                                # (S-WORK-03, task t-v2-unserved-app-holds-timers).
+                                                ("scenarios/migrate/held.rs",
+                                                 "an_app_held_fires_no_timer_until_it_is_served"),
+                                                # A held app's member moves, its pager installed before the faults
+                                                # (S-WORK-03, task t-v2-held-app-originates-nothing).
+                                                ("scenarios/migrate/originates.rs",
+                                                 "a_held_app_originates_nothing_until_served"),
+                                                # A held app's run under way, paused until it is served, the same pager
+                                                # (S-WORK-03, task t-v2-held-app-originates-nothing).
+                                                ("scenarios/migrate/originates.rs",
+                                                 "a_held_apps_run_under_way_waits_until_served"),
                                                 # The simulation's (S-READ-10, task t-v2-sim-anywhere, Rita via hub
                                                 # 26 Nov 3:34 PM ET: sim-anywhere in full): its two apps are installed
                                                 # before the faults, as its subject is forecasting, not installing.
@@ -179,6 +232,11 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                  "a_list_catches_up_with_no_move_left"),
                                                 ("scenarios/lists/restarts.rs",
                                                  "a_pass_after_a_restart_asks_only_what_moved"),
+                                                # A pass over records put out idle (task
+                                                # t-v2-index-behind-on-every-actor, 30 November;
+                                                # focus-temper-v2, a Forum post).
+                                                ("scenarios/lists/idle.rs",
+                                                 "a_pass_leaves_an_idle_actor_it_caught_up"),
                                                 ("scenarios/lists/checkpoints.rs",
                                                  "an_index_checkpoints_its_places_too"),
                                                 ("scenarios/lists/checkpointed_reads.rs",
@@ -188,6 +246,14 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/lists/trims.rs",
                                                  "an_index_keeps_no_log_before_its_checkpoint"),
                                                 ("scenarios/lists/passes.rs", "a_node_says_its_index_passes"),
+                                                # Large field values TOASTed out-of-line in index actors and hydrated
+                                                # on demand (S-READ-01, S-READ-02, S-READ-04, task t-v2-index-toast-r2b).
+                                                ("scenarios/lists/toast.rs",
+                                                 "large_index_values_toast_and_hydrate_honestly"),
+                                                # A new field's start on a list (task
+                                                # t-v2-index-copies-default-at-read, focus-temper-v2, a Forum post).
+                                                ("scenarios/lists/new_fields.rs",
+                                                 "a_list_shows_a_new_fields_start_on_an_untouched_record"),
                                                 # The grants' window kept by a node that is asked (W-hotpath, 21 November).
                                                 ("scenarios/hotpath/mod.rs", "grants_kept_current_while_asked"),
                                                 # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,
@@ -197,10 +263,20 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-adopt-settle, a production node's deploy at 40, 27 November).
                                                 ("scenarios/status/older_life.rs",
                                                  "a_node_adopts_a_deploy_while_it_settles_an_older_life"),
-                                                # Each actor of a node's older life loaded once (task
-                                                # t-v2-older-life-sweep, 30 November).
-                                                ("scenarios/status/older_life_once.rs",
-                                                 "a_node_loads_each_actor_of_its_older_life_once"),
+                                                # A deploy and a write during a restarted node's fence (task
+                                                # t-v2-evolve-never-scans-actors, Rita's 1 s bar, cue a Forum post).
+                                                ("scenarios/status/older_life.rs",
+                                                 "a_deploy_during_the_fence_takes_a_write_before_its_answer"),
+                                                ("scenarios/status/older_life.rs",
+                                                 "a_deploy_during_the_fence_takes_a_write_within_a_second"),
+                                                # A status list answered while a fresh life takes up its actors
+                                                # (task t-v2-status-stall-fresh-life, v2-kernel, 1 December).
+                                                ("scenarios/status/fresh_life.rs",
+                                                 "a_status_list_is_answered_while_a_fresh_life_takes_up_its_actors"),
+                                                # A write answered while a restarted node's other apps wait for
+                                                # their pointers (task t-v2-writes-dead-after-restart, 1 December).
+                                                ("scenarios/status/waking_apps.rs",
+                                                 "a_write_is_answered_while_other_apps_wait_for_their_pointers"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
@@ -212,6 +288,15 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # findings 296, focus-temper-v2, Forum a Forum post, 27 November).
                                                 ("scenarios/lists/evolved_module.rs",
                                                  "a_new_record_goes_under_the_deploy_its_node_has_not_read"),
+                                                # A record the version before wrote taking the converter its Quint
+                                                # declares (DST-FINDINGS 196, task t-v2-index-copies-converted-fields).
+                                                ("scenarios/converters/mod.rs",
+                                                 "a_record_the_version_before_wrote_takes_its_quint_converter"),
+                                                # A list of records no commit has converted yet,
+                                                # shown as their converter maps them (task
+                                                # t-v2-index-copies-converted-fields, step 2, 1 December).
+                                                ("scenarios/converters/mod.rs",
+                                                 "a_list_shows_a_record_as_its_converter_maps_it"),
                                                 # A file read back as it went in, its uploads under the faults (task
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
@@ -220,6 +305,16 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # a Forum post, 29 November).
                                                 ("scenarios/files/unpermitted.rs",
                                                  "a_file_is_read_only_by_whom_its_app_lets"),
+                                                # A file brought in keeps its times and bytes by one move (task
+                                                # t-v2-blobs U1, focus-temper-v2's ruling Q1, a Forum post,
+                                                # 2 December).
+                                                ("scenarios/files/imported.rs",
+                                                 "a_file_brought_in_keeps_its_times_and_bytes_by_one_move"),
+                                                # An unnamed upload skips Sources::Imported moves (task
+                                                # t-v2-unnamed-upload-skips-imported, v2-kernel's ruling, Forum
+                                                # a Forum post, 2 December).
+                                                ("scenarios/files/unnamed_upload.rs",
+                                                 "an_unnamed_upload_skips_import"),
                                                 # A record's node lists its files once (finding 286 P1(d),
                                                 # focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/hotpath/listings.rs",
@@ -233,6 +328,13 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # November 14:37 ET; Approved: Rita via hub 26 Nov 11:20 PM ET
                                                 # overnight mandate, Forum a Forum post).
                                                 ("scenarios/hooks/optional.rs", "an_absent_optional_part_is_none"),
+                                                # An app's description names its key doors' vault handles (task
+                                                # t-v2-openapi-vault-handles, focus-temper-v2, hub ask
+                                                # a Forum post, 1 December).
+                                                ("scenarios/hooks/vault.rs", "an_apps_description_names_its_vault_handles"),
+                                                # Inbound verifying middleware (Stripe, Svix multi-key rotation, sealed-boundary probes,
+                                                # decision 224, task t-v2-door-middleware, focus-temper-v2 DESIGN GO a Forum post).
+                                                ("scenarios/hooks/middleware.rs", "with_webhooks"),
                                                 # An agent's kinds as its binding lists them now (task
                                                 # t-v2-set-agent-kinds, focus-temper-v2, Forum a Forum post,
                                                 # 24 November).
@@ -241,10 +343,39 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-run-tokens, focus-temper-v2, Forum a Forum post; Rita,
                                                 # standing in for Sesh, hub chat, 25 November 01:28 ET).
                                                 ("scenarios/keys/mod.rs", "keys_follow_the_binding"),
+                                                # An agent moves only by the roles it was hired for (task
+                                                # t-v2-credential-caps-agent-moves, focus-temper-v2, Forum
+                                                # a Forum post, 1 December).
+                                                ("scenarios/agent_cap/mod.rs", "an_agent_moves_only_by_the_roles_it_was_hired_for"),
+                                                # A capped agent's follow-on grant refused where it lands, the
+                                                # founders installed before the faults (S-AUTH-08, the F1 review's
+                                                # finding 1, a Forum post, 2 December).
+                                                ("scenarios/cap_follow_on/mod.rs", "a_capped_agents_follow_on_gives_no_grant"),
                                                 # A pass under a pair bound to one app acts only in that app (task
                                                 # t-v2-run-pass-one-app, focus-temper-v2; Rita's yes, 26 November
                                                 # 00:42Z via the hub).
                                                 ("scenarios/app_scope/mod.rs", "a_pass_acts_only_in_its_app"),
+                                                # A role a record gives follows that record (S-WORK-09, S-POLICY-04,
+                                                # task t-v2-b6-roles-from-records, focus-temper-v2, Forum
+                                                # a Forum post, 1 December).
+                                                ("scenarios/roles_from_records/mod.rs", "a_role_follows_its_record"),
+                                                # Its crash before a grant's delivery, the founders installed before the
+                                                # faults (S-WORK-09, condition (a), a Forum post).
+                                                ("scenarios/roles_crash/mod.rs",
+                                                 "a_give_survives_a_crash_before_its_delivery"),
+                                                # A bound pass's record gives no role it can't give directly, the
+                                                # founders installed before the faults (S-POLICY-09, F1, Forum
+                                                # a Forum post).
+                                                ("scenarios/roles_bound_pass/mod.rs",
+                                                 "a_bound_pass_gives_no_role_by_a_record"),
+                                                # A grant its cause may not give, refused where it lands, and a record's
+                                                # grants in flight at once ending in their order, the founders installed
+                                                # before the faults (the B6 review's findings 2 and 3, task
+                                                # t-v2-b6-roles-from-records, 1 December).
+                                                ("scenarios/roles_refused/mod.rs",
+                                                 "a_grant_its_cause_may_not_give_is_refused"),
+                                                ("scenarios/roles_in_order/mod.rs",
+                                                 "a_records_grants_end_in_their_order"),
                                                 # Each committed move told once as a typed view (S-DOOR-09, task
                                                 # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
                                                 ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
@@ -261,6 +392,16 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
+                                                # A list's total counts what single reads return, its shelves set up
+                                                # before the faults as new_fields.rs's are (task
+                                                # t-v2-list-decides-per-record, a9e1d96d9; task
+                                                # t-v2-check60-red-after-e16c57850, 2 December).
+                                                ("scenarios/lists/totals.rs",
+                                                 "a_total_counts_what_single_reads_return"),
+                                                # A list and its $count honor x-temper-min-position per actor
+                                                # (S-LOG-03, focus-temper-v2, a Forum post, 2 December).
+                                                ("scenarios/lists/min_position.rs",
+                                                 "a_list_waits_for_its_min_positions"),
                                                 # A search of every field reads only text fields (task
                                                 # t-v2-search-across-fields, 25 November).
                                                 ("scenarios/lists/text_only.rs",
@@ -274,16 +415,31 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The feed-in-parts scenario's (S-LOG-03, task t-v2-feed-in-parts,
                                                 # focus-temper-v2, Forum a Forum post).
                                                 ("scenarios/lists/in_parts.rs", "started")},
-             # The small-cap profile's one schedule (t-v2-dst-small-caps, Rita's directive via hub a Forum post).
-             "start_under_small_caps": {("scenarios/lists/small_caps.rs", "every_cap_holds_under_small_caps")},
-             # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
-             "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
+             # The small-cap profile's schedules (t-v2-dst-small-caps, Rita's directive via hub a Forum post;
+             # t-v2-blob-upload-streams, S-READ-08, focus-temper-v2 ruling on decision 207, 2 December: exercises
+             # multi-chunk streaming past REQUEST_BODY under Caps::Small without touching temper-sim).
+             "start_under_small_caps": {
+                 ("scenarios/lists/small_caps.rs", "every_cap_holds_under_small_caps"),
+                 ("scenarios/files/stream.rs", "a_large_file_streams_past_request_body"),
+             },
+             # A new version taking writes within 1 s of Committed while its node's store is slow (task
+             # t-v2-deploy-accepted-never-served, a production node's deploys answered and never served, 1 December): its subject
+             # is the deploys, so its person's app and the counters the deploys are to find are set up with the faults
+             # held, and every deploy it measures runs under them (focus's ruling on decision 207).
+             "start_set_up_with_its_own_before_the_faults": {
+                 ("scenarios/status/slow_reads.rs",
+                  "a_new_version_takes_writes_within_a_second_while_its_store_is_slow")},
+             # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests,
+             # and where a written schedule's own setup sends its moves before its faults begin.
+             "of_the_install_path": {(f"{SUITE}/storm.rs", "install"), (f"{SUITE}/storm.rs", "a_held_setup_move")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
 # begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
 HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
               ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"],
               (f"{SUITE}/storm.rs", "start_upgraded"): ["start_with_faults_held", "begin_faults"],
               (f"{SUITE}/storm.rs", "start_under_small_caps"):
+              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"],
+              (f"{SUITE}/storm.rs", "start_set_up_with_its_own_before_the_faults"):
               ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"]}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
@@ -305,7 +461,8 @@ HELD_SETUP = "set_up_before_the_faults"
 # `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
 # Where the faults begin, before which what each names is walked: the storm, and the written schedules' held start.
-HELD_BEGINS = ("storm", "start_set_up_before_the_faults", "start_under_small_caps")
+HELD_BEGINS = ("storm", "start_set_up_before_the_faults", "start_under_small_caps",
+               "start_set_up_with_its_own_before_the_faults")
 BEFORE_ALLOWED = {
     # The start, its first pass over the install path, and the setup.
     "start_for_the_storm", "starting", "start", "found", HELD_SETUP, "pending_install", "install_next", "install",

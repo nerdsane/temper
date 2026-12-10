@@ -6,8 +6,8 @@
 //! - No kernel code compares a literal or a constant's text with anything at run time, or makes a `Name` from
 //!   one, so nothing can key on a name an app chose. Code that reads the words of a language, a tool or a wire
 //!   is a row of `READS_ITS_OWN_WORDS` or `READS_ITS_OWN_TEXT`, with why, and even it compares no literal with
-//!   a `Name` or what a `Name` gives. `NO_APP_DECLARES` lists the names the kernel itself knows, none of them
-//!   one an app can choose.
+//!   a `Name` or what a `Name` gives. `KNOWS_ITS_OWN_CODEC` scopes each internal codec or slot-reserved name to
+//!   the exact `(crate, file, function, literals)` that owns it, so no other code in the kernel may key on any of them.
 //! - No name or literal in a kernel crate says a product model v1 special-cased or a capability v2 drops, no
 //!   crate is called so, and none depends on a crate that is one. `DROPPED` lists them.
 //!
@@ -165,7 +165,7 @@ const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 11] = [
     ("crates/temper-kernel/src/evolution.rs", "pub mod evolution;", true),
     ("crates/temper-check/src/gate.rs", "let evolution = 1;", true),
     ("crates/temper-check/src/lib.rs", "fn evolution() {}", true),
-    ("crates/temper-check/src/loader.rs", "use crate::evolution::compare;", true),
+    ("crates/temper-load/src/loader.rs", "use crate::evolution::compare;", true),
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
@@ -189,8 +189,8 @@ const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
     ("crates/temper-check/src/checker/", "the proof text the small checker's own grammar defines"),
     ("crates/temper-check/src/evaluator.rs", "the words of the library's operators, by the names its skin defines"),
     ("crates/temper-check/src/obligation/", "the words of SMT-LIB, the solvers' own language, and the library's operators"),
-    ("crates/temper-check/src/loader.rs", "what a bundle's files end in, by kind"),
-    ("crates/temper-check/src/loader_checks.rs", "a path's `.` and `..`, none of them a name"),
+    ("crates/temper-load/src/loader.rs", "what a bundle's files end in, by kind"),
+    ("crates/temper-load/src/loader_checks.rs", "a path's `.` and `..`, none of them a name"),
     ("crates/temper-ir/src/verdict_record.rs", "the verdict record's own file form"),
     ("crates/temper-ir/src/kinds/principal.rs", "the library's words for a cause, which an app can't declare"),
     ("crates/temper-step/src/terms.rs", "the words of SMT-LIB, the solvers' own language"),
@@ -225,14 +225,60 @@ const SMT_WORDS: ([&str; 2], [&str; 2]) = (["selector", "dual"], ["crates/temper
 /// no more than any other crate does: none is a word of its language.
 const V1_NAMES_EXACTLY: [&str; 3] = ["Deleted", "Owner", "Ref"];
 
-/// Names no app can declare, so the kernel keys on none an app chose by knowing them: the variants of the
-/// library's optional type, which `rename.rs` holds the skin refuses, and each record's two times, which the
-/// loader's field check refuses and `checks/49-ir-vocabulary` holds. And the names the kernel writes itself: what a
-/// kernel commit's action says, and the record type of an outside change with its two fields (Sesh, 8 November:
-/// "yes to scope handles and kernel names"). And the library's erased value, which the loader takes only as a personal
-/// type's (decision 99). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
-const NO_APP_DECLARES: [&str; 9] =
-    ["ErasedValue", "None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
+/// One internal codec or slot-reserved check, scoped to the exact `(crate, file, function, literals)` that owns it.
+/// Replaces the old global `NO_APP_DECLARES` word list so words like `"change"`, `"blob"`, `"Some"`, `"None"`, and
+/// `"ErasedValue"` are never globally exempt across the kernel, and apps remain free to declare them.
+struct KnowsItsOwnCodec {
+    krate: &'static str,
+    file: &'static str,
+    function: &'static str,
+    literals: &'static [&'static str],
+    why: &'static str,
+}
+
+const fn codec(
+    krate: &'static str,
+    file: &'static str,
+    function: &'static str,
+    literals: &'static [&'static str],
+    why: &'static str,
+) -> KnowsItsOwnCodec {
+    KnowsItsOwnCodec { krate, file, function, literals, why }
+}
+
+const KNOWS_ITS_OWN_CODEC: [KnowsItsOwnCodec; 16] = [
+    // Library Opt[T] and personal-field ErasedValue codecs (type-directed, never colliding with user sums).
+    codec("temper-ir", "crates/temper-ir/src/values.rs", "left_out_value", &["None", "Some"], "exact 2-variant Opt[T] sum"),
+    codec("temper-ir", "crates/temper-ir/src/values.rs", "includes_erased_value", &["ErasedValue"], "personal field erasure variant (S-LOG-08)"),
+    codec("temper-ir", "crates/temper-ir/src/json.rs", "under_a_typed_key", &["None", "Some"], "type-directed JSON form for Opt[T] fields (S-IR-06)"),
+    // Slot-specific loader refusals (Record.name and Record.fields only; apps may use these names in other slots).
+    codec("temper-load", "crates/temper-load/src/loader_checks.rs", "check_records", &["kernel_outside_change", "kernel_commit"], "refuses Record.name colliding with kernel log records"),
+    codec("temper-load", "crates/temper-load/src/loader_checks.rs", "check_field_marks", &["created", "updated", "kernel_commit"], "refuses Record.fields colliding with stamps or index source metadata"),
+    // Private fields and record type of kernel_outside_change log entries (S-LOG-04).
+    codec("temper-kernel", "crates/temper-kernel/src/outside.rs", "fields_with_word", &["change"], "private field inside kernel_outside_change log record (S-LOG-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/outside.rs", "to_written", &["blob", "kernel_outside_change"], "private blob field and record type of kernel_outside_change (S-LOG-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/outside.rs", "from_written", &["blob"], "private blob field of kernel_outside_change (S-LOG-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/outside.rs", "journaled_in", &["kernel_outside_change"], "recognizes kernel_outside_change log records (S-LOG-04)"),
+    // Kernel-initiated commits and index copy records / stamps (S-READ-04).
+    codec("temper-kernel", "crates/temper-kernel/src/commit.rs", "finish_effect", &["kernel_commit"], "action name on kernel-initiated effect outcome commits"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit.rs", "kernel_set", &["kernel_commit"], "record set on kernel-initiated commits"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit.rs", "kernel_request", &["kernel_commit"], "action name on kernel-initiated requests"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit/index.rs", "copied", &["kernel_commit"], "recognizes index copy records (S-READ-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit/index.rs", "field", &["kernel_commit"], "FED_FROM source metadata field on index copies (S-READ-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit/index.rs", "written_before_facts", &["kernel_commit"], "recognizes index metadata records before facts (S-READ-04)"),
+    codec("temper-kernel", "crates/temper-kernel/src/commit/index.rs", "is_indexed", &["created", "updated"], "stamp fields allowed in index queries (S-READ-04)"),
+];
+
+/// Self-check that `KNOWS_ITS_OWN_CODEC` stays function- and file-scoped (never globally exempting words).
+const KNOWS_ITS_OWN_CODEC_CASES: [(&str, &str, &str, &str, bool); 7] = [
+    ("temper-ir", "crates/temper-ir/src/json.rs", "under_a_typed_key", "Some", true),
+    ("temper-ir", "crates/temper-ir/src/json.rs", "to_json", "Some", false),
+    ("temper-policy", "crates/temper-policy/src/lib.rs", "authorize", "kernel_commit", false),
+    ("temper-kernel", "crates/temper-kernel/src/outside.rs", "fields_with_word", "change", true),
+    ("temper-kernel", "crates/temper-kernel/src/commit.rs", "ask_policy", "change", false),
+    ("temper-kernel", "crates/temper-kernel/src/outside.rs", "to_written", "blob", true),
+    ("temper-kernel", "crates/temper-kernel/src/commit.rs", "ask_policy", "blob", false),
+];
 
 /// The one function whose rows are written by a closure's parameter, which no reading of the closure can name. That
 /// line is the only write of its file, and `checks/49-one-log-schema` holds it word for word (Sesh, decision 104).
@@ -342,6 +388,15 @@ fn generic() -> Result<Vec<String>> {
             return Err(format!("{function} in {krate} reads its own name: {}, and it may: {may}", !may));
         }
     }
+    for (krate, file, function, text, may) in KNOWS_ITS_OWN_CODEC_CASES {
+        let files = vec![file.to_string()];
+        if knows_its_own_codec(krate, &files, function, text) != may {
+            return Err(format!(
+                "{function} in {krate} ({file}) knows {text:?}: {}, and it may: {may}",
+                !may
+            ));
+        }
+    }
     let ws = workspace()?;
     let kernel = kernel_crates(&ws);
     let mut broken = words_said(&ws, &kernel, &DROPPED)?;
@@ -383,7 +438,7 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
             }
             for argument in &call.args {
                 for text in literals_of(program, body, argument) {
-                    if NO_APP_DECLARES.contains(&text.as_str()) {
+                    if knows_its_own_codec(&mir.krate, &files, &body.short, &text) {
                         continue;
                     }
                     let what = if makes_a_name { "makes a name from" } else { "compares a value with" };
@@ -398,6 +453,18 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Is this exact `(crate, file, function, literal)` an internal codec or slot-reserved check in `KNOWS_ITS_OWN_CODEC`?
+fn knows_its_own_codec(krate: &str, files: &[String], function: &str, text: &str) -> bool {
+    !files.is_empty()
+        && KNOWS_ITS_OWN_CODEC.iter().any(|entry| {
+            let _ = entry.why;
+            entry.krate == krate
+                && entry.function == function
+                && files.iter().all(|file| file == entry.file)
+                && entry.literals.contains(&text)
+        })
 }
 
 /// Is this a function of the kernel that `READS_ITS_OWN_NAME` names?

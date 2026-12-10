@@ -56,6 +56,12 @@
 #   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every
 #   seed of the set passing with the module calls its nodes ran, one at least across them, and no step left not run. A
 #   module app's seeds run its module (S-VERIFY-10), as a node would.
+# - bar-drift.qnt, a gauge whose quarter-hourly timer asks doubles (docs/first-run/modules/doubles.rs) on the level its
+#   last answer wrote, whose answer move takes the bar as its level: the explorer's stand-in answers never drift it, so
+#   its rule is left to the runtime and its seeds pass, and the steady-input run, its timer fired again and again with
+#   every outside answer held the same and the real module run, refuses it, naming the rule, the move and the tenth
+#   fire (t-temper-v2-steady-input-dst).
+# - bar-steady.qnt, the same gauge asking on its base, which no move changes: admitted.
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
 #   as anyone replaying a run gets.
 #
@@ -81,7 +87,7 @@
 # covers = ["S-VERIFY-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "scenarios/suite/apps", "checks/serve-modules/bundle.rs", "tools/module-compile"]
+# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-sim", "crate:temper-simulate", "crate:temper-wasm", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "scenarios/suite/apps", "checks/serve-modules/bundle.rs", "docs/first-run/modules/doubles.rs", "tools/module-compile"]
 set -uo pipefail
 dir=checks/vacuity-and-seeds
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
@@ -149,11 +155,12 @@ for seed in 1 2 3 4 5 6 7 8; do
     grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]* module calls 0 takeovers [0-9]+$" <<<"$said" ||
         fail "lamp.qnt's basis does not name seed $seed passing with commits"
 done
-for kind in CrashRestart Takeover MessageDelayed MessageDuplicated; do
+for kind in CrashRestart Takeover MessageDelayed MessageDuplicated MessageLost DiskCorrupted ListingsFail RollingUpgrade SecondVersionCommits; do
     grep -qE "^bound seeds: landed $kind [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kind"
 done
-grep -q "^bound seeds: a fault not run: nodes adopting a deploy at different moments" <<<"$said" ||
-    fail "lamp.qnt's basis does not name the deploy fault no seed runs"
+if grep -q "^bound seeds: a fault not run:" <<<"$said"; then
+    fail "lamp.qnt's basis still names a fault not run: $(grep '^bound seeds: a fault not run:' <<<"$said" | tr '\n' ' ')"
+fi
 if grep -q "^step-not-run " <<<"$said"; then
     fail "lamp.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$said" | tr '\n' ' ')"
 fi
@@ -353,6 +360,30 @@ if [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] && ! grep -q '^step-not-run
 else
     fail "pager.qnt's basis does not name eight seeds passing with commits and the module calls they ran, one at least ($calls): $first"
 fi
+
+# A gauge whose timer asks doubles on the level its last answer wrote, bundled with that module's source as an author's
+# tooling writes it: refused only by the steady-input run of the real module, on its tenth fire. Asking on its base, it is
+# admitted.
+admit_doubled() {
+    "$built/bundle" "$dir/$1" "$scratch/$1.bundle" docs/first-run/modules/doubles.rs >/dev/null || return 2
+    PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/$1.bundle" --store "$scratch/store-$1"
+    return 0
+}
+said="$(admit_doubled bar-drift.qnt)" || exit 2
+first="$(grep -m1 '^admission: ' <<<"$said")"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: bar-drift.qnt: $first"; exit 2 ;;
+    "admission: refused "*": rule level_stays_under_a_thousand (\"A gauge reads at most a thousand.\") broke under steady input: after open Gauge"*", the module_answer move took on Gauge"*", after its timers fired 10 times, would break it"*)
+        echo "vacuity-and-seeds: bar-drift.qnt: refused under steady input on its tenth fire" ;;
+    *) fail "bar-drift.qnt was not refused under steady input on its tenth fire: $first" ;;
+esac
+said="$(admit_doubled bar-steady.qnt)" || exit 2
+first="$(grep -m1 '^admission: ' <<<"$said")"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: bar-steady.qnt: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: bar-steady.qnt: admitted" ;;
+    *) fail "bar-steady.qnt was not admitted: $first" ;;
+esac
 
 # The seed program alone, as anyone replays it: handed what admission hands it, the bundle's hash and the app the one
 # loader made of it.

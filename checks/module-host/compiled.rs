@@ -78,8 +78,8 @@ impl Compiler {
     /// Admission's reading of what this module imports, for a module of this form.
     pub fn read(&self, form: &ModuleForm, text: &[u8]) -> Read {
         let form = match form {
-            // A signing module imports what a pure one does: nothing.
-            ModuleForm::Pure | ModuleForm::Signing => "pure",
+            // Signing and verifying middleware import what a pure module does: nothing.
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => "pure",
             ModuleForm::Calling { .. } => "calling",
         };
         let module = self.written(text);

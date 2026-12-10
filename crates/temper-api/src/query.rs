@@ -22,13 +22,16 @@ const ORDER: &str = "$orderby";
 pub const TOP: &str = "$top";
 pub const COUNT: &str = "$count";
 pub const EXPAND: &str = "$expand";
-const CURSOR: &str = "$skiptoken";
+pub(crate) const CURSOR: &str = "$skiptoken";
 const FROM: &str = "from";
 /// The record type a page of changes is of.
 pub const SET: &str = "set";
 /// The index's position a page of changes starts after.
 pub const AFTER: &str = "after";
 pub const CHECK_ONLY: &str = "check_only";
+/// The pair a binding's read names (S-AUTH-02).
+pub const ISSUER: &str = "issuer";
+pub const AUDIENCE: &str = "audience";
 
 const WORD_TRUE: &str = "true";
 const WORD_FALSE: &str = "false";
@@ -76,6 +79,13 @@ impl Options {
             Some(text) => text.parse().map_err(|_| bad_value(FROM)),
             None => Ok(0),
         }
+    }
+
+    /// The pair a binding's read names, by `issuer` and `audience`, each given once, and nothing else.
+    pub fn pair(&self) -> Result<(String, String), ApiAnswer> {
+        self.only(&[ISSUER, AUDIENCE])?;
+        let one = |name: &str| self.value(name).map(str::to_owned).ok_or_else(|| bad_value(name));
+        Ok((one(ISSUER)?, one(AUDIENCE)?))
     }
 
     pub fn none(&self) -> Result<(), ApiAnswer> {
@@ -367,7 +377,7 @@ impl ListAsk {
             }
         }
         for name in &self.ordered {
-            indexed(record, name)?;
+            indexed(record, name, ORDER)?;
         }
         for comparison in &self.compared {
             if comparison.searches && comparison.field == EVERY_TEXT_FIELD {
@@ -376,12 +386,19 @@ impl ListAsk {
                 }
                 continue;
             }
-            indexed(record, &comparison.field)?;
-            let searchable = field_named(record, &comparison.field).is_some_and(|field| matches!(field.ty, Type::Text));
-            if comparison.searches && !searchable {
-                return Err(refused_naming(Status::Malformed, "not_a_text_field", &comparison.field));
+            if comparison.searches {
+                if !is_row_field(record, &comparison.field) {
+                    return Err(refused_naming(Status::Malformed, "unknown_property", &comparison.field));
+                }
+                let searchable =
+                    field_named(record, &comparison.field).is_some_and(|field| field.ty.is_text_searchable());
+                if !searchable {
+                    return Err(refused_naming(Status::Malformed, "not_a_text_field", &comparison.field));
+                }
+                continue;
             }
-            if !comparison.searches && !literal_fits(record, comparison) {
+            indexed(record, &comparison.field, FILTER)?;
+            if !literal_fits(record, comparison) {
                 return Err(bad_value(FILTER));
             }
         }
@@ -389,12 +406,13 @@ impl ListAsk {
     }
 }
 
-/// Each indexed text field of this record type, by name: what a search of every text field reads.
+/// Each searchable text field of this record type (`Text` or `Opt[Text]`), by name: what a search of every text
+/// field (`*`) reads (never `id`, `status`, or stamps).
 fn text_fields(record: &Record) -> impl Iterator<Item = String> + '_ {
     record
         .fields
         .iter()
-        .filter(|field| field.index && matches!(field.ty, Type::Text))
+        .filter(|field| field.ty.is_text_searchable())
         .map(|field| field.name.as_str().to_owned())
 }
 
@@ -430,17 +448,17 @@ fn field_named<'a>(record: &'a Record, name: &str) -> Option<&'a Field> {
     record.field(&name)
 }
 
-fn indexed(record: &Record, name: &str) -> Result<(), ApiAnswer> {
+fn indexed(record: &Record, name: &str, option: &str) -> Result<(), ApiAnswer> {
     if name == ROW_ID || STAMP_NAMES.contains(&name) {
         return Ok(());
     }
     let Some(field) = field_named(record, name) else {
         return Err(refused_naming(Status::Malformed, "unknown_property", name));
     };
-    if field.index || field.name == record.status {
+    if field.ty.is_indexable_scalar() {
         return Ok(());
     }
-    Err(refused_naming(Status::Malformed, "undeclared_index", name))
+    Err(bad_value(option))
 }
 
 fn literal_fits(record: &Record, comparison: &Comparison) -> bool {
@@ -457,15 +475,20 @@ fn literal_fits(record: &Record, comparison: &Comparison) -> bool {
     let Some(field) = field_named(record, name) else {
         return false;
     };
-    match &field.ty {
+    let ty = field.ty.optional_inner().unwrap_or(&field.ty);
+    match ty {
         Type::Bool => comparison.literal == Literal::Yes,
         Type::Int | Type::Time | Type::Milliseconds => comparison.literal == Literal::Number,
-        Type::Text | Type::Sum(_) | Type::Id(_) | Type::ForeignId(_) | Type::User => {
-            comparison.literal == Literal::Text
-        }
-        Type::Blob | Type::Bytes | Type::Record(_) | Type::List(_) | Type::Set(_) | Type::Map(..) | Type::Principal => {
-            false
-        }
+        Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => comparison.literal == Literal::Text,
+        Type::Sum(_) if ty.is_unit_sum() => comparison.literal == Literal::Text,
+        Type::Sum(_)
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Principal => false,
     }
 }
 

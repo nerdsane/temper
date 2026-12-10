@@ -34,6 +34,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
 };
@@ -1064,6 +1065,9 @@ fn request(set: &str, action: &str, keys: &[(&str, Value)]) -> MoveRequest {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -1233,6 +1237,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;

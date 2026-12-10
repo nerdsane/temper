@@ -507,29 +507,98 @@ fn closing_stops_handlers_and_reports_when_the_final_snapshot_is_stored() {
     let mut s = core();
     let a = activation(1);
     settled(&mut s, &a);
+    let effects = s.step(
+        AT,
+        Event::Built {
+            activation: a.clone(),
+            file: file(2, false, 1),
+        },
+    );
+    let (put, _) = only_send(&effects);
+    s.step(AT, Event::Completed(put, stored()));
     assert!(s.may_close(&a));
-    s.step(AT, Event::Closing(a.clone()));
+    assert_eq!(s.step(AT, Event::Closing(a.clone())), []);
     assert!(!s.may_handle(&a));
     assert!(!s.may_finish_closing(&a));
     let effects = s.step(
         AT,
         Event::Built {
             activation: a.clone(),
-            file: file(2, true, 0),
+            file: file(3, true, 1),
         },
     );
     let (put, op) = only_send(&effects);
-    assert_eq!(op.key(), "actors/account-42/e1/2.snapshot");
+    assert_eq!(op.key(), "actors/account-42/e1/3.snapshot");
     assert_eq!(
         s.step(AT, Event::Completed(put, stored())),
         [
             Effect::Durable {
                 activation: a.clone(),
-                txid: 2,
+                txid: 3,
             },
             Effect::FinalStored(a.clone()),
         ]
     );
+    assert!(s.may_finish_closing(&a));
+}
+
+#[test]
+fn closing_on_a_stored_snapshot_of_every_commit_stores_no_other() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert_eq!(
+        s.step(AT, Event::Closing(a.clone())),
+        [Effect::FinalStored(a.clone())]
+    );
+    assert!(!s.may_handle(&a));
+    assert!(s.may_finish_closing(&a));
+}
+
+#[test]
+fn closing_before_the_database_is_installed_reports_no_final_snapshot() {
+    let a = activation(2);
+    let key = object_key(
+        A,
+        Name {
+            epoch: 1,
+            txid: 1,
+            snapshot: true,
+        },
+    );
+
+    let mut listing = core();
+    listing.step(AT, Event::Activate(a.clone()));
+    assert_eq!(listing.step(AT, Event::Closing(a.clone())), []);
+    assert!(!listing.may_finish_closing(&a));
+
+    let mut fetching = core();
+    let (list, _) = only_send(&fetching.step(AT, Event::Activate(a.clone())));
+    only_send(&fetching.step(AT, Event::Completed(list, listed(&[key], None))));
+    assert_eq!(fetching.step(AT, Event::Closing(a.clone())), []);
+    assert!(!fetching.may_finish_closing(&a));
+
+    let mut installing = core();
+    let (list, _) = only_send(&installing.step(AT, Event::Activate(a.clone())));
+    let effects = installing.step(AT, Event::Completed(list, listed(&[], None)));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Install { .. }]),
+        "{effects:?}"
+    );
+    assert_eq!(installing.step(AT, Event::Closing(a.clone())), []);
+    assert!(!installing.may_finish_closing(&a));
+}
+
+#[test]
+fn a_second_closing_reports_no_second_final_snapshot() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert_eq!(
+        s.step(AT, Event::Closing(a.clone())),
+        [Effect::FinalStored(a.clone())]
+    );
+    assert_eq!(s.step(AT, Event::Closing(a.clone())), []);
     assert!(s.may_finish_closing(&a));
 }
 

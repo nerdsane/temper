@@ -349,6 +349,7 @@ impl Journal {
                 | Effect::Evicted(_)
                 | Effect::GaveUp { .. }
                 | Effect::Rechecked { .. }
+                | Effect::CheckAskedAgain { .. }
                 | Effect::Lost(_) => {}
                 Effect::Send(_) => return Err("I/O is recorded at submission".into()),
             }

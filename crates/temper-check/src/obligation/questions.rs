@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 /*@ use temper_ir::kinds::rule::HelperFact; @*/
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
@@ -15,6 +15,7 @@ use temper_step::interpret::{Decided, Frame, Tables, Transition, evaluate, trans
 use temper_step::value_side::ValueSide;
 /*@ use temper_step::value_side::{Asked, side_terms_behave}; @*/
 
+use super::policy::{Asker, questions_of_policy};
 use super::sorted_terms::{OnSortedTerms, Term, rows_before};
 use super::truth_text::{all_of, any_of, as_texts, implies_text, not_text};
 use crate::checker::verdict::{Reach, RuleKind};
@@ -1209,6 +1210,9 @@ proof fn lemma_each_breaking_stays(broken: Seq<Seq<char>>, facts: Seq<Option<Seq
 
 /*@ } @*/
 
+mod liveness;
+pub use liveness::progress_obligations_of;
+
 fn question(side: &OnSortedTerms<'_>, fact: &str) -> String {
     let asserted = format!("(assert {fact})\n");
     let mut text = side.declared().for_facts(&asserted);
@@ -1315,7 +1319,10 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
                 };
                 questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, asking, &depth)
             }
-            RuleForm::Policy { .. } => Err(NoQuestion::PolicyIsReadByItsOwnCheck),
+            // What the door decides of every request the rule covers, over the door's own statements (`policy`).
+            RuleForm::Policy { who, what, decides } => {
+                questions_of_policy(app, &Asker::Named(who), what, *decides, None, asking)
+            }
             RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => {
                 questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, asking, &depth)
             }
@@ -1362,38 +1369,50 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
-    // One actor holds one record of the root and its group's children of it, so a rule is one actor's only where one
-    // binder ranges over the root's keys and every other read of a table is a lookup that actor holds: of a table as
-    // many parents below the root as its key is ChildId steps over that bound id, the root's by the id itself. A count,
-    // a sum, a lookup by any other key or of a table not written in place reads every actor's records, or may (DST
-    // findings 205, 206).
+    // One actor holds one record of the root and its group's children of it (S-COMMIT-04), so a rule is one actor's
+    // only where one binder ranges over the keys of a table of the group, the root's or, as a conjunct of the whole
+    // rule, a child's, and every other read of a table is a lookup that actor holds: a Get or a keys' contains whose
+    // key climbs ParentOf steps from the bound id to an ancestor and goes down as many ChildId steps from there as the
+    // table is below it. A count, a sum, a lookup by any other key or of a table not written in place reads every
+    // actor's records, or may (DST findings 205, 206).
     let mut read = (0_u64, None, Vec::new(), false);
-    over.iter().for_each(|expr| count_binders_over(root, expr, &mut read));
+    over.iter()
+        .for_each(|expr| count_binders_over(app, root, expr, &mut read));
     let (binders, named, lookups, stray) = read;
-    let below = |table: &Name| {
-        let (mut at, mut parents) = (table, 0_usize);
-        for _ in &app.records {
-            let Some(parent) = app.record(at).and_then(|record| record.parent.as_ref()) else {
-                break;
-            };
-            (at, parents) = (parent, parents.saturating_add(1));
-        }
-        parents
-    };
-    let from = |key: &Expr, bound: &Name, steps: usize| {
-        let (mut key, mut taken) = (key, 0_usize);
+    let from = |key: &Expr, (bound, anchor): (&Name, &Name), table: &Name| {
+        let (mut key, mut down) = (key, 0_usize);
         while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
-            (key, taken) = (parent, taken.saturating_add(1));
+            (key, down) = (parent, down.saturating_add(1));
         }
-        taken == steps && matches!(key, Expr::Bound(name) if name == bound)
+        let mut up = 0_usize;
+        while let Expr::Unary(UnaryOp::ParentOf, child) = key {
+            (key, up) = (child, up.saturating_add(1));
+        }
+        let met = ancestors(app, anchor).get(up).copied();
+        matches!(key, Expr::Bound(name) if name == bound)
+            && met.is_some()
+            && ancestors(app, table).get(down).copied() == met
     };
     if let (1, Some(bound), false) = (binders, named, stray)
-        && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
+        && lookups.iter().all(|(table, key)| from(key, bound, table))
     {
         Reach::OneActor
     } else {
         Reach::AcrossActorsUncovered
     }
+}
+
+/// A table and the tables above it, its parent first: as many as its group holds.
+fn ancestors<'a>(app: &'a App, table: &'a Name) -> Vec<&'a Name> {
+    let (mut chain, mut at) = (alloc::vec![table], table);
+    for _ in &app.records {
+        let Some(parent) = app.record(at).and_then(|record| record.parent.as_ref()) else {
+            break;
+        };
+        chain.push(parent);
+        at = parent;
+    }
+    chain
 }
 
 fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
@@ -1408,38 +1427,58 @@ fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     }
 }
 
-/// What a rule over a group's tables reads of them: how many binders range over the root's keys and the name the last
-/// binds, each lookup of a table written in place with its key, and whether a table is read anywhere else.
-type GroupReads<'e> = (u64, Option<&'e Name>, Vec<(&'e Name, &'e Expr)>, bool);
+/// What a rule over a group's tables reads of them: how many binders range over a group table's keys and the name the
+/// last binds with that table, each lookup of a table written in place with its key, and whether a table is read
+/// anywhere else.
+type GroupReads<'e> = (u64, Option<(&'e Name, &'e Name)>, Vec<(&'e Name, &'e Expr)>, bool);
 
-fn count_binders_over<'e>(root: &Name, expr: &'e Expr, (binders, named, lookups, stray): &mut GroupReads<'e>) {
-    let mut pending = alloc::vec![expr];
-    while let Some(current) = pending.pop() {
-        if let Expr::Bind {
-            op: BindOp::ForAll | BindOp::Exists,
-            over,
-            bound,
-            body,
-        } = current
+fn count_binders_over<'e>(
+    app: &App,
+    root: &Name,
+    expr: &'e Expr,
+    (binders, named, lookups, stray): &mut GroupReads<'e>,
+) {
+    // Each part with whether it is a conjunct of the whole rule: only there is a rule over every child of the group
+    // the conjunction of each actor's, where a binder over a child's keys under a not or an exists would ask of all.
+    let mut pending = alloc::vec![(expr, true)];
+    while let Some((current, top)) = pending.pop() {
+        if top && let Expr::Many(ManyOp::And, conjuncts) = current {
+            pending.extend(conjuncts.iter().map(|conjunct| (conjunct, true)));
+            continue;
+        }
+        if let Expr::Bind { op, over, bound, body } = current
             && let Expr::Unary(UnaryOp::Keys, table) = over.as_ref()
             && let Expr::Table(record) = table.as_ref()
-            && record == root
+            && app.group_root(record) == root
+            && match op {
+                BindOp::ForAll => record == root || top,
+                BindOp::Exists => record == root,
+                BindOp::Filter | BindOp::Transform => false,
+            }
         {
             *binders = binders.saturating_add(1);
-            *named = Some(bound);
-            pending.push(body);
+            *named = Some((bound, record));
+            pending.push((body, false));
             continue;
         }
         if let Expr::Binary(BinaryOp::Get, table, key) = current
             && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
         {
             lookups.push((record, key.as_ref()));
-            pending.push(key);
+            pending.push((key, false));
+            continue;
+        }
+        if let Expr::Binary(BinaryOp::Contains, keys, key) = current
+            && let Expr::Unary(UnaryOp::Keys, table) = keys.as_ref()
+            && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
+        {
+            lookups.push((record, key.as_ref()));
+            pending.push((key, false));
             continue;
         }
         if let Expr::Table(_) | Expr::NextTable(_) = current {
             *stray = true;
         }
-        pending.extend(current.parts());
+        pending.extend(current.parts().into_iter().map(|part| (part, false)));
     }
 }

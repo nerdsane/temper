@@ -603,6 +603,9 @@ pub struct Declarations {
     word_of: BTreeMap<String, String>,
     texts: BTreeMap<String, String>,
     types: BTreeMap<String, String>,
+    /// Each `g_child_id_<part>` declared, with the words of its id sort and its part's sort, for the fact that
+    /// `g_parent_of` gives back the parent a child's id was made from (`OpaqueId::child`, `OpaqueId::parent_of_child`).
+    child_ids: BTreeMap<String, (String, String)>,
 }
 
 impl Declarations {
@@ -668,6 +671,17 @@ impl Declarations {
         }
         let mut text = sorts;
         text.push_str(&functions);
+        // A child's id names its parent: the parent of the id made of a parent and a part is that parent, so a rule
+        // that climbs from a child to its parent can be proven, not only enforced.
+        if order.iter().any(|name| name == "g_parent_of") {
+            for name in &order {
+                if let Some((id, part)) = self.child_ids.get(name) {
+                    text.push_str(&format!(
+                        "(assert (forall ((g_of {id}) (g_part {part})) (= (g_parent_of ({name} g_of g_part)) g_of)))\n"
+                    ));
+                }
+            }
+        }
         if let [_, _, ..] = literals.as_slice() {
             literals.sort();
             let words: Vec<&str> = literals.iter().map(|literal| &**literal).collect();
@@ -687,6 +701,11 @@ pub struct OnSortedTerms<'a> {
     in_a_move: bool,
     under: Vec<Option<String>>,
     conditions: Vec<String>,
+    /// The move under way, as its record type, its action and its own record's case.
+    moving: Option<(Name, Name, Option<bool>)>,
+    /// Each move a condition of which these terms could not say: it is left out of the move's conditions, which a
+    /// question that assumes them may do, but one that asks them to hold may not (`dropped_a_condition`).
+    dropped_in: Vec<(Name, Name, Option<bool>)>,
     next_binder: u64,
     next_fresh: u64,
 }
@@ -720,6 +739,8 @@ impl<'a> OnSortedTerms<'a> {
             in_a_move: false,
             under: Vec::new(),
             conditions: Vec::new(),
+            moving: None,
+            dropped_in: Vec::new(),
             next_binder: 0,
             next_fresh: 0,
         }
@@ -739,6 +760,7 @@ impl<'a> OnSortedTerms<'a> {
         self.action = Some(action);
         self.own = own.map(|exists| (action.record.clone(), exists));
         self.in_a_move = true;
+        self.moving = Some((action.record.clone(), action.name.clone(), own));
         self.under.clear();
         self.conditions.clear();
         if action.sources == Sources::Imported {
@@ -767,8 +789,25 @@ impl<'a> OnSortedTerms<'a> {
 
     pub fn end_move(&mut self) -> Vec<String> {
         self.in_a_move = false;
+        self.moving = None;
         self.under.clear();
         core::mem::take(&mut self.conditions)
+    }
+
+    /// Did a move of this action, in this case of its own record, have a condition these terms could not say, and so
+    /// left out of its conditions?
+    pub fn dropped_a_condition(&self, action: &Action, own: Option<bool>) -> bool {
+        self.dropped_in
+            .iter()
+            .any(|(record, name, case)| record.same(&action.record) && name.same(&action.name) && *case == own)
+    }
+
+    fn drop_condition(&mut self) {
+        if let (true, Some(moving)) = (self.in_a_move, &self.moving)
+            && !self.dropped_in.contains(moving)
+        {
+            self.dropped_in.push(moving.clone());
+        }
     }
 
     pub fn reading_of(&mut self, action: &'a Action, own: Option<bool>) {
@@ -989,6 +1028,7 @@ impl<'a> OnSortedTerms<'a> {
         let mut whens = Vec::new();
         for when in &self.under {
             let Some(when) = when else {
+                self.drop_condition();
                 return;
             };
             whens.push(when.clone());
@@ -1513,8 +1553,9 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn may_go_on(&mut self, condition: &Term) -> Step<bool> {
-        if let Some(text) = self.truth_text(condition) {
-            self.goes_through_only_if(&text);
+        match self.truth_text(condition) {
+            Some(text) => self.goes_through_only_if(&text),
+            None => self.drop_condition(),
         }
         Ok(true)
     }
@@ -1612,12 +1653,21 @@ impl ValueSide for OnSortedTerms<'_> {
 
     fn subtract(&mut self, one: &Term, two: &Term) -> Step<Term> {
         let made = Self::arithmetic(one, two, "-");
-        if let Term::Written(Written {
-            text,
-            sort: Sort::Count,
-        }) = &made
-        {
-            self.goes_through_only_if(&at_least_none_text(text));
+        match &made {
+            Term::Written(Written {
+                text,
+                sort: Sort::Count,
+            }) => self.goes_through_only_if(&at_least_none_text(text)),
+            Term::Written(_) => {}
+            // A count of milliseconds below none stops the step, and these terms can't say whether this one is.
+            Term::Record(_)
+            | Term::Table(_)
+            | Term::Keys(_)
+            | Term::Variant { .. }
+            | Term::Choice { .. }
+            | Term::Items(_)
+            | Term::NoArm
+            | Term::Unknown => self.drop_condition(),
         }
         Ok(made)
     }
@@ -1840,6 +1890,9 @@ impl ValueSide for OnSortedTerms<'_> {
             return Ok(Term::Written(self.fresh(&sort)));
         };
         let name = format!("g_child_id_{}", part.sort.word());
+        self.declared
+            .child_ids
+            .insert(name.clone(), (sort.word().to_string(), part.sort.word().to_string()));
         Ok(Term::Written(self.applied(&name, &[parent, part], &sort)))
     }
 

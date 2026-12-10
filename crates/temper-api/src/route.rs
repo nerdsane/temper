@@ -7,11 +7,14 @@ use crate::described::UNDER_THE_ALIAS;
 
 const POST: &str = "POST";
 const GET: &str = "GET";
+const HEAD: &str = "HEAD";
 const PUT: &str = "PUT";
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
 const AGENT_KINDS: &str = "agent-kinds";
 const KEYS: &str = "keys";
+const CAP: &str = "cap";
+const BINDING: &str = "binding";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
@@ -22,6 +25,8 @@ const VAULT: &str = "vault";
 const HOOKS: &str = "hooks";
 const GRANTS: &str = "grants";
 const TAKE: &str = "take";
+const HOLD: &str = "hold";
+const SERVE: &str = "serve";
 const STATUS: &str = "status";
 const STATUS_PATH: &str = "/status";
 const AFTER: &str = "after=";
@@ -66,6 +71,11 @@ pub enum Route {
         tenant: TenantId,
         action: PlatformAction,
     },
+    /// The platform reads back a pair this tenant has bound, by the `issuer` and `audience` its query names: its marks,
+    /// kinds and cap (S-AUTH-08), never its keys.
+    ReadBinding {
+        tenant: TenantId,
+    },
     MakeApp,
     ProposeBundle {
         app: AppId,
@@ -82,6 +92,12 @@ pub enum Route {
         app: AppId,
         gives: bool,
         tenant: Option<TenantId>,
+    },
+    /// The platform holds an app, or serves it again (S-EVOLVE-15): while it is held its timers wait.
+    HoldApp {
+        app: AppId,
+        tenant: TenantId,
+        release: bool,
     },
     ProposalOf {
         app: AppId,
@@ -112,6 +128,7 @@ pub enum Route {
         set: Name,
         record: String,
         actor: ActorId,
+        head: bool,
     },
     Described {
         app: AppId,
@@ -176,6 +193,7 @@ impl Route {
             | Self::AskDecision { app }
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
+            | Self::HoldApp { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
             | Self::Hook { app, .. }
@@ -195,6 +213,7 @@ impl Route {
             Self::MakeTenant
             | Self::BindIssuer { .. }
             | Self::ChangeBinding { .. }
+            | Self::ReadBinding { .. }
             | Self::MakeApp
             | Self::Authorize
             | Self::KernelRoutes
@@ -292,6 +311,9 @@ const fn under_a_record(segment: &str) -> Option<&'static str> {
 fn get_route(segments: &[&str]) -> Option<Route> {
     match segments {
         [KERNEL, ROUTES] => Some(Route::KernelRoutes),
+        [TENANTS, id, ISSUERS, BINDING] => Some(Route::ReadBinding {
+            tenant: tenant_named(id)?,
+        }),
         [KERNEL, OPENAPI] => Some(Route::KernelOpenApi),
         [KERNEL, CLIENT] => Some(Route::KernelClient),
         [NAMED, ..] => named_route(segments),
@@ -342,6 +364,7 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                         set,
                         record: id,
                         actor,
+                        head: false,
                     })
                 }
                 [RECORDS, record, what] => {
@@ -379,12 +402,12 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
             tenant: tenant_named(id)?,
         }),
-        [TENANTS, id, ISSUERS, part @ (AGENT_KINDS | KEYS)] => Some(Route::ChangeBinding {
+        [TENANTS, id, ISSUERS, part @ (AGENT_KINDS | KEYS | CAP)] => Some(Route::ChangeBinding {
             tenant: tenant_named(id)?,
-            action: if *part == KEYS {
-                PlatformAction::RotateKeys
-            } else {
-                PlatformAction::SetAgentKinds
+            action: match *part {
+                KEYS => PlatformAction::RotateKeys,
+                CAP => PlatformAction::SetCap,
+                _ => PlatformAction::SetAgentKinds,
             },
         }),
         [APPS] => Some(Route::MakeApp),
@@ -426,6 +449,11 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             gives: false,
             tenant: Some(tenant_named(tenant)?),
         }),
+        [TENANTS, tenant, APPS, id, what @ (HOLD | SERVE)] => Some(Route::HoldApp {
+            app: app_named(id)?,
+            tenant: tenant_named(tenant)?,
+            release: *what == SERVE,
+        }),
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         [KERNEL, AUTHORIZE] => Some(Route::Authorize),
         [NAMED, ..] => named_route(segments),
@@ -465,6 +493,24 @@ pub fn route_of(method: &str, whole: &str) -> Option<Route> {
     }
     match method {
         GET => get_route(&segments),
+        HEAD => match segments.as_slice() {
+            [APPS, id, RECORDS, record, what] if what.eq_ignore_ascii_case(VALUE) => {
+                let (set, id_of_record) = record_of(&decoded(record)?)?;
+                let actor = actor_of(&set, &id_of_record)?;
+                Some(Route::FileOf {
+                    app: app_named(id)?,
+                    set,
+                    record: id_of_record,
+                    actor,
+                    head: true,
+                })
+            }
+            [NAMED, _, _, RECORDS, record, what] if what.eq_ignore_ascii_case(VALUE) => {
+                record_of(&decoded(record)?)?;
+                named_route(&segments)
+            }
+            _ => None,
+        },
         POST => post_route(&segments),
         PUT => match segments.as_slice() {
             [APPS, id, RECORDS, record, VALUE] => {

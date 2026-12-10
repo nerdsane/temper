@@ -27,7 +27,8 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::Planned;
 
 use crate::MachineError;
-use crate::commit::CommitRecord;
+use crate::caller::CauseStanding;
+use crate::commit::{CheckpointForm, CommitRecord};
 use crate::keys::hex_of;
 use crate::log::{
     Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_follow_on, read_position,
@@ -571,9 +572,9 @@ pub enum EffectWork {
     },
 }
 
-/// The answer to [`EffectAsk::Next`]: the holder that answered, and for each record with an effect waiting, in the
-/// order of its first such effect, what comes next, or while a module call waits, that call alone. None at all means
-/// nothing waits, so the node has nothing to do here until it hears of a commit.
+/// The answer to [`EffectAsk::Next`]: the holder that answered, and for each record with an effect or module call
+/// waiting, in the order of its first such work, what comes next. None at all means nothing waits, so the node has
+/// nothing to do here until it hears of a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Working {
     pub epoch: u64,
@@ -798,6 +799,8 @@ pub(crate) struct WaitingEffect {
     pub(crate) request: Value,
     pub(crate) paths: OutcomePaths,
     pub(crate) principal: Principal,
+    /// Whether the asking commit's cause may change an app itself, which the move its outcome makes carries.
+    pub(crate) standing: CauseStanding,
     pub(crate) trace_context: Vec<u8>,
     /// The position of the commit that asks it.
     pub(crate) position: u64,
@@ -874,7 +877,7 @@ impl WaitingEffect {
         queries && self.last_end == Some(AttemptEnd::Unknown) && self.queried != Some(self.started)
     }
 
-    fn work(&self, now: u64, destination: Option<&Destination>) -> EffectWork {
+    pub(crate) fn work(&self, now: u64, destination: Option<&Destination>) -> EffectWork {
         let key = self.asked.key.clone();
         let attempt = self.started;
         if self.open.is_some() {
@@ -906,7 +909,7 @@ impl WaitingEffect {
     }
 
     /// When this effect's actor wakes if nothing else moves it on.
-    fn wake_at(&self, destination: Option<&Destination>) -> u64 {
+    pub(crate) fn wake_at(&self, destination: Option<&Destination>) -> u64 {
         let after = EFFECT_WAKE_AFTER.value().0;
         if self.open.is_some() || self.query_due(destination) {
             return self
@@ -953,12 +956,13 @@ impl EffectsSoFar {
             })?;
             put_position(one.queried.map(u64::from), out);
             put_position(one.retry_at, out);
-            Ok(())
+            one.standing.put(out)
         })
     }
 
-    /// Reads the form [`Self::put`] writes.
-    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    /// Reads the form [`Self::put`] writes, or the one a checkpoint of the form before wrote, which ends each without
+    /// its cause's standing: that cause reads as one that may not change apps.
+    pub(crate) fn read(reader: &mut Reader<'_>, form: CheckpointForm) -> Result<Self, InputError> {
         let waiting = reader.many(|reader| {
             let asked = AskedEffect {
                 destination: reader.name()?,
@@ -988,6 +992,10 @@ impl EffectsSoFar {
                 last_end: reader.optional(|reader| AttemptEnd::from_tag(reader.byte()?))?,
                 queried: read_position(reader)?.map(read_attempt_number).transpose()?,
                 retry_at: read_position(reader)?,
+                standing: match form {
+                    CheckpointForm::Ours => CauseStanding::read(reader)?,
+                    CheckpointForm::Before => CauseStanding::MayNot,
+                },
             })
         })?;
         Ok(Self { waiting })
@@ -1000,8 +1008,8 @@ impl EffectsSoFar {
         !self.waiting.is_empty()
     }
 
-    /// Each record's effect in flight, or next to go: the first of that record's, in log order.
-    fn firsts(&self) -> impl Iterator<Item = &WaitingEffect> {
+    /// Each record's first waiting effect, in log order.
+    pub(crate) fn firsts(&self) -> impl Iterator<Item = &WaitingEffect> {
         self.waiting.iter().enumerate().filter_map(|(place, effect)| {
             let before = self.waiting.get(..place).unwrap_or_default();
             let ahead = before.iter().any(|one| one.asked.record == effect.asked.record);
@@ -1009,33 +1017,21 @@ impl EffectsSoFar {
         })
     }
 
-    /// The effect this key names, while it is its record's one in flight.
-    pub(crate) fn in_flight(&self, key: &str) -> Option<&WaitingEffect> {
-        self.firsts().find(|effect| effect.asked.key == key)
+    /// The first waiting effect of this record, if any.
+    pub(crate) fn first_of_mut(&mut self, record: &OpaqueId) -> Option<&mut WaitingEffect> {
+        self.waiting.iter_mut().find(|one| one.asked.record == *record)
     }
 
-    /// What each record's first effect needs next, by its record.
-    pub(crate) fn next_work(&self, now: u64, app: &App) -> Vec<(OpaqueId, EffectWork)> {
-        self.firsts()
-            .map(|effect| {
-                let work = effect.work(now, destination_named(app, &effect.asked.destination));
-                (effect.asked.record.clone(), work)
-            })
-            .collect()
-    }
-
-    /// When the actor wakes behind these, if any waits: the soonest any record's first effect needs it.
-    pub(crate) fn wake_at(&self, app: &App) -> Option<u64> {
-        self.firsts()
-            .map(|effect| effect.wake_at(destination_named(app, &effect.asked.destination)))
-            .min()
-    }
-
-    /// Folds in what one commit, at this time, asks and journals.
-    pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
+    /// Folds in what one commit, at this time, asks and journals, and returns each record whose effect ended.
+    pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) -> Vec<OpaqueId> {
         // A move writes its own record first, so what asks an effect wrote one.
         if let Some(own) = commit.written.first() {
-            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            let asker = (
+                &commit.principal,
+                commit.standing,
+                commit.trace_context.as_slice(),
+                &own.record,
+            );
             self.asked_now(
                 &commit.asked_effects,
                 &commit.follow_ons,
@@ -1043,11 +1039,12 @@ impl EffectsSoFar {
                 (commit.position, time),
             );
         }
-        self.journal(&commit.effect_journal, time);
+        self.journal(&commit.effect_journal, time)
     }
 
-    /// Folds in these entries of a commit at this time.
-    pub(crate) fn journal(&mut self, entries: &[EffectEntry], time: u64) {
+    /// Folds in these entries of a commit at this time, returning each record whose effect reached its final outcome.
+    pub(crate) fn journal(&mut self, entries: &[EffectEntry], time: u64) -> Vec<OpaqueId> {
+        let mut ended_records = Vec::new();
         for entry in entries {
             let key = match entry {
                 EffectEntry::Started { key, .. }
@@ -1059,15 +1056,7 @@ impl EffectsSoFar {
                 continue;
             };
             if let EffectEntry::Outcome { .. } = entry {
-                let ended = self.waiting.remove(place);
-                // What comes next of its record starts its wait now.
-                let next = self
-                    .waiting
-                    .iter_mut()
-                    .find(|one| one.asked.record == ended.asked.record);
-                if let Some(next) = next {
-                    next.moved_at = time;
-                }
+                ended_records.push(self.waiting.remove(place).asked.record);
                 continue;
             }
             let Some(effect) = self.waiting.get_mut(place) else {
@@ -1092,6 +1081,7 @@ impl EffectsSoFar {
                 EffectEntry::Outcome { .. } => {}
             }
         }
+        ended_records
     }
 
     /// Folds in the effects a move at this position and time asks. Each is the outside call at its turn among the
@@ -1100,7 +1090,7 @@ impl EffectsSoFar {
         &mut self,
         asked: &[AskedEffect],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context, set): (&Principal, &[u8], &Name),
+        (principal, standing, trace_context, set): (&Principal, CauseStanding, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -1123,6 +1113,7 @@ impl EffectsSoFar {
                 request: request.clone(),
                 paths: paths.clone(),
                 principal: principal.clone(),
+                standing,
                 trace_context: trace_context.to_vec(),
                 position,
                 asked_at: time,

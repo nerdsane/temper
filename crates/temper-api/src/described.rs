@@ -1,6 +1,7 @@
 use temper_ir::json::{Json, field_keeping_text, held_by_option};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
 use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
 use temper_ir::limits::{DepthLeft, RECURSION};
@@ -23,11 +24,19 @@ pub const PIN_HEADER: &str = "x-temper-pinned-version";
 pub const IF_MATCH_HEADER: &str = "if-match";
 pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// The action of a record type's that take stored bytes an upload runs, which it names when its type has more than one
+/// (S-READ-08), and never in its input.
+pub const ACTION_HEADER: &str = "x-temper-action";
+/// An upload's move input, the JSON a move request's body would be, in base64url (S-READ-08): an import's times beside
+/// the bytes it brings in.
+pub const INPUT_HEADER: &str = "x-temper-input";
 pub const ASKED_MS_HEADER: &str = "x-temper-budget-ms";
 /// The W3C trace context a move's request came in, which its commit keeps (S-OBSERVE-04).
 pub const TRACEPARENT_HEADER: &str = "traceparent";
 pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
 pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
+/// The extension of an app's description that names each key door's vault handle and the door that reads it.
+pub const VAULT_EXTENSION: &str = "x-temper-vault";
 
 const OPENAPI_VERSION: &str = "3.0.3";
 const KERNEL_API_VERSION: &str = "1";
@@ -177,7 +186,10 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
             ("type", text("integer")),
             ("minimum", Json::Number(Int::from_i128(0))),
         ]),
-        Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => plain("string"),
+        Type::Text | Type::Id(_) | Type::ForeignId(_) => plain("string"),
+        // A person: the string their id reads as, and the one form a client tells from text by, to send them by
+        // subject (S-READ-03; S-AUTH-01's default).
+        Type::User => object(vec![("type", text("string")), ("format", text("user"))]),
         Type::Bytes => object(vec![("type", text("string")), ("contentEncoding", text("base64"))]),
         Type::Blob => {
             let fields = [("hash", plain("string")), ("size", plain("integer"))];
@@ -403,7 +415,16 @@ fn list_parameters() -> Vec<Json> {
         })
         .collect();
     parameters.push(pin_parameter());
-    parameters.push(parameter(MIN_POSITION_HEADER, "header", false, integer_schema()));
+    parameters.push(object(vec![
+        ("name", text(MIN_POSITION_HEADER)),
+        ("in", text("header")),
+        ("required", Json::Bool(false)),
+        ("schema", string_schema()),
+        (
+            "description",
+            text("Comma-separated <actor>@<position> pairs (bare actor id, full write-receipt actor, or index@<position>)"),
+        ),
+    ]));
     parameters
 }
 
@@ -534,7 +555,62 @@ pub fn openapi(app: &App, id: &str, bundle: &str) -> Option<Json> {
     for record in &app.records {
         paths.extend(paths_of_set(app, record)?);
     }
-    Some(document(id, &format!("/apps/{id}"), bundle, paths))
+    let mut described = document(id, &format!("/apps/{id}"), bundle, paths);
+    if let Json::Object(fields) = &mut described {
+        fields.push((VAULT_EXTENSION.to_owned(), vault_handles(app)));
+    }
+    Some(described)
+}
+
+/// One entry of `x-temper-vault` before it is written: the handle, the name of the integration that reads it (none for a
+/// handle no integration reads), and the fields that name that integration in the entry.
+type VaultEntry<'app> = (&'app Name, Option<&'app Name>, Vec<(&'static str, Json)>);
+
+/// Each key handle by each integration that reads it, sorted by handle and then by the integration's name: each route whose verifier
+/// checks with it, by its name and its declared path as the IR holds it, and each destination whose signing module is
+/// handed it, by its name; a handle no integration reads is named alone. A handle has an entry for every integration that reads it,
+/// routes and destinations alike, so a reader that copies a secret to a handle must check all of that handle's entries:
+/// the list alone does not keep a hook's secret from a destination. Every reader of the tenant reads this, so a key can
+/// be shared to the app under the name it reads it by; never its value, which only the vault holds, nor whether one is
+/// set, and the description is made from the app alone.
+fn vault_handles(app: &App) -> Json {
+    let mut entries: Vec<VaultEntry> = Vec::new();
+    for integration in &app.integrations {
+        let handle = match integration {
+            Integration::KeyHandle(handle) => handle,
+            Integration::Route(_) | Integration::Destination(_) | Integration::Mark(_) => continue,
+        };
+        let unread = entries.len();
+        for integration in &app.integrations {
+            match integration {
+                Integration::Route(route) if route.verifier.keys.contains(&handle.name) => {
+                    let fields = vec![
+                        ("route", text(route.name.as_str())),
+                        ("path", text(route.path.as_str())),
+                    ];
+                    entries.push((&handle.name, Some(&route.name), fields));
+                }
+                Integration::Destination(destination) if destination.keys.contains(&handle.name) => {
+                    let fields = vec![("destination", text(destination.name.as_str()))];
+                    entries.push((&handle.name, Some(&destination.name), fields));
+                }
+                Integration::Destination(_)
+                | Integration::Route(_)
+                | Integration::KeyHandle(_)
+                | Integration::Mark(_) => {}
+            }
+        }
+        if entries.len() == unread {
+            entries.push((&handle.name, None, Vec::new()));
+        }
+    }
+    entries.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+    let entry = |(handle, _, integration): VaultEntry| {
+        let mut fields = vec![("handle", text(handle.as_str()))];
+        fields.extend(integration);
+        object(fields)
+    };
+    Json::Array(entries.into_iter().map(entry).collect())
 }
 
 pub fn kernel_openapi() -> Json {

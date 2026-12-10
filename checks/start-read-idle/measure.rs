@@ -34,6 +34,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, LOG_TAIL_COMMITS, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
@@ -364,6 +365,9 @@ impl Run {
             trace_context: vec![],
             platform_positions: vec![],
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
         match self.ask(from, actor, &body)? {
@@ -381,6 +385,7 @@ impl Run {
             record: name("Order"),
             id: OpaqueId::new(id.to_owned()),
             principal: the_agent(),
+            under: 0,
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
         match self.ask(from, actor, &body)?.read_outcome() {
@@ -736,6 +741,9 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let mut moves = vec![asked("Hold", "first".to_owned(), vec![])];
     for line in 0..lines {
@@ -750,6 +758,7 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
         record: name("Order"),
         id: OpaqueId::new(ORDER.to_owned()),
         principal: the_agent(),
+        under: 0,
     };
     let body = read.to_bytes().map_err(|why| format!("{why:?}"))?;
     machine.handle(&body, &mut rows).map_err(|why| why.0)?;
@@ -969,6 +978,9 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
     .map_err(|why| format!("{why:?}"))?;

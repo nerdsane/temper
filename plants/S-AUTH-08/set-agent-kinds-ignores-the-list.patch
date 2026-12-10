@@ -3,10 +3,10 @@ line: once its binding lists finder and fixer, was told
 why: S-AUTH-08: an agent's kind comes from the list its issuer's binding declares. The patch has set_agent_kinds check the list it is given and then write the binding back as it was, ignoring the new list, so the set is answered done and the binding still lists finder alone: the fixer agent's ask after the widen is told it may not start a counter, as before it.
 
 diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
-index 35f96e0328..316becbc49 100644
+index 94dc6fe37a..a89a6765a4 100644
 --- a/crates/temper-kernel/src/platform.rs
 +++ b/crates/temper-kernel/src/platform.rs
-@@ -1275,11 +1275,8 @@ impl Asked<'_> {
+@@ -1297,11 +1297,8 @@ impl Asked<'_> {
      fn set_agent_kinds(&self) -> Result<Decided, PlatformRefusal> {
          let [issuer, audience, kinds] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::AGENT_KINDS])?;
          let (_, binding) = self.the_binding(issuer, audience)?;
@@ -19,4 +19,4 @@ index 35f96e0328..316becbc49 100644
 +        Ok(Decided::moved(vec![Fact::Binding(Binding::held(binding)?)]))
      }
  
-     fn read_binding(&self) -> Result<Decided, PlatformRefusal> {
+     /// The binding with its cap as named, whole: whether it requires one, and the roles a cap may claim, its keys, marks,

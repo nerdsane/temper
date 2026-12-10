@@ -173,6 +173,121 @@ fn blob_form(blob: &Blob) -> Json {
 
 /// A value's JSON form, by the table.
 pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
+    to_json_inner(value, None, depth)
+}
+
+/// A value's JSON form, by the table and its declared type (S-IR-06): optional fields inside records unwrap `Some`
+/// and leave out `None` only where their declared type is the library's option (`Opt[T]`).
+pub fn to_json_typed(value: &Value, expected: &Type, depth: DepthLeft) -> Result<Json, LimitReached> {
+    to_json_inner(value, Some(expected), depth)
+}
+
+fn record_fields(ty: &Type) -> Option<&SortedMap<Name, Type>> {
+    match ty {
+        Type::Record(map) => Some(map),
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Bytes
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
+}
+
+fn list_item(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::List(item) => Some(item.as_ref()),
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
+}
+
+fn set_item(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Set(item) => Some(item.as_ref()),
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
+}
+
+fn map_types(ty: &Type) -> Option<(&Type, &Type)> {
+    match ty {
+        Type::Map(key_ty, value_ty) => Some((key_ty.as_ref(), value_ty.as_ref())),
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
+}
+
+fn sum_payload<'a>(ty: &'a Type, variant: &Name) -> Option<&'a Type> {
+    match ty {
+        Type::Sum(variants) => variants.get(variant).and_then(Option::as_ref),
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
+}
+
+fn to_json_inner(value: &Value, expected: Option<&Type>, depth: DepthLeft) -> Result<Json, LimitReached> {
     let below = depth.deeper()?;
     Ok(match value {
         Value::Bool(held) => Json::Bool(*held),
@@ -181,56 +296,81 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
         Value::Blob(blob) => blob_form(blob),
         Value::Bytes(bytes) => Json::Text(base64_of(bytes)),
         Value::Record(fields) => {
+            let declared = expected.and_then(record_fields);
             let mut made = Vec::new();
             for (name, held) in fields {
-                if let Some(held) = under_a_key(held) {
-                    made.push((name.as_str().to_string(), to_json(held, below.child())?));
+                if let Some(field_ty) = declared.and_then(|map| map.get(name)) {
+                    if let Some((unwrapped, inner_ty)) = under_a_typed_key(held, field_ty) {
+                        made.push((
+                            name.as_str().to_string(),
+                            to_json_inner(unwrapped, Some(inner_ty), below.child())?,
+                        ));
+                    }
+                } else {
+                    made.push((name.as_str().to_string(), to_json_inner(held, None, below.child())?));
                 }
             }
             Json::Object(made)
         }
         Value::List(items) => {
+            let item_ty = expected.and_then(list_item);
             let mut made = Vec::new();
             for item in items {
-                made.push(to_json(item, below.child())?);
+                made.push(to_json_inner(item, item_ty, below.child())?);
             }
             Json::Array(made)
         }
         Value::Set(items) => {
+            let item_ty = expected.and_then(set_item);
             let mut made = Vec::new();
             for item in items {
-                made.push(to_json(item, below.child())?);
+                made.push(to_json_inner(item, item_ty, below.child())?);
             }
             Json::Array(made)
         }
         Value::Map(entries) => {
+            let pair_ty = expected.and_then(map_types);
             let mut made = Vec::new();
             for (key, held) in entries {
-                let pair = vec![to_json(key, below.child())?, to_json(held, below.child())?];
+                let pair = vec![
+                    to_json_inner(key, pair_ty.map(|(key_ty, _)| key_ty), below.child())?,
+                    to_json_inner(held, pair_ty.map(|(_, value_ty)| value_ty), below.child())?,
+                ];
                 made.push(Json::Array(pair));
             }
             Json::Array(made)
         }
         Value::Sum { variant, payload } => match payload {
             None => Json::Text(variant.as_str().to_string()),
-            Some(held) => Json::Object(vec![(variant.as_str().to_string(), to_json(held, below.child())?)]),
+            Some(held) => {
+                let payload_ty = expected.and_then(|ty| sum_payload(ty, variant));
+                Json::Object(vec![(
+                    variant.as_str().to_string(),
+                    to_json_inner(held, payload_ty, below.child())?,
+                )])
+            }
         },
         Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id_text(id),
         Value::Principal(principal) => principal_form(principal),
     })
 }
 
-/// What a key holds of this value (S-IR-06): none of an option's `None`, a `Some`'s payload (`NO_APP_DECLARES`).
-fn under_a_key(value: &Value) -> Option<&Value> {
+/// What a key of `expected` holds of this value (S-IR-06): only when `expected` is the library's option (`Opt[T]`),
+/// `None` leaves the key out and `Some(v)` unwraps to `(v, T)`. Any other type, including an app's own sum whose
+/// variants are named `None` or `Some`, stays as it is.
+fn under_a_typed_key<'a>(value: &'a Value, expected: &'a Type) -> Option<(&'a Value, &'a Type)> {
+    let Some(inner) = held_by_option(expected) else {
+        return Some((value, expected));
+    };
     if let Value::Sum { variant, payload } = value {
         if variant.as_str() == "None" && payload.is_none() {
             return None;
         }
         if let (true, Some(held)) = (variant.as_str() == "Some", payload) {
-            return Some(held);
+            return Some((held, inner));
         }
     }
-    Some(value)
+    Some((value, expected))
 }
 
 fn items_of(json: &Json) -> Result<&[Json], JsonRefusal> {
@@ -442,10 +582,9 @@ pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, 
     let mut made = Vec::new();
     for (name, value) in fields {
         let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
-        let form = match (field, under_a_key(value)) {
-            (Some((app, field)), _) => field_to_json(app, record, field, value)?,
-            (None, Some(held)) => Some(to_json(held, DepthLeft::of(RECURSION))?),
-            (None, None) => None,
+        let form = match field {
+            Some((app, field)) => field_to_json(app, record, field, value)?,
+            None => Some(to_json(value, DepthLeft::of(RECURSION))?),
         };
         made.extend(form.map(|form| (name.as_str().to_string(), form)));
     }
@@ -455,7 +594,7 @@ pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, 
 /// A field's JSON form where a key holds it, or `None` for an option's `None`: the table's, or for a field that keeps
 /// a text form, its number's digits.
 pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Option<Json>, LimitReached> {
-    let Some(value) = under_a_key(value) else {
+    let Some((value, expected)) = under_a_typed_key(value, &field.ty) else {
         return Ok(None);
     };
     if app.keeps_text_form(record, &field.name) {
@@ -478,7 +617,7 @@ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> 
             | Value::Principal(_) => {}
         }
     }
-    to_json(value, DepthLeft::of(RECURSION)).map(Some)
+    to_json_typed(value, expected, DepthLeft::of(RECURSION)).map(Some)
 }
 
 /// The value of a field a JSON form is, by [`field_to_json`]'s rule, or why it is none.

@@ -6,7 +6,7 @@ by: plantwriter
 diff --git a/crates/temper-host/src/intercept.rs b/crates/temper-host/src/intercept.rs
 --- a/crates/temper-host/src/intercept.rs
 +++ b/crates/temper-host/src/intercept.rs
-@@ -60,9 +60,8 @@
+@@ -60,9 +60,8 @@ pub fn intercept<M: MakesMachine>(
          return Intercept::FailsAtItsStart(why);
      }
      match has_files {

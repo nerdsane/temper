@@ -5,7 +5,7 @@ use temperd_dst::scenarios::{MessagingKind, Swarm, messaging_storm};
 use temperd_dst::{Cluster, Step, all_probes, messaging_probes};
 
 const STEPS: usize = 1_500;
-const SEEDS: u64 = 200;
+const SEEDS: u64 = 800;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 22] = [
     "a sender heard moved",
@@ -33,7 +33,15 @@ const REACHED: [&str; 22] = [
 ];
 
 /// Code probes no run takes: every other one is reached, or this list is out of date.
-const NEVER_TAKEN: [&str; 30] = [
+const NEVER_TAKEN: [&str; 33] = [
+    // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
+    // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
+    // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.
+    "ownership: startup probe failed",
+    "ownership: lease read failed at startup",
+    "ownership: the store refused the startup check for good",
+    // Reached by wakes_storm.rs once a start rides out a failed request; these 800 seeds no longer draw it.
+    "ownership: give-up write could not be confirmed",
     "execution: commit failed",
     "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
@@ -55,7 +63,6 @@ const NEVER_TAKEN: [&str; 30] = [
     "ownership: epoch exhausted",
     "ownership: eviction refused, not idle",
     "ownership: give-up asked for an actor it holds",
-    "ownership: give-up write could not be confirmed",
     "ownership: handler observed a regressing TXID",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",

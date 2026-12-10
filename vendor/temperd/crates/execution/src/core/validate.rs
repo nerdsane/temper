@@ -1,6 +1,6 @@
 //! What holds after every step. [`Execution::validate`] checks it, so a simulator can stop
 //! a run at the first state that breaks a rule, before any audit sees the damage.
-use super::{Execution, Slot, Stage};
+use super::{Execution, Line, Slot, Stage};
 use std::collections::BTreeSet;
 
 impl Execution {
@@ -24,19 +24,24 @@ impl Execution {
             ));
         }
         let mut queued = BTreeSet::new();
-        for actor in &self.queue {
-            if !queued.insert(actor.as_str()) {
-                return Err(format!("{actor} is queued twice"));
-            }
-            if !self.actors.get(actor).is_some_and(|s| s.queued) {
-                return Err(format!("{actor} is in the queue but not marked queued"));
+        for (line, actors) in [(Line::Asked, &self.asked), (Line::Wake, &self.wakes)] {
+            for actor in actors {
+                if !queued.insert(actor.as_str()) {
+                    return Err(format!("{actor} is queued twice"));
+                }
+                let Some(s) = self.actors.get(actor).filter(|s| s.queued == Some(line)) else {
+                    return Err(format!("{actor} is in the {line:?} line but not marked so"));
+                };
+                if line == Line::Wake && !s.mailbox.is_empty() {
+                    return Err(format!("{actor} waits as a wake's load with a message"));
+                }
             }
         }
         if let Some(work) = self.owners.keys().find(|w| **w >= self.next_work) {
             return Err(format!("work {work} is ahead of the work counter"));
         }
         for (actor, s) in &self.actors {
-            if s.queued && !queued.contains(actor.as_str()) {
+            if s.queued.is_some() && !queued.contains(actor.as_str()) {
                 return Err(format!("{actor} is marked queued but not in the queue"));
             }
             self.validate_slot(actor, s)
@@ -46,10 +51,10 @@ impl Execution {
     }
 
     fn validate_slot(&self, actor: &str, s: &Slot) -> Result<(), String> {
-        if s.room_since_ms.is_some() && !s.queued {
+        if s.room_since_ms.is_some() && s.queued.is_none() {
             return Err("waits for room without being queued".into());
         }
-        if s.queued && s.stage != Stage::Waiting {
+        if s.queued.is_some() && s.stage != Stage::Waiting {
             return Err("queued after its load began".into());
         }
         let unloaded = matches!(s.stage, Stage::Waiting | Stage::Claiming);

@@ -1,5 +1,5 @@
-//! `adoption-tie walk [rule ...]`, `adoption-tie stalls` and `adoption-tie long-look`: the adoption model against production's
-//! `PointerTurns`.
+//! `adoption-tie walk [rule ...]`, `adoption-tie pass-listing` and `adoption-tie two-apps`: the adoption model against
+//! production's `PointerTurns`.
 //!
 //! The model is `kernel/stateright/adoption-held`'s own source. The code is `temper_host::pointers::PointerTurns`, driven as
 //! `keep_the_pointers` drives it (crates/temper-serve/src/bin/temper-serve.rs:806-848): a turn begins on the rows of a real
@@ -11,16 +11,18 @@
 //! Those two tells are written here as the control actor writes them, not run through it.
 //!
 //! After every step the two must agree on the board's four rows, on whether a turn is still working, and on what the code's
-//! `Pointers` keeps for the app (read off its `Debug`): adopted, wants, passed, the drain and the older life.
+//! `Pointers` keeps for the app (read off its `Debug`): adopted, wants, passed and the drain. And a turn reads nothing of the
+//! bucket before its work, since every app's swap waits on what it reads (a production node: 24,000 actors read, its row 6 minutes
+//! behind a deploy).
 //!
-//! `walk`: seeded walks of the model with its fixes out (the code at main), which must agree everywhere; then, for each
-//! fix put back alone and for each rule named taken out, walks that must find the two apart. Exit 1 if either fails.
-//! `stalls`: each property's shortest counterexample in the model at main, replayed step by step through the code, which then
-//! turns on with time passing; it prints what the code owes at the end. Exit 1 if any is red in the code.
-//! `long-look` (and `walk`, after its walks): an older life naming three times the actors a turn may read, and a deploy told
-//! while the first look reads. Each turn's store reads must stay within `OLDER_LIFE_READS_PER_TURN`, since every app's swap
-//! waits on them (a production node: 24,000 actors, its row 6 minutes behind a deploy), the deploy's ask must come on the next turn,
-//! and the looks must still load every actor. Exit 1 if not.
+//! The older life is not this tie's. The code waits for it on its clock alone, once per life (`older_life_ends_ms`), which
+//! `kernel/stateright/board-fence-held` states and `models/board-row-tie` walks. This model's older life is the look the code
+//! had before (a listing, loads, a settle), which the code no longer has. So the model is walked with
+//! `the_answer_waits_for_the_older_life` taken out, each life of the code begins a whole wait before the walk's next step, and
+//! what the model's look does (its loads, its settle) is the model's alone: the code is asked none of it.
+//!
+//! `walk`: seeded walks of the held model, which must agree everywhere; then, for each rule named taken out, walks that must
+//! find the two apart. Exit 1 if either fails.
 //! `pass-listing` (and `walk`): a conversion pass whose listing never comes back whole lists at most once a
 //! `POINTER_ASK_AGAIN`, not on each turn, since each listing pages the store and the turn's asks wait on it. Exit 1 if not.
 //! `two-apps` (and `walk`): two apps on one node, X's every pointer ask failing, Y adopted with its answer asked; Y's answer
@@ -31,13 +33,14 @@ mod model;
 #[path = "../../kernel/stateright/adoption-held/src/props.rs"]
 mod props;
 
-use model::{Adoption, Ended, FIXES, RULES, Standing, State, Step, Work};
+use model::{Adoption, Ended, RULES, Standing, State, Step, WAITS_FOR_OLDER_LIFE, Work};
 use small::Small;
 use stateright::Model;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
-use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing as Stands, barrier_key, board_key, told_key};
-use temper_ir::limits::{CONVERSION_PASS_AFTER, OLDER_LIFE_READS_PER_TURN, POINTER_ASK_AGAIN};
-use temper_kernel::NodeRow;
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, barrier_key, board_key, told_key};
+use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, older_life_uploads_land_within_ms};
+use temper_kernel::{NodeRow, Row};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temperd_execution::actor::NodeBoard;
@@ -45,11 +48,70 @@ use temperd_execution::actor::NodeBoard;
 const WALKS: u64 = 400;
 const LONGEST_WALK: usize = 80;
 const SIZES: [&str; 5] = ["default", "restart", "polls", "two-deploys", "fresh"];
-const STALL_SIZES: [&str; 3] = ["default", "restart", "two-deploys"];
 const TENANT: u128 = 7;
 const APP: u128 = 1;
-/// How many turns the code takes after a replayed counterexample, with a retry's wait between each.
-const TURNS_ON: usize = 200;
+/// How many turns one of the model's may take to take up the listings of the store it asked, each one turn on, with room
+/// to spare. A turn still asking past them never ends its reads.
+const READ_TURNS: usize = 8;
+
+/// What a turn reads of the node, for it and for the turns that take up its reads of the store, which come at the same
+/// instant, before the turn's work is done. Once the turn has moved a row of the board, only a look at the execution asked
+/// after that row is on the board says what is open (`open_work_is_read_after_the_row_moves`), so a look those turns ask
+/// is not answered yet, and the drain waits for a later turn. Otherwise they look at the execution as the turn did.
+struct SameInstant<'a, F> {
+    facts: &'a F,
+    /// The turn moved a row of the board, which its work has yet to put there.
+    moved: core::cell::Cell<bool>,
+}
+
+impl<'a, F: NodeFacts> SameInstant<'a, F> {
+    fn new(facts: &'a F) -> Self {
+        Self { facts, moved: false.into() }
+    }
+}
+
+impl<F: NodeFacts> NodeFacts for SameInstant<'_, F> {
+    fn now_ms(&self) -> u64 {
+        self.facts.now_ms()
+    }
+    fn open_under(&self, prefix: &str, issued_after: u64) -> (u64, Option<BTreeMap<String, OpenWork>>) {
+        if self.moved.get() {
+            return (issued_after, None);
+        }
+        self.facts.open_under(prefix, issued_after)
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        self.facts.held_under(prefix)
+    }
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        self.facts.stored_under(prefix)
+    }
+}
+
+/// A turn of the code's on `board`, as whoever drives the node takes it with a reader that answers at once. Each listing of
+/// the store the turn asks (445637bcc7) is made on `facts` off the turn and handed back, and the turns that take them up, on
+/// no new rows and no reply, are this one's. Says how many reads of the store, as `count` counts them, the turns made
+/// themselves rather than handing off.
+fn begin<F: NodeFacts>(turns: &mut PointerTurns, board: &[Row], facts: &F, count: impl Fn(&F) -> usize) -> Result<usize, String> {
+    let instant = SameInstant::new(facts);
+    let before = count(facts);
+    turns.begin(board, &instant).map_err(|why| format!("the code's turn said {}", why.0))?;
+    let mut on_turn = count(facts).saturating_sub(before);
+    instant.moved.set(turns.moves_a_row());
+    for _ in 0..READ_TURNS {
+        let reads = turns.store_reads();
+        if reads.is_empty() {
+            return Ok(on_turn);
+        }
+        for read in reads {
+            turns.store_read(read.made(&instant));
+        }
+        let before = count(facts);
+        turns.begin(&[], &instant).map_err(|why| format!("the code's turn said {}", why.0))?;
+        on_turn += count(facts).saturating_sub(before);
+    }
+    Err(format!("the turn still asks reads of the store after {READ_TURNS} turns that took up the last"))
+}
 
 fn bundle(position: u8) -> String {
     format!("{:064x}", u64::from(position) + 1)
@@ -65,8 +127,10 @@ struct Facts<'a> {
     names: &'a [String],
     now_ms: u64,
     listing_fails: bool,
-    /// The store reads the turn made for the older life: its listing and each owner record.
+    /// The bucket's listings the turn read.
     reads: core::cell::Cell<usize>,
+    /// The looks at the execution asked in this life.
+    looks: &'a core::cell::Cell<u64>,
 }
 
 impl Facts<'_> {
@@ -79,11 +143,15 @@ impl NodeFacts for Facts<'_> {
     fn now_ms(&self) -> u64 {
         self.now_ms
     }
-    fn open_work(&self, actor: &str) -> OpenWork {
-        match (self.at(actor), self.s.handler) {
+    /// The model's execution answers every look at once, and each look asked is a new one, as production's node asks it.
+    fn open_under(&self, prefix: &str, issued_after: u64) -> (u64, Option<BTreeMap<String, OpenWork>>) {
+        let issued = self.looks.get().max(issued_after) + 1;
+        self.looks.set(issued);
+        let open = |actor: &str| match (self.at(actor), self.s.handler) {
             (Some(1), Some(id)) => OpenWork { messages: [u64::from(id)].into_iter().collect(), no_caller: false },
             _ => OpenWork::default(),
-        }
+        };
+        (issued, Some(self.held_under(prefix).into_iter().map(|actor| (actor.clone(), open(&actor))).collect()))
     }
     fn held_under(&self, prefix: &str) -> Vec<String> {
         let held = |at: &usize| matches!(self.s.actors[*at], Standing::Claimed | Standing::Stored);
@@ -97,15 +165,6 @@ impl NodeFacts for Facts<'_> {
         }
         let named = |at: &usize| self.s.actors[*at] != Standing::Clean;
         Some((0..self.names.len()).filter(named).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect())
-    }
-    fn standing(&self, actor: &str) -> Stands {
-        self.reads.set(self.reads.get() + 1);
-        match self.at(actor).map(|at| self.s.actors[at]) {
-            Some(Standing::Older) => Stands::Older,
-            Some(Standing::Claimed) => Stands::Claimed,
-            Some(Standing::Stored) => Stands::Stored,
-            Some(Standing::Clean) | None => Stands::Clean,
-        }
     }
 }
 
@@ -121,8 +180,10 @@ struct Real {
     wrong_kind: bool,
     /// How many Wants rows the turn begun read, each of which it takes off by its own key.
     wants_read: usize,
-    /// The store reads the turn begun made for the older life before handing out any work.
+    /// The bucket's listings the turn begun read before handing out any work.
     older_reads: usize,
+    /// The looks at the execution asked in this life.
+    looks: core::cell::Cell<u64>,
 }
 
 impl Real {
@@ -136,11 +197,23 @@ impl Real {
         let app = BoardApp::of(&handle.app());
         let mut names = vec![control_name];
         names.extend((1..actors).map(|at| format!("{prefix}member-{at}")));
-        Ok(Self { turns: PointerTurns::default(), board: NodeBoard::default(), control, app, names, now_ms: 1_000_000, wrong_kind: false, wants_read: 0, older_reads: 0 })
+        Ok(Self { turns: PointerTurns::default(), board: NodeBoard::default(), control, app, names, now_ms: 1_000_000, wrong_kind: false, wants_read: 0, older_reads: 0, looks: 0.into() })
     }
 
     fn key(&self, row: NodeRow) -> Result<Vec<u8>, String> {
         board_key(&self.control, row).ok_or_else(|| String::from("the control actor has no board"))
+    }
+
+    /// A life of the node begins: its driver's first turn, on an empty board as the node starts, begins its wait for an older
+    /// life, and the walk's next step comes a whole wait later. The wait is board-row-tie's; here it has always ended.
+    fn begin_life(&mut self, s: &State) -> Result<(), String> {
+        let facts = Facts { s, names: &self.names, now_ms: self.now_ms, listing_fails: false, reads: 0.into(), looks: &self.looks };
+        self.turns.begin(&[], &facts).map_err(|why| format!("the code's first turn said {}", why.0))?;
+        if self.turns.is_turning() {
+            return Err(String::from("the code's first turn, on an empty board, has work"));
+        }
+        self.now_ms += older_life_uploads_land_within_ms();
+        Ok(())
     }
 
     /// The Wants rows on the board, each keyed by its position (`told_key`).
@@ -189,12 +262,6 @@ impl Real {
         let wants = self.key(NodeRow::Wants)?;
         let counts = self.key(NodeRow::Counts)?;
         let barrier = barrier_key(&self.app);
-        // The swap waits on no look at the older life: a turn that moves the row or asks for it read nothing for it first.
-        // A read is a store round trip, and one for each of an app's 24,000 actors held a production node's row 6 minutes behind.
-        let swap = matches!(&one, NodeWork::Ask { .. }) || matches!(&one, NodeWork::Put { key, .. } if *key == pointer);
-        if swap && self.older_reads > 0 {
-            return Err(format!("the turn that hands out {one:?} made {} store reads for the older life first", self.older_reads));
-        }
         Ok(match one {
             NodeWork::Put { key, value } if key == pointer => {
                 self.board.put(&key, &value);
@@ -225,10 +292,8 @@ impl Real {
                     return Err(format!("the turn takes off {}", String::from_utf8_lossy(&key)));
                 }
             }
-            NodeWork::Load { actor } => {
-                let at = self.names.iter().position(|name| *name == actor).ok_or_else(|| format!("the turn loads {actor}"))?;
-                Work::Load(u8::try_from(at).map_err(|_| "too many actors")?)
-            }
+            // The model's loads are its look's, which the code no longer has: a load from the code is no step of the walk's.
+            NodeWork::LoadToRead { actor } => return Err(format!("the turn loads {actor}")),
             NodeWork::Ask { asked, actor, body } => {
                 let pointer_ask = ControlRequest::Pointer.to_bytes().map_err(|why| format!("{why:?}"))?;
                 if actor != self.names[0] || body != pointer_ask {
@@ -266,7 +331,6 @@ struct Kept {
     wants: Option<u8>,
     passed: Option<u8>,
     drain_unread: bool,
-    settled: bool,
 }
 
 fn option_after(text: &str, field: &str) -> Result<Option<u8>, String> {
@@ -288,14 +352,13 @@ fn flag_after(text: &str, field: &str) -> Result<bool, String> {
 fn kept(turns: &PointerTurns) -> Result<Kept, String> {
     let text = format!("{turns:?}");
     if text.contains("apps: {}") {
-        return Ok(Kept { adopted: None, wants: None, passed: None, drain_unread: false, settled: false });
+        return Ok(Kept { adopted: None, wants: None, passed: None, drain_unread: false });
     }
     Ok(Kept {
         adopted: option_after(&text, "adopted")?,
         wants: option_after(&text, "wants")?,
         passed: option_after(&text, "passed")?,
         drain_unread: flag_after(&text, "drain_unread")?,
-        settled: text.contains("older_life: Some({})"),
     })
 }
 
@@ -310,11 +373,13 @@ fn agree(t: &State, real: &Real) -> Result<(), String> {
     if rows != model_rows {
         return Err(format!("the board (pointer, barrier, wants, counts): the model's {model_rows:?}, the code's {rows:?}"));
     }
-    if real.turns.is_turning() == t.node.work.is_empty() {
+    // The model's loads are its look's alone.
+    let model_works = t.node.work.iter().any(|one| !matches!(one, Work::Load(_)));
+    if real.turns.is_turning() != model_works {
         return Err(format!("the model's turn has {:?} left, and the code's is turning {}", t.node.work, real.turns.is_turning()));
     }
     let code = kept(&real.turns)?;
-    let model = Kept { adopted: t.node.adopted, wants: t.node.wants, passed: t.node.passed, drain_unread: t.node.drain_unread, settled: t.node.settled };
+    let model = Kept { adopted: t.node.adopted, wants: t.node.wants, passed: t.node.passed, drain_unread: t.node.drain_unread };
     if code != model {
         return Err(format!("what the node keeps: the model's {model:?}, the code's {code:?}"));
     }
@@ -328,10 +393,16 @@ fn step_both(m: &Adoption, s: &State, step: Step, real: &mut Real) -> Result<Sta
         Step::Turn { listing_fails } => {
             let board = real.board.rows();
             real.wants_read = real.wants_rows()?.len();
-            let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into() };
-            real.turns.begin(&board, &facts).map_err(|why| format!("the code's turn said {}", why.0))?;
-            real.older_reads = facts.reads.get();
+            let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into(), looks: &real.looks };
+            real.older_reads = begin(&mut real.turns, &board, &facts, |facts| facts.reads.get())?;
+            // A turn's reads come before its work, so its ask and its swap wait on each of them, and one for each of an app's
+            // 24,000 actors held the production node's row 6 minutes behind. With no pass under way, a turn reads nothing of the bucket.
+            if real.older_reads > 0 {
+                return Err(format!("the turn made {} reads of the bucket before its work", real.older_reads));
+            }
         }
+        // The model's look loads, or the runtime turns its load away: the model's alone.
+        Step::Work(_) if matches!(s.node.work.first(), Some(Work::Load(_))) => {}
         Step::Work(ended) => {
             let done = real.work(ended, s.head)?;
             let front = s.node.work[0];
@@ -354,6 +425,7 @@ fn step_both(m: &Adoption, s: &State, step: Step, real: &mut Real) -> Result<Sta
         Step::Restart => {
             real.turns = PointerTurns::default();
             real.board = NodeBoard::default();
+            real.begin_life(&t)?;
         }
         Step::Starts(_) | Step::Stores(_) | Step::Stops(_) | Step::HandlerBegins | Step::HandlerEnds => {}
     }
@@ -365,6 +437,7 @@ fn step_both(m: &Adoption, s: &State, step: Step, real: &mut Real) -> Result<Sta
 fn walk(m: &Adoption, seed: u64) -> Result<usize, (usize, String)> {
     let mut s = m.init_states().remove(0);
     let mut real = Real::new(s.actors.len()).map_err(|why| (0, why))?;
+    real.begin_life(&s).map_err(|why| (0, why))?;
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut draw = move |range: usize| {
         random ^= random << 13;
@@ -398,7 +471,8 @@ fn walks(without: &[&'static str]) -> Result<usize, String> {
         let Some(mut m) = Adoption::at(size, &[], None) else {
             return Err(format!("no size {size}"));
         };
-        m.without = without.to_vec();
+        // The model's older life is its look's, which the code no longer has: board-row-tie walks the code's.
+        m.without = [WAITS_FOR_OLDER_LIFE].iter().chain(without).copied().collect();
         for seed in 1..=WALKS {
             match walk(&m, seed) {
                 Ok(n) => steps += n,
@@ -416,63 +490,6 @@ fn walks(without: &[&'static str]) -> Result<usize, String> {
     }
 }
 
-/// One turn of the code on the model's state, every work item done, the asks answered at `head`: its reads for the older life
-/// and its work.
-fn turn_through(real: &mut Real, s: &State, head: u8) -> Result<(usize, Vec<Work>), String> {
-    let board = real.board.rows();
-    real.wants_read = real.wants_rows()?.len();
-    let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails: false, reads: 0.into() };
-    real.turns.begin(&board, &facts).map_err(|why| why.0)?;
-    real.older_reads = facts.reads.get();
-    let mut done = vec![];
-    while real.turns.is_turning() {
-        done.push(real.work(Ended::Done, head)?);
-    }
-    Ok((real.older_reads, done))
-}
-
-fn long_look() -> Result<String, String> {
-    let bound = usize::try_from(OLDER_LIFE_READS_PER_TURN.value().0).map_err(|_| "a bound past usize")?;
-    let actors = 3 * bound;
-    let m = Adoption::at("default", &[], None).ok_or("no size default")?;
-    let mut s = m.init_states().remove(0);
-    s.actors = vec![Standing::Older; actors];
-    // The control actor answers, so it is stored (`start_control`).
-    s.actors[0] = Standing::Stored;
-    let mut real = Real::new(actors)?;
-    // Position 1 adopted, and then an ask for its answer.
-    real.control_tells(1)?;
-    turn_through(&mut real, &s, 1)?;
-    turn_through(&mut real, &s, 1)?;
-    real.board.put(&real.key(NodeRow::Counts)?, &[]);
-    let (first, mut done) = turn_through(&mut real, &s, 1)?;
-    // A deploy committed while that turn read: its swap waited on each of them.
-    real.control_tells(2)?;
-    let (_, then) = turn_through(&mut real, &s, 2)?;
-    if first > bound {
-        return Err(format!("the turn a deploy was told during made {first} store reads for the older life, and its swap waited on each; at most {bound}"));
-    }
-    if !then.iter().any(|one| matches!(one, Work::Ask { .. })) {
-        return Err(format!("the turn after the deploy was told did {then:?}, and no ask for the pointer"));
-    }
-    done.extend(then);
-    let mut turns = 2;
-    let loaded = |done: &[Work]| done.iter().filter_map(|one| if let Work::Load(at) = one { Some(*at) } else { None }).collect::<std::collections::BTreeSet<u8>>();
-    while loaded(&done).len() + 1 < actors && turns < actors {
-        let (reads, work) = turn_through(&mut real, &s, 2)?;
-        if reads > bound {
-            return Err(format!("a turn made {reads} store reads for the older life; at most {bound}"));
-        }
-        done.extend(work);
-        turns += 1;
-    }
-    let reached = loaded(&done).len();
-    if reached + 1 < actors {
-        return Err(format!("the looks loaded {reached} of the {} actors the older life names in {turns} turns", actors - 1));
-    }
-    Ok(format!("{actors} actors, {first} store reads in the turn a deploy was told during, its ask on the next turn, every actor loaded in {turns} turns of at most {bound} reads each"))
-}
-
 /// A pass for a deploy adopted, its listing never whole: the turns over one `POINTER_ASK_AGAIN` list at most once.
 fn pass_listing() -> Result<String, String> {
     let m = Adoption::at("default", &[], None).ok_or("no size default")?;
@@ -481,13 +498,13 @@ fn pass_listing() -> Result<String, String> {
     let reply = ControlReply::Pointer { bundle: bundle(1), position: 1 }.to_bytes().map_err(|why| format!("{why:?}"))?;
     // One turn of the code, its work done on the board, every ask answered with the pointer at 1: its listings.
     let turn = |real: &mut Real, listing_fails: bool| -> Result<usize, String> {
-        let facts = Facts { s: &s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into() };
-        real.turns.begin(&real.board.rows(), &facts).map_err(|why| why.0)?;
+        let facts = Facts { s: &s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into(), looks: &real.looks };
+        begin(&mut real.turns, &real.board.rows(), &facts, |facts| facts.reads.get())?;
         while let Some(one) = real.turns.next_work() {
             match one {
                 NodeWork::Put { key, value } => real.board.put(&key, &value),
                 NodeWork::Remove { key } => real.board.remove(&key),
-                NodeWork::Load { .. } => {}
+                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Ask { .. } => real.turns.heard(Some(reply.clone())),
             }
         }
@@ -520,8 +537,8 @@ impl NodeFacts for TwoApps<'_> {
     fn now_ms(&self) -> u64 {
         self.now_ms
     }
-    fn open_work(&self, _: &str) -> OpenWork {
-        OpenWork::default()
+    fn open_under(&self, _: &str, issued_after: u64) -> (u64, Option<BTreeMap<String, OpenWork>>) {
+        (issued_after + 1, Some(BTreeMap::new()))
     }
     fn held_under(&self, _: &str) -> Vec<String> {
         vec![]
@@ -529,14 +546,11 @@ impl NodeFacts for TwoApps<'_> {
     fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
         Some(self.names.iter().filter(|name| name.starts_with(prefix)).cloned().collect())
     }
-    fn standing(&self, _: &str) -> Stands {
-        Stands::Stored
-    }
 }
 
 /// App X's control actor fails every pointer ask, as one that fails for good does (NeverRan each time); app Y is told the
-/// same position, adopts it, and has its answer asked with an older life to look at. Y's answer must come within ten
-/// `POINTER_ASK_AGAIN`s of 50 ms turns, though X stays behind throughout.
+/// same position, adopts it, and has its answer asked, the node's wait for an older life over. Y's answer must come within
+/// ten `POINTER_ASK_AGAIN`s of 50 ms turns, though X stays behind throughout.
 fn two_apps() -> Result<String, String> {
     let control_of = |app: u128| -> Result<(RunningScope, BoardApp, String), String> {
         let name = format!("t{TENANT:032x}-a{app:032x}-{CONTROL_ACTOR}");
@@ -559,14 +573,17 @@ fn two_apps() -> Result<String, String> {
     board.put(&board_key(&y, NodeRow::Counts).ok_or("no key for a Counts row")?, &[]);
     let reply = ControlReply::Pointer { bundle: bundle(1), position: 1 }.to_bytes().map_err(|why| format!("{why:?}"))?;
     let (mut turns, mut now_ms, every_ms) = (PointerTurns::default(), 1_000_000, PointerTurns::every_ms());
+    // The node's first turn, as it starts, and a whole wait for an older life later the walk begins.
+    turns.begin(&[], &TwoApps { names: &names, now_ms }).map_err(|why| why.0)?;
+    now_ms += older_life_uploads_land_within_ms();
     let bound = 10 * POINTER_ASK_AGAIN.value().0 / every_ms;
     for turn in 0..bound {
-        turns.begin(&board.rows(), &TwoApps { names: &names, now_ms }).map_err(|why| why.0)?;
+        begin(&mut turns, &board.rows(), &TwoApps { names: &names, now_ms }, |_| 0)?;
         while let Some(one) = turns.next_work() {
             match one {
                 NodeWork::Put { key, value } => board.put(&key, &value),
                 NodeWork::Remove { key } => board.remove(&key),
-                NodeWork::Load { .. } => {}
+                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Ask { actor, .. } => turns.heard((actor == y_name).then(|| reply.clone())),
             }
         }
@@ -588,9 +605,8 @@ fn holds(name: &str, check: fn() -> Result<String, String>) -> bool {
 }
 
 fn walk_command(named: &[String]) -> ExitCode {
-    let looks = holds("long-look", long_look);
     let passes = holds("pass-listing", pass_listing);
-    let mut failed = !holds("two-apps", two_apps) || !passes || !looks;
+    let mut failed = !holds("two-apps", two_apps) || !passes;
     match walks(&[]) {
         Ok(steps) => println!("adoption-tie: the held model, {} walks at each of {} sizes, agrees with the code on each of {steps} steps", WALKS, SIZES.len()),
         Err(why) => {
@@ -614,134 +630,14 @@ fn walk_command(named: &[String]) -> ExitCode {
     if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
-/// A counterexample, step by step through the held model at its size and the code, which must agree at each step the held
-/// model can take, and then the code alone, turning with time passing and every work item done, as fair scheduling at rest
-/// does. Says what the code owes at the end.
-fn replay(size: &str, run: &[Step]) -> Result<(State, String), String> {
-    let m = Adoption::at(size, &[], None).ok_or_else(|| format!("no size {size}"))?;
-    let mut s = m.init_states().remove(0);
-    let mut real = Real::new(s.actors.len())?;
-    let mut skipped = 0;
-    for (at, step) in run.iter().enumerate() {
-        if m.next_state(&s, *step).is_none() {
-            skipped += 1;
-            continue;
-        }
-        s = step_both(&m, &s, *step, &mut real).map_err(|why| format!("step {}: {step:?}: {why}", at + 1))?;
-    }
-    let facts_state = s.clone();
-    // The code ends the turn the run left it in, as `keep_the_pointers` does before it begins the next.
-    while real.turns.is_turning() {
-        real.work(Ended::Done, s.head)?;
-    }
-    let mut asks = 0;
-    for _ in 0..TURNS_ON {
-        real.now_ms += POINTER_ASK_AGAIN.value().0 + 1;
-        let (_, done) = turn_through(&mut real, &facts_state, s.head)?;
-        asks += done.iter().filter(|one| matches!(one, Work::Ask { .. })).count();
-    }
-    let code = kept(&real.turns)?;
-    let said = format!(
-        "{skipped} steps the held model can't take left out; after {TURNS_ON} more turns of the code, {} s apart, with every actor as the model left it and {asks} asks for the pointer: the code's board names pointer {:?}, barrier {:?}, wants {:?}, counts {}; it keeps {code:?}; this life was told {:?}, the journal's head is {}, and the answer was asked for {:?}",
-        (POINTER_ASK_AGAIN.value().0 + 1) / 1000,
-        real.position_of(NodeRow::Pointer)?,
-        real.barrier()?,
-        real.wants()?,
-        real.board.get(&real.key(NodeRow::Counts)?).is_some(),
-        s.told,
-        s.head,
-        s.asked,
-    );
-    // The answer is owed once nothing may hold it: no older life's actor left unstored, as the actors stay as the run left
-    // them, and no handler open.
-    let owed = s.handler.is_none() && s.actors.iter().all(|one| matches!(one, Standing::Clean | Standing::Stored));
-    let unanswered = owed && real.barrier()? < s.asked;
-    let red = real.position_of(NodeRow::Pointer)? < s.told || unanswered || s.answered_unsettled || s.answered_over_drain;
-    Ok((s, format!("{}: {said}", if red { "RED in the code" } else { "the code gets there" })))
-}
-
-fn stalls_command() -> ExitCode {
-    let mut red = false;
-    // The two that hold by the check's searches are left to them: a shortest run of one that holds searches the whole size.
-    let properties = [
-        "every_asked_deploy_is_answered",
-        "every_deploy_this_life_heard_of_is_adopted",
-        "no_answer_while_an_older_life_can_write",
-        "no_answer_while_an_old_handler_is_open",
-    ];
-    let mut differs = false;
-    for size in STALL_SIZES {
-        let Some(m) = Adoption::at(size, &[(String::from("AT_MAIN"), 1)], None) else {
-            println!("adoption-tie: no size {size}");
-            return ExitCode::from(2);
-        };
-        for property in properties {
-            match small::shortest_run(&m, property) {
-                Some((states, Some((run, _)))) => {
-                    println!("adoption-tie: at main, size {size}: {property} FAILS in {} steps ({states} states):", run.len());
-                    for (at, step) in run.iter().enumerate() {
-                        println!("    {:>3}. {step:?}", at + 1);
-                    }
-                    match replay(size, &run) {
-                        Ok((_, said)) => {
-                            red |= said.starts_with("RED");
-                            println!("  through the held model and the code, every step agreed; {said}");
-                        }
-                        Err(why) => {
-                            differs = true;
-                            println!("  through the held model and the code, the replay differs: {why}");
-                        }
-                    }
-                }
-                Some((states, None)) => println!("adoption-tie: at main, size {size}: {property} holds over {states} states"),
-                None => println!("adoption-tie: {property}: no such property"),
-            }
-        }
-    }
-    // Each stall on its own: the held model with only this fix out, so its shortest counterexample is this fix's case and no
-    // other's. The code lacks every fix, so the replay must still agree with the model at each step to count.
-    for rule in RULES.iter().filter(|rule| FIXES.contains(&rule.name)) {
-        let Some(m) = Adoption::at(rule.size, &[], Some(rule.name)) else {
-            println!("adoption-tie: no size {}", rule.size);
-            return ExitCode::from(2);
-        };
-        let Some(&property) = rule.breaks.first() else {
-            continue;
-        };
-        match small::shortest_run(&m, property) {
-            Some((states, Some((run, _)))) => {
-                println!("adoption-tie: held but for {}, size {}: {property} FAILS in {} steps ({states} states):", rule.name, rule.size, run.len());
-                for (at, step) in run.iter().enumerate() {
-                    println!("    {:>3}. {step:?}", at + 1);
-                }
-                match replay(rule.size, &run) {
-                    Ok((_, said)) => {
-                        red |= said.starts_with("RED");
-                        println!("  through the held model and the code, every step agreed; {said}");
-                    }
-                    Err(why) => {
-                        differs = true;
-                        println!("  through the held model and the code, the replay differs: {why}");
-                    }
-                }
-            }
-            Some((states, None)) => println!("adoption-tie: held but for {}: {property} holds over {states} states", rule.name),
-            None => println!("adoption-tie: {property}: no such property"),
-        }
-    }
-    if red || differs { ExitCode::from(1) } else { ExitCode::SUCCESS }
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("walk") => walk_command(&args[1..]),
-        Some("stalls") => stalls_command(),
-        Some(name @ "long-look") => ExitCode::from(u8::from(!holds(name, long_look))),
         Some(name @ "pass-listing") => ExitCode::from(u8::from(!holds(name, pass_listing))),
         Some(name @ "two-apps") => ExitCode::from(u8::from(!holds(name, two_apps))),
         _ => {
-            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls | adoption-tie long-look | adoption-tie pass-listing | adoption-tie two-apps");
+            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie pass-listing | adoption-tie two-apps");
             ExitCode::from(2)
         }
     }

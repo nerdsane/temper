@@ -47,7 +47,7 @@ module routes_as_records {
 /// The app module's lines that hold a route where no form looks.
 const A_LIST_OF_INTEGRATIONS_NO_FORM_READS: &str = "  import route_record as route_record
   pure val integrations_not_read: List[IntegrationDecl] = [
-    Route({ name: \"in\", path: \"/in\", verifier: SignedBody({ digest: HmacSha256, prefix: \"sha256=\", signed_time: None }), key: \"k\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
+    Route({ name: \"in\", path: \"/in\", middleware: \"v\", params: [], keys: [\"k\"], event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
   ]
 ";
 
@@ -66,13 +66,23 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures).join("shop");
     let read = |name: &str| fs::read_to_string(dir.join(name));
-    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+    let (Ok(spec), Ok(score), Ok(charge), Ok(paid_verify)) =
+        (read("shop.qnt"), read("score.rs"), read("charge.rs"), read("paid_verify.rs"))
+    else {
         eprintln!("bundle-hash: the whole-form fixture is not there");
         return ExitCode::from(2);
     };
     let loaded = |text: &str| -> Result<Admitted, String> {
-        load(&[file("shop.qnt", text), file("score.rs", &score), file("charge.rs", &charge)], &CEILINGS)
-            .map_err(|refusal| format!("{refusal:?}"))
+        load(
+            &[
+                file("shop.qnt", text),
+                file("score.rs", &score),
+                file("charge.rs", &charge),
+                file("paid_verify.rs", &paid_verify),
+            ],
+            &CEILINGS,
+        )
+        .map_err(|refusal| format!("{refusal:?}"))
     };
     let Ok(base) = loaded(&spec) else {
         println!("bundle-hash: the whole-form bundle is refused");

@@ -33,5 +33,5 @@ module thing_record {
 module app {
   import temper.* from "./temper"
   import thing_record as thing_record
-  pure val integrations: List[IntegrationDecl] = [Route({ name: "r", path: 1, verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "k", header: "x-signature", event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })]
+  pure val integrations: List[IntegrationDecl] = [Route({ name: "r", path: 1, middleware: "v", params: [], keys: ["k"], event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })]
 }

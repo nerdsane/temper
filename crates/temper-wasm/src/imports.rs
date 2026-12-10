@@ -8,7 +8,7 @@ use wasmtime::component::Component;
 /// Every import of this component, or the first a module of this form may not have.
 pub fn allowed(engine: &Engine, form: &ModuleForm, component: &Component) -> Result<(), ImportRefused> {
     let form = match form {
-        ModuleForm::Pure | ModuleForm::Signing => Form::Pure,
+        ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => Form::Pure,
         ModuleForm::Calling { .. } => Form::Calling,
     };
     temper_module_engine::allowed(engine, form, component)

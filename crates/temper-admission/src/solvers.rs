@@ -87,7 +87,21 @@ pub fn ask_cvc5(tools: &Tools, question: &str, work: Limit<Count>) -> Result<Ans
 
 /// Asks cvc5, under at most this many of its resource units, and says how many it used (B-04).
 pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(Answer, Count), SolverFailure> {
-    let args = [
+    ask_cvc5_told(tools, question, most, &[])
+}
+
+/// What cvc5 is told besides, for a question Verus wrote: not to split a quantifier over a datatype into one per
+/// constructor, a rewrite the table has no rule for.
+pub const FOR_VERUS: &[&str] = &["--no-dt-var-exp-quant"];
+
+/// Asks cvc5, told these besides, under at most this many of its resource units, and says how many it used.
+pub fn ask_cvc5_told(
+    tools: &Tools,
+    question: &str,
+    most: Count,
+    besides: &[&str],
+) -> Result<(Answer, Count), SolverFailure> {
+    let mut args = vec![
         "--lang=smt2".to_string(),
         "--dump-proofs".to_string(),
         "--proof-format-mode=cpc".to_string(),
@@ -96,6 +110,7 @@ pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(A
         "--proof-print-conclusion".to_string(),
         format!("--rlimit={}", most.0),
     ];
+    args.extend(besides.iter().map(ToString::to_string));
     let input = solver_input(question, "(get-info :all-statistics)\n(get-info :reason-unknown)\n");
     let mut span = telemetry::begin("admission.cvc5");
     let finished = run_with_input(&tools.cvc5, &args, &input)?;
@@ -212,6 +227,32 @@ pub fn second_opinion_counted(
         _ => return Err(SolverFailure::NoAnswer),
     };
     Ok((opinion, used))
+}
+
+/// Asks Z3 for these constants' values in a model of a question, under at most this many of its resource units: the
+/// text of what it gives for them where it finds the question can hold, or `None` where it does not, and the units it
+/// used (B-04). A model only proposes (S-VERIFY-03): what it proposes counts for nothing until a search replays it.
+pub fn z3_model_counted(
+    tools: &Tools,
+    question: &str,
+    constants: &[String],
+    most: Count,
+) -> Result<(Option<String>, Count), SolverFailure> {
+    let args = ["-in".to_string(), "-smt2".to_string()];
+    let options = format!("(set-option :rlimit {})\n(set-option :produce-models true)\n", most.0);
+    let asks = format!("(get-value ({}))\n(get-info :rlimit)\n", constants.join(" "));
+    let input = options + &solver_input(question, &asks);
+    let span = telemetry::begin("admission.z3_model");
+    let finished = run_with_input(&tools.z3, &args, &input)?;
+    drop(span);
+    let output = finished.output.trim();
+    // Its answer, then what it gave for the constants (an error where it found no model), then the units it used.
+    let Some((answer, after)) = output.split_once('\n') else {
+        return Err(SolverFailure::NoAnswer);
+    };
+    let (model, report) = after.trim().rsplit_once('\n').unwrap_or(("", after.trim()));
+    let used = z3_units_used(report).ok_or(SolverFailure::NoAnswer)?;
+    Ok(((answer.trim() == "sat").then(|| model.to_string()), used))
 }
 
 /// Whether Ethos accepts a proof as the solver wrote it. The scratch name keeps two runs' files apart.
@@ -609,8 +650,8 @@ struct Translation<'a> {
     /// What each step, fact and supposition the proof named says, as the solver printed it, or as the translation
     /// worked it out of a step it wrote in other rules. That is what such a step is written from.
     said: BTreeMap<&'a str, Sexp<'a>>,
-    /// What each scope open now supposed, the innermost last.
-    supposed: Vec<Sexp<'a>>,
+    /// What each scope open now supposed, and the supposition's name, the innermost last.
+    supposed: Vec<(&'a str, Sexp<'a>)>,
     /// The step being written in other rules and the conclusion it states, which its last step states in its place.
     stating: Option<(&'a str, Sexp<'a>)>,
     /// The terms the proof wrote, numbered so that one term written two ways is known as one.
@@ -623,6 +664,25 @@ struct HeldBack<'a> {
     rule: &'a str,
     premises: Vec<Sexp<'a>>,
     args: Vec<Sexp<'a>>,
+}
+
+impl<'a> HeldBack<'a> {
+    fn nothing_but(rule: &'a str) -> Self {
+        Self {
+            rule,
+            premises: Vec::new(),
+            args: Vec::new(),
+        }
+    }
+}
+
+/// The greatest number both divide, which is positive unless both are 0.
+fn common_divisor(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    while let Some(rest) = a.checked_rem(b) {
+        (a, b) = (b, rest);
+    }
+    i128::try_from(a).unwrap_or(0)
 }
 
 /// A fraction, over a positive number.
@@ -749,7 +809,13 @@ impl<'a> Translation<'a> {
                 let word = if *kind == "assume" { "assume" } else { "suppose" };
                 self.said.insert(name, fact.clone());
                 if *kind == "assume-push" {
-                    self.supposed.push(fact.clone());
+                    self.supposed.push((name, fact.clone()));
+                    // A supposition of a real number, which cvc5 makes inside its sums of scaled literals, is held back with
+                    // its scope: what rests on it is written over integers, or not at all.
+                    if self.mentions_a_real_number(fact, DepthLeft::of(RECURSION))? {
+                        self.held_back.insert(name, HeldBack::nothing_but("suppose"));
+                        return Ok(());
+                    }
                 }
                 let fact = self.term(fact, DepthLeft::of(RECURSION))?;
                 self.line(&Sexp::List(vec![Sexp::Word(word), Sexp::Word(name), fact]))
@@ -759,7 +825,10 @@ impl<'a> Translation<'a> {
                 if let Some(printed) = parts.printed {
                     self.said.insert(name, printed.clone());
                 }
-                if self.tightened_through_a_real_number(name, &parts)? || self.too_many_truths(name, &parts)? {
+                if self.tightened_through_a_real_number(name, &parts)?
+                    || self.too_many_truths(name, &parts)?
+                    || self.summed_over_integers(name, &parts)?
+                {
                     return Ok(());
                 }
                 if self.rests_on_a_real_number(&parts)? {
@@ -787,6 +856,16 @@ impl<'a> Translation<'a> {
                 }
                 let mut premises = Vec::new();
                 premises.extend_from_slice(parts.premises);
+                // The small checker requires `arith_trichotomy` premises in `=`, `<`, `>` denied order,
+                // while cvc5 emits them in either order. Reorder here (untrusted; the checker still checks).
+                if parts.rule == "arith_trichotomy"
+                    && let [first, second] = premises.as_slice()
+                    && let (Some(first_rank), Some(second_rank)) =
+                        (self.trichotomy_rank(first), self.trichotomy_rank(second))
+                    && first_rank > second_rank
+                {
+                    premises.swap(0, 1);
+                }
                 let mut args = Vec::new();
                 for arg in parts.args {
                     args.push(self.argument(arg)?);
@@ -813,9 +892,31 @@ impl<'a> Translation<'a> {
                 let concluded = premise.word().and_then(|premise| self.said.get(premise)).cloned();
                 if let Some(printed) = parts.printed {
                     self.said.insert(name, printed.clone());
-                } else if let (Some(supposed), Some(concluded)) = (supposed, concluded) {
+                } else if let (Some((_, supposed)), Some(concluded)) = (&supposed, concluded) {
                     self.said
-                        .insert(name, Sexp::List(vec![Sexp::Word("=>"), supposed, concluded]));
+                        .insert(name, Sexp::List(vec![Sexp::Word("=>"), supposed.clone(), concluded]));
+                }
+                // A scope that supposed a real number, or whose premise says one, is held back. One the translation opened
+                // still closes, on its own supposition, and what rests on it is held back.
+                let held = |word: Option<&'a str>| word.is_some_and(|word| self.held_back.contains_key(word));
+                let opened = supposed.as_ref().map(|(supposition, _)| *supposition);
+                if held(opened) || held(premise.word()) {
+                    self.held_back.insert(
+                        name,
+                        HeldBack {
+                            rule: "scope",
+                            premises: vec![premise.clone()],
+                            args: Vec::new(),
+                        },
+                    );
+                    return match opened.filter(|supposition| !self.held_back.contains_key(supposition)) {
+                        Some(supposition) => self.line(&Sexp::List(vec![
+                            Sexp::Word("discharge"),
+                            Sexp::Word(name),
+                            Sexp::Word(supposition),
+                        ])),
+                        None => Ok(()),
+                    };
                 }
                 self.line(&Sexp::List(vec![
                     Sexp::Word("discharge"),
@@ -902,6 +1003,248 @@ impl<'a> Translation<'a> {
              (step {name} false_intro ({name}.never) ())\n"
         ));
         Ok(true)
+    }
+
+    /// `false` by `eq_resolve` from cvc5's `arith_sum_ub` of literals over integers that it cast to real numbers and
+    /// scaled by fractions, and the step that evaluates the sum to `false`. Scaled instead by whole numbers, each fraction
+    /// times the least common multiple of their denominators, the same literals sum to a refutation over integers, which
+    /// this writes: each literal from the step over integers cvc5 cast it from, multiplied, summed, and the sum's two
+    /// sides normalized to a constant whose comparison evaluates to `false`. That constant is the multiple times the one
+    /// cvc5 evaluated. It says whether it wrote anything, and what it writes counts for nothing until the checker accepts it.
+    fn summed_over_integers(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
+        let ("eq_resolve", Some(Sexp::Word("false")), [Sexp::Word(sum_name), Sexp::Word(false_name)]) =
+            (parts.rule, parts.printed, parts.premises)
+        else {
+            return Ok(false);
+        };
+        let (Some(sum), true) = (self.held_back.get(sum_name), self.held_back.contains_key(false_name)) else {
+            return Ok(false);
+        };
+        let Some(said) = self.said.get(sum_name) else {
+            return Ok(false);
+        };
+        let said = self.expanded(said, DepthLeft::of(RECURSION))?;
+        let ("arith_sum_ub", Some([Sexp::Word(relation @ ("<" | "<=")), _, _])) = (sum.rule, said.list()) else {
+            return Ok(false);
+        };
+        // Each summand: its fraction, and the literal over integers, with the step that gave it.
+        let mut summands = Vec::new();
+        let mut multiple: i128 = 1;
+        for premise in &sum.premises {
+            let Some(premise) = premise.word() else {
+                return Ok(false);
+            };
+            let Some(said) = self.said.get(premise) else {
+                return Ok(false);
+            };
+            let Some((fraction, literal)) = self.scaled_literal(said)? else {
+                return Ok(false);
+            };
+            let Some(source) = self.integer_source(premise, &literal)? else {
+                return Ok(false);
+            };
+            let divisor = common_divisor(multiple, fraction.1);
+            multiple = multiple
+                .checked_div(divisor)
+                .and_then(|m| m.checked_mul(fraction.1))
+                .ok_or(Why::NumberTooLarge)?;
+            summands.push((fraction, literal, source));
+        }
+        // What cvc5 evaluated the sum to: (relation p q), for fractions p and q.
+        let Some((p, q)) = self.evaluated_comparison(false_name)? else {
+            return Ok(false);
+        };
+        let Some(constant) = whole_product((multiple, 1), p)
+            .zip(whole_product((multiple, 1), q))
+            .and_then(|(p, q)| p.checked_sub(q))
+        else {
+            return Ok(false);
+        };
+        let mut written = String::new();
+        let (mut sides, mut names) = ((Vec::new(), Vec::new()), Vec::new());
+        for (at, ((top, under), literal, source)) in summands.into_iter().enumerate() {
+            let Some([Sexp::Word(_), a, b]) = literal.list() else {
+                return Ok(false);
+            };
+            let whole = multiple
+                .checked_div(under)
+                .and_then(|times| top.checked_mul(times))
+                .ok_or(Why::NumberTooLarge)?;
+            let (literal, a, b) = (
+                sexp_text(&self.term(&literal, DepthLeft::of(RECURSION))?)?,
+                sexp_text(&self.term(a, DepthLeft::of(RECURSION))?)?,
+                sexp_text(&self.term(b, DepthLeft::of(RECURSION))?)?,
+            );
+            if whole == 1 {
+                sides.0.push(a);
+                sides.1.push(b);
+                names.push(source.to_string());
+                continue;
+            }
+            let (rule, sign) = if whole > 0 {
+                ("arith_mult_pos", ">")
+            } else {
+                ("arith_mult_neg", "<")
+            };
+            let at = format!("{name}.{at}");
+            written.push_str(&format!(
+                "(step {at}.by {rule} () ({whole} {literal}))\n\
+                 (step {at}.sign evaluate () (({sign} {whole} 0)))\n\
+                 (step {at}.signed true_elim ({at}.sign) ())\n\
+                 (step {at}.both and_intro ({at}.signed {source}) ())\n\
+                 (step {at} modus_ponens ({at}.both {at}.by) ())\n"
+            ));
+            sides.0.push(format!("(* {whole} {a})"));
+            sides.1.push(format!("(* {whole} {b})"));
+            names.push(at);
+        }
+        let (left, right) = (sides.0.join(" "), sides.1.join(" "));
+        let summed = format!("({relation} (+ {left}) (+ {right}))");
+        let compared = format!("({relation} {constant} 0)");
+        written.push_str(&format!(
+            "(step {name}.sum arith_sum_ub ({}) ())\n\
+             (step {name}.norm arith_poly_norm () ((= (* 1 (- (+ {left}) (+ {right}))) (* 1 (- {constant} 0)))))\n\
+             (step {name}.moved arith_poly_norm_rel ({name}.norm) ((= {summed} {compared})))\n\
+             (step {name}.never evaluate () ({compared}))\n\
+             (step {name}.none trans ({name}.moved {name}.never) ())\n\
+             (step {name} eq_resolve ({name}.sum {name}.none) () false)\n",
+            names.join(" "),
+        ));
+        self.out.push_str(&written);
+        let read = self.held_back_beneath(&[sum_name, false_name], true);
+        self.read_back.extend(read);
+        Ok(true)
+    }
+
+    /// What a summand of cvc5's sum says, `(r (* c (to_real a)) (* c (to_real b)))` or `(r (to_real a) (to_real b))`: its
+    /// fraction `c`, or 1, and the literal over integers it scales, `(r a b)`, turned round where `c` is negative.
+    fn scaled_literal(&self, said: &Sexp<'a>) -> Result<Option<(Fraction, Sexp<'a>)>, Why> {
+        let said = self.expanded(said, DepthLeft::of(RECURSION))?;
+        let Some([Sexp::Word(relation @ ("<" | "<=" | "=")), left, right]) = said.list() else {
+            return Ok(None);
+        };
+        let (scale, left, right) = match (left.list(), right.list()) {
+            (Some([Sexp::Word("*"), Sexp::Word(c), a]), Some([Sexp::Word("*"), Sexp::Word(same), b]))
+                if c == same && c.contains('/') =>
+            {
+                let Some(scale) = fraction(c) else {
+                    return Ok(None);
+                };
+                (scale, a, b)
+            }
+            _ => ((1, 1), left, right),
+        };
+        let relation = match (*relation, scale.0 < 0) {
+            (relation, false) | (relation @ "=", true) => relation,
+            ("<", true) => ">",
+            (_, true) => ">=",
+        };
+        let (Some(a), Some(b)) = (self.as_integer(left), self.as_integer(right)) else {
+            return Ok(None);
+        };
+        Ok((scale.0 != 0).then(|| (scale, Sexp::List(vec![Sexp::Word(relation), a, b]))))
+    }
+
+    /// A term cast to a real number, as the integer term it was: without `to_real`, and with each whole fraction `n/1` as `n`.
+    fn as_integer(&self, term: &Sexp<'a>) -> Option<Sexp<'a>> {
+        match term {
+            // A name may hold a `/`, as Verus's do: only a fraction is read as one.
+            Sexp::Word(word) => match fraction(word) {
+                Some((_, 1)) => word.split_once('/').map(|(whole, _)| Sexp::Word(whole)),
+                Some(_) => None,
+                None => (!matches!(*word, "to_real" | "to_int")).then(|| term.clone()),
+            },
+            Sexp::Quoted(_) => Some(term.clone()),
+            Sexp::List(items) => match items.as_slice() {
+                [Sexp::Word("to_real"), cast] => self.as_integer(cast),
+                _ => items
+                    .iter()
+                    .map(|item| self.as_integer(item))
+                    .collect::<Option<Vec<_>>>()
+                    .map(Sexp::List),
+            },
+        }
+    }
+
+    /// The step over integers that says this literal, among those cvc5 cast to give this summand: the first not held back
+    /// that says it, reached through held-back steps but never into a scope, whose steps are out of sight once it closes.
+    fn integer_source(&self, from: &'a str, literal: &Sexp<'a>) -> Result<Option<&'a str>, Why> {
+        let mut next = vec![from];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = next.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            match self.held_back.get(at) {
+                None => {
+                    if let Some(said) = self.said.get(at)
+                        && self.expanded(said, DepthLeft::of(RECURSION))? == *literal
+                    {
+                        return Ok(Some(at));
+                    }
+                }
+                Some(step) if step.rule != "scope" => {
+                    next.extend(step.premises.iter().rev().filter_map(Sexp::word));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// The held-back steps these rest on, these among them, through scopes too if asked.
+    fn held_back_beneath(&self, from: &[&'a str], into_scopes: bool) -> BTreeSet<&'a str> {
+        let mut next = from.to_vec();
+        let mut found = BTreeSet::new();
+        while let Some(at) = next.pop() {
+            let Some(step) = self.held_back.get(at) else {
+                continue;
+            };
+            if found.insert(at) && (into_scopes || step.rule != "scope") {
+                next.extend(step.premises.iter().filter_map(Sexp::word));
+            }
+        }
+        found
+    }
+
+    /// The two fractions cvc5 normalized its sum's sides to, as it compared them among the steps that make the sum `false`,
+    /// directly or, for `<`, as `>=` evaluated to `true`. The comparison this writes of them is its own, and evaluated again.
+    fn evaluated_comparison(&self, false_name: &'a str) -> Result<Option<(Fraction, Fraction)>, Why> {
+        for at in self.held_back_beneath(&[false_name], false) {
+            let Some(HeldBack {
+                rule: "evaluate", args, ..
+            }) = self.held_back.get(at)
+            else {
+                continue;
+            };
+            let [compared] = args.as_slice() else {
+                continue;
+            };
+            let compared = self.expanded(compared, DepthLeft::of(RECURSION))?;
+            if let Some([Sexp::Word("<" | "<=" | ">=" | ">"), Sexp::Word(p), Sexp::Word(q)]) = compared.list()
+                && let (Some(p), Some(q)) = (fraction(p), fraction(q))
+            {
+                return Ok(Some((p, q)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// This, with every name the proof defined written out, all the way down.
+    fn expanded(&self, sexp: &Sexp<'a>, depth: DepthLeft) -> Result<Sexp<'a>, Why> {
+        let below = depth.deeper()?;
+        match sexp {
+            Sexp::Word(name) => match self.defined.get(name) {
+                Some(body) => self.expanded(body, below.child()),
+                None => Ok(sexp.clone()),
+            },
+            Sexp::Quoted(_) => Ok(sexp.clone()),
+            Sexp::List(items) => items
+                .iter()
+                .map(|item| self.expanded(item, below.child()))
+                .collect::<Result<Vec<_>, Why>>()
+                .map(Sexp::List),
+        }
     }
 
     /// Whether this step says something of a real number, or takes a premise that did.
@@ -1341,6 +1684,39 @@ impl<'a> Translation<'a> {
             .and_then(|name| self.defined.get(name))
             .unwrap_or(sexp)
             .clone()
+    }
+
+    /// Which relation (`=` → 0, `<` → 1, `>` → 2) a premise denies, for ordering `arith_trichotomy`.
+    fn trichotomy_rank(&self, premise: &Sexp<'a>) -> Option<u8> {
+        let mut current = self.said.get(premise.word()?)?.clone();
+        for _ in 0..32 {
+            let next = self.written_out(&current);
+            if next == current {
+                break;
+            }
+            current = next;
+        }
+        match current.list()? {
+            [Sexp::Word(">="), _, _] => Some(1),
+            [Sexp::Word("<="), _, _] => Some(2),
+            [Sexp::Word("not"), inner] => {
+                let mut under = inner.clone();
+                for _ in 0..32 {
+                    let next = self.written_out(&under);
+                    if next == under {
+                        break;
+                    }
+                    under = next;
+                }
+                match under.list()? {
+                    [Sexp::Word("="), _, _] => Some(0),
+                    [Sexp::Word("<"), _, _] => Some(1),
+                    [Sexp::Word(">"), _, _] => Some(2),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     fn define(&mut self, name: &'a str, body: &Sexp<'a>) -> Result<(), Why> {

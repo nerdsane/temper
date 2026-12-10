@@ -16,9 +16,9 @@ index 644b91e2..9772f7d0 100644
 +        name: written.record.clone(),
 +        path: format!("/{}", written.id.as_str()).into(),
 +        verifier: temper_ir::kinds::integration::Verifier {
-+            kind: temper_ir::kinds::integration::VerifierKind::Token,
-+            key: written.record.clone(),
-+            header: "x-token".into(),
++            middleware: Some(written.record.clone()),
++            params: temper_ir::sorted::SortedMap::new(),
++            keys: vec![written.record.clone()],
 +        },
 +        event_id: None,
 +        moves: Vec::new(),

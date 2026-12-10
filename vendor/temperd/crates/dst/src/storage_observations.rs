@@ -96,6 +96,8 @@ enum Fact {
     },
     Ship(FileFact),
     FinalSnapshot(FileFact),
+    /// A close whose newest file already was a stored snapshot of every commit.
+    FinalSkipped,
     Land(FileFact),
     Drop(FileFact),
     Retry(FileFact),
@@ -394,6 +396,13 @@ impl StorageJournal {
             if !existing.contains(&id) {
                 self.sent_request(c, id, f, matches!(step, Step::Close(..)))?;
             }
+        }
+        if let Step::Close(n, actor) = step
+            && c.nodes
+                .get(n)
+                .is_some_and(|host| host.node.status(actor).final_stored)
+        {
+            self.add(*n, Fact::FinalSkipped);
         }
         Ok(())
     }

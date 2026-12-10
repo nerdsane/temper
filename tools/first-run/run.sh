@@ -41,6 +41,29 @@ $token sign "$keys/other.pem" k1 "$other" records subject-bea >"$keys/bea.token"
 umask 022
 
 # ---- the node, as its own process ----
+now_ms() { python3 -I -c 'import time; print(time.monotonic_ns() // 1_000_000)'; }
+# How long a node gives no deploy's answer after it starts (S-EVOLVE-03): its own
+# `older_life_uploads_land_within_ms` (crates/temper-ir/src/limits.rs), read from this tree.
+fence=$(python3 -I - "$root/crates/temper-ir/src/limits.rs" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+body = re.search(r"pub const fn older_life_uploads_land_within_ms\(\) -> u64 \{(.*?)\n\}", text, re.S)
+if body is None:
+    print(0)
+    sys.exit(0)
+made = "letskew=ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2);UPLOAD_VALID.value().0" \
+    ".saturating_add(UPLOAD_LANDS_WITHIN.value().0).saturating_add(skew)"
+if re.sub(r"\s", "", body.group(1)) != made:
+    sys.exit(3)
+def ms(name):
+    found = re.search(r"pub const " + name + r": Limit<Milliseconds> = Limit::new\(\s*\"[^\"]*\",\s*Milliseconds\(([\d_]+)\)", text)
+    if found is None:
+        sys.exit(3)
+    return int(found.group(1).replace("_", ""))
+print(ms("UPLOAD_VALID") + ms("UPLOAD_LANDS_WITHIN") + 2 * ms("ALLOWED_CLOCK_SKEW"))
+EOF
+) || { echo "first-run: could not read older_life_uploads_land_within_ms from crates/temper-ir/src/limits.rs"; exit 1; }
+started=0
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
@@ -52,7 +75,10 @@ start_node() {
 }
 wait_for_life() {
     for _ in $(seq 1 900); do
-        [ "$(grep -c 'listening on' "$base/out/node.log")" -ge "$1" ] && return 0
+        if [ "$(grep -c 'listening on' "$base/out/node.log")" -ge "$1" ]; then
+            started=$(now_ms)
+            return 0
+        fi
         kill -0 "$pid" 2>/dev/null || { echo "the node exited"; tail -n 20 "$base/out/node.log"; exit 1; }
         sleep 0.2
     done
@@ -110,9 +136,13 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 # that may read its app's status waits on that instead (checks/44-serve-status) ----
 call ann POST "$record/App.write" "$(body '{"says":"before any bundle"}')"
 call ann POST "/apps/$app/bundles" "$spec"
-for _ in $(seq 1 40); do
-    grep -q '"nodes_confirmed":true' "$base/out/said" && break
-    sleep 0.25
+asks=0
+fenced=$((started + fence + 5000))
+while ! grep -q '"nodes_confirmed":true' "$base/out/said"; do
+    at=$(now_ms)
+    [ "$at" -ge "$fenced" ] && [ "$asks" -ge 40 ] && break
+    sleep 0.5
+    asks=$((asks + 1))
     printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/ann.token")" >"$keys/curl.conf"
     code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$base/out/said" -w '%{http_code}' -X POST \
         -H "Idempotency-Key: first-run-$n" --data-binary "@$spec" "$url/apps/$app/bundles")

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use cedar_policy_core::ast as cedar;
 
 use temper_ir::hash::sha256;
@@ -5,11 +7,11 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{AppChange, AppPart, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::STAMP_NAMES;
+use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Blob, Name, OpaqueId, Time, Value};
 use temper_step::interpret::cedar_form::{
-    CedarForm, CedarTwo, PAYLOAD, PERSON, RESOURCE, VARIANT, forbidden_as_of_kind, form_of,
+    CedarForm, CedarTwo, PAYLOAD, PERSON, RESOURCE, VARIANT, forbidden_as_of_kind, form_of, long_of,
 };
 
 const NO_FORM_IN_CEDAR: &str = "no_form_in_cedar";
@@ -243,18 +245,6 @@ fn principal_uid(types: &Types, who: &Principal) -> cedar::EntityUID {
     types.principal(who.kind(), who.id())
 }
 
-fn long_of(int: &Int) -> Option<i64> {
-    let magnitude = int.magnitude().iter().try_fold(0_i128, |total, byte| {
-        total.checked_mul(256)?.checked_add(i128::from(*byte))
-    })?;
-    let signed = if int.is_negative() {
-        magnitude.checked_neg()?
-    } else {
-        magnitude
-    };
-    i64::try_from(signed).ok()
-}
-
 fn variable(which: cedar::Var) -> cedar::Expr {
     cedar::Expr::var(which)
 }
@@ -273,7 +263,7 @@ fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr 
     };
     let node = |part: Box<CedarForm<'_>>| expr_of(types, *part, below.child());
     match form {
-        CedarForm::NoForm => no_form_in_cedar(),
+        CedarForm::NoForm(_) => no_form_in_cedar(),
         CedarForm::Literal(value) => value_of(types, value, below.child()).map_or_else(no_form_in_cedar, Into::into),
         CedarForm::Text(text) => cedar::Expr::val(text),
         CedarForm::Truth(truth) => cedar::Expr::val(truth),
@@ -339,19 +329,22 @@ fn joined(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OfTheRecord {
     pub reads_it: bool,
+    pub reads_id: bool,
     pub has_no_form: bool,
 }
 
 pub fn of_the_record(condition: &Expr) -> OfTheRecord {
     let mut said = OfTheRecord {
         reads_it: false,
+        reads_id: false,
         has_no_form: false,
     };
     let form = form_of(condition, DepthLeft::of(RECURSION));
     let mut pending = vec![&form];
     while let Some(current) = pending.pop() {
         match current {
-            CedarForm::NoForm => said.has_no_form = true,
+            CedarForm::NoForm(_) => said.has_no_form = true,
+            CedarForm::Resource => said.reads_id = true,
             CedarForm::Attribute(of, key) => {
                 said.reads_it |= *key == RESOURCE && matches!(**of, CedarForm::Context);
                 pending.push(of);
@@ -368,13 +361,87 @@ pub fn of_the_record(condition: &Expr) -> OfTheRecord {
             | CedarForm::Truth(..)
             | CedarForm::Cause(..)
             | CedarForm::Principal
-            | CedarForm::Resource
             | CedarForm::Context
             | CedarForm::AgentOfKind(..)
             | CedarForm::AgentOfNoKnownKind => {}
         }
     }
     said
+}
+
+/// The record's fields a condition reads, each by its name (`context.resource.<field>`), or None when it reads the
+/// record's id or the record whole. A decision that reads no more than these fields is the same for every row whose
+/// values of them are the same, which is what a list keys one Cedar decision by across its rows (`ListAuthorizer`).
+pub fn fields_read(condition: &Expr) -> Option<BTreeSet<String>> {
+    let form = form_of(condition, DepthLeft::of(RECURSION));
+    let mut fields = BTreeSet::new();
+    let mut pending = vec![&form];
+    while let Some(current) = pending.pop() {
+        match current {
+            CedarForm::Resource => return None,
+            CedarForm::Attribute(of, key) => match &**of {
+                CedarForm::Attribute(inner, at) if *at == RESOURCE && matches!(**inner, CedarForm::Context) => {
+                    fields.insert((*key).to_owned());
+                }
+                CedarForm::Context if *key == RESOURCE => return None,
+                CedarForm::NoForm(..)
+                | CedarForm::Literal(..)
+                | CedarForm::Text(..)
+                | CedarForm::Truth(..)
+                | CedarForm::Cause(..)
+                | CedarForm::Principal
+                | CedarForm::Resource
+                | CedarForm::Context
+                | CedarForm::Attribute(..)
+                | CedarForm::IsCaller(..)
+                | CedarForm::AgentOfKind(..)
+                | CedarForm::AgentOfNoKnownKind
+                | CedarForm::Not(..)
+                | CedarForm::Negate(..)
+                | CedarForm::Two(..)
+                | CedarForm::If(..)
+                | CedarForm::And(..)
+                | CedarForm::Or(..)
+                | CedarForm::Set(..)
+                | CedarForm::Record(..) => pending.push(of),
+            },
+            CedarForm::IsCaller(one, ..) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
+            CedarForm::Two(_op, one, other) => pending.extend([&**one, &**other]),
+            CedarForm::If(condition, then, otherwise) => pending.extend([&**condition, &**then, &**otherwise]),
+            CedarForm::And(each_part) | CedarForm::Or(each_part) | CedarForm::Set(each_part) => {
+                pending.extend(each_part);
+            }
+            CedarForm::Record(keyed_parts) => pending.extend(keyed_parts.iter().map(|(_, part)| part)),
+            CedarForm::NoForm(..)
+            | CedarForm::Literal(..)
+            | CedarForm::Text(..)
+            | CedarForm::Truth(..)
+            | CedarForm::Cause(..)
+            | CedarForm::Principal
+            | CedarForm::Context
+            | CedarForm::AgentOfKind(..)
+            | CedarForm::AgentOfNoKnownKind => {}
+        }
+    }
+    Some(fields)
+}
+
+pub fn covered_read_fields(app: &App, statement: &Statement) -> Option<(Name, Vec<Name>)> {
+    let What::Reads { record, fields } = &statement.what else {
+        return None;
+    };
+    let names = match fields {
+        ReadFields::Only(fields) => fields.clone(),
+        ReadFields::All => {
+            let declared = app
+                .record(&record.0)
+                .into_iter()
+                .flat_map(|one| one.fields.iter().map(|field| field.name.clone()));
+            let stamps = Stamp::BOTH.iter().map(|stamp| stamp.name());
+            declared.chain(stamps).collect()
+        }
+    };
+    Some((record.0.clone(), names))
 }
 
 #[derive(Clone, Debug)]
@@ -423,26 +490,11 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
     expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
 }
 
-pub fn built_in_statements() -> Vec<Statement> {
-    let the_platform = |what| Statement {
-        decision: Decision::Permit,
-        who: Who::Caller(CallerKind::Platform),
-        what,
-        condition: None,
-    };
-    vec![
-        the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
-        the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
-        the_platform(What::ChangesOfApp(AppChange::Delete)),
-        the_platform(What::ChangesOfApp(AppChange::Hold)),
-        the_platform(What::ReadsOfApp(AppPart::Status)),
-        the_platform(What::ChangesOfApp(AppChange::WriteVaultKey)),
-    ]
-}
+pub use temper_ir::kinds::policy::built_in_statements;
 
 pub fn policy_of(
     types: &Types,
-    app: &App,
+    (app, itself): (&App, Option<&OpaqueId>),
     name: &str,
     statement: &Statement,
 ) -> Result<(cedar::StaticPolicy, Weight), cedar::UnexpectedSlotError> {
@@ -455,6 +507,19 @@ pub fn policy_of(
         .as_ref()
         .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION)), DepthLeft::of(RECURSION)));
     let principal = match &statement.who {
+        // The app itself, and no other app of its tenant or another (S-AUTH-07): another app is named by its import.
+        // A door that serves no app's scope knows no app as itself, so its permit lets no one in and its forbid holds
+        // for every app.
+        Who::Caller(CallerKind::App) => match (itself, statement.decision) {
+            (Some(itself), _) => cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, itself).into()),
+            (None, Decision::Permit) => {
+                says = Some(cedar::Expr::val(false));
+                cedar::PrincipalConstraint::is_entity_type(types.of_kind(CallerKind::App).clone().into())
+            }
+            (None, Decision::Forbid) => {
+                cedar::PrincipalConstraint::is_entity_type(types.of_kind(CallerKind::App).clone().into())
+            }
+        },
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
         Who::AgentOfKind(kind) => match statement.decision {
             Decision::Permit => cedar::PrincipalConstraint::is_in(types.agent_kind(kind).into()),

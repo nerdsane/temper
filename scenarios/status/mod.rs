@@ -56,8 +56,11 @@ use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use crate::{Ending, Entry};
 
+mod fresh_life;
 mod older_life;
-mod older_life_once;
+mod older_life_late_write;
+mod slow_reads;
+mod waking_apps;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -65,12 +68,44 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_status_wait_hears_its_apps_adoption,
     },
     Entry {
+        name: "a_status_list_is_answered_while_a_fresh_life_takes_up_its_actors",
+        run: fresh_life::a_status_list_is_answered_while_a_fresh_life_takes_up_its_actors,
+    },
+    Entry {
         name: "a_node_adopts_a_deploy_while_it_settles_an_older_life",
         run: older_life::a_node_adopts_a_deploy_while_it_settles_an_older_life,
     },
     Entry {
-        name: "a_node_loads_each_actor_of_its_older_life_once",
-        run: older_life_once::a_node_loads_each_actor_of_its_older_life_once,
+        name: "a_deploy_during_the_fence_takes_a_write_before_its_answer",
+        run: older_life::a_deploy_during_the_fence_takes_a_write_before_its_answer,
+    },
+    Entry {
+        name: "a_deploy_during_the_fence_takes_a_write_within_a_second",
+        run: older_life::a_deploy_during_the_fence_takes_a_write_within_a_second,
+    },
+    Entry {
+        name: "a_new_version_takes_writes_within_a_second_while_its_store_is_slow",
+        run: slow_reads::a_new_version_takes_writes_within_a_second_while_its_store_is_slow,
+    },
+    Entry {
+        name: "an_older_lifes_late_write_lands_in_no_restore_after_the_answer",
+        run: older_life_late_write::an_older_lifes_late_write_lands_in_no_restore_after_the_answer,
+    },
+    Entry {
+        name: "no_read_after_the_answer_misses_an_older_lifes_write_a_later_one_shows",
+        run: older_life_late_write::no_read_after_the_answer_misses_an_older_lifes_write_a_later_one_shows,
+    },
+    Entry {
+        name: "an_older_lifes_upload_past_its_signing_is_refused",
+        run: older_life_late_write::an_older_lifes_upload_past_its_signing_is_refused,
+    },
+    Entry {
+        name: "an_older_lifes_upload_inside_its_signing_lands",
+        run: older_life_late_write::an_older_lifes_upload_inside_its_signing_lands,
+    },
+    Entry {
+        name: "a_write_is_answered_while_other_apps_wait_for_their_pointers",
+        run: waking_apps::a_write_is_answered_while_other_apps_wait_for_their_pointers,
     },
 ];
 
@@ -393,4 +428,19 @@ fn failed(run: &Run, message: String) -> Failure {
         message,
         trace: run.sim.trace_hash(),
     }
+}
+
+/// What a run whose every node but `kept` was to go down and stay down says when any other is up: that it tests
+/// nothing, as one node is the case it was written for (a production node). `None` while `kept` is the only node up. Each such
+/// run asks it at its verdict, not before: a node the schedule revived came back about 20 s after it went down, after
+/// a check at the deploy (stay-down A/B, job v2-kernel-dst-burndown-20261202T122026Z-49092).
+fn others_up(run: &Run, kept: u64) -> Option<String> {
+    let world = run.sim.world();
+    let up: Vec<u64> = world
+        .nodes()
+        .iter()
+        .map(NodeView::id)
+        .filter(|node| *node != kept)
+        .collect();
+    (!up.is_empty()).then(|| format!("nothing tested: nodes {up:?} are up besides node {kept}, and were to stay down"))
 }

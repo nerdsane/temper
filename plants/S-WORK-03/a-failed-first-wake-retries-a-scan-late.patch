@@ -3,65 +3,19 @@ line: whose first wake failed did not fire within one scan
 why: DST-FINDINGS 280: restores measuring rewake_ms from when the listing reply is handled (now.mono_ms) instead of when the scan began (self.scan.started_at), so a failed first wake whose next listing answers faster backs off and misses the next scan.
 
 diff --git a/vendor/temperd/crates/timers/src/core.rs b/vendor/temperd/crates/timers/src/core.rs
-index e204019e91..48b98ba4b3 100644
+index 217a51add..064e86f92 100644
 --- a/vendor/temperd/crates/timers/src/core.rs
 +++ b/vendor/temperd/crates/timers/src/core.rs
-@@ -162,8 +162,6 @@ enum Pending {
- 
- #[derive(Debug, Default)]
- struct Scan {
--    /// When the current listing began, on this node's monotonic clock.
--    started_at: u64,
-     /// When the next scan starts, on this node's monotonic clock.
-     next_at: u64,
-     /// A listing is in progress, and how many wakes it has sent.
-@@ -216,7 +214,6 @@ impl Timers {
-             pending: BTreeMap::new(),
-             resends: Vec::new(),
-             scan: Scan {
--                started_at: 0,
-                 next_at: 0,
-                 listing: false,
-                 sent: 0,
-@@ -727,7 +724,6 @@ impl Timers {
-         self.scan.listing = true;
-         self.scan.sent = 0;
-         self.scan.cursor = None;
--        self.scan.started_at = now.mono_ms;
-         self.scan.next_at = now.mono_ms.saturating_add(self.config.scan_ms);
-         self.send(now, Operation::list(names::PREFIX, None), Pending::List);
-     }
-@@ -758,15 +754,6 @@ impl Timers {
-             self.scan.listing = false;
-             return;
-         };
--        // Measure rewakes from when this scan began (while still inside its scan period), so a
--        // retry lands on the scan `wait` later rather than slipping an extra scan whenever that
--        // listing answers faster than this one did. If a slow listing ran past `next_at`, measure
--        // from now so the immediately following scan does not re-wake an entry just sent.
+@@ -766,11 +766,7 @@ impl Timers {
+         // A listing that answers just before `next_at` can send a retry the next scan re-sends at
+         // once, spending one doubling step; that is extra traffic, never a second fire, since
+         // `waiting_wakes` and `WakeFromCurrent` absorb the repeat (focus ruling, 23 Nov, finding 280).
 -        let rewake_from = if now.mono_ms < self.scan.next_at {
 -            self.scan.started_at
 -        } else {
 -            now.mono_ms
 -        };
++        let rewake_from = now.mono_ms;
          for key in keys {
              self.forget_before(&key);
              self.scan.cursor = Some(key.clone());
-@@ -794,7 +781,7 @@ impl Timers {
-                     self.rewakes.insert(
-                         key.clone(),
-                         Rewake {
--                            at: rewake_from.saturating_add(wait),
-+                            at: now.mono_ms.saturating_add(wait),
-                             wait,
-                         },
-                     );
-@@ -811,7 +798,7 @@ impl Timers {
-                     self.rewakes.insert(
-                         key.clone(),
-                         Rewake {
--                            at: rewake_from.saturating_add(wait),
-+                            at: now.mono_ms.saturating_add(wait),
-                             wait,
-                         },
-                     );

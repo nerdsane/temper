@@ -1,12 +1,14 @@
 //! Seeded fault storms over real timers, and proof that each replays from its seed.
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::timers_scenarios::storm;
-use temperd_dst::{Cluster, Step, all_probes, timer_probes};
+use temperd_dst::{
+    Cluster, ENTRY_LIMIT_HELD, ENTRY_LIMIT_NOT_HELD, Step, all_probes, timer_probes,
+};
 
 const STEPS: usize = 2_000;
 const SEEDS: u64 = 120;
 /// Paths the storms must reach, or their passing audit is vacuous.
-const REACHED: [&str; 34] = [
+const REACHED: [&str; 35] = [
     // F1.
     "a crash came while a commit waited for its entry",
     // F2 and F6.
@@ -57,15 +59,22 @@ const REACHED: [&str; 34] = [
     "a retry run started",
     // The recovery phase.
     "every timer ended after recovery",
+    // The entry limit, on a node that still held its lease (F2 of focus's review of ab1e9e37e5).
+    ENTRY_LIMIT_HELD,
 ];
 
 /// The code probes these 120 seeds never take. Some need a fault the simulator does not model (a
 /// deleted or foreign object, a misconfigured lease, a failed commit, a scanner record that does
 /// not parse), some would mean a bug (a regressing TXID), and some are only rare: a soak's report
 /// shows those. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 22] = [
+const NEVER_TAKEN: [&str; 24] = [
+    // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
+    // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
+    // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.
+    "ownership: startup probe failed",
+    "ownership: lease read failed at startup",
+    "ownership: the store refused the startup check for good",
     "execution: commit failed",
-    "execution: load waited behind leftover work",
     "ownership: epoch exhausted",
     "ownership: eviction refused, not idle",
     "ownership: give-up asked for an actor it holds",
@@ -99,12 +108,28 @@ fn run(seed: u64) -> (Cluster, u64) {
     }
 }
 
+/// Seed 404 stops a node on a claim at lease expiry while a cleanup for a woken actor, queued earlier in the same
+/// engine step, still waits. The stop has to reach the core before that work, or the cleanup's run starts on a
+/// stopped node (t-v2-run-started-after-stopped-at-lease-expiry). The harness fails any run started after Stopped.
+#[test]
+fn a_stop_at_a_claim_starts_no_run_its_step_had_queued() {
+    let (c, _) = run(404);
+    assert!(
+        c.coverage.contains("ownership: lease expired at a claim"),
+        "seed 404 no longer stops a node at a claim, so this test no longer reaches the bug"
+    );
+}
+
 #[test]
 fn timer_storms_keep_the_audit_clean_and_reach_every_required_path() {
     let mut reached = BTreeMap::new();
     let (mut fired, mut longest) = (0, 0);
+    let mut not_held = vec![];
     for seed in 0..SEEDS {
         let (c, recovery_ms) = run(seed);
+        if c.coverage.contains(ENTRY_LIMIT_NOT_HELD) {
+            not_held.push(seed);
+        }
         for path in &c.coverage {
             *reached.entry(*path).or_insert(0) += 1;
         }
@@ -113,6 +138,7 @@ fn timer_storms_keep_the_audit_clean_and_reach_every_required_path() {
         longest = longest.max(recovery_ms);
     }
     println!("runs reaching each path, of {SEEDS}: {reached:#?}");
+    println!("seeds whose first entry-limit failure came off a held lease: {not_held:?}");
     println!("firings: {fired}, longest recovery: {longest} ms");
     let missing: Vec<_> = REACHED
         .iter()

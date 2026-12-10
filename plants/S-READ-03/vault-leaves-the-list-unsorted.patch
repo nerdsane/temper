@@ -1,0 +1,17 @@
+check: an_apps_description_names_its_vault_handles
+line: names [("spare_key", Unread)
+why: S-READ-03: the list comes out in declaration order, so a reader of the description gets handles and doors in no stable order.
+by: plant-writer
+
+diff --git a/crates/temper-api/src/described.rs b/crates/temper-api/src/described.rs
+index 8f3d603..cc738c3 100644
+--- a/crates/temper-api/src/described.rs
++++ b/crates/temper-api/src/described.rs
+@@ -583,7 +583,6 @@ fn vault_handles(app: &App) -> Json {
+             entries.push((&handle.name, None, Vec::new()));
+         }
+     }
+-    entries.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+     let entry = |(handle, _, door): VaultEntry| {
+         let mut fields = vec![("handle", text(handle.as_str()))];
+         fields.extend(door);

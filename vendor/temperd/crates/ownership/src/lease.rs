@@ -3,12 +3,34 @@ use super::*;
 use crate::probe::Probe as P;
 use store::Condition;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Probe {
     Create,
     Duplicate(String),
     Replace(String),
     Stale(String),
+    /// A read of the probe after this write's answer was lost: it may have landed.
+    ReadBack(Box<Probe>),
+}
+
+impl Probe {
+    /// The step's name, for the log.
+    fn name(&self) -> &'static str {
+        match self {
+            Probe::Create => "probe create",
+            Probe::Duplicate(_) => "probe duplicate",
+            Probe::Replace(_) => "probe replace",
+            Probe::Stale(_) => "probe stale replace",
+            Probe::ReadBack(_) => "probe read-back",
+        }
+    }
+}
+
+/// What a start asks again, `retry_ms` after a store request of its check was told it failed.
+#[derive(Debug)]
+pub(super) enum Again {
+    Probe(Probe),
+    LeaseRead,
 }
 #[derive(Debug)]
 pub(super) struct Proposal {
@@ -18,26 +40,117 @@ pub(super) struct Proposal {
 }
 
 impl Ownership {
-    pub(super) fn start(&mut self, now: Now) {
+    pub(super) fn start(&mut self, now: Now, nonce: u128) {
         self.mode = Mode::Starting;
+        // Each write of the check carries this start's nonce, so a read after a lost answer tells this start's own
+        // write from another start's under the same number (models/startup_probe.qnt).
+        self.probe_mark = nonce;
         self.probe(now, Probe::Create);
     }
+    fn probe_key(&self) -> String {
+        format!("probes/{}/{}", self.process.node, self.process.boot)
+    }
+    /// What this start's write of this step holds: its mark, then the step.
+    fn probe_bytes(&self, step: u8) -> Vec<u8> {
+        let mut bytes = self.probe_mark.to_be_bytes().to_vec();
+        bytes.push(step);
+        bytes
+    }
     fn probe(&mut self, now: Now, p: Probe) {
-        let key = format!("probes/{}/{}", self.process.node, self.process.boot);
-        let (condition, content) = match &p {
+        let key = self.probe_key();
+        let (condition, step) = match &p {
             Probe::Create => (Condition::Absent, 1),
             Probe::Duplicate(_) => (Condition::Absent, 2),
             Probe::Replace(tag) => (Condition::Matches(tag.clone()), 3),
             Probe::Stale(first) => (Condition::Matches(first.clone()), 4),
+            Probe::ReadBack(_) => {
+                self.send(now, Operation::get(key), Pending::Probe(p));
+                return;
+            }
         };
+        let bytes = self.probe_bytes(step);
         self.send(
             now,
-            Operation::put(key, condition, vec![content]),
+            Operation::put(key, condition, bytes),
             Pending::Probe(p),
         );
     }
+    /// A store request of the check failed, and may have landed: it is asked again `retry_ms` from now, a Create or a
+    /// Replace by a read of the probe first. The node holds no lease while it checks, so it may wait as long as the
+    /// store does.
+    fn retry_check(&mut self, now: Now, again: Again, failure: String) {
+        self.hit(P::StartupCheckRetried);
+        let step = match &again {
+            Again::Probe(p) => p.name(),
+            Again::LeaseRead => "lease read",
+        };
+        self.out.push(Effect::CheckAskedAgain { step, failure });
+        self.probe_lost = true;
+        let again = match again {
+            Again::Probe(p @ (Probe::Create | Probe::Replace(_))) => {
+                Again::Probe(Probe::ReadBack(Box::new(p)))
+            }
+            other => other,
+        };
+        self.check_again_at = Some((now.mono_ms.saturating_add(self.timing.retry_ms), again));
+    }
+    /// The check's request asked again, now that its `retry_ms` has passed.
+    pub(super) fn check_again_now(&mut self, now: Now) {
+        let Some((at, _)) = &self.check_again_at else {
+            return;
+        };
+        if *at > now.mono_ms || self.mode != Mode::Starting {
+            return;
+        }
+        match self.check_again_at.take().map(|(_, again)| again) {
+            Some(Again::Probe(p)) => self.probe(now, p),
+            Some(Again::LeaseRead) => self.send(
+                now,
+                Operation::get(lease_key(self.process.node)),
+                Pending::LeaseRead,
+            ),
+            None => {}
+        }
+    }
+    /// A read of the probe after the answer to this write was lost: the start goes on only from its own write.
+    fn probe_read_back(&mut self, now: Now, lost: Probe, r: Response) {
+        let (created, replaced) = (self.probe_bytes(1), self.probe_bytes(3));
+        match (lost, r) {
+            (lost, Response::Failed(e)) => {
+                self.retry_check(now, Again::Probe(lost), format!("read-back: {e}"));
+            }
+            (Probe::Create, Response::Missing) => self.probe(now, Probe::Create),
+            (Probe::Create, Response::Found { etag, bytes }) if bytes == created => {
+                self.hit(P::StartupCheckOwnWriteLanded);
+                self.probe(now, Probe::Duplicate(etag));
+            }
+            (Probe::Replace(first), Response::Found { etag, bytes })
+                if bytes == created && etag == first =>
+            {
+                self.probe(now, Probe::Replace(first));
+            }
+            (Probe::Replace(first), Response::Found { etag, bytes })
+                if bytes == replaced && etag != first =>
+            {
+                self.hit(P::StartupCheckOwnWriteLanded);
+                self.probe(now, Probe::Stale(first));
+            }
+            _ => {
+                self.hit(P::StartupProbeFailed);
+                self.stop("S3 startup conditional-write probe failed");
+            }
+        }
+    }
     pub(super) fn probe_result(&mut self, now: Now, p: Probe, r: Response) {
         match (p, r) {
+            (Probe::ReadBack(lost), r) => self.probe_read_back(now, *lost, r),
+            (p, Response::Failed(e)) => self.retry_check(now, Again::Probe(p), e.to_string()),
+            // Refused after a lost answer, perhaps for this start's own earlier write landing late: read what is there.
+            (p @ (Probe::Create | Probe::Replace(_)), Response::Conflict | Response::Contended)
+                if self.probe_lost =>
+            {
+                self.retry_check(now, Again::Probe(p), "refused after a lost answer".into());
+            }
             (Probe::Create, Response::Stored { etag }) => self.probe(now, Probe::Duplicate(etag)),
             (Probe::Duplicate(first), Response::Conflict | Response::Contended) => {
                 self.probe(now, Probe::Replace(first));
@@ -59,6 +172,13 @@ impl Ownership {
         }
     }
     pub(super) fn lease_read(&mut self, now: Now, r: Response) {
+        if self.mode == Mode::Starting
+            && let Response::Failed(e) = &r
+        {
+            let failure = e.to_string();
+            self.retry_check(now, Again::LeaseRead, failure);
+            return;
+        }
         match r.object::<Lease>() {
             Ok(None) => self.propose_lease(now, Condition::Absent, 1),
             // A restart takes over its own node's lease with no wait. If the
@@ -150,6 +270,17 @@ impl Ownership {
         }
     }
     pub(super) fn lease_write(&mut self, now: Now, p: Proposal, r: Response) {
+        // A start's lease write whose answer was lost is asked again from a fresh read of the lease, as the check's
+        // requests are: the write that follows is conditional on what that read finds, whether this one landed or
+        // not. A refusal (the lease changed) still goes to the read-back below, which stops the start.
+        if self.mode == Mode::Starting
+            && let Response::Failed(e) = &r
+        {
+            let failure = format!("lease write: {e}");
+            self.lease_busy = false;
+            self.retry_check(now, Again::LeaseRead, failure);
+            return;
+        }
         if let Response::Stored { etag } = r {
             self.accept_lease(now, p, etag);
         } else {
@@ -227,6 +358,7 @@ impl Ownership {
         for id in due {
             self.complete(now, id, Response::Failed("deadline elapsed".into()));
         }
+        self.check_again_now(now);
         let retries: Vec<_> = self
             .actors
             .values()

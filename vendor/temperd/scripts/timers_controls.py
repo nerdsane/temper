@@ -43,6 +43,7 @@ SWITCHES = [
     (FIRING, "SPEND_AT_START", "retriesAccountedFor", "a retry is spent after a failure, and a crash spends none"),
     (FIRING, "NO_RETRY_SPEND", "retriesAccountedFor", "a failure spends one retry"),
     (FIRING, "RETRY_FOREVER", "retriesBounded", "no retries left means giving up"),
+    (FIRING, "DELETE_ON_GIVE_UP", "noTimerLost", "a give-up keeps the row until its actor has heard of it"),
     (FIRING, "RETRY_NOT_FIRST", "retryRunsBeforeNextFiring", "the retry run goes before anything else"),
     (FIRING, "NO_BACKOFF", "retryWaitsForBackoff", "a retry waits for its backoff"),
     (FIRING, "KEEP_FAILED_WRITES", "failedWritesUndone", "a failure undoes the handler's writes"),

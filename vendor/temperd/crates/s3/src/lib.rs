@@ -2,10 +2,21 @@
 //!
 //! The client never retries. A retry of a conditional write that already landed
 //! comes back rejected, and the node would wrongly conclude that it lost a race.
+//!
+//! An upload can be signed to expire (v2's own patch, t-v2-evolve-never-scans-actors):
+//! its signature goes in the query, with X-Amz-Expires over X-Amz-Date, and the store
+//! refuses it once that has passed, so an upload of a process that has ended can land
+//! only for so long after its last signing.
+use core::time::Duration;
+
+use aws_runtime::auth::{HttpSignatureType, SigV4OperationSigningConfig};
+use aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextMut;
 use aws_sdk_s3::config::{
-    Builder, Credentials, Region, RequestChecksumCalculation, retry::RetryConfig,
+    Builder, ConfigBag, Credentials, Intercept, Region, RequestChecksumCalculation,
+    RuntimeComponents, retry::RetryConfig,
 };
 use aws_sdk_s3::primitives::ByteStream;
+use aws_sigv4::http_request::SignableBody;
 use temperd_ownership::store::{Answer, Condition, ObjectStore, Operation, Response};
 
 /// What a bucket's client is given, in plain words: a program with no business naming this SDK's own
@@ -47,6 +58,60 @@ pub struct Bucket {
     bucket: String,
 }
 
+/// Signs the request it is given in its query, to expire this long after its signing,
+/// as the SDK's own presigning does, and lets it be sent. As there, its body is signed
+/// unsigned, its length and type are left out of what is signed, and it carries no x-amz-
+/// user agent. Its checksum header, which the store checks, is signed. Each upload names its
+/// length once it is signed: the HTTP client names none for an empty body on HTTP/1.1, and R2 refuses that.
+#[derive(Debug)]
+struct SignedToExpire(Duration);
+
+impl Intercept for SignedToExpire {
+    fn name(&self) -> &'static str {
+        "SignedToExpire"
+    }
+
+    fn modify_before_signing(
+        &self,
+        context: &mut BeforeTransmitInterceptorContextMut<'_>,
+        _runtime_components: &RuntimeComponents,
+        cfg: &mut ConfigBag,
+    ) -> Result<(), aws_sdk_s3::error::BoxError> {
+        let headers = context.request_mut().headers_mut();
+        headers.remove("content-length");
+        headers.remove("content-type");
+        // The store counts every x-amz- header in what is signed, and the SDK's own presigning
+        // sends no user agent of this name.
+        headers.remove("x-amz-user-agent");
+        let Some(mut config) = cfg.load::<SigV4OperationSigningConfig>().cloned() else {
+            return Err("an upload signed to expire has no SigV4 signing to change".into());
+        };
+        config.signing_options.expires_in = Some(self.0);
+        config.signing_options.signature_type = HttpSignatureType::HttpRequestQueryParams;
+        config.signing_options.payload_override = Some(SignableBody::UnsignedPayload);
+        cfg.interceptor_state().store_put(config);
+        Ok(())
+    }
+
+    fn modify_before_transmit(
+        &self,
+        context: &mut BeforeTransmitInterceptorContextMut<'_>,
+        _runtime_components: &RuntimeComponents,
+        _cfg: &mut ConfigBag,
+    ) -> Result<(), aws_sdk_s3::error::BoxError> {
+        let request = context.request_mut();
+        if request.method() == "PUT" {
+            let Some(length) = request.body().content_length() else {
+                return Err("an upload signed to expire has a body of no known length".into());
+            };
+            request
+                .headers_mut()
+                .insert("content-length", length.to_string());
+        }
+        Ok(())
+    }
+}
+
 impl Bucket {
     pub fn new(
         config: impl Into<Builder>,
@@ -68,7 +133,9 @@ impl Bucket {
         }
     }
     /// Carry out one operation. The same as [`ObjectStore::execute`], for callers that hold a `Bucket` itself.
+    /// An upload or a delete is signed to expire as the operation says ([`Operation::signed_to_expire_ms`]).
     pub async fn execute(&self, op: &Operation) -> Response {
+        let expires = op.signed_to_expire_ms().map(Duration::from_millis);
         match op {
             Operation::Get { key } => self.get(key).await,
             Operation::Put {
@@ -76,9 +143,12 @@ impl Bucket {
                 condition,
                 bytes,
                 checksum,
-            } => self.put(key, condition, bytes, checksum.as_deref()).await,
+            } => {
+                self.put(key, condition, bytes, checksum.as_deref(), expires)
+                    .await
+            }
             Operation::List { prefix, token } => self.list(prefix, token.as_deref()).await,
-            Operation::Delete { key } => self.delete(key).await,
+            Operation::Delete { key } => self.delete(key, expires).await,
         }
     }
     async fn get(&self, key: &str) -> Response {
@@ -92,7 +162,7 @@ impl Bucket {
         match result {
             Ok(object) => {
                 let Some(etag) = object.e_tag else {
-                    return Response::Failed("GET missing ETag".into());
+                    return Response::Refused("GET missing ETag".into());
                 };
                 match object.body.collect().await {
                     Ok(body) => Response::Found {
@@ -103,6 +173,9 @@ impl Bucket {
                 }
             }
             Err(e) if e.as_service_error().is_some_and(|e| e.is_no_such_key()) => Response::Missing,
+            Err(e) if refused_for_good(e.raw_response().map(|r| r.status().as_u16())) => {
+                Response::Refused(format!("{e}: {:?}", e.as_service_error()))
+            }
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }
     }
@@ -112,6 +185,7 @@ impl Bucket {
         condition: &Condition,
         bytes: &[u8],
         checksum: Option<&str>,
+        expires: Option<Duration>,
     ) -> Response {
         let put = self
             .client
@@ -124,9 +198,18 @@ impl Bucket {
             Condition::Absent => put.if_none_match("*"),
             Condition::Matches(tag) => put.if_match(tag),
         };
-        match put.send().await {
+        let sent = match expires {
+            Some(valid) => {
+                put.customize()
+                    .interceptor(SignedToExpire(valid))
+                    .send()
+                    .await
+            }
+            None => put.send().await,
+        };
+        match sent {
             Ok(object) => object.e_tag.map_or_else(
-                || Response::Failed("PUT missing ETag".into()),
+                || Response::Refused("PUT missing ETag".into()),
                 |etag| Response::Stored { etag },
             ),
             Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) => {
@@ -135,18 +218,25 @@ impl Bucket {
             Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 409) => {
                 Response::Contended
             }
+            Err(e) if refused_for_good(e.raw_response().map(|r| r.status().as_u16())) => {
+                Response::Refused(format!("{e}: {:?}", e.as_service_error()))
+            }
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }
     }
     /// S3 reports success whether or not the key exists.
-    async fn delete(&self, key: &str) -> Response {
-        let result = self
-            .client
-            .delete_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .send()
-            .await;
+    async fn delete(&self, key: &str, expires: Option<Duration>) -> Response {
+        let delete = self.client.delete_object().bucket(&self.bucket).key(key);
+        let result = match expires {
+            Some(valid) => {
+                delete
+                    .customize()
+                    .interceptor(SignedToExpire(valid))
+                    .send()
+                    .await
+            }
+            None => delete.send().await,
+        };
         match result {
             Ok(_) => Response::Deleted,
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
@@ -184,4 +274,11 @@ impl ObjectStore for Bucket {
     fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a> {
         Box::pin(Self::execute(self, op))
     }
+}
+
+/// Whether S3 said a request can never succeed: a 4xx but 409 (another operation in progress), 412 (a condition) and
+/// 429 (slow down), or a 501, such as a store that does not do conditional writes. Anything else may pass if asked
+/// again. A 403 for a skewed clock (`RequestTimeTooSkewed`) counts, as the clock will not fix itself.
+fn refused_for_good(status: Option<u16>) -> bool {
+    status.is_some_and(|s| ((400..500).contains(&s) && !matches!(s, 409 | 412 | 429)) || s == 501)
 }

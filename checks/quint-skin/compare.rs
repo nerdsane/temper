@@ -29,7 +29,7 @@ use temper_quint::library::TEXT as LIBRARY;
 use temper_quint::lower_app::{APP_FORMS, RECORD_FORMS};
 use temper_quint::program::{Program, TypeDeclared};
 use temper_quint::typecheck::{Verdict, typecheck};
-use temper_quint::{BUILTIN_MODULE, Reason, Source, builtin_names, builtin_tree, builtins, read_spec, write_generated};
+use temper_quint::{BUILTIN_MODULE, Reason, Reading, Source, builtin_names, builtin_tree, builtins, read_spec, write_generated};
 use temper_quint_parser::{Spec, parse};
 
 /// What the library's first line says of its version, which the IR's encoding version also versions (S-IR-03).
@@ -191,7 +191,7 @@ fn fixture_apps(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<PathB
         let shown = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let text = fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
         let generated = with_generated(&text);
-        if let Err(refusal) = read_spec(&generated) {
+        if let Err(refusal) = read_spec(&generated, Reading::Fresh) {
             run.broken.push(format!("{shown} is refused: {refusal:?}"));
         }
         let copy = tree.join(format!("app_{shown}"));
@@ -295,7 +295,7 @@ fn operator_file(name: &str) -> String {
 }
 
 fn whole_form_loads(run: &mut Run, shop: &str) {
-    if let Err(refusal) = read_spec(shop) {
+    if let Err(refusal) = read_spec(shop, Reading::Fresh) {
         run.broken.push(format!("the whole-form fixture is refused: {refusal:?}"));
     }
     match write_generated(shop) {
@@ -333,7 +333,7 @@ fn edited_parts(run: &mut Run, shop: &str, tree: &Path) -> Result<Vec<PathBuf>, 
         ),
     ];
     for (what, edited, reason) in &edits {
-        match read_spec(edited) {
+        match read_spec(edited, Reading::Fresh) {
             Ok(_) => run.broken.push(format!("a spec with {what} in its marked part is accepted")),
             Err(refusal) if !format!("{:?}", refusal.reason).starts_with(reason) => run.broken.push(format!(
                 "a spec with {what} in its marked part is refused as {:?}, not {reason}",
@@ -391,7 +391,7 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
         let generated = write_generated(&text);
         // The generated part stands before later modules, so the line is the line of what is read.
         let here = marked_place(generated.as_ref().unwrap_or(&text));
-        let outcome = generated.as_ref().map_or_else(|refusal| Err(refusal.clone()), |ready| read_spec(ready).map(|_| ()));
+        let outcome = generated.as_ref().map_or_else(|refusal| Err(refusal.clone()), |ready| read_spec(ready, Reading::Fresh).map(|_| ()));
         match outcome {
             Ok(()) => run.broken.push(format!("{shown} is accepted, and must be refused as {reason}")),
             Err(refusal) => {
@@ -475,7 +475,7 @@ fn ill_typed_are_refused(run: &mut Run, files: &[IllTyped], quint: &Quint) {
             Some(_) => {}
             None => run.broken.push(format!("{}: Quint said nothing of it", file.shown)),
         }
-        match read_spec(&file.text) {
+        match read_spec(&file.text, Reading::Fresh) {
             Ok(_) => run.broken.push(format!("{}: Quint refuses it and v2 accepts it", file.shown)),
             Err(refusal) if file.by_the_typechecker && !is_a_type_refusal(&refusal.reason) => {
                 run.broken.push(format!(

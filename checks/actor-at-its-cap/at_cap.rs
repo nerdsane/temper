@@ -44,6 +44,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{
     KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS,
@@ -226,6 +227,9 @@ fn a_move(at: u64, bytes: usize) -> Result<Vec<u8>, MachineError> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
 }

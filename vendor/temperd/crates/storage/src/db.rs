@@ -115,7 +115,11 @@ impl LocalFiles for RealFiles {
         let Ok(mut file) = fs::File::open(path) else {
             return vec![];
         };
-        let mut bytes = vec![];
+        // Sized once from what the file holds there, so a read of a long log does not grow its buffer by doubling.
+        let held = file
+            .metadata()
+            .map_or(0, |meta| meta.len().saturating_sub(offset as u64));
+        let mut bytes = Vec::with_capacity(usize::try_from(held.min(len as u64)).unwrap_or(0));
         let read = file
             .seek(SeekFrom::Start(offset as u64))
             .and_then(|_| file.take(len as u64).read_to_end(&mut bytes));
@@ -209,8 +213,11 @@ pub struct Capturer {
     /// `None`, until this connection's first snapshot.
     sums: Option<PageSums>,
     damage: Damage,
-    /// The log `note_log` last read is the one the read before it saw: no reset between them.
-    same_log: bool,
+    /// The salts of the log whose committed frames `held_to` last found equal to the writer's count. The writer counts
+    /// frames at a commit, so with a handler's transaction open the count is the log's only while no reset has come
+    /// since: and the handler's own spill may reset it, after which every read sees the new log, not just the first
+    /// (storm seed 1499).
+    held_salts: Option<(u32, u32)>,
     /// How many frames of the log before this one were copied, when this one is a new log with a valid header. SQLite
     /// resets the log only once every frame is checkpointed, and the capturer lets only frames it copied be
     /// checkpointed, so a reset is SQLite's only once that count reaches the writer's last commit.
@@ -343,7 +350,11 @@ impl ActorDb {
                 Authorization::Allow
             }
         }));
-        let log_frames = Wal::parse(&disk.files.read(&format!("{path}-wal"))).committed() as u64;
+        let log = format!("{path}-wal");
+        let log_frames = Wal::parse(&Wal::counted_bytes(|at, len| {
+            disk.files.read_range(&log, at, len)
+        }))
+        .committed() as u64;
         writer.wal_hook(Some(note_log_frames));
         let written = Written::read(&writer, timer_query(&writer).map_err(failed)?, &damage)?;
         Ok(Self {
@@ -359,7 +370,7 @@ impl ActorDb {
                 salts: None,
                 sums: None,
                 damage: damage.clone(),
-                same_log: false,
+                held_salts: None,
                 copied_before: None,
                 scrub_next: 1,
             },
@@ -682,7 +693,7 @@ impl Capturer {
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
             .map_err(|e| self.damage.of_sqlite(e))? as u64;
         self.reading = true;
-        Ok(self.disk.files.read(&self.wal_path()))
+        Ok(self.read_log())
     }
     /// What `acquire` saw, held to what the writer, under the same lock, knows it committed: the commit number in the
     /// database, and, with no handler's transaction open, the log's committed frames, which SQLite counted at the last
@@ -691,7 +702,7 @@ impl Capturer {
     /// header and no frame committed is then the reset's only when the log before it was copied up to the writer's
     /// last commit (storm seed 115); a log that lost frames nothing copied was changed where it lay.
     pub fn held_to(
-        &self,
+        &mut self,
         seq: u64,
         (log_frames, may_be_reset): (u64, bool),
         in_handler: bool,
@@ -703,25 +714,29 @@ impl Capturer {
             )));
         }
         // A handler's transaction can spill frames past the last commit, which no count of committed frames sees, and
-        // SQLite may reset the log for them: so with one open the count is held only while the log is the one the last
-        // read saw (same salts), where committed frames only ever grow.
+        // SQLite may reset the log for them: so with one open the count is held only on the log it was last found
+        // equal on (same salts), where commits since only added frames the count saw. A reset, by a commit or a
+        // spill, gives the log new salts; the next read with no handler open holds the count to it again.
         let reset = may_be_reset
             && self.mark == 0
             && self
                 .copied_before
                 .is_some_and(|copied| copied as u64 >= log_frames);
-        if (!in_handler || self.same_log) && self.mark as u64 != log_frames && !reset {
+        let held = !in_handler || (self.salts.is_some() && self.salts == self.held_salts);
+        if held && self.mark as u64 != log_frames && !reset {
             return Err(self.damage.found(format!(
                 "the log reads as {} committed frames, and SQLite wrote {log_frames}",
                 self.mark
             )));
+        }
+        if held && self.mark as u64 == log_frames {
+            self.held_salts = self.salts;
         }
         Ok(())
     }
     /// Note what the read transaction can see, from the log `begin_read` returned.
     pub fn note_log(&mut self, log: &[u8]) {
         let wal = Wal::parse(log);
-        self.same_log = wal.salts.is_some() && wal.salts == self.salts;
         if wal.salts != self.salts {
             self.copied_before = wal.salts.is_some().then_some(self.captured);
             self.captured = 0;
@@ -746,7 +761,7 @@ impl Capturer {
             return Err("in LTX a file starting at TXID 1 is a snapshot".into());
         }
         self.damage.refused()?;
-        let bytes = self.disk.files.read(&self.wal_path());
+        let bytes = self.read_log();
         let wal = Wal::parse(&bytes);
         // With frames still to copy, the read transaction holds the log: SQLite resets it under no frame it can see.
         // So a log that now parses to fewer committed frames, or under other salts, than it did as the read began was
@@ -917,7 +932,12 @@ impl Capturer {
         format!("{}-wal", ActorDb::path(&self.dir))
     }
     fn read_wal(&self) -> Wal {
-        Wal::parse(&self.disk.files.read(&self.wal_path()))
+        Wal::parse(&self.read_log())
+    }
+    /// The log's bytes as far as its frames count (`Wal::counted_bytes`), not a file's tail of earlier generations.
+    fn read_log(&self) -> Vec<u8> {
+        let path = self.wal_path();
+        Wal::counted_bytes(|at, len| self.disk.files.read_range(&path, at, len))
     }
     /// The next `SCRUB_PAGES` pages of the database file, from where the last scrub stopped, held to what the files so
     /// far say each holds, as `rewritten_from_the_file` holds a page a commit rewrites: a byte changed where it lay in a

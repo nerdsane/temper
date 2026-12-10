@@ -163,6 +163,10 @@ pub struct Committed {
     pub made: Vec<Vec<u8>>,
 }
 
+/// The kind of grants_reach_in_time's `judged` that counts repeats' receipts, each judged as its first commit is, under
+/// the bundle that commit ran under (inv_grants.rs).
+pub const REPEATS_JUDGED: &str = "repeats judged as their first commit, under its bundle";
+
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
 /// it judged none, that it judged nothing; `None` from one that counts neither way.
 #[must_use]
@@ -338,6 +342,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
         Box::new(super::inv_acts_in::ActsInItsTenant::default()),
         Box::new(super::inv_who::MovesRecordTheirCaller::default()),
+        Box::new(super::inv_answered_in_life::AnsweredInItsLife::default()),
+        Box::new(super::inv_heard_replies::ADoneAnswerIsOfAHeardReply::default()),
         // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
         Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
     ]
@@ -404,6 +410,10 @@ pub struct Heard {
     /// front last read it, which the shell stamps what it keeps of the answer with (none while the node is down).
     pub made_at: u64,
     pub made_mono: Option<u64>,
+    /// What its shell made it for, as the route that made it says (`temper_api::Asking::asked_for`): the door verifying
+    /// its request's caller, who a person its request names by subject is, or the route's own work. The same ask of a
+    /// person's standing serves the first two, so its bytes can't say which.
+    pub asked_for: temper_api::AskedFor,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
@@ -429,6 +439,9 @@ pub struct FrontTry {
     pub ended_ms: Option<u64>,
     /// Which of its node's processes it went to, as the front last read the node's boots: none while the node is down.
     pub life: Option<u64>,
+    /// Which of its node's processes was up when it ended, by the run's own count: none while it goes on, or if the
+    /// node was down then.
+    pub ended_in: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are

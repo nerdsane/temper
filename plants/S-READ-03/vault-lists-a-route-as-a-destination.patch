@@ -1,0 +1,21 @@
+check: an_apps_description_names_its_vault_handles
+line: names [("signing_key", Destination("opened"))
+why: S-READ-03: a route's entry names it as a destination instead of a route with its path, so a reader of the description loses which inbound routes read a key and where they are served.
+by: plant-writer
+
+diff --git a/crates/temper-api/src/described.rs b/crates/temper-api/src/described.rs
+index 8f3d603..ed6b112 100644
+--- a/crates/temper-api/src/described.rs
++++ b/crates/temper-api/src/described.rs
+@@ -566,10 +566,7 @@ fn vault_handles(app: &App) -> Json {
+         for door in &app.doors {
+             match door {
+                 Door::Route(route) if route.verifier.key == handle.name => {
+-                    let fields = vec![
+-                        ("route", text(route.name.as_str())),
+-                        ("path", text(route.path.as_str())),
+-                    ];
++                    let fields = vec![("destination", text(route.name.as_str()))];
+                     entries.push((&handle.name, Some(&route.name), fields));
+                 }
+                 Door::Destination(destination) if destination.keys.contains(&handle.name) => {

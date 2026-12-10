@@ -15,6 +15,8 @@ use temperd_storage::failure::Failure;
 type Result<T> = std::result::Result<T, String>;
 /// What a call on a transaction ends in.
 type InTxn<T> = std::result::Result<T, Failure>;
+/// One row of an image: its key and its value.
+type Row = (Vec<u8>, Vec<u8>);
 
 const PAGE: usize = 4096;
 const MAGIC: &[u8] = b"LTX1";
@@ -745,7 +747,7 @@ fn rows_of_image(mut image: Vec<u8>, apart: bool) -> Result<Vec<(Vec<u8>, Vec<u8
 }
 /// Every row these files of one epoch rebuild to, as [`read_rows`] reads them. `None` when there is no TXID 1
 /// (v2's own patch, decision 188).
-pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<Row>>> {
     rebuild_image(files)?.map(read_rows).transpose()
 }
 /// What a restore of the actor whose files sit under this prefix would hold, from these stored objects: the rows of its
@@ -755,7 +757,7 @@ pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<(Vec<u8
 pub fn restorable_rows<'a>(
     actor_prefix: &str,
     objects: impl Iterator<Item = (&'a str, &'a [u8])>,
-) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+) -> Result<Option<Vec<Row>>> {
     let mut epochs: BTreeMap<u64, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
     for (key, bytes) in objects {
         if let Some(file) = parse_file_key(key).filter(|file| file.actor_prefix == actor_prefix) {

@@ -1607,18 +1607,18 @@ dependencies = [
 
 [[package]]
 name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_core"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
 ]
-
-[[package]]
-name = "rand_core"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "redox_syscall"
@@ -2125,6 +2125,7 @@ version = "0.1.0"
 dependencies = [
  "temper-ir",
  "temper-kernel",
+ "temper-load",
 ]
 
 [[package]]
@@ -2177,6 +2178,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-load"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-quint",
+ "temper-step",
+]
+
+[[package]]
 name = "temper-module-engine"
 version = "0.1.0"
 dependencies = [
@@ -2199,6 +2209,21 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-step",
+]
+
+[[package]]
+name = "temper-quint"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-quint-parser",
+]
+
+[[package]]
+name = "temper-quint-parser"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
 ]
 
 [[package]]
@@ -2240,6 +2265,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "temper-ir",
  "temper-sdk",
  "temperd-probe",
 ]

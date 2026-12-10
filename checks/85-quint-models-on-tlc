@@ -84,9 +84,9 @@ MODELS = {
     ),
     "timers": (
         True,
-        ['NODE_NAMES={"n1","n2"}', "CRASHES=1", "STEALS=1", "TIME_LIMIT=2", "FIRE_RETRIES=1"],
+        ['NODE_NAMES={"n1","n2"}', "CRASHES=1", "STEALS=1", "TIME_LIMIT=2", "FIRE_RETRIES=1", "HOLD_FROM=0", "SERVE_AT=0"],
         "a_fire_applies_once a_cancelled_or_replaced_timer_never_fires a_replace_leaves_one_timer_live"
-        " no_fire_before_its_due_time a_give_up_is_recorded_after_every_retry",
+        " no_fire_before_its_due_time a_give_up_is_recorded_after_every_retry no_fire_while_held",
     ),
     "log_port": (
         True,

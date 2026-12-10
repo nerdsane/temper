@@ -37,4 +37,12 @@ def questionText (q : Translation.Question) : String :=
   let consts := (sig.symbols.map fun s => s!"(declare-const {s.1} {sortText s.2.2})").eraseDups
   "\n".intercalate (sorts ++ consts ++ [s!"(assert {termText (.not (print q))})"]) ++ "\n"
 
+/-- The same, with pairwise distinctness assertions for distinct literal constants of the same sort. -/
+def questionTextWithDistinct (q : Translation.Question) : String :=
+  let sig := signatureOf (leaves q)
+  let sorts := sig.sorts.map fun s => s!"(declare-sort {s} 0)"
+  let consts := (sig.symbols.map fun s => s!"(declare-const {s.1} {sortText s.2.2})").eraseDups
+  let distincts := (distinctLiterals (leaves q)).map fun f => s!"(assert {termText f})"
+  "\n".intercalate (sorts ++ consts ++ distincts ++ [s!"(assert {termText (.not (print q))})"]) ++ "\n"
+
 end Link

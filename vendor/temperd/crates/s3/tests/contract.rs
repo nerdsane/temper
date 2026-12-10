@@ -480,7 +480,7 @@ async fn startup_probe_claim_check_and_routing_run_through_the_store<S: ObjectSt
 ) {
     let store = &pair.store;
     let mut first = Ownership::new(Process { node: 1, boot: 1 }, "a");
-    settle(store, &mut first, Event::Start).await;
+    settle(store, &mut first, Event::Start { nonce: 1 }).await;
     assert!(first.is_live(), "the probe must pass");
 
     let claim = Event::Claim {
@@ -514,7 +514,7 @@ async fn startup_probe_claim_check_and_routing_run_through_the_store<S: ObjectSt
     );
 
     let mut second = Ownership::new(Process { node: 2, boot: 1 }, "b");
-    settle(store, &mut second, Event::Start).await;
+    settle(store, &mut second, Event::Start { nonce: 2 }).await;
     let notices = settle(store, &mut second, claim).await;
     assert!(
         matches!(notices.first(), Some(Effect::Route { node: 1, .. })),

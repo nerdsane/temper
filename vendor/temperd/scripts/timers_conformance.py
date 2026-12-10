@@ -58,20 +58,28 @@ def noticed(command, traces, work, controls, label):
     """A false state planted in a good trace has to stop the driver at that field."""
     def one(job):
         i, (step, tamper, expected) = job
+        # A false value the trace already holds there is no false state, so that trace is passed over and counted.
+        held = 0
         for trace in traces:
             bad = json.loads(trace.read_text())
             frame = settled_frame(bad["states"], step)
-            if frame is not None and tamper(frame):
-                break
+            if frame is not None:
+                before = json.dumps(frame, sort_keys=True)
+                if tamper(frame) and json.dumps(frame, sort_keys=True) != before:
+                    break
+                held += 1
         else:
-            raise Failure(f"no trace has a settled {step} to tamper with")
+            raise Failure(f"nothing tested: no trace has a settled {step} whose {expected} the control changes "
+                          f"({held} already held its false value)")
         control = work / f"{label}-control-{i}.itf.json"
         dump(control, bad)
         result = run([BINARY, command, control], check=False, timeout=300)
         if not result.returncode or expected not in result.stderr:
             raise Failure(f"Rust did not notice a false {expected}: {result.stderr[-800:]}")
+        return f"false {expected} in {trace.name}, {held} trace(s) passed over for already holding it"
 
-    in_parallel(one, list(enumerate(controls)), per_item=1)
+    for line in in_parallel(one, list(enumerate(controls)), per_item=1):
+        print(f"  {line}", flush=True)
     print(f"Rust noticed all {len(controls)} false {label} states.", flush=True)
 
 

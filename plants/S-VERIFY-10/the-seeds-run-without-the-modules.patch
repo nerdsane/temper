@@ -4,15 +4,14 @@ by: plantwriter
 why: S-VERIFY-10 (a failing seed in a fixed simulator seed set run over the app's own modules): admission holds each module it compiled to the line the module step wrote of it, but hands none of them to the seed program, so a module app's seeds run with no module loaded and its calls never run, and the bundle is admitted on seeds that ran something other than its modules.
 
 diff --git a/crates/temper-admission/src/vacuity.rs b/crates/temper-admission/src/vacuity.rs
-index a67e48611..ba6421e0f 100644
 --- a/crates/temper-admission/src/vacuity.rs
 +++ b/crates/temper-admission/src/vacuity.rs
-@@ -128,7 +128,7 @@ pub fn seeds_of(
+@@ -157,7 +157,7 @@ pub fn seeds_of_hash(
          return Err(SeedStepError::NoCanonicalBytes);
      };
-     for (line, bytes) in modules {
+     for &(line, bytes) in modules {
 -        input.push_str(&SeedInput::module(&held(line, bytes)?));
 +        held(line, bytes)?;
      }
-     let has_modules = !app.module_contracts.is_empty();
-     let (mut answer, mut passed) = answer_of(tools, &[], &input)?;
+     let has_modules = app
+         .module_contracts

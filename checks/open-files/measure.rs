@@ -24,6 +24,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::{NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, REQUESTS_AT_ONCE, BUCKET_CONNECTIONS};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_sim::{Event, Failure, Options, Scenario, Sim, World};
@@ -144,6 +145,9 @@ fn a_move(id: &str) -> Vec<u8> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     request.to_bytes().expect("a request of this app has a form")
 }

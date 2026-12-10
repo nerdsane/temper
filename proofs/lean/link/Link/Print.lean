@@ -46,9 +46,16 @@ inductive Leaf where
   | recordId (value : Nat)
   deriving DecidableEq
 
+def hexNibble (n : Nat) : Char :=
+  if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
+
+/-- Injective ASCII hex encoding for arbitrary UTF-8 text literals so every literal is a valid SMT-LIB symbol. -/
+def hexEncode (s : String) : String :=
+  String.ofList (s.toUTF8.toList.flatMap fun b => [hexNibble (b.toNat / 16), hexNibble (b.toNat % 16)])
+
 def Leaf.name : Leaf → String
   | .var slot field => s!"{slotName slot}.{typeName field.type}.{field.name}"
-  | .text value => s!"text.{value}"
+  | .text value => s!"text.x{hexEncode value}"
   | .status value => s!"status.{value}"
   | .recordId value => s!"id.{value}"
 
@@ -114,5 +121,34 @@ def signatureOf (ls : List Leaf) : Checker.Signature where
 /-- A question as what it declares and what it says, unless two things would have one name. -/
 def printQuestion (q : Question) : Option (Checker.Signature × Checker.Term) :=
   if namesAreGood (leaves q) then some (signatureOf (leaves q), print q) else none
+
+/-- Whether two leaves are literals of the same declared sort. -/
+def sameLiteralKind : Leaf → Leaf → Bool
+  | .text _, .text _ => true
+  | .status _, .status _ => true
+  | .recordId _, .recordId _ => true
+  | _, _ => false
+
+/-- The disequality fact between two distinct literals of the same sort. -/
+def distinctPair (a b : Leaf) : Option Checker.Term :=
+  if sameLiteralKind a b && a != b then
+    some (.not (.eq (.app (.symbol a.name) []) (.app (.symbol b.name) [])))
+  else
+    none
+
+/-- Pairwise disequalities over a list of leaves. -/
+def distinctPairsFrom : List Leaf → List Checker.Term
+  | [] => []
+  | l :: rest => (rest.filterMap (distinctPair l)) ++ distinctPairsFrom rest
+
+/-- Deduplicate leaves preserving membership. -/
+def dedupLeaves : List Leaf → List Leaf
+  | [] => []
+  | l :: rest => if l ∈ rest then dedupLeaves rest else l :: dedupLeaves rest
+
+/-- All pairwise disequalities among distinct literal constants of the same sort in `ls`.
+Each holds in `modelOf ls values` because distinct Lean strings/nats map to distinct elements. -/
+def distinctLiterals (ls : List Leaf) : List Checker.Term :=
+  distinctPairsFrom (dedupLeaves ls)
 
 end Link

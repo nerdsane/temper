@@ -35,7 +35,9 @@ pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
 pub use bucket::{MemoryBucket, PAGE_KEYS, sha256_base64};
-pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
+pub use checks::{
+    ENTRY_LIMIT_HELD, ENTRY_LIMIT_NOT_HELD, ProbeBits, all_probes, messaging_probes, timer_probes,
+};
 pub use conditions::Bitten;
 pub use disk::local_disk;
 pub use schedule::{Schedule, stream_seed};
@@ -51,7 +53,7 @@ use temper_sdk::determinism::{Clock, Config, Entropy, install, scope};
 use temperd_execution::actor::{BoardRow, NodeBoard, Shared};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
-use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::store::{Condition, Operation, Response};
 use temperd_ownership::{
     Activation, Effect, Event, Now, Owner, OwnerLookup, Process, RequestId, Timing, actor_prefix,
     lease_key,
@@ -96,6 +98,11 @@ pub enum Step {
     Lose(IoId),
     /// The request never reached the store, and the client saw an error.
     Drop(IoId),
+    /// The store refuses the request for good and applies nothing: S3's 4xx, such as AccessDenied for a key this
+    /// deployment may not write.
+    Refuse(IoId),
+    /// An object written outside the cluster appears where there was none: another deployment's, or an operator's.
+    Plant(String, Vec<u8>),
     /// The sender gives up on a request that stays in the network and may still land.
     Timeout(IoId),
     /// One pass of the capturer. True asks for a snapshot.
@@ -192,6 +199,8 @@ pub enum Step {
     },
     /// This node loads this actor, with no message to do it.
     Load(u64, String),
+    /// This node loads this actor only to read it: it goes once idle if this load activated it and only reads reached it.
+    LoadToRead(u64, String),
     /// A wake a scan sent is lost.
     LoseWake {
         actor: String,
@@ -521,6 +530,9 @@ struct NodeClock {
     mono_ms: AtomicU64,
     /// How far skew has put this machine's wall clock from the others', which a restart keeps.
     skew_ms: AtomicI64,
+    /// The farthest skew has ever put this machine's wall clock from the others', ahead or behind: a lease it wrote then
+    /// may still name an expiry that far off.
+    peak_skew_ms: AtomicU64,
     /// How far ahead its wall clock has jumped for now.
     ahead_ms: AtomicU64,
 }
@@ -628,6 +640,8 @@ struct Flight {
     sent_at: usize,
     /// The run's clock when this was sent.
     sent_wall: u64,
+    /// The sending node's wall clock when this was sent, which a presigned write is signed with.
+    stamp_ms: u64,
     /// What a slow store charges for this trip.
     store_price: u64,
     /// The run's clock before which this is not yet sent: an actor listing that asks a failed page again waits first.
@@ -748,6 +762,10 @@ pub struct Cluster<A: SimActor = TestActor> {
     pub panics: Vec<HandlerPanic>,
     /// How many of its timer entries each node has yet to hear a 409 for.
     contending: BTreeMap<u64, u32>,
+    /// Whether the bucket refuses a write handed to it past its signature's expiry, as a presigned request is refused
+    /// (v2's own patch, decision 188): past the stamp it is signed with and the time its operation is signed to expire
+    /// after ([`Operation::signed_to_expire_ms`]), on the bucket's own clock, the run's.
+    refuses_expired_writes: bool,
     /// How many timer entries have heard a 409.
     entries_contended: u64,
     /// What faults did, in order.
@@ -869,6 +887,7 @@ impl<A: SimActor> Cluster<A> {
             coverage: BTreeSet::new(),
             panics: vec![],
             contending: BTreeMap::new(),
+            refuses_expired_writes: false,
             entries_contended: 0,
             landed: vec![],
             restored_rows: vec![],
@@ -969,6 +988,19 @@ impl<A: SimActor> Cluster<A> {
     pub const fn elapsed_ms(&self) -> u64 {
         self.wall
     }
+    /// From now on the bucket refuses a write, an upload or a delete, it is handed past the stamp its sender signed it
+    /// with, the sending node's wall clock when it sent it, and the time its operation says it is signed to expire after
+    /// ([`Operation::signed_to_expire_ms`]), the number the bucket client signs with: as a store refuses a presigned
+    /// request past its X-Amz-Date and X-Amz-Expires (v2's own patch, decision 188).
+    pub const fn refuse_expired_writes(&mut self) {
+        self.refuses_expired_writes = true;
+    }
+    /// The stamp a store operation still held or answered was signed with: the sending node's wall clock when it sent
+    /// it, its X-Amz-Date (v2's own patch, decision 188).
+    #[must_use]
+    pub fn signed_at_ms(&self, id: IoId) -> Option<u64> {
+        self.io.get(&id).map(|f| f.stamp_ms)
+    }
     /// The ownership timeouts that nodes booted from now on use.
     #[must_use]
     pub const fn timing(&self) -> Timing {
@@ -986,6 +1018,16 @@ impl<A: SimActor> Cluster<A> {
     #[must_use]
     pub fn booted(&self, node: u64) -> bool {
         self.nodes.contains_key(&node)
+    }
+    /// The farthest skew has ever put any machine's wall clock from the run's, ahead or behind. A lease written under it
+    /// can look live that much longer to a reader, so a wait for a dead peer's lease to lapse waits this out too.
+    #[must_use]
+    pub fn widest_skew_ms(&self) -> u64 {
+        self.clocks
+            .values()
+            .map(|c| c.peak_skew_ms.load(Ordering::Relaxed))
+            .max()
+            .unwrap_or(0)
     }
     #[must_use]
     pub fn live(&self, node: u64) -> bool {
@@ -1122,6 +1164,7 @@ impl<A: SimActor> Cluster<A> {
         self.bucket.preload(key, bytes);
         self.landed_at.insert(key.to_owned(), 0);
         self.landed_ms.insert(key.to_owned(), 0);
+        self.timers_preloaded(key);
     }
     /// Every object in the bucket under this prefix, as stored.
     pub fn stored_objects<'a>(
@@ -1959,7 +2002,10 @@ impl<A: SimActor> Cluster<A> {
                 h.clock
                     .wall_ms
                     .store(skewed.saturating_add(ahead), Ordering::Relaxed);
-                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
+                let skew = h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed) + moved;
+                h.clock
+                    .peak_skew_ms
+                    .fetch_max(skew.unsigned_abs(), Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
@@ -2107,6 +2153,16 @@ impl<A: SimActor> Cluster<A> {
             Step::Deliver(id) => self.deliver(id, Outcome::Delivered),
             Step::Lose(id) => self.deliver(id, Outcome::Lost),
             Step::Drop(id) => self.deliver(id, Outcome::Dropped),
+            Step::Refuse(id) => self.deliver(id, Outcome::Refused),
+            Step::Plant(key, bytes) => {
+                match self
+                    .bucket
+                    .execute(&Operation::put(key.clone(), Condition::Absent, bytes))
+                {
+                    Response::Stored { .. } => Ok(()),
+                    r => Err(format!("planting {key}: {r:?}")),
+                }
+            }
             Step::Timeout(id) => {
                 let f = self.io.get(&id).ok_or("unknown request")?;
                 if f.result.is_some() {
@@ -2158,6 +2214,9 @@ impl<A: SimActor> Cluster<A> {
                 Ok(())
             }
             Step::Load(node, actor) => self.engine_step(node, EngineInput::Load { actor }),
+            Step::LoadToRead(node, actor) => {
+                self.engine_step(node, EngineInput::LoadToRead { actor })
+            }
             Step::LoseWake { actor, entry } => {
                 self.coverage.insert("a wake was lost on its way");
                 self.take_wake(&actor, &entry)
@@ -2490,6 +2549,7 @@ impl<A: SimActor> Cluster<A> {
                 wall_ms: AtomicU64::new(wall),
                 mono_ms: AtomicU64::new(0),
                 skew_ms: AtomicI64::new(0),
+                peak_skew_ms: AtomicU64::new(0),
                 ahead_ms: AtomicU64::new(0),
             })
         });
@@ -2577,7 +2637,18 @@ impl<A: SimActor> Cluster<A> {
         for (app, change) in self.adopted.get(&node).cloned().unwrap_or_default() {
             self.engine_step(node, EngineInput::Owner(Event::Adopt { app, change }))?;
         }
-        self.dispatch(node, Input::Owner(Event::Start))
+        // This start's nonce, from the node's own stream, as the runtime draws it through the determinism SDK.
+        let nonce = self
+            .nodes
+            .get(&node)
+            .map(|h| {
+                scope(
+                    h.sources.clone(),
+                    temper_sdk::determinism::rand::random::<u128>,
+                )
+            })
+            .ok_or("the node just booted is missing")?;
+        self.dispatch(node, Input::Owner(Event::Start { nonce }))
     }
     fn apply(&mut self, id: IoId) -> Result<(), String> {
         if self.io.get(&id).is_some_and(|f| f.result.is_none()) {
@@ -2597,7 +2668,17 @@ impl<A: SimActor> Cluster<A> {
                     *left = left.saturating_sub(1);
                     some_left
                 });
-        let response = if contended {
+        let expired = self.refuses_expired_writes
+            && f.op
+                .signed_to_expire_ms()
+                .is_some_and(|valid| self.wall > f.stamp_ms.saturating_add(valid));
+        let response = if expired {
+            self.coverage.insert("write refused past its signature");
+            Response::Failed(format!(
+                "AccessDenied: Request has expired: signed at {} ms, handed to the bucket at {} ms",
+                f.stamp_ms, self.wall
+            ))
+        } else if contended {
             self.entries_contended += 1;
             Response::Contended
         } else {
@@ -2616,7 +2697,11 @@ impl<A: SimActor> Cluster<A> {
         }
         let op = f.op.clone();
         f.result = Some(response.clone());
-        if matches!(op, Operation::Put { .. }) && matches!(response, Response::Failed(_)) {
+        // A write the store turns away past its signature is no fault landing: a fault is what corrupts an upload.
+        if !expired
+            && matches!(op, Operation::Put { .. })
+            && matches!(response, Response::Failed(_))
+        {
             self.harmed(id.process().node, Harm::UploadRefused);
         }
         self.timers_applied(&op, &response)?;
@@ -2742,7 +2827,7 @@ impl<A: SimActor> Cluster<A> {
                 let input = match input {
                     Input::Timer => EngineInput::Timer,
                     Input::Completed(id, response) => EngineInput::Completed(id, response),
-                    Input::Owner(Event::Start) => EngineInput::Boot,
+                    Input::Owner(Event::Start { nonce }) => EngineInput::Boot { nonce },
                     other => return Err(format!("the engine decides that: {other:?}")),
                 };
                 let out = engine.step(now, input);
@@ -2752,7 +2837,7 @@ impl<A: SimActor> Cluster<A> {
                 let input = match input {
                     Input::Timer => EngineInput::Timer,
                     Input::Completed(id, response) => EngineInput::Completed(id, response),
-                    Input::Owner(Event::Start) => EngineInput::Boot,
+                    Input::Owner(Event::Start { nonce }) => EngineInput::Boot { nonce },
                     other => return Err(format!("the engine decides that: {other:?}")),
                 };
                 let out = router.step(now, RouterInput::Engine(input));
@@ -2764,6 +2849,13 @@ impl<A: SimActor> Cluster<A> {
         for output in outputs {
             match output {
                 Output::Send(id, op) => {
+                    if matches!(id, IoId::Storage(_))
+                        && self.nodes.get(&node).is_some_and(|h| h.exec.stopped)
+                    {
+                        return Err(format!(
+                            "node {node} sent a storage request after it stopped"
+                        ));
+                    }
                     match (id, &op) {
                         (IoId::Core(req), _) => self.audit.submitted(req, &op),
                         (IoId::Storage(req), Operation::Put { key, .. })
@@ -2790,6 +2882,10 @@ impl<A: SimActor> Cluster<A> {
                             result: None,
                             sent_at,
                             sent_wall: self.wall,
+                            stamp_ms: self
+                                .nodes
+                                .get(&node)
+                                .map_or(self.wall, |h| h.clock.wall_ms.load(Ordering::Relaxed)),
                             store_price,
                             not_before: 0,
                         },
@@ -2877,6 +2973,7 @@ impl<A: SimActor> Cluster<A> {
         }
         self.notices.push((node, effect.clone()));
         let host = self.nodes.get_mut(&node).ok_or("node not booted")?;
+        host.exec.stopped |= matches!(effect, Effect::Stopped(_));
         // A handler still running loses its database with the actor's.
         let unloaded: Vec<u64> = match &effect {
             Effect::Unload { actor, .. } => host.running.remove(actor).into_iter().collect(),
@@ -2937,6 +3034,7 @@ impl<A: SimActor> Cluster<A> {
             | Effect::Restore(_)
             | Effect::Send(_)
             | Effect::Rechecked { .. }
+            | Effect::CheckAskedAgain { .. }
             | Effect::Lost(_) => {}
         }
         Ok(())
@@ -3053,7 +3151,7 @@ impl<A: SimActor> Cluster<A> {
             return Err("response delivery to paused node".into());
         }
         let applied = self.io.get(&id).ok_or("unknown request")?.result.is_some();
-        if applied == matches!(outcome, Outcome::Dropped) {
+        if applied == matches!(outcome, Outcome::Dropped | Outcome::Refused) {
             return Err(if applied {
                 "dropped an applied request".into()
             } else {
@@ -3061,7 +3159,11 @@ impl<A: SimActor> Cluster<A> {
             });
         }
         let f = self.io.remove(&id).ok_or("unknown request")?;
-        self.journal_delivered(id, &f.op, matches!(outcome, Outcome::Dropped));
+        self.journal_delivered(
+            id,
+            &f.op,
+            matches!(outcome, Outcome::Dropped | Outcome::Refused),
+        );
         let waiting = self
             .nodes
             .get(&process.node)
@@ -3078,6 +3180,9 @@ impl<A: SimActor> Cluster<A> {
             Outcome::Delivered => f.result.ok_or("response before apply")?,
             Outcome::Lost => Response::Failed("response lost".into()),
             Outcome::Dropped => Response::Failed("request not sent".into()),
+            Outcome::Refused => {
+                Response::Refused("AccessDenied, as the simulated store refused it".into())
+            }
         };
         if self.peers_look_dead
             && matches!(id, IoId::Core(_) | IoId::Messaging(_))
@@ -3198,6 +3303,8 @@ enum Outcome {
     Delivered,
     Lost,
     Dropped,
+    /// Not applied, and refused for good.
+    Refused,
 }
 
 fn owns(a: &Activation, response: &Response) -> bool {

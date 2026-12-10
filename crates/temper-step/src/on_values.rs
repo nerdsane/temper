@@ -10,7 +10,7 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::action::ImportedTime;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
+use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::sorted::{SortedMap, SortedSet};
@@ -1442,22 +1442,6 @@ pub fn same_form(over: &Value, items: Vec<Value>) -> Value {
     }
 }
 
-fn or_stop<T>(result: Result<T, InputError>) -> Step<T> {
-    result.map_err(|error| match error {
-        InputError::Limit(reached) => StepError::Limit(reached),
-        InputError::Malformed { reading } => StepError::WrongType { operation: reading },
-    })
-}
-
-fn stamp_name(which: Stamp) -> Step<Name> {
-    let [created, updated] = STAMP_NAMES;
-    let text = match which {
-        Stamp::Created => created,
-        Stamp::Updated => updated,
-    };
-    or_stop(Name::parse(text))
-}
-
 fn plain_text(value: &Value) -> String {
     match value {
         Value::Text(text) => text.as_str().to_string(),
@@ -1847,12 +1831,11 @@ impl ValueSide for OnValues<'_> {
 
     fn stamp(&mut self, of: &Value, which: Stamp) -> Step<Value> {
         self.charge(0)?;
-        field_of(of, &stamp_name(which)?, "a record's time")
+        field_of(of, &which.name(), "a record's time")
     }
 
     fn stamped(&mut self, of: &Value, which: Stamp, time: &Value) -> Step<Value> {
-        let name = stamp_name(which)?;
-        self.with(of, &name, time)
+        self.with(of, &which.name(), time)
     }
 
     fn variant(&mut self, name: &Name, payload: Option<&Value>) -> Step<Value> {

@@ -23,5 +23,5 @@ index 1e9518d545..d0cff24bad 100644
 +                statement
 +            };
              let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
-             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
+             let (policy, weight) = policy_of(&types, (app, itself), &name, statement).map_err(unbuilt)?;
              statement_count = statement_count.saturating_add(1);

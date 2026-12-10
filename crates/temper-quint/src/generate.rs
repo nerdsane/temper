@@ -667,7 +667,7 @@ fn samples(program: &Program<'_>, index: usize, ty: &Type<'_>, depth: DepthLeft)
         return String::from("Set()");
     };
     match &ty.kind {
-        TypeKind::Int => String::from("Set(0, 1)"),
+        TypeKind::Int => String::from("Set(0, 1, 2)"),
         TypeKind::Bool => String::from("Set(true, false)"),
         TypeKind::Str => String::from("Set(\"a\", \"b\")"),
         TypeKind::Set(item) => {

@@ -115,8 +115,7 @@ enum Ends {
 
 impl Ends {
     fn by(self, answer: &ApiAnswer) -> bool {
-        !front::unavailable(answer)
-            && (self == Self::Answered || !String::from_utf8_lossy(&answer.body).contains(r#""unknown":true"#))
+        !front::unavailable(answer) && (self == Self::Answered || !front::undecided(answer))
     }
 }
 
@@ -250,6 +249,15 @@ fn told(
             front::post(&path, &key, Some(&credential), &body)
         });
         last = run.at_a_front(To::Any, None, request)?;
+        if ends == Ends::Known && last.as_ref().is_some_and(front::undecided) {
+            return Err(failed(
+                run,
+                format!(
+                    "an authorize was told {}, a move of it decided at no position",
+                    said(last.as_ref())
+                ),
+            ));
+        }
         if last.as_ref().is_some_and(|answer| ends.by(answer)) {
             break;
         }

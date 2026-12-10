@@ -154,15 +154,15 @@ BUGS = [
         (CORE, "if y.budget_until_ms.is_none_or(|budget| until_ms > budget) {", "if y.budget_until_ms.is_none() {"),
     ]),
     (RULES, "give-up-blind", "GIVE_UP_BLIND: giving up does not check the record's tag", [
-        (OWNERSHIP, "let op = Operation::json(owner_key(&actor), Condition::Matches(etag), &target);",
-         "let _ = etag;\n            let op = Operation::json(owner_key(&actor), Condition::Absent, &target);"),
+        (OWNERSHIP, "let op = owner_write(&actor, Condition::Matches(etag), &target);",
+         "let _ = etag;\n            let op = owner_write(&actor, Condition::Absent, &target);"),
     ]),
     (RULES, "give-up-holds", "GIVE_UP_BLIND: giving up does not check that this node holds nothing", [
         (OWNERSHIP, "} else if self.actors.contains_key(&actor) {\n            self.reached.hit(P::GiveUpWhileHeld);", "} else if self.actors.contains_key(&actor) && false {\n            self.reached.hit(P::GiveUpWhileHeld);"),
     ]),
     (RULES, "give-up-raises-epoch", "GIVE_UP_RAISES_EPOCH: giving up raises the epoch", [
-        (OWNERSHIP, "let target = Owner {\n                holder: None,\n                epoch,\n            };\n            let op = Operation::json(owner_key(&actor), Condition::Matches(etag), &target);",
-         "let target = Owner {\n                holder: None,\n                epoch: epoch + 1,\n            };\n            let op = Operation::json(owner_key(&actor), Condition::Matches(etag), &target);"),
+        (OWNERSHIP, "let target = Owner {\n                holder: None,\n                epoch,\n            };\n            let op = owner_write(&actor, Condition::Matches(etag), &target);",
+         "let target = Owner {\n                holder: None,\n                epoch: epoch + 1,\n            };\n            let op = owner_write(&actor, Condition::Matches(etag), &target);"),
     ]),
     (RULES, "full-waits-without-budget", "FULL_WAITS_WITHOUT_BUDGET: a full mailbox makes any budgeted send wait", [
         (CORE, FULL_WAITS, "if y.budget_until_ms.is_some() {\n                    self.reached.hit(Probe::MailboxFullWaited);"),
@@ -174,8 +174,8 @@ BUGS = [
         (CORE, HOOK_ENDS, "self.reached.hit(Probe::RefusalEndsEverySend);\n                self.wait_or_end(now, sequence);"),
     ]),
     (RULES, "no-loaded-limit", "NO_LOADED_LIMIT: a node always says it has room", [
-        (EXECUTION, "!self.admitting\n            || self.loaded_count() + self.queue.len() < self.config.loaded_limit",
-         "true\n            || self.loaded_count() + self.queue.len() < self.config.loaded_limit"),
+        (EXECUTION, "!self.admitting\n            || self.loaded_count() + self.asked.len() < self.config.loaded_limit",
+         "true\n            || self.loaded_count() + self.asked.len() < self.config.loaded_limit"),
     ]),
     (RULES, "pass-without-proof", "PASS_WITHOUT_PROOF: placing moves sends that have an attempt out", [
         (CORE, "Stage::Placing { refused } => Some((*sequence, refused.clone())),\n                _ => None,",
@@ -210,7 +210,8 @@ BUGS = [
     ]),
 
     (RULES, "drain-stays-here", "DRAIN_STAYS_HERE: a send its own stopping node refused goes back to that node", [
-        (CORE, "Found::Free { own: None } if !runs_here || y.leaving => {", "Found::Free { own: None } if !runs_here => {"),
+        (CORE, "Found::Free { own: None } | Found::Absent if !runs_here || y.leaving => {",
+         "Found::Free { own: None } | Found::Absent if !runs_here => {"),
     ]),
     (RULES, "keep-old-connection", "KEEP_OLD_CONNECTION: a lease naming a new address leaves the old connection open", [
         (CORE, "&& self.addresses.get(node) != Some(address)\n", "&& false && self.addresses.get(node) != Some(address)\n"),
@@ -279,7 +280,8 @@ BUGS = [
         (CORE, "if body.len() > self.config.max_message_bytes {", "if body.len() > usize::MAX - 1 {"),
     ]),
     (RUST, "no-peer-limit", "No limit on sends waiting for a peer", [
-        (CORE, "if waiting >= self.config.peer_waiting_limit {", "if waiting >= usize::MAX {"),
+        (CORE, "let limit = if y.wake {\n                    self.config.peer_waiting_limit.div_ceil(2)\n                } else {\n                    self.config.peer_waiting_limit\n                };",
+         "let limit = usize::MAX;"),
     ]),
     (RUST, "no-arrival-limit", "No limit on arrivals waiting for a lookup", [
         (CORE, "if !local.holds && self.held >= self.config.arrival_limit {", "if !local.holds && self.held >= usize::MAX {"),
@@ -306,7 +308,7 @@ BUGS = [
         (CORE, "self.config.loaded_limit.saturating_sub(l.loaded),\n", "l.loaded,\n"),
     ]),
     (RUST, "leaves-while-named-here", "A send its own stopping node refused leaves while the record still names that node", [
-        (CORE, "Found::Free { own: None } if !runs_here || y.leaving => {", "Found::Free { own } if (own.is_none() && !runs_here) || y.leaving => {"),
+        (CORE, "Found::Free { own: None } | Found::Absent if !runs_here || y.leaving => {", "Found::Free { .. } | Found::Absent if (!matches!(found, Found::Free { own: Some(_) }) && !runs_here) || y.leaving => {"),
     ]),
     (RUST, "stopping-peer-not-skipped", "The picker goes back to another node that refused as shutting down", [
         (CORE, "y.cannot\n                            .insert(refused_target.node().unwrap_or(self.process.node));\n                        y.leaving", "y.leaving"),

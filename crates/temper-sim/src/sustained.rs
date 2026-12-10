@@ -10,7 +10,7 @@
 //!
 //! A window of failed listings has no step either: while it lasts, the actor listings on its node are dropped on their
 //! way to the bucket (`Sim::actor_listings`), and it ends on the run's clock.
-use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
+use super::{BTreeSet, CutShape, IoId, Operation, Plant, Process, Sim, Step, Window};
 
 use temper_ir::limits::MODULE_CALL_DEADLINE;
 use temper_kernel::MakesMachine;
@@ -26,6 +26,10 @@ const LISTINGS_FAIL_SPREAD_MS: usize = 9_000;
 /// How late a slow destination's answer comes past a module call's deadline: this past it, and up to this much more.
 const LATE_PAST_A_MODULE_LEAST_MS: u64 = 1_000;
 const LATE_PAST_A_MODULE_SPREAD_MS: usize = 4_000;
+/// What one store request costs once a written schedule makes them slow: this, and up to this much more, in ms. One R2
+/// request from a production node took 83 to 257 ms (temper-v2-factory's measurement, 1 December 2026).
+const STORE_REQUEST_LEAST_MS: u64 = 83;
+const STORE_REQUEST_SPREAD_MS: usize = 174;
 
 /// Who is cut off from what, until when.
 #[derive(Debug)]
@@ -214,6 +218,83 @@ impl<M: MakesMachine> Sim<M> {
         self.turns_held = Some((node, until_ms));
     }
 
+    /// A written schedule makes every request to the store slow, as R2 was from a production node (1 December 2026: 83 to 257 ms,
+    /// 120 at the median). Each request a node's parts send, loads, owner records, listings and commits alike, waits out
+    /// a trip drawn from the seed before it is answered (`Cluster::make_every_store_request_slow`). Each read a node's
+    /// pointer reader makes costs a trip of `STORE_REQUEST_LEAST_MS` and up to `STORE_REQUEST_SPREAD_MS` more, and one
+    /// more for each request its node already has out, which it waits behind, as on a production node a look's reads waited behind
+    /// the node's loads and a turn of them took 150 s. It lasts the run, as the store it stands for does.
+    pub fn slow_store_requests(&mut self) {
+        self.trace.absorb(&("store requests slow", self.seed));
+        self.slow_requests = Some(super::Schedule::stream(self.seed, "slow store requests"));
+        self.cluster.make_every_store_request_slow(self.seed);
+    }
+
+    /// From here on each node's turns at its pointers say what they do, on the run's clock, for
+    /// [`Self::pointer_turns_said`] to hand over: where a deploy's time to serve went.
+    pub fn log_pointer_turns(&mut self) {
+        self.pointer_log = Some(Vec::new());
+    }
+
+    /// What the nodes' turns said since this was last asked.
+    pub fn pointer_turns_said(&mut self) -> Vec<String> {
+        self.pointer_log.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+
+    pub(super) fn log_pointers(&mut self, node: u64, line: impl FnOnce() -> String) {
+        let at_ms = self.cluster.elapsed_ms();
+        if let Some(log) = &mut self.pointer_log {
+            log.push(format!("{at_ms} node {node}: {}", line()));
+        }
+    }
+
+    /// What this many store trips cost on the run's clock: nothing until a written schedule makes requests slow.
+    pub(super) fn store_trips_ms(&mut self, trips: u64) -> u64 {
+        let Some(slow) = self.slow_requests.as_mut() else {
+            return 0;
+        };
+        let mut ms: u64 = 0;
+        for _ in 0..trips {
+            let drawn = slow.choose(STORE_REQUEST_SPREAD_MS.saturating_add(1)) as u64;
+            ms = ms.saturating_add(STORE_REQUEST_LEAST_MS.saturating_add(drawn));
+        }
+        ms
+    }
+
+    /// A written schedule keeps this node's present life's uploads whose keys start with `prefix` and end with `suffix` (an
+    /// empty one ends every key) on their way, as a process that
+    /// dies leaves an upload on the wire: the scheduler takes none of them, and loses, drops or times out none, until the
+    /// schedule lands one itself (`Step::Apply`) or lets them go (`Sim::let_uploads_go`). A later life's are no part of
+    /// it. Returns the life it holds, by node and boot, or none for a node not up.
+    pub fn hold_uploads(&mut self, node: u64, (prefix, suffix): (&str, &str)) -> Option<(u64, u64)> {
+        let process = self.cluster.engine(node).map(|engine| engine.node().process())?;
+        self.trace.absorb(&("uploads held", node, process.boot, prefix, suffix));
+        self.uploads_held.push((process, prefix.to_owned(), suffix.to_owned()));
+        Some((process.node, process.boot))
+    }
+
+    /// The uploads of this life, by node and boot, that `hold_uploads` held go on as any others do.
+    pub fn let_uploads_go(&mut self, (node, boot): (u64, u64)) {
+        self.trace.absorb(&("uploads let go", node, boot));
+        self.uploads_held
+            .retain(|(process, ..)| (process.node, process.boot) != (node, boot));
+    }
+
+    /// Whether this request is an upload a written schedule keeps on its way.
+    fn upload_held(&self, id: IoId) -> bool {
+        let held = |key: &str| {
+            let mut held = self.uploads_held.iter();
+            held.any(|(process, prefix, suffix)| {
+                id.process() == *process && key.starts_with(prefix.as_str()) && key.ends_with(suffix.as_str())
+            })
+        };
+        !self.uploads_held.is_empty()
+            && self
+                .cluster
+                .operations()
+                .any(|(of, op, _)| of == id && matches!(op, Operation::Put { key, .. } if held(key)))
+    }
+
     /// Whether a written schedule holds this node's turns at its apps' pointers now.
     pub(super) fn turns_held_on(&self, node: u64) -> bool {
         self.turns_held
@@ -229,6 +310,11 @@ impl<M: MakesMachine> Sim<M> {
 
     /// This step would cross the partition in force, or open a connection a written schedule has cut.
     pub(super) fn crosses(&self, step: &Step) -> bool {
+        if let Step::Apply(id) | Step::Deliver(id) | Step::Lose(id) | Step::Drop(id) | Step::Timeout(id) = step
+            && self.upload_held(*id)
+        {
+            return true;
+        }
         if let (Some((cut, _)), Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to)) = (self.cut_now(), step)
             && (*from, *to) == cut
         {

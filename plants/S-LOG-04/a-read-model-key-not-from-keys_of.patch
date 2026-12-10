@@ -1,17 +1,17 @@
 check: 49-one-log-schema
-line: does not follow `for key in keys_of(at, usize::from(kept.is_some())) {`, so it can store a key `rows_of` does not give
+line: does not follow `for key in keys_of(at, usize::from(kept.is_some())).into_iter().chain(buckets) {`, so it can store a key `rows_of` does not give
 why: S-LOG-04: the store line of a read model takes keys that are not `keys_of`'s for this commit, here a checkpoint row on every commit, with no checkpoint in it.
 
 diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs
-index 42955d2213..4772a3b716 100644
+index 56cf75965..feaec1daa 100644
 --- a/crates/temper-kernel/src/read_models.rs
 +++ b/crates/temper-kernel/src/read_models.rs
-@@ -84,7 +84,7 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
- /// Stores what the commit at this position adds to its actor's read models, in the commit's own transaction.
- pub(crate) fn store_rows_of(at: u64, kept: Option<&[u8]>, txn: &mut impl Txn) -> Result<(), MachineError> {
+@@ -122,7 +122,7 @@ pub(crate) fn store_rows_of(at: u64, kept: Option<&Kept>, txn: &mut impl Txn) ->
+         buckets.push(dedup_bucket_key(*bucket));
+     }
      // A loop and not a closure: 45-app-input takes what a closure is handed to hold all it captures, `kept` among it.
--    for key in keys_of(at, usize::from(kept.is_some())) {
-+    for key in keys_of(at, 1) {
+-    for key in keys_of(at, usize::from(kept.is_some())).into_iter().chain(buckets) {
++    for key in keys_of(at, 1).into_iter().chain(buckets) {
          txn.put(&key, &row_at(at, &key, kept))?;
      }
      Ok(())

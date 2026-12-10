@@ -7,7 +7,12 @@ use temper_api::ApiAnswer;
 use temper_sim::Failure;
 
 mod before_the_epoch;
+mod described_people;
+mod held;
 mod imports;
+mod originates;
+mod people;
+mod retried;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -17,6 +22,30 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once",
         run: before_the_epoch::a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once,
+    },
+    Entry {
+        name: "a_v1_apps_people_come_in_by_subject",
+        run: people::a_v1_apps_people_come_in_by_subject,
+    },
+    Entry {
+        name: "a_person_field_is_described_as_a_user",
+        run: described_people::a_person_field_is_described_as_a_user,
+    },
+    Entry {
+        name: "an_app_held_fires_no_timer_until_it_is_served",
+        run: held::an_app_held_fires_no_timer_until_it_is_served,
+    },
+    Entry {
+        name: "a_retry_naming_a_person_by_subject_gets_its_first_receipt",
+        run: retried::a_retry_naming_a_person_by_subject_gets_its_first_receipt,
+    },
+    Entry {
+        name: "a_held_app_originates_nothing_until_served",
+        run: originates::a_held_app_originates_nothing_until_served,
+    },
+    Entry {
+        name: "a_held_apps_run_under_way_waits_until_served",
+        run: originates::a_held_apps_run_under_way_waits_until_served,
     },
 ];
 

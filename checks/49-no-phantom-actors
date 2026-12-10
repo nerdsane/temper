@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# A read of a record no one made leaves nothing behind, and an actor with no commit costs an index's passes one ask, not
+# one every pass. Through the production door with the node's IO faked: on a node yet to adopt its app's pointer, a read
+# of a missing id is answered at the door under the pointer its control actor gives and never handed to the actor, whose
+# take-up stores its first files; with no pointer to be had it goes to the actor as before, and so does a first move.
+# Through the production machines: a pass that fed an actor with no commit holds it caught up at its take-up's first
+# snapshot, so the next pass asks it nothing, an actor whose answer was refused is still behind, and a later file of it
+# is asked again (S-CLUSTER-02, S-READ-04; a production app, 10 December).
+# covers = ["S-CLUSTER-02", "S-READ-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/no-phantom-actors", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-api", "crate:temper-host", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked \
+    -p temper-ir -p temper-step -p temper-kernel -p temper-policy -p temper-api -p temper-host --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_policy", "temper_api", "temper_host"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 12 ]; then
+    echo "no-phantom-actors: cargo named ${#externs[@]} of the 12 words linking the six libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -O -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/no-phantom-actors/check.rs || exit 2
+"$built/check"

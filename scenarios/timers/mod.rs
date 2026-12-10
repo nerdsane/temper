@@ -28,12 +28,14 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, StoreKind, World};
 use temper_step::TransitionTable;
 
+mod a_child_s_held_call_holds_no_other_record;
 mod siblings;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -44,6 +46,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "each_record_s_timer_fires_beside_its_siblings",
         run: siblings::each_record_s_timer_fires_beside_its_siblings,
+    },
+    Entry {
+        name: "a_child_s_held_call_holds_no_other_record",
+        run: a_child_s_held_call_holds_no_other_record::run,
     },
 ];
 
@@ -193,6 +199,9 @@ fn arm_move(record: &str, key: &str) -> Vec<u8> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
     .expect("an alarm request encodes")

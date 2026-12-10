@@ -55,7 +55,7 @@ const BUDGET_RELEASES: [(u64, &str); 4] = [
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 19] = [
+const LIBRARY_RELEASES: [(u64, &str); 21] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
@@ -75,6 +75,8 @@ const LIBRARY_RELEASES: [(u64, &str); 19] = [
     (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
     (18, "12ecd0c6dded51ee67b5e3ebeee27b7279fec2aaf3d26a3d2a6785b9fbab605f"),
     (19, "6cb7ee472a3c66938c368c5978f483bb17aa36867053f60116bf7e1113195d12"),
+    (20, "2ac706c6494130d3ab6eeb5aa1211df91a397890aabd89253744aeea3570fd63"),
+    (21, "75a9270a9489b336cfd6c0b4adf9ce27cffa951c9ebb0d6b9679b8458a5aca78"),
 ];
 
 /// An app the one loader takes, before the one generator writes its marked part.

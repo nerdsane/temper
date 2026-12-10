@@ -436,6 +436,7 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
             record: counter_name.clone(),
             id: OpaqueId::new(id.clone()),
             principal: platform.clone(),
+            under: 0,
         }
         .to_bytes()
         .map_err(|why| make_err(&sim, format!("ReadRequest encode: {why:?}")))?;
@@ -595,6 +596,7 @@ fn check_api_and_authorizer_caches(
                 Turn::Store(_) | Turn::Fetch(_) => {
                     return Err(format!("nothing tested: API route {path} asked file I/O"));
                 }
+                Turn::AskAll(_) => return Err(format!("nothing tested: API route {path} asked a page's rows")),
                 Turn::Ask(asking) => {
                     let reply = if let Ok(control) = ControlRequest::from_bytes(&asking.body) {
                         match control {

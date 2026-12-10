@@ -1419,6 +1419,157 @@ impl Type {
         })
     }
 
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns `Some((none_variant, some_variant, &T))`.
+    fn optional_parts(&self) -> Option<(&Name, &Name, &Type)> {
+        self.left_out_value()?;
+        let variants = match self {
+            Type::Sum(variants) => variants,
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => return None,
+        };
+        let mut in_order = variants.iter();
+        let (none, some) = (in_order.next()?, in_order.next()?);
+        some.1.as_ref().map(|inner| (none.0, some.0, inner))
+    }
+
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns `Some(&T)`.
+    #[must_use]
+    pub fn optional_inner(&self) -> Option<&Type> {
+        self.optional_parts().map(|(_, _, inner)| inner)
+    }
+
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns the `Some` variant's [`Name`].
+    #[must_use]
+    pub fn optional_some_variant(&self) -> Option<Name> {
+        self.optional_parts().map(|(_, some, _)| some.clone())
+    }
+
+    /// Type-directed unwrapping of an `Opt[T]` value:
+    /// - Returns `None` when `self` is not `Opt[T]` (or `value` is not a valid `None`/`Some` variant of it),
+    /// - `Some(None)` when `self` is `Opt[T]` and `value` is `None`,
+    /// - `Some(Some(inner))` when `self` is `Opt[T]` and `value` is `Some(inner)`.
+    #[must_use]
+    pub fn unwrap_optional_value<'a>(&self, value: &'a Value) -> Option<Option<&'a Value>> {
+        let (none_name, some_name, _) = self.optional_parts()?;
+        match value {
+            Value::Sum { variant, payload: None } if variant == none_name => Some(None),
+            Value::Sum {
+                variant,
+                payload: Some(inner),
+            } if variant == some_name => Some(Some(inner.as_ref())),
+            Value::Bool(_)
+            | Value::Int(_)
+            | Value::Text(_)
+            | Value::Time(_)
+            | Value::Milliseconds(_)
+            | Value::Blob(_)
+            | Value::Record(_)
+            | Value::List(_)
+            | Value::Set(_)
+            | Value::Map(_)
+            | Value::Sum { .. }
+            | Value::Id { .. }
+            | Value::ForeignId { .. }
+            | Value::User(_)
+            | Value::Principal(_)
+            | Value::Bytes(_) => None,
+        }
+    }
+
+    /// Whether this type is a payload-free sum (enum with no variant payloads).
+    #[must_use]
+    pub fn is_unit_sum(&self) -> bool {
+        match self {
+            Type::Sum(variants) => !variants.is_empty() && variants.iter().all(|(_, payload)| payload.is_none()),
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a bare (non-optional) type is an automatically indexed scalar.
+    fn is_bare_scalar(&self) -> bool {
+        match self {
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User => true,
+            Type::Sum(_) => self.is_unit_sum(),
+            Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a field of this type is automatically scalar-indexed for `$filter` and `$orderby` (S-READ-04):
+    /// `Bool`, `Int`, `Time`, `Milliseconds`, `Text`, `Id`, `ForeignId`, `User`, payload-free `Sum` enums, and
+    /// `Opt[T]` wrapping any of those scalar types.
+    #[must_use]
+    pub fn is_indexable_scalar(&self) -> bool {
+        self.is_bare_scalar() || self.optional_inner().is_some_and(Self::is_bare_scalar)
+    }
+
+    /// Whether a bare (non-optional) type is `Text`.
+    fn is_bare_text(&self) -> bool {
+        match self {
+            Type::Text => true,
+            Type::Bool
+            | Type::Int
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Sum(_)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a field of this type holds text searchable by `contains` / `startswith` (`Text` or `Opt[Text]`).
+    #[must_use]
+    pub fn is_text_searchable(&self) -> bool {
+        self.is_bare_text() || self.optional_inner().is_some_and(Self::is_bare_text)
+    }
+
     /// Can a value of this type be the library's erased value, as a personal field's must (S-LOG-08)?
     pub fn includes_erased_value(&self) -> bool {
         matches!(self, Type::Sum(variants)

@@ -13,6 +13,9 @@ use temperd_ownership::store::{Operation, Response};
 
 /// What a commit's trip to a slow store costs, on the run's clock.
 const STORE_TRIP_MS: (u64, u64) = (170, 300);
+/// What any request's trip to a store as slow as R2 under load costs, on the run's clock: one R2 request from a production node
+/// took 83 to 257 ms, 120 ms at the median (temper-v2-factory's measure, 1 December; v2's own patch).
+const ANY_TRIP_MS: (u64, u64) = (83, 257);
 /// What a frame or an answer costs on a slow network. A healthy one costs nothing here.
 const FRAME_MS: (u64, u64) = (40, 240);
 
@@ -32,6 +35,10 @@ pub struct Bitten {
 #[derive(Debug, Default)]
 pub(super) struct Conditions {
     slow_store: Option<Schedule>,
+    /// Every request to the store, of any kind, from any of a node's parts, costs `ANY_TRIP_MS`, and waits that long.
+    every_request: Option<Schedule>,
+    /// How many requests have reached the store since every one was slow.
+    slow_trips: u64,
     slow_network: Option<Schedule>,
     /// Reads of the bucket that came back torn.
     torn_reads: u64,
@@ -84,8 +91,43 @@ impl<A: SimActor> Cluster<A> {
     pub(super) fn make_network_slow(&mut self, seed: u64) {
         self.conditions.slow_network = Some(Schedule::stream(seed, "slow network"));
     }
-    /// What this request's trip to the store costs, if it carries a commit's file.
+    /// From now on every request to the store costs 83 to 257 ms, drawn from this seed: loads, owner records, listings,
+    /// commits and every other, as R2 was on a production node. A scheduler that keeps work at the store's pace holds each until
+    /// its price has passed ([`Self::waits_for_the_store`], [`Self::store_waits`]).
+    pub fn make_every_store_request_slow(&mut self, seed: u64) {
+        self.conditions.every_request = Some(Schedule::stream(seed, "every store request slow"));
+    }
+    /// How many requests have reached the store, each after its slow trip, since every request was slow.
+    #[must_use]
+    pub fn slow_trips(&self) -> u64 {
+        self.conditions.slow_trips
+    }
+    /// Whether every request to the store is slow ([`Self::make_every_store_request_slow`]).
+    #[must_use]
+    pub fn every_store_request_is_slow(&self) -> bool {
+        self.conditions.every_request.is_some()
+    }
+    /// Each request on its way to the store whose price has not passed: its node, and how much longer it waits on the
+    /// run's clock.
+    #[must_use]
+    pub fn store_waits(&self) -> Vec<(u64, u64)> {
+        self.io
+            .iter()
+            .filter(|(_, f)| f.result.is_none())
+            .filter_map(|(id, f)| {
+                let left = f
+                    .sent_wall
+                    .saturating_add(f.store_price)
+                    .checked_sub(self.wall)?;
+                (left > 0).then_some((id.process().node, left))
+            })
+            .collect()
+    }
+    /// What this request's trip to the store costs: any request's when every one is slow, else a commit's file's.
     pub(super) fn store_price(&mut self, id: IoId, op: &Operation) -> u64 {
+        if let Some(rng) = self.conditions.every_request.as_mut() {
+            return drawn(rng, ANY_TRIP_MS);
+        }
         if !matches!((id, op), (IoId::Storage(_), Operation::Put { .. })) {
             return 0;
         }
@@ -109,8 +151,12 @@ impl<A: SimActor> Cluster<A> {
         let Some(flight) = self.io.get(&id) else {
             return;
         };
-        if !matches!((id, &flight.op), (IoId::Storage(_), Operation::Put { .. })) {
+        let priced = self.conditions.every_request.is_some();
+        if !priced && !matches!((id, &flight.op), (IoId::Storage(_), Operation::Put { .. })) {
             return;
+        }
+        if priced {
+            self.conditions.slow_trips = self.conditions.slow_trips.saturating_add(1);
         }
         let took = self.wall.saturating_sub(flight.sent_wall);
         let price = flight.store_price;

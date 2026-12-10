@@ -1,0 +1,17 @@
+check: 72-trace-check-against-the-model
+line: G-RECHECK is broken
+why: S-CLUSTER-05's defect in the production code, as its entry asks, and S-LOG-06's variant (a holder that stalled past a takeover answers after it), at the reply fence C-11 names: temperd's ownership check lets a holder's outcomes go when its read of the actor's record finds a later epoch than its own, so a replaced holder's replies and sends leave. The trace check over the simulator's run must fail it at G-RECHECK. Moving the node's hearing of a commit (`Effect::Confirmed`) from the holder's check to the commit is not a plant: node work hears only confirmed commits, and a reply is released only after this recheck, so that move changes nothing a run can see (job v2-kernel-dst-burndown-20261130T180809Z-53461: the outside-call judge caught it on none of 200 seeds).
+
+diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+index 8d05c8787f..be7faf8fbe 100644
+--- a/vendor/temperd/crates/ownership/src/actor.rs
++++ b/vendor/temperd/crates/ownership/src/actor.rs
+@@ -380,7 +380,7 @@ impl Ownership {
+             return;
+         };
+         match parsed {
+-            Ok(Some((actual, _))) if actual == expected => {
++            Ok(Some((actual, _))) if actual == expected || actual.epoch > expected.epoch => {
+                 a.checking = false;
+                 if batch.len() > 1 {
+                     self.hit(P::BatchReleased);

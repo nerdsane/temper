@@ -77,6 +77,9 @@ pub struct Lowering<'p, 'a> {
     pub own_id_readable: bool,
     /// Whether the moves being read are a child's, which may name their parent by `parent_of(v.id)` (decision 204 (c)).
     pub moves_a_child: bool,
+    /// Whether the definitions being read are rules, which may climb from a child's id to its parent's by `parent_of`
+    /// as the key of a lookup, which the loader's checks hold them to.
+    pub reading_rules: bool,
 }
 
 impl<'p, 'a> Lowering<'p, 'a> {
@@ -94,6 +97,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             used: BTreeSet::new(),
             own_id_readable: false,
             moves_a_child: false,
+            reading_rules: false,
         }
     }
 
@@ -328,9 +332,25 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.lower_binary(module, *operator, &left, &right, span)?)
             }
             ExprKind::AndBlock(items) => {
-                plain(self.lower_many(module, ManyOp::And, items, span, env, below.child())?)
+                let items = self.lower_items(module, items, span, env, below.child())?;
+                plain(self.many_node(
+                    module,
+                    span,
+                    ManyOp::And,
+                    &items.iter().collect::<Vec<_>>(),
+                    Shape::Plain,
+                )?)
             }
-            ExprKind::OrBlock(items) => plain(self.lower_many(module, ManyOp::Or, items, span, env, below.child())?),
+            ExprKind::OrBlock(items) => {
+                let items = self.lower_items(module, items, span, env, below.child())?;
+                plain(self.many_node(
+                    module,
+                    span,
+                    ManyOp::Or,
+                    &items.iter().collect::<Vec<_>>(),
+                    Shape::Plain,
+                )?)
+            }
             ExprKind::Match { scrutinee, arms } => {
                 plain(self.lower_match(module, scrutinee, arms, span, env, below.child())?)
             }
@@ -343,7 +363,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.lower_record(module, spread.as_deref(), values, span, env, below.child())?)
             }
             ExprKind::List(items) => {
-                plain(self.lower_many(module, ManyOp::MakeList, items, span, env, below.child())?)
+                let items = self.lower_items(module, items, span, env, below.child())?;
+                let shape = Shape::Items(Box::new(shared(items.iter())));
+                plain(self.many_node(module, span, ManyOp::MakeList, &items.iter().collect::<Vec<_>>(), shape)?)
             }
             ExprKind::If { branches, otherwise } => {
                 let mut result = self.lower_value(module, otherwise, env, below.child())?;
@@ -651,26 +673,21 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.node(module, span, made, shape, items)
     }
 
-    fn lower_many(
+    /// A block's items, each lowered one level down. Each caller makes its own node of them and says its shape, since
+    /// a skin writes the IR's kinds and reads none of them.
+    fn lower_items(
         &mut self,
         module: usize,
-        op: ManyOp,
         items: &'a [Expr<'a>],
         span: Span,
         env: &Env<'a>,
         depth: DepthLeft,
-    ) -> Result<Lowered, Refusal> {
+    ) -> Result<Vec<Lowered>, Refusal> {
         let below = self.below(module, span, depth.deeper())?;
-        let lowered = items
+        items
             .iter()
             .map(|item| self.lower_value(module, item, env, below.child()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let shape = match op {
-            ManyOp::MakeList => Shape::Items(Box::new(shared(lowered.iter()))),
-            ManyOp::And | ManyOp::Or | ManyOp::MakeSet => Shape::Plain,
-        };
-        let parts: Vec<&Lowered> = lowered.iter().collect();
-        self.many_node(module, span, op, &parts, shape)
+            .collect()
     }
 
     fn lower_record(
@@ -1282,16 +1299,31 @@ impl<'p, 'a> Lowering<'p, 'a> {
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
         // The parent's id, as the kernel reads it: the one loader's checks take it only as the key of a lookup of the
-        // parent's table or as an intent's target, so no field, answer or comparison reads it (decision 204 (c)).
+        // parent's table or as an intent's target, so no field, answer or comparison reads it (decision 204 (c)). A
+        // child's move names its own parent; a rule names the parent of a child's id it holds.
         if named == "parent_of" {
             let [of] = arguments else {
                 return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
             };
-            if !self.moves_a_child || !matches!(self.lower(module, of, env, below.child())?, Held::OwnId) {
-                return self.refuse_named(module, span, Reason::ParentOfOutsideAChild, named);
-            }
-            let made = Ir::Unary(UnaryOp::ParentOf, Box::new(Ir::OwnId));
-            return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
+            return match self.lower(module, of, env, below.child())? {
+                Held::OwnId if self.moves_a_child => {
+                    let made = Ir::Unary(UnaryOp::ParentOf, Box::new(Ir::OwnId));
+                    Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)))
+                }
+                Held::Value(child) if self.reading_rules => {
+                    let made = Ir::Unary(UnaryOp::ParentOf, Box::new(child.expr.clone()));
+                    Ok(Some(Held::Value(self.node(
+                        module,
+                        span,
+                        made,
+                        Shape::Plain,
+                        &[&child],
+                    )?)))
+                }
+                Held::Value(_) | Held::Input | Held::Context | Held::View { .. } | Held::OwnId | Held::Function(_) => {
+                    self.refuse_named(module, span, Reason::ParentOfOutsideAChild, named)
+                }
+            };
         }
         if named == "agent_kind_is" {
             let [of, kind] = arguments else {

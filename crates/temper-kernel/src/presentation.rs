@@ -1,6 +1,6 @@
 //! What a request presents, read and checked (S-AUTH-02): a compact ES256 JWS, by RustCrypto's `p256`, of which
 //! this takes only the verifying half. Its header names the key by `kid`, and its claims are `iss`, `aud`, `sub`
-//! and `exp`, in seconds, with `client_id` and `agent_kind` optional. Any other claim counts for nothing.
+//! and `exp`, in seconds, with `client_id`, `agent_kind` and `only_roles` optional. Any other claim counts for nothing.
 //!
 //! Reading comes first, since `iss` and `aud` say which keys to check it against, and until a key has passed it
 //! nothing here says more than what the text claims.
@@ -46,6 +46,7 @@ mod word {
     pub const EXP: &str = "exp";
     pub const CLIENT_ID: &str = "client_id";
     pub const AGENT_KIND: &str = "agent_kind";
+    pub const ONLY_ROLES: &str = "only_roles";
 }
 
 /// What a request presented, as its text says. Nothing here is true until [`Presented::passes_under`] says so.
@@ -63,6 +64,9 @@ pub(crate) struct Presented {
     pub subject: Vec<u8>,
     pub client_id: Option<String>,
     pub agent_kind: Option<String>,
+    /// The roles it claims (S-AUTH-08), the empty list among them: it counts only on a binding that requires a cap, and
+    /// the door refuses it anywhere else.
+    pub only_roles: Option<Vec<Name>>,
 }
 
 impl Presented {
@@ -139,13 +143,27 @@ pub(crate) fn presented_in(authorization: &str) -> Option<Presented> {
             .into_bytes(),
         client_id: text_or_absent(&mut claims, word::CLIENT_ID)?,
         agent_kind: text_in(&mut claims, word::AGENT_KIND),
+        only_roles: only_roles_in(&mut claims)?,
     })
+}
+
+/// The `only_roles` claim, or that it isn't there. One there that is not a list of names makes no presentation: a cap
+/// read as no cap would give a caller every role of its person (S-AUTH-08 fails closed).
+fn only_roles_in(object: &mut BTreeMap<String, Json>) -> Option<Option<Vec<Name>>> {
+    match object.remove(word::ONLY_ROLES) {
+        None => Some(None),
+        Some(Json::Texts(texts)) => {
+            let names = texts.iter().map(|text| Name::parse(text).ok());
+            names.collect::<Option<Vec<Name>>>().map(Some)
+        }
+        Some(Json::Text(_) | Json::Number(_) | Json::Other) => None,
+    }
 }
 
 fn text_in(object: &mut BTreeMap<String, Json>, wanted: &str) -> Option<String> {
     match object.remove(wanted)? {
         Json::Text(text) => Some(text),
-        Json::Number(_) | Json::Other => None,
+        Json::Number(_) | Json::Texts(_) | Json::Other => None,
     }
 }
 
@@ -156,7 +174,7 @@ fn text_or_absent(object: &mut BTreeMap<String, Json>, wanted: &str) -> Option<O
     match object.remove(wanted) {
         None => Some(None),
         Some(Json::Text(text)) => Some(Some(text)),
-        Some(Json::Number(_) | Json::Other) => None,
+        Some(Json::Number(_) | Json::Texts(_) | Json::Other) => None,
     }
 }
 
@@ -260,12 +278,14 @@ fn bytes_of_base64url(text: &[u8]) -> Option<Vec<u8>> {
     (bits_held < bits_a_letter && leftover == 0).then_some(bytes)
 }
 
-/// One value of a JSON object here: only text and whole numbers are ever read, so anything else is only stepped
-/// over.
+/// One value of a JSON object here: only text, whole numbers and lists of text are ever read, so anything else is only
+/// stepped over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Json {
     Text(String),
     Number(u64),
+    /// A list whose every item is text, the empty list among them.
+    Texts(Vec<String>),
     Other,
 }
 
@@ -341,6 +361,7 @@ impl JsonReader<'_> {
     fn value(&mut self) -> Option<Json> {
         match self.peek()? {
             b'"' => self.text().map(Json::Text),
+            b'[' if self.texts_ahead() => self.texts().map(Json::Texts),
             b'{' | b'[' => {
                 let mut depth = 0_usize;
                 loop {
@@ -369,6 +390,36 @@ impl JsonReader<'_> {
                 }
                 let word = core::str::from_utf8(self.bytes.get(from..self.at)?).ok()?;
                 (!word.is_empty()).then(|| word.parse().map_or(Json::Other, Json::Number))
+            }
+        }
+    }
+
+    /// Whether the list that starts here is one of text alone, read from here without moving.
+    fn texts_ahead(&self) -> bool {
+        let mut ahead = JsonReader {
+            bytes: self.bytes,
+            at: self.at,
+        };
+        ahead.texts().is_some()
+    }
+
+    /// A list of text alone, the empty list among them.
+    fn texts(&mut self) -> Option<Vec<String>> {
+        let mut texts = Vec::new();
+        self.take(b'[')?;
+        self.skip_space();
+        if self.peek()? == b']' {
+            self.advance();
+            return Some(texts);
+        }
+        loop {
+            self.skip_space();
+            texts.push(self.text()?);
+            self.skip_space();
+            match self.next_byte()? {
+                b',' => {}
+                b']' => return Some(texts),
+                _ => return None,
             }
         }
     }

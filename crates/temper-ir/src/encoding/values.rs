@@ -4,6 +4,7 @@
 //! its own functions here, which spend their levels of the depth limit like the rest (C-03).
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, forms_ascend, key_follows, read_byte, read_u64, spent, write_count};
@@ -36,11 +37,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Time => seq![3u8],
 //@         Type::Milliseconds => seq![4u8],
 //@         Type::Blob => seq![5u8],
-//@         Type::Record(p0) => seq![6u8] + ty_entries_form(p0.entries),
+//@         Type::Record(p0) => seq![6u8] + ty_entries_form(*p0.entries),
 //@         Type::List(p0) => seq![7u8] + ty_form(*p0),
 //@         Type::Set(p0) => seq![8u8] + ty_form(*p0),
 //@         Type::Map(p0, p1) => seq![9u8] + ty_form(*p0) + ty_form(*p1),
-//@         Type::Sum(p0) => seq![10u8] + variant_entries_form(p0.entries),
+//@         Type::Sum(p0) => seq![10u8] + variant_entries_form(*p0.entries),
 //@         Type::Id(p0) => seq![11u8] + p0.encoded(),
 //@         Type::ForeignId(p0) => seq![12u8] + p0.encoded(),
 //@         Type::User => seq![13u8],
@@ -70,10 +71,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::Time(p0) => seq![3u8] + p0.encoded(),
 //@         Value::Milliseconds(p0) => seq![4u8] + p0.encoded(),
 //@         Value::Blob(p0) => seq![5u8] + p0.encoded(),
-//@         Value::Record(p0) => seq![6u8] + value_entries_form(p0.entries),
+//@         Value::Record(p0) => seq![6u8] + value_entries_form(*p0.entries),
 //@         Value::List(p0) => seq![7u8] + values_form(p0),
-//@         Value::Set(p0) => seq![8u8] + value_set_form(p0.items),
-//@         Value::Map(p0) => seq![9u8] + value_pairs_form(p0.entries),
+//@         Value::Set(p0) => seq![8u8] + value_set_form(*p0.items),
+//@         Value::Map(p0) => seq![9u8] + value_pairs_form(*p0.entries),
 //@         Value::Sum { variant, payload } => seq![10u8] + variant.encoded() + value_payload_form(payload),
 //@         Value::Id { record, id } => seq![11u8] + record.encoded() + id.encoded(),
 //@         Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(),
@@ -188,11 +189,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Time => true,
 //@         Type::Milliseconds => true,
 //@         Type::Blob => true,
-//@         Type::Record(p0) => ty_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Type::Record(p0) => ty_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Type::List(p0) => ty_ok(*p0, (levels - 1) as nat),
 //@         Type::Set(p0) => ty_ok(*p0, (levels - 1) as nat),
 //@         Type::Map(p0, p1) => ty_ok(*p0, (levels - 1) as nat) && ty_ok(*p1, (levels - 1) as nat),
-//@         Type::Sum(p0) => variant_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Type::Sum(p0) => variant_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Type::Id(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::ForeignId(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::User => true,
@@ -222,10 +223,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::Time(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Milliseconds(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Blob(p0) => p0.is_value((levels - 1) as nat),
-//@         Value::Record(p0) => value_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Value::Record(p0) => value_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Value::List(p0) => values_ok(p0, (levels - 1) as nat),
-//@         Value::Set(p0) => value_set_ok(p0.items, (levels - 1) as nat),
-//@         Value::Map(p0) => value_pairs_ok(p0.entries, (levels - 1) as nat),
+//@         Value::Set(p0) => value_set_ok(*p0.items, (levels - 1) as nat),
+//@         Value::Map(p0) => value_pairs_ok(*p0.entries, (levels - 1) as nat),
 //@         Value::Sum { variant, payload } => variant.is_value((levels - 1) as nat) && value_payload_ok(payload, (levels - 1) as nat),
 //@         Value::Id { record, id } => record.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
 //@         Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
@@ -346,11 +347,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Type::Time, Type::Time) => true,
 //@         (Type::Milliseconds, Type::Milliseconds) => true,
 //@         (Type::Blob, Type::Blob) => true,
-//@         (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(p0.entries, p0_b.entries),
+//@         (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(*p0.entries, *p0_b.entries),
 //@         (Type::List(p0), Type::List(p0_b)) => ty_same(*p0, *p0_b),
 //@         (Type::Set(p0), Type::Set(p0_b)) => ty_same(*p0, *p0_b),
 //@         (Type::Map(p0, p1), Type::Map(p0_b, p1_b)) => ty_same(*p0, *p0_b) && ty_same(*p1, *p1_b),
-//@         (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(p0.entries, p0_b.entries),
+//@         (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(*p0.entries, *p0_b.entries),
 //@         (Type::Id(p0), Type::Id(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::User, Type::User) => true,
@@ -382,10 +383,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Value::Time(p0), Value::Time(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Milliseconds(p0), Value::Milliseconds(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Blob(p0), Value::Blob(p0_b)) => p0.same_as(&p0_b),
-//@         (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(p0.entries, p0_b.entries),
+//@         (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(*p0.entries, *p0_b.entries),
 //@         (Value::List(p0), Value::List(p0_b)) => values_same(p0, p0_b),
-//@         (Value::Set(p0), Value::Set(p0_b)) => value_set_same(p0.items, p0_b.items),
-//@         (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(p0.entries, p0_b.entries),
+//@         (Value::Set(p0), Value::Set(p0_b)) => value_set_same(*p0.items, *p0_b.items),
+//@         (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(*p0.entries, *p0_b.entries),
 //@         (Value::Sum { variant, payload }, Value::Sum { variant: variant_b, payload: payload_b }) => variant.same_as(&variant_b) && value_payload_same(payload, payload_b),
 //@         (Value::Id { record, id }, Value::Id { record: record_b, id: id_b }) => record.same_as(&record_b) && id.same_as(&id_b),
 //@         (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same_as(&alias_b) && id.same_as(&id_b),
@@ -486,11 +487,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Time => input[at] == 3u8 && ty_form(v).len() == 1,
 //@         Type::Milliseconds => input[at] == 4u8 && ty_form(v).len() == 1,
 //@         Type::Blob => input[at] == 5u8 && ty_form(v).len() == 1,
-//@         Type::Record(p0) => input[at] == 6u8 && holds_at(input, at + 1, ty_entries_form(p0.entries)) && ty_entries_ok(p0.entries, levels) && ty_form(v).len() == 1 + (ty_entries_form(p0.entries)).len(),
+//@         Type::Record(p0) => input[at] == 6u8 && holds_at(input, at + 1, ty_entries_form(*p0.entries)) && ty_entries_ok(*p0.entries, levels) && ty_form(v).len() == 1 + (ty_entries_form(*p0.entries)).len(),
 //@         Type::List(p0) => input[at] == 7u8 && holds_at(input, at + 1, ty_form(*p0)) && ty_ok(*p0, levels) && ty_form(v).len() == 1 + (ty_form(*p0)).len(),
 //@         Type::Set(p0) => input[at] == 8u8 && holds_at(input, at + 1, ty_form(*p0)) && ty_ok(*p0, levels) && ty_form(v).len() == 1 + (ty_form(*p0)).len(),
 //@         Type::Map(p0, p1) => input[at] == 9u8 && holds_at(input, at + 1, ty_form(*p0)) && holds_at(input, at + 1 + (ty_form(*p0)).len(), ty_form(*p1)) && ty_ok(*p0, levels) && ty_ok(*p1, levels) && ty_form(v).len() == 1 + (ty_form(*p0)).len() + (ty_form(*p1)).len(),
-//@         Type::Sum(p0) => input[at] == 10u8 && holds_at(input, at + 1, variant_entries_form(p0.entries)) && variant_entries_ok(p0.entries, levels) && ty_form(v).len() == 1 + (variant_entries_form(p0.entries)).len(),
+//@         Type::Sum(p0) => input[at] == 10u8 && holds_at(input, at + 1, variant_entries_form(*p0.entries)) && variant_entries_ok(*p0.entries, levels) && ty_form(v).len() == 1 + (variant_entries_form(*p0.entries)).len(),
 //@         Type::Id(p0) => input[at] == 11u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && ty_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Type::ForeignId(p0) => input[at] == 12u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && ty_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Type::User => input[at] == 13u8 && ty_form(v).len() == 1,
@@ -525,7 +526,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@             lemma_holds_at_tag(input, at, 5u8);
 //@         }
 //@         Type::Record(p0) => {
-//@             lemma_holds_at_both(input, at, seq![6u8], ty_entries_form(p0.entries));
+//@             lemma_holds_at_both(input, at, seq![6u8], ty_entries_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 6u8);
 //@         }
 //@         Type::List(p0) => {
@@ -542,7 +543,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@             lemma_holds_at_tag(input, at, 9u8);
 //@         }
 //@         Type::Sum(p0) => {
-//@             lemma_holds_at_both(input, at, seq![10u8], variant_entries_form(p0.entries));
+//@             lemma_holds_at_both(input, at, seq![10u8], variant_entries_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 10u8);
 //@         }
 //@         Type::Id(p0) => {
@@ -573,11 +574,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Time => seq![3u8],
 //@         Type::Milliseconds => seq![4u8],
 //@         Type::Blob => seq![5u8],
-//@         Type::Record(p0) => seq![6u8] + ty_entries_form(p0.entries),
+//@         Type::Record(p0) => seq![6u8] + ty_entries_form(*p0.entries),
 //@         Type::List(p0) => seq![7u8] + ty_form(*p0),
 //@         Type::Set(p0) => seq![8u8] + ty_form(*p0),
 //@         Type::Map(p0, p1) => seq![9u8] + ty_form(*p0) + ty_form(*p1),
-//@         Type::Sum(p0) => seq![10u8] + variant_entries_form(p0.entries),
+//@         Type::Sum(p0) => seq![10u8] + variant_entries_form(*p0.entries),
 //@         Type::Id(p0) => seq![11u8] + p0.encoded(),
 //@         Type::ForeignId(p0) => seq![12u8] + p0.encoded(),
 //@         Type::User => seq![13u8],
@@ -601,11 +602,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Time => true,
 //@         Type::Milliseconds => true,
 //@         Type::Blob => true,
-//@         Type::Record(p0) => ty_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Type::Record(p0) => ty_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Type::List(p0) => ty_ok(*p0, (levels - 1) as nat),
 //@         Type::Set(p0) => ty_ok(*p0, (levels - 1) as nat),
 //@         Type::Map(p0, p1) => ty_ok(*p0, (levels - 1) as nat) && ty_ok(*p1, (levels - 1) as nat),
-//@         Type::Sum(p0) => variant_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Type::Sum(p0) => variant_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Type::Id(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::ForeignId(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::User => true,
@@ -629,11 +630,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Type::Time, Type::Time) => true,
 //@         (Type::Milliseconds, Type::Milliseconds) => true,
 //@         (Type::Blob, Type::Blob) => true,
-//@         (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(p0.entries, p0_b.entries),
+//@         (Type::Record(p0), Type::Record(p0_b)) => ty_entries_same(*p0.entries, *p0_b.entries),
 //@         (Type::List(p0), Type::List(p0_b)) => ty_same(*p0, *p0_b),
 //@         (Type::Set(p0), Type::Set(p0_b)) => ty_same(*p0, *p0_b),
 //@         (Type::Map(p0, p1), Type::Map(p0_b, p1_b)) => ty_same(*p0, *p0_b) && ty_same(*p1, *p1_b),
-//@         (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(p0.entries, p0_b.entries),
+//@         (Type::Sum(p0), Type::Sum(p0_b)) => variant_entries_same(*p0.entries, *p0_b.entries),
 //@         (Type::Id(p0), Type::Id(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::User, Type::User) => true,
@@ -727,10 +728,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::Time(p0) => input[at] == 3u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Value::Milliseconds(p0) => input[at] == 4u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Value::Blob(p0) => input[at] == 5u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
-//@         Value::Record(p0) => input[at] == 6u8 && holds_at(input, at + 1, value_entries_form(p0.entries)) && value_entries_ok(p0.entries, levels) && value_form(v).len() == 1 + (value_entries_form(p0.entries)).len(),
+//@         Value::Record(p0) => input[at] == 6u8 && holds_at(input, at + 1, value_entries_form(*p0.entries)) && value_entries_ok(*p0.entries, levels) && value_form(v).len() == 1 + (value_entries_form(*p0.entries)).len(),
 //@         Value::List(p0) => input[at] == 7u8 && holds_at(input, at + 1, values_form(p0)) && values_ok(p0, levels) && value_form(v).len() == 1 + (values_form(p0)).len(),
-//@         Value::Set(p0) => input[at] == 8u8 && holds_at(input, at + 1, value_set_form(p0.items)) && value_set_ok(p0.items, levels) && value_form(v).len() == 1 + (value_set_form(p0.items)).len(),
-//@         Value::Map(p0) => input[at] == 9u8 && holds_at(input, at + 1, value_pairs_form(p0.entries)) && value_pairs_ok(p0.entries, levels) && value_form(v).len() == 1 + (value_pairs_form(p0.entries)).len(),
+//@         Value::Set(p0) => input[at] == 8u8 && holds_at(input, at + 1, value_set_form(*p0.items)) && value_set_ok(*p0.items, levels) && value_form(v).len() == 1 + (value_set_form(*p0.items)).len(),
+//@         Value::Map(p0) => input[at] == 9u8 && holds_at(input, at + 1, value_pairs_form(*p0.entries)) && value_pairs_ok(*p0.entries, levels) && value_form(v).len() == 1 + (value_pairs_form(*p0.entries)).len(),
 //@         Value::Sum { variant, payload } => input[at] == 10u8 && holds_at(input, at + 1, variant.encoded()) && holds_at(input, at + 1 + (variant.encoded()).len(), value_payload_form(payload)) && variant.is_value(levels) && value_payload_ok(payload, levels) && value_form(v).len() == 1 + (variant.encoded()).len() + (value_payload_form(payload)).len(),
 //@         Value::Id { record, id } => input[at] == 11u8 && holds_at(input, at + 1, record.encoded()) && holds_at(input, at + 1 + (record.encoded()).len(), id.encoded()) && record.is_value(levels) && id.is_value(levels) && value_form(v).len() == 1 + (record.encoded()).len() + (id.encoded()).len(),
 //@         Value::ForeignId { alias, id } => input[at] == 12u8 && holds_at(input, at + 1, alias.encoded()) && holds_at(input, at + 1 + (alias.encoded()).len(), id.encoded()) && alias.is_value(levels) && id.is_value(levels) && value_form(v).len() == 1 + (alias.encoded()).len() + (id.encoded()).len(),
@@ -772,7 +773,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@             lemma_holds_at_tag(input, at, 5u8);
 //@         }
 //@         Value::Record(p0) => {
-//@             lemma_holds_at_both(input, at, seq![6u8], value_entries_form(p0.entries));
+//@             lemma_holds_at_both(input, at, seq![6u8], value_entries_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 6u8);
 //@         }
 //@         Value::List(p0) => {
@@ -780,11 +781,11 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@             lemma_holds_at_tag(input, at, 7u8);
 //@         }
 //@         Value::Set(p0) => {
-//@             lemma_holds_at_both(input, at, seq![8u8], value_set_form(p0.items));
+//@             lemma_holds_at_both(input, at, seq![8u8], value_set_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 8u8);
 //@         }
 //@         Value::Map(p0) => {
-//@             lemma_holds_at_both(input, at, seq![9u8], value_pairs_form(p0.entries));
+//@             lemma_holds_at_both(input, at, seq![9u8], value_pairs_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 9u8);
 //@         }
 //@         Value::Sum { variant, payload } => {
@@ -825,10 +826,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::Time(p0) => seq![3u8] + p0.encoded(),
 //@         Value::Milliseconds(p0) => seq![4u8] + p0.encoded(),
 //@         Value::Blob(p0) => seq![5u8] + p0.encoded(),
-//@         Value::Record(p0) => seq![6u8] + value_entries_form(p0.entries),
+//@         Value::Record(p0) => seq![6u8] + value_entries_form(*p0.entries),
 //@         Value::List(p0) => seq![7u8] + values_form(p0),
-//@         Value::Set(p0) => seq![8u8] + value_set_form(p0.items),
-//@         Value::Map(p0) => seq![9u8] + value_pairs_form(p0.entries),
+//@         Value::Set(p0) => seq![8u8] + value_set_form(*p0.items),
+//@         Value::Map(p0) => seq![9u8] + value_pairs_form(*p0.entries),
 //@         Value::Sum { variant, payload } => seq![10u8] + variant.encoded() + value_payload_form(payload),
 //@         Value::Id { record, id } => seq![11u8] + record.encoded() + id.encoded(),
 //@         Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(),
@@ -857,10 +858,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::Time(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Milliseconds(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Blob(p0) => p0.is_value((levels - 1) as nat),
-//@         Value::Record(p0) => value_entries_ok(p0.entries, (levels - 1) as nat),
+//@         Value::Record(p0) => value_entries_ok(*p0.entries, (levels - 1) as nat),
 //@         Value::List(p0) => values_ok(p0, (levels - 1) as nat),
-//@         Value::Set(p0) => value_set_ok(p0.items, (levels - 1) as nat),
-//@         Value::Map(p0) => value_pairs_ok(p0.entries, (levels - 1) as nat),
+//@         Value::Set(p0) => value_set_ok(*p0.items, (levels - 1) as nat),
+//@         Value::Map(p0) => value_pairs_ok(*p0.entries, (levels - 1) as nat),
 //@         Value::Sum { variant, payload } => variant.is_value((levels - 1) as nat) && value_payload_ok(payload, (levels - 1) as nat),
 //@         Value::Id { record, id } => record.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
 //@         Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
@@ -887,10 +888,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Value::Time(p0), Value::Time(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Milliseconds(p0), Value::Milliseconds(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Blob(p0), Value::Blob(p0_b)) => p0.same_as(&p0_b),
-//@         (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(p0.entries, p0_b.entries),
+//@         (Value::Record(p0), Value::Record(p0_b)) => value_entries_same(*p0.entries, *p0_b.entries),
 //@         (Value::List(p0), Value::List(p0_b)) => values_same(p0, p0_b),
-//@         (Value::Set(p0), Value::Set(p0_b)) => value_set_same(p0.items, p0_b.items),
-//@         (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(p0.entries, p0_b.entries),
+//@         (Value::Set(p0), Value::Set(p0_b)) => value_set_same(*p0.items, *p0_b.items),
+//@         (Value::Map(p0), Value::Map(p0_b)) => value_pairs_same(*p0.entries, *p0_b.entries),
 //@         (Value::Sum { variant, payload }, Value::Sum { variant: variant_b, payload: payload_b }) => variant.same_as(&variant_b) && value_payload_same(payload, payload_b),
 //@         (Value::Id { record, id }, Value::Id { record: record_b, id: id_b }) => record.same_as(&record_b) && id.same_as(&id_b),
 //@         (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same_as(&alias_b) && id.same_as(&id_b),
@@ -1522,12 +1523,14 @@ pub(crate) fn decode_ty(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Ty
         b'\x06' => {
             //@ proof {
             //@     assert forall|other: Type| ty_ok(other, levels) && #[trigger] holds_at(input@, at as int, ty_form(other))
-            //@         implies match other { Type::Record(p0) => holds_at(input@, at + 1, ty_entries_form(p0.entries)) && ty_entries_ok(p0.entries, (levels - 1) as nat) && ty_form(other).len() == 1 + (ty_entries_form(p0.entries)).len(), _ => false } by {
+            //@         implies match other { Type::Record(p0) => holds_at(input@, at + 1, ty_entries_form(*p0.entries)) && ty_entries_ok(*p0.entries, (levels - 1) as nat) && ty_form(other).len() == 1 + (ty_entries_form(*p0.entries)).len(), _ => false } by {
             //@         lemma_ty_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_ty_entries(input, n0, below.child())?;
-            let found = Type::Record(SortedMap { entries: got_p0 });
+            let found = Type::Record(SortedMap {
+                entries: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_ty_form(found);
             //@     lemma_ty_ok(found, levels);
@@ -1604,12 +1607,14 @@ pub(crate) fn decode_ty(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Ty
         b'\x0a' => {
             //@ proof {
             //@     assert forall|other: Type| ty_ok(other, levels) && #[trigger] holds_at(input@, at as int, ty_form(other))
-            //@         implies match other { Type::Sum(p0) => holds_at(input@, at + 1, variant_entries_form(p0.entries)) && variant_entries_ok(p0.entries, (levels - 1) as nat) && ty_form(other).len() == 1 + (variant_entries_form(p0.entries)).len(), _ => false } by {
+            //@         implies match other { Type::Sum(p0) => holds_at(input@, at + 1, variant_entries_form(*p0.entries)) && variant_entries_ok(*p0.entries, (levels - 1) as nat) && ty_form(other).len() == 1 + (variant_entries_form(*p0.entries)).len(), _ => false } by {
             //@         lemma_ty_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_variant_entries(input, n0, below.child())?;
-            let found = Type::Sum(SortedMap { entries: got_p0 });
+            let found = Type::Sum(SortedMap {
+                entries: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_ty_form(found);
             //@     lemma_ty_ok(found, levels);
@@ -2052,12 +2057,14 @@ pub(crate) fn decode_value(input: &[u8], at: usize, depth: DepthLeft) -> Result<
         b'\x06' => {
             //@ proof {
             //@     assert forall|other: Value| value_ok(other, levels) && #[trigger] holds_at(input@, at as int, value_form(other))
-            //@         implies match other { Value::Record(p0) => holds_at(input@, at + 1, value_entries_form(p0.entries)) && value_entries_ok(p0.entries, (levels - 1) as nat) && value_form(other).len() == 1 + (value_entries_form(p0.entries)).len(), _ => false } by {
+            //@         implies match other { Value::Record(p0) => holds_at(input@, at + 1, value_entries_form(*p0.entries)) && value_entries_ok(*p0.entries, (levels - 1) as nat) && value_form(other).len() == 1 + (value_entries_form(*p0.entries)).len(), _ => false } by {
             //@         lemma_value_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_value_entries(input, n0, below.child())?;
-            let found = Value::Record(SortedMap { entries: got_p0 });
+            let found = Value::Record(SortedMap {
+                entries: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_value_form(found);
             //@     lemma_value_ok(found, levels);
@@ -2092,12 +2099,14 @@ pub(crate) fn decode_value(input: &[u8], at: usize, depth: DepthLeft) -> Result<
         b'\x08' => {
             //@ proof {
             //@     assert forall|other: Value| value_ok(other, levels) && #[trigger] holds_at(input@, at as int, value_form(other))
-            //@         implies match other { Value::Set(p0) => holds_at(input@, at + 1, value_set_form(p0.items)) && value_set_ok(p0.items, (levels - 1) as nat) && value_form(other).len() == 1 + (value_set_form(p0.items)).len(), _ => false } by {
+            //@         implies match other { Value::Set(p0) => holds_at(input@, at + 1, value_set_form(*p0.items)) && value_set_ok(*p0.items, (levels - 1) as nat) && value_form(other).len() == 1 + (value_set_form(*p0.items)).len(), _ => false } by {
             //@         lemma_value_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_value_set(input, n0, below.child())?;
-            let found = Value::Set(SortedSet { items: got_p0 });
+            let found = Value::Set(SortedSet {
+                items: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_value_form(found);
             //@     lemma_value_ok(found, levels);
@@ -2112,12 +2121,14 @@ pub(crate) fn decode_value(input: &[u8], at: usize, depth: DepthLeft) -> Result<
         b'\x09' => {
             //@ proof {
             //@     assert forall|other: Value| value_ok(other, levels) && #[trigger] holds_at(input@, at as int, value_form(other))
-            //@         implies match other { Value::Map(p0) => holds_at(input@, at + 1, value_pairs_form(p0.entries)) && value_pairs_ok(p0.entries, (levels - 1) as nat) && value_form(other).len() == 1 + (value_pairs_form(p0.entries)).len(), _ => false } by {
+            //@         implies match other { Value::Map(p0) => holds_at(input@, at + 1, value_pairs_form(*p0.entries)) && value_pairs_ok(*p0.entries, (levels - 1) as nat) && value_form(other).len() == 1 + (value_pairs_form(*p0.entries)).len(), _ => false } by {
             //@         lemma_value_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_value_pairs(input, n0, below.child())?;
-            let found = Value::Map(SortedMap { entries: got_p0 });
+            let found = Value::Map(SortedMap {
+                entries: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_value_form(found);
             //@     lemma_value_ok(found, levels);

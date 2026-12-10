@@ -25,9 +25,12 @@ use temper_ir::values::Type;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving, checkpoint_of, checkpoint_position};
+use temper_kernel::caller::CauseStanding;
+use temper_kernel::commit::{
+    CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving, checkpoint_of, checkpoint_position, dedup_buckets_of,
+};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::read_models::CHECKPOINT_PREFIX;
+use temper_kernel::read_models::{CHECKPOINT_PREFIX, DEDUP_BUCKET_PREFIX, dedup_bucket_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
 use with_authorizer::with_authorizer;
@@ -36,6 +39,8 @@ const WAITS: &str = include_str!("waits.qnt");
 /// The storm's waits (scenarios/suite/apps/waits.qnt), which its crate reads with no marked part, as relay.qnt is read,
 /// since a marked part's primed Quint variables read to checks/41-crate-graph as a Rust literal that never closes.
 const STORM_WAITS: &str = include_str!("../../scenarios/suite/apps/waits.qnt");
+const HMAC_VERIFY: &str = include_str!("../../scenarios/suite/apps/hmac_verify.rs");
+const TOKEN_VERIFY: &str = include_str!("../../scenarios/suite/apps/token_verify.rs");
 const TIMER: &str = "lapsing";
 const FIRES: &str = "lapse";
 const WAIT_MS: u64 = 30_000;
@@ -142,10 +147,20 @@ fn time_of(ms: u64) -> Time {
 /// The fixture through the one generator and the one loader, as an author's file is admitted.
 fn loaded(text: &str) -> Result<App, String> {
     let written = generate_marked_part(text).map_err(|why| format!("the generator refused it: {why:?}"))?;
-    let files = [BundleFile {
-        path: "waits.qnt".to_string(),
-        text: written,
-    }];
+    let files = [
+        BundleFile {
+            path: "waits.qnt".to_string(),
+            text: written,
+        },
+        BundleFile {
+            path: "hmac_verify.rs".to_string(),
+            text: HMAC_VERIFY.to_string(),
+        },
+        BundleFile {
+            path: "token_verify.rs".to_string(),
+            text: TOKEN_VERIFY.to_string(),
+        },
+    ];
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
@@ -173,17 +188,23 @@ impl Actor {
         }
     }
 
-    /// What this run wrote to the log, read as commits. The one other row a run may leave is the actor's checkpoint
-    /// (S-LOG-10), and only as exactly the fold of its log through the commit the key names.
+    /// What this run wrote to the log, read as commits. The other rows a run may leave are the actor's checkpoint
+    /// (S-LOG-10) and its dedup bucket rows, and only as exactly the fold of its log through the commit the key names.
     fn commits_since(&mut self, before: &BTreeMap<Vec<u8>, Vec<u8>>) -> Result<Vec<CommitRecord>, Stopped> {
         let mut commits = Vec::new();
         let mut checkpoints = Vec::new();
+        let mut buckets = Vec::new();
         for (key, row) in &self.seam.rows {
-            if before.contains_key(key) {
+            // Skip only a row this run left as it was: a dedup bucket's row is written again in place.
+            if before.get(key) == Some(row) {
                 continue;
             }
             if key.starts_with(CHECKPOINT_PREFIX) {
                 checkpoints.push((key.clone(), row.clone()));
+                continue;
+            }
+            if key.starts_with(DEDUP_BUCKET_PREFIX) {
+                buckets.push((key.clone(), row.clone()));
                 continue;
             }
             if !key.starts_with(LOG_PREFIX) {
@@ -192,6 +213,26 @@ impl Actor {
             commits.push(CommitRecord::from_row(row)?);
         }
         self.log.extend(commits.iter().cloned());
+        // A dedup bucket row is written only with the checkpoint, so it is exactly that bucket's row in the fold of
+        // the log through the checkpoint this run left.
+        let through = checkpoints.iter().filter_map(|(key, _)| {
+            std::str::from_utf8(&key[CHECKPOINT_PREFIX.len()..]).ok().and_then(|digits| digits.parse::<usize>().ok())
+        });
+        let folded: BTreeMap<Vec<u8>, Vec<u8>> = through
+            .max()
+            .and_then(|at| self.log.get(..=at))
+            .and_then(|through| dedup_buckets_of(&self.app, through).ok())
+            .into_iter()
+            .flatten()
+            .map(|(bucket, row)| (dedup_bucket_key(bucket), row))
+            .collect();
+        for (key, row) in buckets {
+            if folded.get(&key) != Some(&row) {
+                let key = String::from_utf8_lossy(&key);
+                let said = format!("record {} left the dedup bucket {key}, which is not its log's fold", self.record);
+                WRONG_CHECKPOINTS.lock().map_err(|_| Stopped("the checkpoint list was poisoned".to_string()))?.push(said);
+            }
+        }
         for (key, row) in checkpoints {
             let named = std::str::from_utf8(&key[CHECKPOINT_PREFIX.len()..])
                 .ok()
@@ -226,6 +267,9 @@ impl Actor {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let reply = MoveReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut self.seam)?)?;
         Ok(Ran {

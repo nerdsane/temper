@@ -218,21 +218,148 @@ fn a_message_during_closing_waits_and_starts_the_next_load() {
 // ---- Load ----
 
 #[test]
-fn loads_wait_for_a_load_place() {
+fn loads_wait_for_a_load_place_and_an_activation_hook_holds_none() {
     let mut b = Bed::new(config());
     assert_eq!(b.receive(1, "a"), [claim("a")]);
     assert!(b.receive(2, "b").is_empty(), "one load place");
     assert_eq!(b.e.loading_count(), 1);
     b.step(Event::ClaimWon(activation("a")));
-    let work = b.build_work(Event::Installed(activation("a")));
-    assert_eq!(
-        b.step(Event::BuildFailed {
-            work,
-            activation: activation("a"),
-            error: "no".into()
-        })[1..],
-        [Effect::Close(activation("a")), claim("b")],
-        "a failed hook frees its load place"
+    assert!(
+        !b.out.contains(&claim("b")),
+        "a restore holds its load place"
+    );
+    b.build_work(Event::Installed(activation("a")));
+    assert!(
+        b.out.contains(&claim("b")),
+        "an activation hook holds no load place: {:?}",
+        b.out
+    );
+    assert_eq!(b.e.loading_count(), 1);
+}
+
+#[test]
+fn a_message_s_load_goes_before_wakes_queued_ahead_of_it() {
+    let mut b = Bed::new(Config {
+        loaded_limit: 4,
+        ..config()
+    });
+    assert_eq!(b.step(Event::WakeLoad("w1".into())), [claim("w1")]);
+    assert!(
+        b.step(Event::WakeLoad("w2".into())).is_empty(),
+        "one load place"
+    );
+    assert!(b.receive(1, "m").is_empty(), "one load place");
+    b.step(Event::ClaimWon(activation("w1")));
+    b.build_work(Event::Installed(activation("w1")));
+    assert!(
+        b.out.contains(&claim("m")) && !b.out.contains(&claim("w2")),
+        "the message's load goes first: {:?}",
+        b.out
+    );
+}
+
+#[test]
+fn a_message_for_a_queued_wake_moves_its_load_ahead_of_the_other_wakes() {
+    let mut b = Bed::new(Config {
+        loaded_limit: 4,
+        ..config()
+    });
+    assert_eq!(b.step(Event::WakeLoad("w1".into())), [claim("w1")]);
+    for actor in ["w2", "w3"] {
+        assert!(
+            b.step(Event::WakeLoad(actor.into())).is_empty(),
+            "one load place"
+        );
+    }
+    assert!(b.receive(1, "w3").is_empty(), "one load place");
+    b.e.validate().unwrap();
+    b.step(Event::ClaimWon(activation("w1")));
+    b.build_work(Event::Installed(activation("w1")));
+    assert!(
+        b.out.contains(&claim("w3")) && !b.out.contains(&claim("w2")),
+        "w3's message takes its load ahead of w2's wake: {:?}",
+        b.out
+    );
+    b.e.validate().unwrap();
+}
+
+#[test]
+fn wakes_leave_the_last_load_places_to_messages() {
+    // Three places and one load place: loads with no message may take two.
+    let mut b = Bed::new(Config {
+        loaded_limit: 3,
+        ..config()
+    });
+    for actor in ["w1", "w2"] {
+        assert_eq!(b.step(Event::WakeLoad(actor.into())), [claim(actor)]);
+        b.finish_load(actor);
+    }
+    assert!(
+        !b.step(Event::WakeLoad("w3".into())).contains(&claim("w3")),
+        "a third wake waits: {:?}",
+        b.out
+    );
+    assert!(
+        b.receive(1, "m").contains(&claim("m")),
+        "a message's load takes the last place: {:?}",
+        b.out
+    );
+    assert_eq!(b.e.loaded_count(), 3);
+}
+
+#[test]
+fn queued_wakes_leave_room_for_a_message() {
+    // Four places and one load place: one wake loads and three wait.
+    let mut b = Bed::new(Config {
+        loaded_limit: 4,
+        ..config()
+    });
+    assert_eq!(b.step(Event::WakeLoad("w1".into())), [claim("w1")]);
+    for actor in ["w2", "w3", "w4"] {
+        assert!(b.step(Event::WakeLoad(actor.into())).is_empty());
+    }
+    assert!(b.e.has_room(), "a message's load goes before the wakes");
+}
+
+#[test]
+fn a_wake_held_out_of_the_last_places_has_no_wait_for_room() {
+    // Three places and one load place: loads with no message may take two, and two busy actors hold them.
+    let mut b = Bed::new(Config {
+        loaded_limit: 3,
+        ..config()
+    });
+    b.load(1, "x");
+    b.load(2, "y");
+    assert!(b.step(Event::WakeLoad("w".into())).is_empty());
+    assert!(!b.view("w").waiting_for_room, "the node is not full");
+    assert_eq!(b.e.room_waiting, 0);
+    let limit = config().room_wait_ms;
+    let said = b.step_at(at(1_000 + limit), Event::Timer);
+    assert!(
+        !said.contains(&Effect::WakeRefused("w".into())),
+        "a node that is not full refuses no wake: {said:?}"
+    );
+    assert!(b.receive(3, "m").contains(&claim("m")));
+    b.e.validate().unwrap();
+}
+
+#[test]
+fn a_wake_closes_no_idle_actor_when_that_frees_no_place_for_it() {
+    // Four places and two load places: loads with no message may take two.
+    let mut b = Bed::new(Config {
+        loaded_limit: 4,
+        loading_limit: 2,
+        ..config()
+    });
+    for actor in ["w1", "w2"] {
+        assert_eq!(b.step(Event::WakeLoad(actor.into())), [claim(actor)]);
+        b.finish_load(actor);
+    }
+    b.load(1, "x");
+    assert!(
+        b.step(Event::WakeLoad("w3".into())).is_empty(),
+        "closing one idle wake would still leave three loaded: {:?}",
+        b.out
     );
 }
 
@@ -703,19 +830,19 @@ fn a_failed_rebuild_waits_for_tickets_before_closing() {
 }
 
 #[test]
-fn a_hook_past_its_limit_stays_as_leftover_work_and_frees_its_place() {
+fn a_hook_past_its_limit_stays_as_leftover_work() {
     let mut b = Bed::new(config());
     b.receive(1, "a");
     b.receive(2, "b");
     b.step(Event::ClaimWon(activation("a")));
     let work = b.build_work(Event::Installed(activation("a")));
+    assert!(b.out.contains(&claim("b")), "a hook holds no load place");
     assert_eq!(
         b.step_at(at(1_000 + 30_000), Event::Timer),
         [
             Effect::Cancel { work },
             refused(1, RefuseReason::LoadFailed),
             Effect::Close(activation("a")),
-            claim("b")
         ]
     );
     assert_eq!(b.view("a").in_flight, 1);
@@ -2163,23 +2290,6 @@ fn a_failed_load_of_an_actor_at_its_cap_starts_a_wait_twice_as_long() {
 }
 
 #[test]
-fn after_a_restore_to_an_earlier_commit_a_write_still_ends_the_waits() {
-    let mut b = Bed::at_its_cap();
-    b.then(1_001, Event::StorageFailed(activation("a")));
-    b.then(1_001, unload());
-    b.then(3_000, Event::Receive(message(2, "a")));
-    let a = under_epoch(2);
-    let work = b.restores(3_000, &a);
-    b.built(3_000, &a, work, None);
-    let work = b.started(2);
-    b.commits(3_000, work, 3);
-    b.refused_at_its_cap(3_000, 3);
-    let work = b.goes_through(7_000, 4);
-    b.commits(7_000, work, 4);
-    b.goes_through(7_000, 5);
-}
-
-#[test]
 fn a_wakes_load_of_an_actor_at_its_cap_waits_and_is_what_goes_through() {
     let a = under_epoch(2);
     let load = |earliest_ms| {
@@ -2510,4 +2620,88 @@ fn the_mark_outlives_an_unload_and_goes_when_another_node_may_have_held_the_acto
     assert_eq!(next, [claim("a")]);
     b.then(3_000, Event::Receive(message(4, "a")));
     assert_eq!(b.view("a").mailbox, [3, 4], "with no mark, both wait");
+}
+
+// ---- A load to read ----
+
+impl Bed {
+    /// An actor loaded only to read it, at 1,000 ms, with this message heard while it loads and its timers due then if
+    /// `timer` holds. Returns the message's run, if one started.
+    fn loaded_to_read(message_id: Option<u64>, timer: bool) -> (Self, Option<u64>) {
+        let mut b = Self::new(config());
+        assert_eq!(b.then(1_000, Event::LoadToRead("a".into())), [claim("a")]);
+        if let Some(id) = message_id {
+            b.then(1_000, Event::Receive(message(id, "a")));
+        }
+        let a = activation("a");
+        let work = b.restores(1_000, &a);
+        b.built(1_000, &a, work, timer.then_some(1_000));
+        let run = message_id.map(|id| b.started(id));
+        (b, run)
+    }
+    /// The actor is put out at this time, and not before it.
+    fn closes_at(&mut self, ms: u64) {
+        let before = ms.saturating_sub(1);
+        assert!(
+            !self
+                .then(before, Event::Timer)
+                .contains(&Effect::Close(activation("a"))),
+            "still loaded at {before} ms"
+        );
+        assert!(
+            self.then(ms, Event::Timer)
+                .contains(&Effect::Close(activation("a"))),
+            "put out at {ms} ms"
+        );
+    }
+}
+
+#[test]
+fn an_actor_loaded_to_read_that_only_reads_goes_once_idle() {
+    let (mut b, run) = Bed::loaded_to_read(Some(1), false);
+    let work = run.expect("the read started");
+    b.returns(1_000, work, RunResult::Ok(vec![]), None);
+    let said = b.then(
+        1_000,
+        Event::Committed {
+            work,
+            seq: 1,
+            log_frames: 0,
+        },
+    );
+    b.then(1_000, Event::Ended { work });
+    b.release(1_000, &said);
+    assert!(
+        b.then(1_000, Event::Timer)
+            .contains(&Effect::Close(activation("a"))),
+        "put out at its first look once idle"
+    );
+}
+
+#[test]
+fn an_actor_loaded_to_read_stays_once_a_message_writes_to_its_log() {
+    let (mut b, run) = Bed::loaded_to_read(Some(1), false);
+    let work = run.expect("the message started");
+    b.returns(1_000, work, RunResult::Ok(vec![]), None);
+    let said = b.then(
+        1_000,
+        Event::Committed {
+            work,
+            seq: 1,
+            log_frames: 1,
+        },
+    );
+    b.then(1_000, Event::Ended { work });
+    b.release(1_000, &said);
+    b.closes_at(301_000);
+}
+
+#[test]
+fn an_actor_loaded_to_read_with_a_timer_due_stays() {
+    let (mut b, _) = Bed::loaded_to_read(None, true);
+    let work = b.started_timer();
+    b.finish_plain(work);
+    let said = b.out.clone();
+    b.release(1_000, &said);
+    b.closes_at(301_000);
 }

@@ -70,6 +70,11 @@ pub struct Threads {
     pub files: usize,
     pub handlers: usize,
     pub commit: usize,
+    /// Dedicated lane for `Work::Capture` (WAL frame copy on every write commit's critical path before upload and
+    /// `bucket.confirm`). Matches `commit` (4 threads) so captures keep pace with commits without multiplying disk
+    /// contention, while staying isolated from multi-second `restore` lane work (`Install`, `Reuse`, `Checkpoint`,
+    /// `Compact`, `CloseDb`) so slow restores/checkpoints cannot head-of-line block live commit confirmations.
+    pub capture: usize,
     pub restore: usize,
 }
 impl Default for Threads {
@@ -79,6 +84,7 @@ impl Default for Threads {
             files: 4,
             handlers: 16,
             commit: 4,
+            capture: 4,
             restore: 4,
         }
     }
@@ -445,6 +451,11 @@ impl<A: Actor> Runtime<A> {
     pub fn load(&self, actor: String) {
         let _ = self.to_core.send(Msg::Input(Input::Load { actor }));
     }
+    /// Load this actor only to read it: the engine's own `Input::LoadToRead`, which lets it go once idle if this load is
+    /// what activated it and nothing but reads has reached it since.
+    pub fn load_to_read(&self, actor: String) {
+        let _ = self.to_core.send(Msg::Input(Input::LoadToRead { actor }));
+    }
     /// Keep this loaded actor loaded however long it is idle, or stop doing so, its idle time starting now: the engine's
     /// own `Input::Pin` and `Input::Unpin`.
     pub fn keep_loaded(&self, actor: String, keep: bool) {
@@ -611,7 +622,21 @@ fn core_thread<A: Actor>(
         let took = Now::sample().mono_ms.saturating_sub(now.mono_ms);
         longest.fetch_max(took, Ordering::Relaxed);
     };
-    step(&mut brain, &mut executor, Routed::Engine(Input::Boot));
+    // Drawn through the determinism SDK, from the machine. The startup check tells a start's own write by it, so a
+    // seeded configuration, which would give every start of this process the same sequence, may not start a node.
+    if !temper_sdk::determinism::the_machine_may_draw() {
+        executor.carry_out(Output::Owner(temperd_ownership::Effect::Stopped(
+            "a start's nonce would come from a seeded determinism configuration, not the machine"
+                .into(),
+        )));
+        return;
+    }
+    let nonce = temper_sdk::determinism::rand::random::<u128>();
+    step(
+        &mut brain,
+        &mut executor,
+        Routed::Engine(Input::Boot { nonce }),
+    );
     // Finding the next timer looks at every actor, so it cannot happen after every message. A
     // steady stream of results must not starve the timers either, so while one lasts the timers
     // get a look at a fixed rate. A queue that keeps emptying resets that look, so an empty queue
@@ -698,6 +723,7 @@ struct Executor<A: Actor> {
     files: Option<Tokio>,
     handlers: Option<Tokio>,
     commit: Lane,
+    capture: Lane,
     restore: Lane,
     to_core: Sender<Msg<A>>,
     to_owner: Sender<Event>,
@@ -756,6 +782,7 @@ impl<A: Actor> Executor<A> {
                 options.threads.handlers,
             )?),
             commit: Lane::new(&format!("temperd-commit-{node}"), options.threads.commit)?,
+            capture: Lane::new(&format!("temperd-capture-{node}"), options.threads.capture)?,
             restore: Lane::new(&format!("temperd-restore-{node}"), options.threads.restore)?,
             to_core,
             to_owner,
@@ -1010,6 +1037,11 @@ impl<A: Actor> Executor<A> {
                 "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms, and for longer after each thing it lets through, until a commit writes",
                 activation.actor, activation.epoch
             )),
+            Output::Owner(temperd_ownership::Effect::CheckAskedAgain { step, failure }) => {
+                said::line(format_args!(
+                    "startup check: the {step} failed ({failure}), so it is asked again"
+                ))
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -1053,7 +1085,7 @@ impl<A: Actor> Executor<A> {
                     };
                     let said = on_the_lane(&done);
                     Self::report(&to_core, done);
-                    say_on_the_lane(said, "install", sent, began);
+                    say_on_the_lane(said, "restore", "install", sent, began);
                 });
             }
             Work::Reuse { work, activation } => {
@@ -1078,7 +1110,7 @@ impl<A: Actor> Executor<A> {
                     };
                     let said = on_the_lane(&done);
                     Self::report(&to_core, done);
-                    say_on_the_lane(said, "reuse", sent, began);
+                    say_on_the_lane(said, "restore", "reuse", sent, began);
                 });
             }
             Work::Build { work, activation } => self.build(work, activation),
@@ -1193,13 +1225,13 @@ impl<A: Actor> Executor<A> {
                 let to_core = self.to_core.clone();
                 // A capture while its actor is taken up builds its first snapshot.
                 let sent = self.take_up.loading(&activation.actor).then(Now::sample);
-                self.restore.run(move || {
+                self.capture.run(move || {
                     let began = Now::sample();
                     let done = capture(work, activation, txid, snapshot, slot);
                     let said = sent.and_then(|_| on_the_lane(&done));
                     Self::report(&to_core, done);
                     if let Some(sent) = sent {
-                        say_on_the_lane(said, "snapshot", sent, began);
+                        say_on_the_lane(said, "capture", "snapshot", sent, began);
                     }
                 });
             }
@@ -1555,14 +1587,20 @@ fn on_the_lane(done: &Done) -> Option<(String, &'static str)> {
     }
 }
 
-/// Says how long that work waited for the restore lane and ran there, once its result is on its way to the core.
-fn say_on_the_lane(whose: Option<(String, &'static str)>, what: &str, sent: Now, began: Now) {
+/// Says how long that work waited for its lane and ran there, once its result is on its way to the core.
+fn say_on_the_lane(
+    whose: Option<(String, &'static str)>,
+    lane: &str,
+    what: &str,
+    sent: Now,
+    began: Now,
+) {
     let Some((actor, ended)) = whose else {
         return;
     };
     let ended_ms = Now::sample().mono_ms;
     said::line(format_args!(
-        "take-up {actor} {what} {}ms, {ended}: restore lane wait {}ms, run {}ms",
+        "take-up {actor} {what} {}ms, {ended}: {lane} lane wait {}ms, run {}ms",
         ended_ms.saturating_sub(sent.mono_ms),
         began.mono_ms.saturating_sub(sent.mono_ms),
         ended_ms.saturating_sub(began.mono_ms)

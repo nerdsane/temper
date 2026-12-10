@@ -4,19 +4,19 @@ by: plants-app-scope
 why: S-AUTH-02 (SPEC.md:911, its default): a credential under a pair bound to one app is refused elsewhere with a typed reason. The patch takes the app check out of the authenticator (heard_binding) altogether: the binding is still bound to its app in the platform log, but nothing reads that, so its credential acts in any app of the tenant its kind is let into and on any route, and BoundToAnotherApp is never said. Planted from SPEC and the fix's code before reading the scenario; the line was read from it after.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index 7c92ff3482..be5c83f6ea 100644
+index d08494e7d..80c05ef9f 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
-@@ -32,7 +32,7 @@ use crate::commit::{PlatformPosition, platform_principal};
- use crate::keys::hex_of;
- use crate::log::{put_bytes, put_text};
+@@ -34,7 +34,7 @@ use crate::keys::hex_of;
+ use crate::log::{Reader, put_bytes, put_text};
  use crate::platform::{
--    CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
-+    CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position,
-     field, field_in, is_set, tenant_in,
+     CLUSTER_LOG, Fields, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position,
+-    app_in, cause_standing, field, field_in, is_set, tenant_in,
++    cause_standing, field, field_in, is_set, tenant_in,
  };
  use crate::presentation::{Presented, presented_in};
-@@ -625,13 +625,6 @@ impl Authenticator {
+ use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
+@@ -721,13 +721,6 @@ impl Authenticator {
          if let Some(refusal) = Self::refusal_under(&reading, keys, ActsIn::Tenant(tenant)) {
              return refused(refusal);
          }
@@ -27,6 +27,6 @@ index 7c92ff3482..be5c83f6ea 100644
 -        {
 -            return refused(CallerRefusal::BoundToAnotherApp);
 -        }
-         let mut agent_kinds = Vec::new();
-         if let Some(Value::List(kinds)) = field_in(fact, field::AGENT_KINDS) {
-             for kind in kinds {
+         let bound = Bound {
+             tenant,
+             log,

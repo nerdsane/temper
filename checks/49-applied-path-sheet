@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Admission's policy sheet lists each applied path whose from holds no status its run starts from, and refuses nothing for
+# it (S-MODULE-06's reading, 29 November: Seed's v83 session waited in Connecting because its one applied path held only
+# from Acting). Through the one generator and the production install checks, the fixture's sheet, as its verdict holds it:
+# a Session whose connect leaves it Connecting, and whose module call's one applied path, answered, holds only from Acting,
+# has its row in that section; a Steady whose applied path holds from Asked, where its ask leaves it, has none
+# (checks/applied-path-sheet/sheet.rs).
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-MODULE-06"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/applied-path-sheet", "checks/module-candidates/worker.rs", "crate:temper-ir", "crate:temper-check", "crate:temper-admission", "crate:temper-step", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-admission || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/sheet" -L "dependency=$shared/debug/deps" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_admission=$debug/libtemper_admission.rlib" \
+    checks/applied-path-sheet/sheet.rs || exit 2
+"$built/sheet"

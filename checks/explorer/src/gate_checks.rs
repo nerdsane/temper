@@ -9,6 +9,7 @@ use temper_admission::gate::{STEPS, verdict_with};
 use temper_admission::proof_budget::{ProofBudget, ProofStore, RuleQuestions, prove_app, prove_app_on};
 use temper_admission::rules::{RulesJudged, explore_rules, judge_rules, judge_rules_under, questions_of};
 use temper_admission::solvers::Tools;
+use temper_admission::vacuity::{vacuity_of, vacuity_with};
 use temper_check::checker::text::read_question;
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::explorer::report::{BudgetKind, Ending};
@@ -18,7 +19,7 @@ use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::{Asking, NoQuestion, obligations_of};
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
-use temper_ir::verdict_record::RuleOutcome;
+use temper_ir::verdict_record::{RuleOutcome, VerdictRecord};
 use temper_step::TransitionTable;
 use temper_step::terms::Terms;
 
@@ -34,6 +35,12 @@ const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
 const STATUS_LEFT: &str = "checks/explorer/gate_apps/status_left.qnt";
 const IF_ANY: &str = "checks/explorer/gate_apps/if_any.qnt";
+const WIDE_GUARD_BROKEN: &str = "checks/explorer/gate_apps/wide_guard_broken.qnt";
+const WIDE_GUARD_MENDED: &str = "checks/explorer/gate_apps/wide_guard_mended.qnt";
+const SMALL_BESIDE_WIDE_BROKEN: &str = "checks/explorer/gate_apps/small_beside_wide_broken.qnt";
+const SHELF_PUT_OVER: &str = "checks/explorer/gate_apps/shelf_put_over.qnt";
+const STRIPS: &str = "checks/explorer/gate_apps/strips_in_open_sectors.qnt";
+const LAMP_PAST_BUDGET: &str = "checks/vacuity-and-seeds/read-inputs.qnt";
 
 fn ceilings() -> Ceilings {
     Ceilings {
@@ -664,6 +671,124 @@ fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), Strin
     Ok(())
 }
 
+/// A rule whose first search stops on an action past its budget is searched again (S-VERIFY-04): a run there, on inputs
+/// the solver proposes or by a small action beside the wide one, rejects it as false, replayed through the step, and
+/// the mended twin is never rejected as false.
+fn a_rule_past_its_budget_is_searched_again(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    for path in [WIDE_GUARD_BROKEN, SMALL_BESIDE_WIDE_BROKEN] {
+        let judged = judge(path, tools)?;
+        let rule = judged.rules.iter().find(|one| one.verdict.rule == "level_holds");
+        log.check(
+            rule.is_some_and(|rule| {
+                rule.verdict.outcome == RuleOutcome::RejectedFalse
+                    && rule.search_said.contains("false, on this run")
+                    && rule.search_said.contains("a second search")
+            }),
+            format!(
+                "{path}: level_holds is false on a run a second search replays: {:?}",
+                rule.map(|rule| (rule.verdict.outcome, &rule.search_said))
+            ),
+        );
+        log.check(
+            judged.defect.is_none(),
+            format!("{path}: no defect in the search: {:?}", judged.defect),
+        );
+    }
+    let judged = judge(WIDE_GUARD_MENDED, tools)?;
+    let rule = judged.rules.iter().find(|one| one.verdict.rule == "level_holds");
+    log.check(
+        rule.is_some_and(|rule| {
+            rule.verdict.outcome != RuleOutcome::RejectedFalse && rule.search_said.contains("past its states per rule")
+        }),
+        format!(
+            "{WIDE_GUARD_MENDED}: level_holds stops on tune past the budget and is not false, though searched again: \
+             {:?}",
+            rule.map(|rule| (rule.verdict.outcome, &rule.search_said))
+        ),
+    );
+    log.check(
+        judged.defect.is_none(),
+        format!("{WIDE_GUARD_MENDED}: no defect in the search: {:?}", judged.defect),
+    );
+    Ok(())
+}
+
+/// A move that can never commit is refused, never proven over: relabel's guard needs a book its put would make, its
+/// inputs are past what the bounded search tries, and the rule it would break comes back proven of no move at all, so
+/// the gate refuses relabel by a solver. With set in place of put, relabel commits and the rule is never proven.
+fn a_move_that_never_commits_is_refused(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let spec = spec_of(SHELF_PUT_OVER)?;
+    let record = verdict_with(spec.as_bytes(), Vec::new(), tools);
+    let refused = record.refused_at.clone().unwrap_or_default();
+    log.check(
+        refused.contains("no move of relabel can ever commit") && refused.contains("set changes one that is there"),
+        format!("{SHELF_PUT_OVER}: relabel is refused as a move that never commits: {refused}"),
+    );
+    let put = "book_record_rows.put(child_id(v.id, i.part), { status: book_record::Lent })";
+    let set = "book_record_rows.set(child_id(v.id, i.part), { status: book_record::Lent })";
+    let mended = verdict_with(spec.replacen(put, set, 1).as_bytes(), Vec::new(), tools);
+    let refused = mended.refused_at.clone().unwrap_or_default();
+    let unproven = mended
+        .rules
+        .iter()
+        .any(|rule| rule.rule == "label_never_changes" && rule.outcome != RuleOutcome::Proven);
+    log.check(
+        !refused.contains("can ever commit") && unproven,
+        format!(
+            "{SHELF_PUT_OVER} with set: relabel commits and label_never_changes is not proven: {refused} {:?}",
+            mended.rules
+        ),
+    );
+    Ok(())
+}
+
+/// A rule over every child with its parent, climbing to it by parent_of, is one actor's and proven: a parent's add_strip
+/// makes a held strip only while it is open, and the parent of child_id(sector, part) is that sector. With a close move
+/// as well, a strip is held in a closed sector and the rule is false.
+fn a_rule_over_each_child_and_its_parent_is_proven(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let spec = spec_of(STRIPS)?;
+    let outcome = |record: &VerdictRecord| {
+        record
+            .rules
+            .iter()
+            .find(|rule| rule.rule == "held_in_an_open_sector")
+            .map(|rule| rule.outcome)
+    };
+    let record = verdict_with(spec.as_bytes(), Vec::new(), tools);
+    log.check(
+        record.refused_at.is_none() && outcome(&record) == Some(RuleOutcome::Proven),
+        format!(
+            "{STRIPS}: held_in_an_open_sector is admitted proven: {:?} {:?}",
+            record.refused_at, record.rules
+        ),
+    );
+    let raw = fs::read_to_string(STRIPS).map_err(|e| format!("{STRIPS}: {e}"))?;
+    let closing = raw
+        .replacen(
+            r#"{ name: "add_strip", from: Statuses([Open]) },"#,
+            r#"{ name: "add_strip", from: Statuses([Open]) }, { name: "close", from: Statuses([Open]) },"#,
+            1,
+        )
+        .replacen(
+            "  pure def add_strip_guard(",
+            "  pure def close_guard(v: View, i: NoInput, c: Ctx): bool = true\n  pure def close_apply(v: View, i: NoInput, \
+             c: Ctx): Move[View, Do, Msg, Ask] = { next: { ...v, self: { ...v.self, status: Closed } }, follow: [] }\n  \
+             pure def add_strip_guard(",
+            1,
+        )
+        .replacen(r#"moves: ["open", "add_strip"]"#, r#"moves: ["open", "add_strip", "close"]"#, 1);
+    let closing = generate_marked_part(&closing).map_err(|refusal| format!("{STRIPS} with close: {refusal:?}"))?;
+    let record = verdict_with(closing.as_bytes(), Vec::new(), tools);
+    log.check(
+        outcome(&record) == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{STRIPS} with close: held_in_an_open_sector is false: {:?} {:?}",
+            record.refused_at, record.rules
+        ),
+    );
+    Ok(())
+}
+
 /// What the proof language has no form for loses a proof, and never makes one.
 fn what_has_no_form_is_never_proven(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let app = app_of(EVERY_OPERATOR)?;
@@ -719,10 +844,47 @@ fn proofs_side_by_side_are_proofs_in_turn(tools: &Tools, log: &mut Log) -> Resul
     Ok(())
 }
 
+/// An action past the budget is shown enabled on inputs a solver proposes: the lamp's fit has 16,384 assignments of its
+/// inputs, so the first search stops before any state, and a round on inputs narrowed to the budget shows fit alone
+/// enabled, the moves after it past what that round finishes. With solvers, fit is shown on a level they propose, in a
+/// run replayed through the step, and every other move on the runs after it.
+fn an_action_past_the_budget_is_shown_on_proposed_inputs(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = app_of(LAMP_PAST_BUDGET)?;
+    let not_shown = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.starts_with("vacuity: vacuity not shown for "))
+            .cloned()
+            .collect()
+    };
+    let alone = vacuity_of(&app).map_err(|failure| format!("{LAMP_PAST_BUDGET}: {failure:?}"))?;
+    let alone_not_shown = not_shown(&alone);
+    log.check(
+        !alone_not_shown.iter().any(|line| line.contains("for fit: "))
+            && alone_not_shown
+                .iter()
+                .any(|line| line.contains("for switch_on: its search stopped at its budget")),
+        format!("{LAMP_PAST_BUDGET} with no solver: fit is shown on narrowed inputs, switch_on is not: {alone:?}"),
+    );
+    let with = vacuity_with(&app, Some(tools)).map_err(|failure| format!("{LAMP_PAST_BUDGET}: {failure:?}"))?;
+    let shown = with
+        .iter()
+        .any(|line| line.starts_with("vacuity: shown enabled on inputs a solver proposed") && line.contains("fit ("));
+    log.check(
+        shown && not_shown(&with).is_empty(),
+        format!("{LAMP_PAST_BUDGET} with solvers: fit is shown on proposed inputs, and every move after it: {with:?}"),
+    );
+    Ok(())
+}
+
 pub fn run(tools: &Tools, log: &mut Log) -> Result<(), String> {
     proofs_side_by_side_are_proofs_in_turn(tools, log)?;
     what_has_no_form_is_never_proven(tools, log)?;
     each_rule_ends_as_written(tools, log)?;
+    a_rule_past_its_budget_is_searched_again(tools, log)?;
+    a_move_that_never_commits_is_refused(tools, log)?;
+    a_rule_over_each_child_and_its_parent_is_proven(tools, log)?;
+    an_action_past_the_budget_is_shown_on_proposed_inputs(tools, log)?;
     names_a_solver_keeps_are_renamed(log)?;
     a_search_past_its_budget_says_so(tools, log)?;
     a_rule_stopped_short_is_runtime_enforced(tools, log)?;

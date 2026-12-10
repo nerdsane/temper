@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use temper_ir::limits::UPLOAD_VALID;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Condition {
@@ -80,6 +81,18 @@ impl Operation {
             serde_json::to_vec(value).expect("protocol records serialize"),
         )
     }
+    /// How long after its signing the store takes this operation, if it is signed to expire: an upload or a delete,
+    /// each a write, is signed to expire [`UPLOAD_VALID`] after the date it names, and the store refuses it past that,
+    /// so a node's first answer after a restart can wait out every write an older life of it signed
+    /// (`temper_ir::limits::older_life_uploads_land_within_ms`). A read or a listing changes nothing and is not.
+    /// The bucket client signs with this and the simulated store refuses by it, so the two are one number.
+    #[must_use]
+    pub const fn signed_to_expire_ms(&self) -> Option<u64> {
+        match self {
+            Self::Put { .. } | Self::Delete { .. } => Some(UPLOAD_VALID.value().0),
+            Self::Get { .. } | Self::List { .. } => None,
+        }
+    }
     /// The object this operation names, or the prefix of a listing.
     pub fn key(&self) -> &str {
         match self {
@@ -114,9 +127,21 @@ pub enum Response {
     Deleted,
     /// The outcome is unknown. A write may have taken effect.
     Failed(String),
+    /// The store says this request can never succeed, and nothing was written: S3's 4xx but 409, 412 and 429 (a
+    /// GET's missing key is [`Response::Missing`]), a 501, or an answer with no ETag. Only the startup check acts on
+    /// it, by stopping; every other caller takes it as [`Response::Failed`] ([`Response::unless_refused`]).
+    Refused(String),
 }
 
 impl Response {
+    /// A refusal for good taken as one more failure, by a caller that retries every failure alike.
+    #[must_use]
+    pub fn unless_refused(self) -> Self {
+        match self {
+            Self::Refused(e) => Self::Failed(e),
+            r => r,
+        }
+    }
     /// Decode a GET result. `Ok(None)` means the object does not exist.
     pub fn object<T: DeserializeOwned>(self) -> Result<Option<(T, String)>, String> {
         match self {
@@ -124,7 +149,7 @@ impl Response {
             Self::Found { etag, bytes } => serde_json::from_slice(&bytes)
                 .map(|v| Some((v, etag)))
                 .map_err(|e| e.to_string()),
-            Self::Failed(e) => Err(e),
+            Self::Failed(e) | Self::Refused(e) => Err(e),
             Self::Stored { .. }
             | Self::Conflict
             | Self::Contended

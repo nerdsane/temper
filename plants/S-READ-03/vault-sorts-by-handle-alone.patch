@@ -1,0 +1,18 @@
+check: an_apps_description_names_its_vault_handles
+line: Route("poked", "/poked")), ("token_key", Route("nudged"
+why: S-READ-03: doors reading one handle stay in declaration order instead of sorted by the door's name, so a reader of the description gets a list that changes with how the app was written.
+by: plant-writer
+
+diff --git a/crates/temper-api/src/described.rs b/crates/temper-api/src/described.rs
+index 8f3d603..e0a0977 100644
+--- a/crates/temper-api/src/described.rs
++++ b/crates/temper-api/src/described.rs
+@@ -583,7 +583,7 @@ fn vault_handles(app: &App) -> Json {
+             entries.push((&handle.name, None, Vec::new()));
+         }
+     }
+-    entries.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
++    entries.sort_by(|left, right| left.0.cmp(right.0));
+     let entry = |(handle, _, door): VaultEntry| {
+         let mut fields = vec![("handle", text(handle.as_str()))];
+         fields.extend(door);

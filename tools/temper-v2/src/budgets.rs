@@ -44,8 +44,9 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 // were then cut from what the branch adds (dead code, one-use helpers, one copy of the readers both programs share);
 // with its typed request error the head counted 97,212 on a box, so the budget is 97,300.
 const IMPLEMENTATION_LINES_BELOW: u64 = 97_300;
-const NODE_CRATES: [&str; 12] = [
+const NODE_CRATES: [&str; 14] = [
     "temper-serve",
+    "temper-stores",
     "temper-api",
     "temper-host",
     "temper-egress",
@@ -55,6 +56,7 @@ const NODE_CRATES: [&str; 12] = [
     "temper-module-engine",
     "temper-module-load",
     "temper-kernel",
+    "temper-load",
     "temper-step",
     "temper-ir",
 ];

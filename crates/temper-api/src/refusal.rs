@@ -19,6 +19,7 @@ use crate::json::{object, quoted, written_list, written_object};
 pub enum Status {
     Done,
     Accepted,
+    PartialContent,
     Elsewhere,
     Malformed,
     NotVerified,
@@ -28,6 +29,7 @@ pub enum Status {
     Gone,
     MovedPast,
     BodyTooLong,
+    RangeNotSatisfiable,
     Refused,
     HeadTooLong,
     Unavailable,
@@ -40,6 +42,7 @@ impl Status {
         let word = match self {
             Self::Done => "200",
             Self::Accepted => "202",
+            Self::PartialContent => "206",
             Self::Elsewhere => "307",
             Self::Malformed => "400",
             Self::NotVerified => "401",
@@ -49,6 +52,7 @@ impl Status {
             Self::Gone => "410",
             Self::MovedPast => "412",
             Self::BodyTooLong => "413",
+            Self::RangeNotSatisfiable => "416",
             Self::Refused => "422",
             Self::HeadTooLong => "431",
             Self::Unavailable => "503",
@@ -59,6 +63,10 @@ impl Status {
 
 const JSON_TYPE: (&str, &str) = ("content-type", "application/json");
 const CONTENT_TYPE: &str = "content-type";
+const CONTENT_LENGTH: &str = "content-length";
+const CONTENT_RANGE: &str = "content-range";
+const ACCEPT_RANGES: &str = "accept-ranges";
+const BYTES_UNIT: &str = "bytes";
 
 pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     ApiAnswer {
@@ -94,9 +102,56 @@ pub fn file(bytes: Vec<u8>, position: u64) -> ApiAnswer {
         status: Status::Done.http_status(),
         headers: vec![
             (CONTENT_TYPE.to_owned(), OCTETS.to_owned()),
+            (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
             ("etag".to_owned(), format!("\"{position}\"")),
         ],
         body: bytes,
+    }
+}
+
+/// Metadata-only `HEAD /$value` answer served directly from the record's committed blob header with zero store I/O
+/// (S-READ-08, RFC 9110 section 9.3.2).
+pub fn file_head(size: u64, position: u64) -> ApiAnswer {
+    ApiAnswer {
+        status: Status::Done.http_status(),
+        headers: vec![
+            (CONTENT_TYPE.to_owned(), OCTETS.to_owned()),
+            (CONTENT_LENGTH.to_owned(), size.to_string()),
+            (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
+            ("etag".to_owned(), format!("\"{position}\"")),
+        ],
+        body: Vec::new(),
+    }
+}
+
+/// A partial `206 Partial Content` slice of a record's file (S-READ-08, RFC 9110 section 14.2).
+pub fn file_partial(bytes: Vec<u8>, start: u64, end_inclusive: u64, total: u64, position: u64) -> ApiAnswer {
+    ApiAnswer {
+        status: Status::PartialContent.http_status(),
+        headers: vec![
+            (CONTENT_TYPE.to_owned(), OCTETS.to_owned()),
+            (
+                CONTENT_RANGE.to_owned(),
+                format!("bytes {start}-{end_inclusive}/{total}"),
+            ),
+            (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
+            ("etag".to_owned(), format!("\"{position}\"")),
+        ],
+        body: bytes,
+    }
+}
+
+/// `416 Range Not Satisfiable` for an unsatisfiable `Range: bytes=...` on a permitted file read, with zero store I/O
+/// (S-READ-08, RFC 9110 section 15.5.17).
+pub fn file_range_unsatisfiable(total: u64, position: u64) -> ApiAnswer {
+    ApiAnswer {
+        status: Status::RangeNotSatisfiable.http_status(),
+        headers: vec![
+            (CONTENT_RANGE.to_owned(), format!("bytes */{total}")),
+            (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
+            ("etag".to_owned(), format!("\"{position}\"")),
+        ],
+        body: Vec::new(),
     }
 }
 
@@ -153,6 +208,7 @@ pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
         CallerRefusal::TenantHeadersDisagree => (Status::Malformed, "tenant_headers_disagree"),
         CallerRefusal::BoundToAnotherApp => (Status::NotAllowed, "bound_to_another_app"),
         CallerRefusal::NoDeclaredRoute => (Status::NotVerified, "no_credential"),
+        CallerRefusal::CapClaim => (Status::NotVerified, "cap_claim"),
     };
     refused(status, code)
 }
@@ -167,7 +223,11 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
         PlatformRefusal::NoSuch => refused(Status::NotFound, "no_such"),
         PlatformRefusal::Gone => refused(Status::Gone, "gone"),
         PlatformRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
-        PlatformRefusal::StaleVersion { .. } => refused(Status::Conflict, "stale_version"),
+        // The version the key holds, so a writer that compared against another writes again at it (S-DOOR-03).
+        PlatformRefusal::StaleVersion { current } => answer(
+            Status::Conflict,
+            &[("code", quoted("stale_version")), ("current", current.to_string())],
+        ),
     }
 }
 
@@ -190,6 +250,7 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
         RefusedFor::EffectCannotApply { effect } => (Status::Refused, Some(effect.as_str())),
         RefusedFor::CouldNotRun { .. } => (Status::Refused, None),
         RefusedFor::RecordMoved => (Status::MovedPast, None),
+        RefusedFor::AppHeld => (Status::Conflict, None),
         RefusedFor::PolicyRefused => (Status::NotAllowed, None),
         RefusedFor::EngineError { .. } | RefusedFor::NeedsClaims { .. } | RefusedFor::DispatchTransient => {
             (Status::Unavailable, None)

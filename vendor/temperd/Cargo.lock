@@ -2838,6 +2838,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-ir"
+version = "0.1.0"
+
+[[package]]
 name = "temper-sdk"
 version = "0.1.0"
 dependencies = [
@@ -2850,20 +2854,12 @@ name = "temperd"
 version = "0.1.0"
 dependencies = [
  "prost",
- "rcgen",
- "serde",
- "serde_json",
  "temperd-execution",
- "temperd-loopback",
  "temperd-macros",
  "temperd-messaging",
  "temperd-ownership",
  "temperd-probe",
- "temperd-runtime",
- "temperd-s3",
  "temperd-storage",
- "temperd-timers",
- "tokio",
 ]
 
 [[package]]
@@ -2937,6 +2933,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "temper-ir",
  "temper-sdk",
  "temperd-probe",
 ]
@@ -2987,7 +2984,9 @@ name = "temperd-s3"
 version = "0.1.0"
 dependencies = [
  "aws-config",
+ "aws-runtime",
  "aws-sdk-s3",
+ "aws-sigv4",
  "temper-sdk",
  "temperd-dst",
  "temperd-loopback",

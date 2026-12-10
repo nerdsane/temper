@@ -1,0 +1,17 @@
+check: 49-applied-path-sheet
+line: the sheet has no section "## Applied paths no status their run starts from holds"
+why: the sheet computes no applied path's row again, as main did before t-v2-applied-path-warning-wired, so Seed's v83 session (an applied path from Acting, a run from Connecting) shows nothing.
+
+diff --git a/crates/temper-check/src/sheet.rs b/crates/temper-check/src/sheet.rs
+index 9e1470bed..3e4a1f4be 100644
+--- a/crates/temper-check/src/sheet.rs
++++ b/crates/temper-check/src/sheet.rs
+@@ -935,7 +935,7 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
+             .iter()
+             .map(|contract| module_shown(contract, facts.record))
+             .collect(),
+-        applied_paths: applied_paths_of(app),
++        applied_paths: { let _ = applied_paths_of; Vec::new() },
+         doors,
+         flows: flows_shown(app),
+         secrets: secrets_shown(app),

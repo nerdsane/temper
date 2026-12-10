@@ -42,12 +42,15 @@ const SEED_BOUND: &str = "seeds: ";
 /// The crates that are no node's: admission's two, which write records, and the harness.
 const NOT_READERS: [&str; 4] = ["temper-admission", "temper-check", "temper-sim", "temper-scenarios"];
 /// The one file that may name the two fields, and the functions in it that may: the record's reader and its writer, and
-/// the reader of its compared-with lines, which keeps only lines that open with `COMPARED_WITH`, never one of a seed.
+/// the reader of its compared-with lines, which keeps only lines that open with `COMPARED_WITH`, never one of a seed, and
+/// the reader of its vacuity lists, which keeps only lines that open with the vacuity step's own two openings, never one
+/// of a seed.
 const RECORD_FILE: &str = "crates/temper-ir/src/verdict_record.rs";
-const RECORD_FNS: [&str; 3] = [
+const RECORD_FNS: [&str; 4] = [
     "pub fn read(text: &str)",
     "pub fn text(&self)",
     "pub fn compared_with_lines<'a>(",
+    "fn vacuity_lines<T>(",
 ];
 /// The one place outside the record's own file that may read its sheet, which hands it over whole, as text.
 const SHEET_READER: (&str, &str) = ("crates/temper-kernel/src/policy.rs", "pub fn sheet_for<'a>(");

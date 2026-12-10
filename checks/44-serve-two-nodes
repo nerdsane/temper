@@ -35,6 +35,7 @@ mkdir -p "$work/data" "$work/secrets"
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
 # The bucket's port, and a run of twelve for the two nodes: node 1's listener and Messaging at the run's first two, node
 # 2's ten above, as two-nodes.sh places them.

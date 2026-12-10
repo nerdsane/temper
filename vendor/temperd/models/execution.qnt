@@ -28,7 +28,9 @@ module execution {
     gate: List[Ticket], batch: List[Ticket], checkPhase: int, checkOK: bool,
     snapshot: bool, shipped: int, durable: int, capturing: bool, capMark: int,
     log: int, resettable: bool, zombie: bool,
-    produced: List[int], releasedOrder: List[int]
+    produced: List[int], releasedOrder: List[int],
+    // This activation's load began with no message: a wake's.
+    woke: bool
   }
   type Msg = { status: str, write: bool, send: bool, ran: int, view: List[int], ok: bool, resends: int }
   type State = {
@@ -45,7 +47,7 @@ module execution {
     gate: [], batch: [], checkPhase: 0, checkOK: false,
     snapshot: false, shipped: 0, durable: 0, capturing: false, capMark: 0,
     log: 0, resettable: false, zombie: false,
-    produced: [], releasedOrder: []
+    produced: [], releasedOrder: [], woke: false
   }
   pure val emptyMsg: Msg = { status: "new", write: false, send: false, ran: 0, view: [], ok: false, resends: 0 }
   pure val initial: State = {
@@ -70,6 +72,9 @@ module execution {
   action init_NO_MAILBOX_LIMIT = initMut("NO_MAILBOX_LIMIT")
   action init_NO_LOADED_LIMIT = initMut("NO_LOADED_LIMIT")
   action init_NO_LOADING_LIMIT = initMut("NO_LOADING_LIMIT")
+  action init_HOOK_HOLDS_PLACE = initMut("HOOK_HOLDS_PLACE")
+  action init_WAKES_TAKE_ALL = initMut("WAKES_TAKE_ALL")
+  action init_WAKES_GO_FIRST = initMut("WAKES_GO_FIRST")
   action init_REFUSE_RAN_MESSAGE = initMut("REFUSE_RAN_MESSAGE")
   action init_EVICT_WITH_HELD = initMut("EVICT_WITH_HELD")
   action init_EVICT_WITH_MAILBOX = initMut("EVICT_WITH_MAILBOX")
@@ -82,11 +87,17 @@ module execution {
   pure def ticketIds(l: List[Ticket]): Set[int] = l.foldl(Set(), (acc, t) => acc.union(Set(t.msg)))
   pure def count(l: List[int], v: int): int = l.foldl(0, (n, x) => if (x == v) n + 1 else n)
   pure val LOADED_STAGES = Set("claiming", "restoring", "building", "ready", "rebuilding", "closing")
-  pure val LOADING_STAGES = Set("claiming", "restoring", "building")
+  // The stages that hold a load place. The activation hook ("building") holds none, as a rebuild holds none: a hook
+  // may wait on another actor's load, which a place it held would keep from starting. The model has no "starting"
+  // stage: the core's `Starting` (the start hook, with the database ready) holds a place, and here it is part of
+  // "restoring".
+  pure val LOADING_STAGES = Set("claiming", "restoring")
   def x(a) = s.actors.get(a)
   def m(i) = s.msgs.get(i)
   val loadedCount = ACTORS.filter(a => LOADED_STAGES.contains(s.actors.get(a).stage)).size()
-  val loadingCount = ACTORS.filter(a => LOADING_STAGES.contains(s.actors.get(a).stage)).size()
+  // HOOK_HOLDS_PLACE removes the rule above: the activation hook holds a place again.
+  val loadingCount = ACTORS.filter(a => LOADING_STAGES.contains(s.actors.get(a).stage)
+    or (s.mut == "HOOK_HOLDS_PLACE" and s.actors.get(a).stage == "building")).size()
 
   // ---- A failed ownership check or a lost lease ----
   // Held work fails with an unknown outcome. Waiting messages never reached a
@@ -157,12 +168,31 @@ module execution {
   }
 
   // ---- Loading ----
-  action beginLoad(a) = all {
+  // A wake: a timer or a read asks for an actor with no message, and its load waits like a message's.
+  action wake(a) = all {
+    s.mode == "live", x(a).stage == "unloaded", x(a).mailbox.length() == 0,
+    s' = { ...s, actors: s.actors.setBy(a, y => { ...y, stage: "waiting" }) }
+  }
+  // The places loads with no message may take: all but the last LOADING_LIMIT, and at least one.
+  pure val WAKE_PLACES = if (LOADED_LIMIT > LOADING_LIMIT) LOADED_LIMIT - LOADING_LIMIT else 1
+  // An actor waits with a message, and leftover work does not hold its load back.
+  def askedWaits(a: int): bool = and { x(a).stage == "waiting", x(a).mailbox.length() > 0, not(x(a).zombie) }
+  // Whether this actor's load may begin now. A load with no message (a wake's) goes after every load a message
+  // asked for (WAKES_GO_FIRST removes that), and takes at most WAKE_PLACES places, so a message's load finds one once
+  // the loads before it end (WAKES_TAKE_ALL removes that).
+  def mayBegin(a: int): bool = and {
     s.mode == "live", x(a).stage == "waiting",
     not(x(a).zombie) or s.mut == "RELOAD_OVER_ZOMBIE",
     loadingCount < LOADING_LIMIT or s.mut == "NO_LOADING_LIMIT",
     loadedCount < LOADED_LIMIT or s.mut == "NO_LOADED_LIMIT",
-    s' = { ...s, actors: s.actors.setBy(a, y => { ...y, stage: "claiming" }) }
+    x(a).mailbox.length() > 0 or and {
+      loadedCount < WAKE_PLACES or s.mut == "WAKES_TAKE_ALL",
+      ACTORS.forall(b => not(askedWaits(b))) or s.mut == "WAKES_GO_FIRST",
+    },
+  }
+  action beginLoad(a) = all {
+    mayBegin(a),
+    s' = { ...s, actors: s.actors.setBy(a, y => { ...y, stage: "claiming", woke: y.mailbox.length() == 0 }) }
   }
   pure def refuseBox(st: State, a: int): State = {
     val box = ids(st.actors.get(a).mailbox)
@@ -371,7 +401,7 @@ module execution {
     nondet w = Bool.oneOf()
     nondet d = Bool.oneOf()
     any {
-      accept(i, w, d), resend(i), beginLoad(a), noRoom(a), claimRouted(a), claimWon(a), restored(a),
+      accept(i, w, d), resend(i), wake(a), beginLoad(a), noRoom(a), claimRouted(a), claimWon(a), restored(a),
       snapshotLand(a), built(a), buildFailed(a), startHandler(a), handlerWrite(a), handlerSend(a),
       awaitStart(a), awaitEnd(a), blockStart(a), blockEnd(a), deadline(a), cancelTaken(a),
       returnOk(a), returnFail(a), commit(a), rollback(a), rebuilt(a), zombieGone(a),
@@ -387,7 +417,7 @@ module execution {
   // `zombieGone` stays out of the common list, so that leftover work lasts long enough
   // to meet a reload.
   action commonStep(a: int, i: int, w: bool, d: bool): bool = any {
-    accept(i, w, d), resend(i), beginLoad(a), claimWon(a), restored(a),
+    accept(i, w, d), resend(i), wake(a), beginLoad(a), claimWon(a), restored(a),
     snapshotLand(a), built(a), startHandler(a), handlerWrite(a), handlerSend(a),
     awaitEnd(a), blockEnd(a), cancelTaken(a), returnOk(a),
     commit(a), rollback(a), rebuilt(a),
@@ -432,6 +462,21 @@ module execution {
   val mailboxBounded = ACTORS.forall(a => x(a).mailbox.length() <= MAILBOX_LIMIT)
   val loadedBounded = loadedCount <= LOADED_LIMIT
   val loadingBounded = loadingCount <= LOADING_LIMIT
+  // An activation hook holds no load place: an actor a message waits for may begin its load whenever fewer than
+  // LOADING_LIMIT actors claim or restore and the node has a place, whatever hooks run. A hook may wait on another
+  // actor's load, which a place it held would keep out.
+  val claimOrRestoreCount = ACTORS.filter(a => Set("claiming", "restoring").contains(x(a).stage)).size()
+  val hookLeavesLoadRoom = ACTORS.forall(a =>
+    (s.mode == "live" and askedWaits(a) and claimOrRestoreCount < LOADING_LIMIT and loadedCount < LOADED_LIMIT)
+      implies mayBegin(a))
+  // A message's load has room: loads with no message hold at most WAKE_PLACES places, so wakes alone never fill a node
+  // with more than one place, and none begins once WAKE_PLACES are loaded, whoever holds them.
+  val wakeHeldCount = ACTORS.filter(a => LOADED_STAGES.contains(x(a).stage) and x(a).woke).size()
+  val askedLoadHasRoom = wakeHeldCount <= WAKE_PLACES and ACTORS.forall(a =>
+    (x(a).mailbox.length() == 0 and loadedCount >= WAKE_PLACES) implies not(mayBegin(a)))
+  // A message's load goes first: no load with no message may begin while one a message asked for waits.
+  val messagesLoadFirst = ACTORS.forall(a => ACTORS.forall(b =>
+    (x(a).mailbox.length() == 0 and askedWaits(b)) implies not(mayBegin(a))))
   // Contract with Messaging: refused means no handler ran, so a resend is safe.
   val refusedNeverRan = MSGS.forall(i => m(i).status != "refused" or m(i).ran == 0)
   val atMostOnce = MSGS.forall(i => m(i).ran <= 1)
@@ -447,7 +492,8 @@ module execution {
   val logBounded = ACTORS.forall(a => x(a).log < LOG_LIMIT + TXN_FRAMES)
   val safety = oneHandlerAtATime and wholeMessages and releasedIsSaved and sendsLeaveWithChange and gateKeepsOrder
     and instanceMatchesSaved and failedSendsDropped and idleUsesNothing and mailboxBounded and loadedBounded
-    and loadingBounded and refusedNeverRan and atMostOnce and everyMessageAccounted and logBounded
+    and loadingBounded and hookLeavesLoadRoom and askedLoadHasRoom and messagesLoadFirst
+    and refusedNeverRan and atMostOnce and everyMessageAccounted and logBounded
 
   // Reachability witnesses. Each claims a path is never taken, so a search that breaks
   // one has taken that path.
@@ -461,5 +507,6 @@ module execution {
   val witnessCloseWithMail = not(ACTORS.exists(a => x(a).stage == "closing" and x(a).mailbox.length() > 0))
   val witnessLogLimit = not(ACTORS.exists(a => x(a).log >= LOG_LIMIT and x(a).mailbox.length() > 0))
   val witnessLogReset = not(ACTORS.exists(a => x(a).resettable))
-  val witnessCommitDuringCapture = not(ACTORS.exists(a => x(a).capturing and x(a).capMark < x(a).saved.length()))
+  val witnessWakeLoaded = not(ACTORS.exists(a => x(a).woke and x(a).stage == "ready"))
+  val witnessCommitDuringCapture =not(ACTORS.exists(a => x(a).capturing and x(a).capMark < x(a).saved.length()))
 }

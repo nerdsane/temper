@@ -77,7 +77,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
+use temper_kernel::commit::{CommitKey, CommitRecord, HiredFor, MoveReply, MoveRequest, asked_first, move_of};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::policy::{Authority, PolicyAnswer};
@@ -171,11 +171,11 @@ pub fn authz_holds<'a>(
                 .iter()
                 .position(|control| matches!(&control.key, CommitKey::Caller(key) if asked_after.contains(key)))
                 .unwrap_or(its.control_log.len());
-            judge = Some((one, its, latest));
+            judge = Some((one, its, latest, request.only_roles.clone()));
         }
         for written in &commit.written {
             let place = (written.record.clone(), written.id.clone());
-            let Some((one, its, latest)) = &judge else {
+            let Some((one, its, latest, only_roles)) = &judge else {
                 if !seen_before {
                     judged.unjudged = judged.unjudged.saturating_add(1);
                 }
@@ -200,7 +200,14 @@ pub fn authz_holds<'a>(
             });
             let holds = prefixes.any(|held| {
                 let under = authorizer.under(held.authority_at(&commit.commit_time));
-                under.is_some_and(|under| under.authorize(&asked).is_ok())
+                // As the machine asks it: as the agent hired for only the roles its request claimed, if it is one.
+                under.is_some_and(|under| {
+                    let hired = HiredFor {
+                        under,
+                        only_roles: only_roles.as_deref(),
+                    };
+                    hired.authorize(&asked).is_ok()
+                })
             });
             // A write no state it knows lets through, where no node serves the control log now, may be one a grant
             // let through: its grants aren't known, so it waits for a look that reads them.
@@ -663,6 +670,9 @@ pub(super) fn heard_committed(heard: &[Heard], control: &str, sent_at: usize, en
 
 /// A decided move, as its machine asks the authorizer of it: its app's table, the app and scope a host makes its authorizer of, the
 /// move production builds of its request, and the records its actor's log held at the position it was decided on.
+/// It asks through production's `HiredFor`, as `door_holds` does, so neither sees a defect inside `HiredFor`. No
+/// scenario catches one yet either: for a record that stands, the write's ask reads the fields its first ask read, so
+/// with one write per move the two agree (focus-temper-v2's review, a Forum post, item 1).
 pub(super) struct Asked<'a> {
     table: TransitionTable,
     app: &'a App,
@@ -673,6 +683,8 @@ pub(super) struct Asked<'a> {
     stands: Option<BTreeMap<Name, Value>>,
     /// The position its commit would have filled.
     position: u64,
+    /// The roles its caller's credential capped it to, if any (S-AUTH-08), which the machine asks the door under.
+    only_roles: Option<Vec<Name>>,
 }
 
 impl<'a> Asked<'a> {
@@ -714,19 +726,26 @@ impl<'a> Asked<'a> {
             records,
             stands,
             position: decided_on.map_or(0, |last| last.saturating_add(1)),
+            only_roles: request.only_roles.clone(),
         })
     }
 
     /// Whether the machine, deciding this move under these grants, would refuse it by the policy: before its step, or
     /// where that lets it through and its step applies, at one of its writes. Both go through production's own
-    /// `UnderPolicy`, made as a host makes a machine's, under these grants.
+    /// `UnderPolicy`, made as a host makes a machine's, under these grants, asked as the roles its caller's credential
+    /// capped it to, if any, as the machine asks (`HiredFor`, S-AUTH-08).
     pub(super) fn refused_under(&self, authority: Authority) -> bool {
         let under = UnderPolicy::of_the_host(&CedarAuthorizers, self.app, &self.serving_in).under(authority);
+        let only_roles = self.only_roles.as_deref();
+        let hired = HiredFor {
+            under: &under,
+            only_roles,
+        };
         let said = asked_first(
             &self.table,
             (under.authorizer(), under.authority()),
             (self.declared, &self.one, &self.records, self.stands.as_ref()),
-            |authorizer, asked| authorizer.decide(asked),
+            |authorizer, asked| authorizer.decide(&asked.clone().capped(only_roles)),
             |said| *said == PolicyAnswer::Permit,
         );
         match said {
@@ -735,7 +754,7 @@ impl<'a> Asked<'a> {
             PolicyAnswer::Permit => match step(&self.table, &self.records, &self.one) {
                 StepOutcome::Refused(_) => false,
                 StepOutcome::Applied(moved) => matches!(
-                    authorize(moved, &self.records, &self.one, self.position, &under),
+                    authorize(moved, &self.records, &self.one, self.position, &hired),
                     Err(NotAuthorized::Refused)
                 ),
             },

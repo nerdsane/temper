@@ -1,5 +1,5 @@
 temper-verdict
-bundle b71260d2118cbc10a5536a6d382fc5bbbbc77183233df3b91356fa6ab985780b
+bundle 095c5da8590fcd5a9737b56af78b9b3ce3fa33bd4f3a4e308d12ccf5605cf456
 kernel 1
 verifier 2
 proof-checker 7
@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 2a03ca52544e374056664f16fd7ef745c618b4844aea9c76645bc7455f8a60cd
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build c289208cef26b0012a4869b418387dadc6bec23d2a5462fe5e9dfb1dbcbaca43
+tool seeds development-build 7400a38ac7274b4c6b5d27b16053df5c3ae082ba35776bfcca32d337ddd4c9c5
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -32,47 +32,47 @@ bound the evolution check against stored records: a first version, its proposal'
 bound vacuity: each of 0 rules reads what some move writes, and each of 3 actions is enabled
 bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: entered_at of bring_in, first_at of bring_in, last_at of bring_in, note of bring_in
 bound vacuity: the actions of Card: nothing new was left; explored to depth 7: 15 states, 156 moves tried, 30 generated, 157 bytes per state; bounds: 2 records of Card; entered_at of bring_in in [0]; first_at of bring_in in [0]; into of bring_in in [Text(done), Text(fresh), Text(open)]; last_at of bring_in in [0]; note of bring_in in [Text(fresh)]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Card; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 15 of 15 states it expanded); branches never taken: none (only over the 15 of 15 states it expanded)
-bound seeds: seeds bundle b71260d2118cbc10a5536a6d382fc5bbbbc77183233df3b91356fa6ab985780b
-bound seeds: seed 1 passed trace a9fbf6049c62249c commits 0 module calls 0 takeovers 0
-bound seeds: seed 2 passed trace 8f6c64b822b006be commits 0 module calls 0 takeovers 0
-bound seeds: seed 3 passed trace a52d8814125625ae commits 0 module calls 0 takeovers 0
-bound seeds: seed 4 passed trace f80d69936a5462a0 commits 0 module calls 0 takeovers 0
-bound seeds: seed 5 passed trace 4d555959387345a1 commits 0 module calls 0 takeovers 0
-bound seeds: seed 6 passed trace e483093b510a002e commits 0 module calls 0 takeovers 3
-bound seeds: seed 7 passed trace 8c264cb52854428b commits 0 module calls 0 takeovers 0
-bound seeds: seed 8 passed trace 423aebaf8c04b27f commits 0 module calls 0 takeovers 0
-bound seeds: landed CrashRestart 12
+bound seeds: seeds bundle 095c5da8590fcd5a9737b56af78b9b3ce3fa33bd4f3a4e308d12ccf5605cf456
+bound seeds: seed 1 passed trace 2bec5250094fbc94 commits 0 module calls 0 takeovers 1
+bound seeds: seed 2 passed trace e5fe16fb0c7e3a4f commits 0 module calls 0 takeovers 9
+bound seeds: seed 3 passed trace 419df54be1e387ea commits 0 module calls 0 takeovers 3
+bound seeds: seed 4 passed trace eeae548d7878a560 commits 0 module calls 0 takeovers 3
+bound seeds: seed 5 passed trace de3958bc348adc45 commits 0 module calls 0 takeovers 0
+bound seeds: seed 6 passed trace a4830c54ee86d8d4 commits 0 module calls 0 takeovers 1
+bound seeds: seed 7 passed trace 4c5f6947251d1753 commits 0 module calls 0 takeovers 0
+bound seeds: seed 8 passed trace cecde4d391c8b37f commits 0 module calls 0 takeovers 0
+bound seeds: landed CrashRestart 14
 bound seeds: landed CrashInCommit 0
-bound seeds: landed CrashBetweenWrites 19
-bound seeds: landed NodeLost 1
-bound seeds: landed StalledHolder 8
-bound seeds: landed Takeover 3
-bound seeds: landed Partition 582
-bound seeds: landed MessageLost 6
-bound seeds: landed MessageDelayed 20
-bound seeds: landed MessageDuplicated 33
-bound seeds: landed MessageReordered 11
-bound seeds: landed StoreReplyLost 18
-bound seeds: landed UploadCorrupted 71
-bound seeds: landed TornWrite 33
-bound seeds: landed LostFsync 12
+bound seeds: landed CrashBetweenWrites 17
+bound seeds: landed NodeLost 4
+bound seeds: landed StalledHolder 5
+bound seeds: landed Takeover 17
+bound seeds: landed Partition 502
+bound seeds: landed MessageLost 2
+bound seeds: landed MessageDelayed 16
+bound seeds: landed MessageDuplicated 25
+bound seeds: landed MessageReordered 7
+bound seeds: landed StoreReplyLost 21
+bound seeds: landed UploadCorrupted 74
+bound seeds: landed TornWrite 26
+bound seeds: landed LostFsync 9
 bound seeds: landed DiskError 1
-bound seeds: landed DiskFull 398
+bound seeds: landed DiskFull 342
 bound seeds: landed DiskCorrupted 0
-bound seeds: landed ClockSkew 13
+bound seeds: landed ClockSkew 18
 bound seeds: landed AskAnswerLost 0
 bound seeds: landed RollingUpgrade 0
-bound seeds: landed StoreRequestTimedOut 54
-bound seeds: landed DiskReadsFail 7
+bound seeds: landed StoreRequestTimedOut 56
+bound seeds: landed DiskReadsFail 9
 bound seeds: landed StoreConflict 0
-bound seeds: landed HandlerStalled 20
-bound seeds: landed SlowStore 4
-bound seeds: landed SlowNetwork 3
+bound seeds: landed HandlerStalled 24
+bound seeds: landed SlowStore 3
+bound seeds: landed SlowNetwork 1
 bound seeds: landed ListingsFail 0
 bound seeds: landed DestinationsSlow 0
 bound seeds: seeds end
 bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
-sheet # Policy sheet of bundle b71260d2118cbc10a5536a6d382fc5bbbbc77183233df3b91356fa6ab985780b
+sheet # Policy sheet of bundle 095c5da8590fcd5a9737b56af78b9b3ce3fa33bd4f3a4e308d12ccf5605cf456
 sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
 sheet Admission admitted this bundle.
 sheet 
@@ -139,7 +139,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 2a03ca52544e374056664f16fd7ef745c618b4844aea9c76645bc7455f8a60cd |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build c289208cef26b0012a4869b418387dadc6bec23d2a5462fe5e9dfb1dbcbaca43 |
+sheet | seeds development-build 7400a38ac7274b4c6b5d27b16053df5c3ae082ba35776bfcca32d337ddd4c9c5 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -176,42 +176,42 @@ sheet | the evolution check against stored records: a first version, its proposa
 sheet | vacuity: each of 0 rules reads what some move writes, and each of 3 actions is enabled |
 sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: entered_at of bring_in, first_at of bring_in, last_at of bring_in, note of bring_in |
 sheet | vacuity: the actions of Card: nothing new was left; explored to depth 7: 15 states, 156 moves tried, 30 generated, 157 bytes per state; bounds: 2 records of Card; entered_at of bring_in in [0]; first_at of bring_in in [0]; into of bring_in in [Text(done), Text(fresh), Text(open)]; last_at of bring_in in [0]; note of bring_in in [Text(fresh)]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Card; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 15 of 15 states it expanded); branches never taken: none (only over the 15 of 15 states it expanded) |
-sheet | seeds: seeds bundle b71260d2118cbc10a5536a6d382fc5bbbbc77183233df3b91356fa6ab985780b |
-sheet | seeds: seed 1 passed trace a9fbf6049c62249c commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 2 passed trace 8f6c64b822b006be commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 3 passed trace a52d8814125625ae commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 4 passed trace f80d69936a5462a0 commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 5 passed trace 4d555959387345a1 commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 6 passed trace e483093b510a002e commits 0 module calls 0 takeovers 3 |
-sheet | seeds: seed 7 passed trace 8c264cb52854428b commits 0 module calls 0 takeovers 0 |
-sheet | seeds: seed 8 passed trace 423aebaf8c04b27f commits 0 module calls 0 takeovers 0 |
-sheet | seeds: landed CrashRestart 12 |
+sheet | seeds: seeds bundle 095c5da8590fcd5a9737b56af78b9b3ce3fa33bd4f3a4e308d12ccf5605cf456 |
+sheet | seeds: seed 1 passed trace 2bec5250094fbc94 commits 0 module calls 0 takeovers 1 |
+sheet | seeds: seed 2 passed trace e5fe16fb0c7e3a4f commits 0 module calls 0 takeovers 9 |
+sheet | seeds: seed 3 passed trace 419df54be1e387ea commits 0 module calls 0 takeovers 3 |
+sheet | seeds: seed 4 passed trace eeae548d7878a560 commits 0 module calls 0 takeovers 3 |
+sheet | seeds: seed 5 passed trace de3958bc348adc45 commits 0 module calls 0 takeovers 0 |
+sheet | seeds: seed 6 passed trace a4830c54ee86d8d4 commits 0 module calls 0 takeovers 1 |
+sheet | seeds: seed 7 passed trace 4c5f6947251d1753 commits 0 module calls 0 takeovers 0 |
+sheet | seeds: seed 8 passed trace cecde4d391c8b37f commits 0 module calls 0 takeovers 0 |
+sheet | seeds: landed CrashRestart 14 |
 sheet | seeds: landed CrashInCommit 0 |
-sheet | seeds: landed CrashBetweenWrites 19 |
-sheet | seeds: landed NodeLost 1 |
-sheet | seeds: landed StalledHolder 8 |
-sheet | seeds: landed Takeover 3 |
-sheet | seeds: landed Partition 582 |
-sheet | seeds: landed MessageLost 6 |
-sheet | seeds: landed MessageDelayed 20 |
-sheet | seeds: landed MessageDuplicated 33 |
-sheet | seeds: landed MessageReordered 11 |
-sheet | seeds: landed StoreReplyLost 18 |
-sheet | seeds: landed UploadCorrupted 71 |
-sheet | seeds: landed TornWrite 33 |
-sheet | seeds: landed LostFsync 12 |
+sheet | seeds: landed CrashBetweenWrites 17 |
+sheet | seeds: landed NodeLost 4 |
+sheet | seeds: landed StalledHolder 5 |
+sheet | seeds: landed Takeover 17 |
+sheet | seeds: landed Partition 502 |
+sheet | seeds: landed MessageLost 2 |
+sheet | seeds: landed MessageDelayed 16 |
+sheet | seeds: landed MessageDuplicated 25 |
+sheet | seeds: landed MessageReordered 7 |
+sheet | seeds: landed StoreReplyLost 21 |
+sheet | seeds: landed UploadCorrupted 74 |
+sheet | seeds: landed TornWrite 26 |
+sheet | seeds: landed LostFsync 9 |
 sheet | seeds: landed DiskError 1 |
-sheet | seeds: landed DiskFull 398 |
+sheet | seeds: landed DiskFull 342 |
 sheet | seeds: landed DiskCorrupted 0 |
-sheet | seeds: landed ClockSkew 13 |
+sheet | seeds: landed ClockSkew 18 |
 sheet | seeds: landed AskAnswerLost 0 |
 sheet | seeds: landed RollingUpgrade 0 |
-sheet | seeds: landed StoreRequestTimedOut 54 |
-sheet | seeds: landed DiskReadsFail 7 |
+sheet | seeds: landed StoreRequestTimedOut 56 |
+sheet | seeds: landed DiskReadsFail 9 |
 sheet | seeds: landed StoreConflict 0 |
-sheet | seeds: landed HandlerStalled 20 |
-sheet | seeds: landed SlowStore 4 |
-sheet | seeds: landed SlowNetwork 3 |
+sheet | seeds: landed HandlerStalled 24 |
+sheet | seeds: landed SlowStore 3 |
+sheet | seeds: landed SlowNetwork 1 |
 sheet | seeds: landed ListingsFail 0 |
 sheet | seeds: landed DestinationsSlow 0 |
 sheet | seeds: seeds end |
@@ -240,5 +240,5 @@ sheet ## What checks off the admission path found
 sheet Guided search (S-VERIFY-04): has not run.
 sheet Surviving mutants (S-VERIFY-10): has not run.
 published None.
-stored 00000000000000130000000000000001000000000000000443617264000000000000000300000000000000067374617475730a00000000000000030000000000000004446f6e650000000000000000044c6174650000000000000000044f70656e00000000000000000000000000000000046e6f746502000000000000000000000000000000056c61746573010000000000000000000000000000000673746174757300000000000000000000000000000000000000000000000000000000000000000300000000000000086272696e675f696e000000000000000443617264030000000000000005000000000000000a656e74657265645f61740300000000000000000866697273745f617403000000000000000004696e746f020000000000000000076c6173745f6174030000000000000000046e6f7465020000000000000000010d0100000000000000020c02050000000000000004696e746f000200000000000000046f70656e0c02050000000000000004696e746f00020000000000000004646f6e65000000000000001d41206361726420636f6d657320696e206f70656e206f7220646f6e652e0000000000000003000000000000000000056c617465730001000000000000000000000000000000000000046e6f74650500000000000000046e6f7465000000000000000000067374617475730e0c02050000000000000004696e746f00020000000000000004646f6e65130000000000000004446f6e65001300000000000000044f70656e0000000000000000000000000000000000000666696e69736800000000000000044361726401000000000000000200000000000000044f70656e00000000000000044c61746500000000000000000000000000000000000000000000000100000000000000000006737461747573130000000000000004446f6e65000000000000000000000000000000000000046c61746500000000000000044361726401000000000000000100000000000000044f70656e000000000000000000000000000000010701000000000000002341206361726420676f6573206c617465206f6e6c79206279206974732074696d65722e0000000000000002000000000000000000056c617465730c04090200000000000000044361726400000000000000056c61746573000100000000000000000101000000000000000000067374617475731300000000000000044c61746500000000000000000000000000000000000000000000000000000100000000000000086c6174656e6573730000000000000004436172640200000000000000044f70656e0004000000000000000002ea6000000000000000046c617465000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000443617264000000000000000300000000000000086272696e675f696e000000000000000666696e69736800000000000000046c617465000000000100000000000000044361726400000000000000000000
+stored 00000000000000150000000000000001000000000000000443617264000000000000000300000000000000067374617475730a00000000000000030000000000000004446f6e650000000000000000044c6174650000000000000000044f70656e00000000000000000000000000000000046e6f746502000000000000000000000000000000056c61746573010000000000000000000000000000000673746174757300000000000000000000000000000000000000000000000000000000000000000300000000000000086272696e675f696e000000000000000443617264030000000000000005000000000000000a656e74657265645f61740300000000000000000866697273745f617403000000000000000004696e746f020000000000000000076c6173745f6174030000000000000000046e6f7465020000000000000000010d0100000000000000020c02050000000000000004696e746f000200000000000000046f70656e0c02050000000000000004696e746f00020000000000000004646f6e65000000000000001d41206361726420636f6d657320696e206f70656e206f7220646f6e652e0000000000000003000000000000000000056c617465730001000000000000000000000000000000000000046e6f74650500000000000000046e6f7465000000000000000000067374617475730e0c02050000000000000004696e746f00020000000000000004646f6e65130000000000000004446f6e65001300000000000000044f70656e0000000000000000000000000000000000000666696e69736800000000000000044361726401000000000000000200000000000000044f70656e00000000000000044c61746500000000000000000000000000000000000000000000000100000000000000000006737461747573130000000000000004446f6e65000000000000000000000000000000000000046c61746500000000000000044361726401000000000000000100000000000000044f70656e000000000000000000000000000000010701000000000000002341206361726420676f6573206c617465206f6e6c79206279206974732074696d65722e0000000000000002000000000000000000056c617465730c04090200000000000000044361726400000000000000056c61746573000100000000000000000101000000000000000000067374617475731300000000000000044c61746500000000000000000000000000000000000000000000000000000100000000000000086c6174656e6573730000000000000004436172640200000000000000044f70656e0004000000000000000002ea6000000000000000046c617465000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000443617264000000000000000300000000000000086272696e675f696e000000000000000666696e69736800000000000000046c617465000000000100000000000000044361726400000000000000000000
 end

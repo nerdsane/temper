@@ -210,10 +210,18 @@ impl Node {
     pub fn step(&mut self, now: Now, input: Input) -> Vec<Output> {
         let work = match input {
             Input::Owner(event) => vec![Work::Owner(event)],
-            Input::Timer => vec![
-                Work::Owner(OwnerEvent::Timer),
-                Work::Storage(StorageEvent::Timer),
-            ],
+            // Ownership looks first, and what it decides (a stop, an actor lost) reaches storage before storage's own
+            // look, so storage sends nothing for a node or actor ownership has just let go.
+            Input::Timer => {
+                let mut out = vec![];
+                let mut work = VecDeque::new();
+                for effect in self.ownership.step(now, OwnerEvent::Timer) {
+                    self.owner_effect(effect, &mut work, &mut out);
+                }
+                work.push_back(Work::Storage(StorageEvent::Timer));
+                out.extend(self.pump(now, work.into()));
+                return out;
+            }
             Input::Completed(IoId::Core(id), r) => {
                 vec![Work::Owner(OwnerEvent::Completed(id, r))]
             }
@@ -292,6 +300,9 @@ impl Node {
             return Err("the actor has work outstanding".into());
         }
         let mut out = self.pump(now, vec![Work::Storage(StorageEvent::Closing(a.clone()))]);
+        if self.storage.may_finish_closing(a) {
+            return Ok(out);
+        }
         let (txid, snapshot) = self
             .next_file(a, true)
             .ok_or("this activation is not loaded")?;
@@ -373,6 +384,7 @@ impl Node {
             | OwnerEffect::Release { .. }
             | OwnerEffect::GaveUp { .. }
             | OwnerEffect::Rechecked { .. }
+            | OwnerEffect::CheckAskedAgain { .. }
             | OwnerEffect::Lost(_) => {}
         }
         out.push(Output::Owner(effect));

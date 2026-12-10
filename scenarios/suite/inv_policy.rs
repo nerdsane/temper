@@ -151,6 +151,8 @@ enum Holding {
     Any,
     Holds(&'static str),
     Lacks(&'static str),
+    /// Holds neither of two roles: what the default deny leaves of actions each of two roles' statements permits.
+    LacksBoth(&'static str, &'static str),
     /// An agent known to be of this kind (`Who::AgentOfKind`'s permit).
     OfKind(&'static str),
     /// Any caller not known to be an agent of this kind: of another kind, or of none.
@@ -212,6 +214,7 @@ impl Holding {
             Self::Any => true,
             Self::Holds(role) => roles.contains(role),
             Self::Lacks(role) => !roles.contains(role),
+            Self::LacksBoth(one, other) => !roles.contains(one) && !roles.contains(other),
             Self::OfKind(named) => kind.is_some_and(|kind| kind.as_str() == named),
             Self::NotOfKind(named) => !kind.is_some_and(|kind| kind.as_str() == named),
         }
@@ -219,7 +222,7 @@ impl Holding {
 
     /// Whether this row turns on the caller's roles, which only grants give.
     fn reads_roles(self) -> bool {
-        matches!(self, Self::Holds(_) | Self::Lacks(_))
+        matches!(self, Self::Holds(_) | Self::Lacks(_) | Self::LacksBoth(..))
     }
 }
 
@@ -377,6 +380,15 @@ const HELD_FIRST: Table = Table {
     ],
 };
 
+/// The converting counter (`apps::held_converted`, scenarios/converters): held-first's counter with a field and a
+/// converter added, its moves, guards and statements of moves as they were and a statement of reads after them, which
+/// judges no move, so its table is held-first's.
+const HELD_CONVERTED: Table = Table {
+    name: "held-converted",
+    loaded: apps::held_converted,
+    ..HELD_FIRST
+};
+
 /// The cards brought in from a V1 app's moves.
 const CARRIED_MOVES: &[&str] = &["bring_in", "finish", "late"];
 /// The cards' one statement of moves, in `apps/carried.qnt`'s module `carried` (its second is of reads).
@@ -442,6 +454,273 @@ const CARRIED: Table = Table {
     guards: &[
         ("bring_in", "A card comes in open or done."),
         ("late", "A card goes late only by its timer."),
+    ],
+};
+
+/// The cards that keep people (scenarios/migrate's `a_v1_apps_people_come_in_by_subject`): the carried cards with who
+/// last moved each in V1 (`last_by`) and who finished it (`finished_by`), whose finish only a holder of the role
+/// `member` makes, and which only the person a sign names signs. Its loader makes the bundle that scenario installs by the same edit of the cards' text (the suite names
+/// none of the scenarios' code, checks/dst-guards): a bundle the edit no longer makes is one no table here holds, which
+/// breaks the run rather than passing unjudged.
+const PEOPLED_MOVES: &[&str] = &["bring_in", "late", "sign"];
+const PEOPLED_FINISH: &[&str] = &["finish"];
+const PEOPLED_STATEMENT: &str =
+    "peopled's second statement: Permit CallerPerson MovesOf Card [bring_in, late, sign] when Always";
+const PEOPLED_FINISH_STATEMENT: &str =
+    "peopled's first statement: Permit HasRole(member) MovesOf Card [finish] when Always";
+const PEOPLED_FINISH_LACKS: &str =
+    "no statement permits finish but to a holder of the member role (S-POLICY-01's default deny)";
+
+fn peopled_cards() -> Result<Loaded, String> {
+    peopled_cards_and(&[])
+}
+
+/// The cards that keep people, which their people may also propose and deploy versions of (scenarios/migrate's
+/// `a_retry_naming_a_person_by_subject_gets_its_first_receipt`), by the same edit as that scenario's.
+fn retried_cards() -> Result<Loaded, String> {
+    peopled_cards_and(&[RETRIED_CHANGES])
+}
+
+/// Those cards' later version, whose import takes no `last_by` and keeps the importer.
+fn retried_later_cards() -> Result<Loaded, String> {
+    peopled_cards_and(&[
+        RETRIED_CHANGES,
+        (
+            ", entered_at: Time, last_by: User, first_by: Opt[User] }",
+            ", entered_at: Time, first_by: Opt[User] }",
+        ),
+        ("lates: 0, last_by: i.last_by,", "lates: 0, last_by: acting_for(c),"),
+    ])
+}
+
+/// The statements that let the cards' people propose and deploy a version of them, which the policy holds for no move.
+const RETRIED_CHANGES: (&str, &str) = (
+    "what: MovesOf({ record: \"Card\", moves: [\"finish\"] }), when: Always },",
+    "what: MovesOf({ record: \"Card\", moves: [\"finish\"] }), when: Always },\n    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppPropose), when: Always },\n    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppDeploy), when: Always },",
+);
+
+fn peopled_cards_and(more: &[(&str, &str)]) -> Result<Loaded, String> {
+    let edits: [(&str, &str); 9] = [
+        (
+            "  type Msg = NoMsgs",
+            "  type Msg = NoMsgs\n  type SignIn = { by: User }",
+        ),
+        (
+            "    { name: \"late\", from: Statuses([Open]) },",
+            "    { name: \"late\", from: Statuses([Open]) },\n    { name: \"sign\", from: Statuses([Open, Late]) },",
+        ),
+        (
+            "  pure def late_guard(",
+            "  pure def sign_guard(t: Row, i: SignIn, c: Ctx): bool = require(i.by == acting_for(c), \"Only the person it names signs a card.\")\n  pure def sign_apply(t: Row, i: SignIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, last_by: i.by }, follow: [] }\n  pure def late_guard(",
+        ),
+        (
+            "type Row = { status: CardStatus, note: str, lates: int }",
+            "type Row = { status: CardStatus, note: str, lates: int, last_by: User, first_by: Opt[User], finished_by: Opt[User] }",
+        ),
+        (
+            "type BringInIn = { into: str, note: str, first_at: Time, last_at: Time, entered_at: Time }",
+            "type BringInIn = { into: str, note: str, first_at: Time, last_at: Time, entered_at: Time, last_by: User, first_by: Opt[User] }",
+        ),
+        (
+            "next: { status: if (i.into == \"done\") Done else Open, note: i.note, lates: 0 },",
+            "next: { status: if (i.into == \"done\") Done else Open, note: i.note, lates: 0, last_by: i.last_by, first_by: i.first_by, finished_by: None },",
+        ),
+        (
+            "{ next: { ...t, status: Done }, follow: [] }",
+            "{ next: { ...t, status: Done, finished_by: Some(acting_for(c)) }, follow: [] }",
+        ),
+        (
+            "what: MovesOf({ record: \"Card\", moves: [\"bring_in\", \"finish\", \"late\"] }),",
+            "what: MovesOf({ record: \"Card\", moves: [\"bring_in\", \"late\", \"sign\"] }),",
+        ),
+        (
+            "  pure val statements: List[Statement] = [",
+            "  pure val roles: List[str] = [\"member\"]\n  pure val statements: List[Statement] = [\n    { decide: Permit, who: HasRole(\"member\"), what: MovesOf({ record: \"Card\", moves: [\"finish\"] }), when: Always },",
+        ),
+    ];
+    apps::edited(
+        ("carried.qnt", include_str!("apps/carried.qnt"), &apps::carried()?),
+        |text| {
+            let mut edited = text.to_owned();
+            for &(from, to) in edits.iter().chain(more) {
+                if !edited.contains(from) {
+                    return None;
+                }
+                edited = edited.replacen(from, to, 1);
+            }
+            Some(edited)
+        },
+    )
+}
+
+/// The retried cards and their later version: the people cards' moves, decided as theirs are.
+const RETRIED: Table = Table {
+    name: "retried",
+    loaded: retried_cards,
+    ..PEOPLED
+};
+const RETRIED_LATER: Table = Table {
+    name: "retried-later",
+    loaded: retried_later_cards,
+    ..PEOPLED
+};
+
+const PEOPLED: Table = Table {
+    name: "peopled",
+    loaded: peopled_cards,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: PEOPLED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: PEOPLED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: PEOPLED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: PEOPLED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: PEOPLED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_FINISH_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PEOPLED_FINISH_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_FINISH_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PEOPLED_FINISH_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_FINISH_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PEOPLED_FINISH_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_FINISH_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PEOPLED_FINISH_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PEOPLED_FINISH_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("member"),
+            actions: PEOPLED_FINISH,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PEOPLED_FINISH_LACKS,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: PEOPLED_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: PEOPLED_FINISH,
+            by: PassBy::Role("member"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("bring_in", "A card comes in open or done."),
+        ("late", "A card goes late only by its timer."),
+        ("sign", "Only the person it names signs a card."),
     ],
 };
 
@@ -811,6 +1090,14 @@ const PAGER: Table = Table {
         ("call_failed", ONLY_THE_ANSWER),
         ("call_refused", ONLY_THE_ANSWER),
     ],
+};
+
+/// The pager whose door waits longer (scenarios/migrate/originates.rs' paused run): the pager's statements, its own
+/// bundle.
+const PAGER_WAITING_LONGER: Table = Table {
+    name: "pager waiting longer",
+    loaded: apps::pager_waiting_longer,
+    ..PAGER
 };
 
 /// The keyed app's job's moves.
@@ -1290,6 +1577,79 @@ const WAITS: Table = Table {
         },
     ],
     guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
+/// The webhooks app's one move (`scenarios/suite/apps/webhooks.qnt`): only hooks make it.
+const WEBHOOK_MOVES: &[&str] = &["record"];
+const WEBHOOKS_HOOK_STATEMENT: &str =
+    "webhooks' second statement: Permit CallerHook MovesOf HookEvent [record] when Always";
+
+/// The webhooks app (`scenarios/suite/apps/webhooks.qnt`).
+const WEBHOOKS: Table = Table {
+    name: "webhooks",
+    loaded: apps::webhooks,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PERSON_NOTE,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WEBHOOK_MOVES,
+            record: "HookEvent",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WEBHOOKS_HOOK_STATEMENT,
+        },
+    ],
+    passes: &[Passes {
+        actions: WEBHOOK_MOVES,
+        by: PassBy::Kind(CallerKind::Hook),
+        on_condition: false,
+    }],
+    guards: &[],
 };
 
 /// The belfry's tower's moves and its bells' (`scenarios/suite/apps/belfry.qnt`); a bell's `ring` is its toll's fire.
@@ -2098,8 +2458,8 @@ fn noted_waits() -> Result<Loaded, String> {
              or_else(i.tag, \"untagged\") }},\n    follow: [],\n  }}\n  {POKE}"
         );
         let route = format!(
-            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
-             key: \"token_key\",\n      header: \"x-hook-token\",\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
+            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      middleware: \"token_verify\",\n      \
+             params: [{{ name: \"header\", value: \"x-hook-token\" }}],\n      keys: [\"token_key\"],\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
              id: FromBody(\"/id\"), inputs: [{{ field: \"label\", part: FromBody(\"/label\") }}, {{ field: \"tag\", \
              part: FromBody(\"/tag\") }}] }}],\n    }}),"
         );
@@ -2574,30 +2934,1371 @@ const ALBUM: Table = Table {
     ..FILER
 };
 
+/// The large filer scenarios/files/stream.rs installs, by apps' large_filer: the filer with Doc's limit removed and
+/// Note's raised to 256 KiB; its moves and policy are the filer's, so the filer's rows hold.
+const LARGE_FILER: Table = Table {
+    name: "large_filer",
+    loaded: apps::large_filer,
+    ..FILER
+};
+
+/// The filer bringing in's doc moves, and its first statement of moves, in its module `filer` as apps'
+/// filer_bringing_in edits it.
+const ATTACH_AND_BRING_IN: &[&str] = &["attach", "bring_in"];
+const FILER_BRINGING_IN_ATTACH: &str =
+    "filer bringing in's first statement: Permit CallerPerson MovesOf Doc [attach, bring_in] when Always";
+
+/// The filer bringing in (scenarios/files/imported.rs, by apps' filer_bringing_in): the filer with an import on its doc,
+/// `bring_in`, which takes the doc's file as stored bytes beside the times it carries, any person's as `attach` is
+/// (task t-v2-blobs U1).
+const FILER_BRINGING_IN: Table = Table {
+    name: "filer_bringing_in",
+    loaded: apps::filer_bringing_in,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: ATTACH_AND_BRING_IN,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FILER_BRINGING_IN_ATTACH,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: ATTACH_AND_BRING_IN,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: ATTACH_AND_BRING_IN,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: ATTACH_AND_BRING_IN,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: ATTACH_AND_BRING_IN,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FILER_KEEP,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: ATTACH_AND_BRING_IN,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: KEEP,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+    ],
+    guards: &[],
+};
+
+/// The shelves' one move: a book is put, and never moved again.
+const BOOK_MOVES: &[&str] = &["put"];
+/// The shelves' one statement of moves, the same in each of their three versions (their others are of reads, which no
+/// move is, and of changes of the app).
+const SHELVES_STATEMENT: &str = "the shelves' first statement: Permit CallerPerson MovesOf Book [put] when Always";
+
+/// The shelves' first version (`apps/shelves.qnt`), which a version adds a field to.
+const SHELVES: Table = Table {
+    name: "shelves",
+    loaded: apps::shelves,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: SHELVES_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: BOOK_MOVES,
+            record: "Book",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[Passes {
+        actions: BOOK_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[("put", "A book has a title.")],
+};
+
+/// The shelves' second version, whose books gain a grade that starts at 7: its moves' policy and guards are the
+/// first's.
+const SHELVES_GRADED: Table = Table {
+    name: "graded shelves",
+    loaded: apps::shelves_graded,
+    ..SHELVES
+};
+
+/// The shelves' third version, whose grade starts at 9: its moves' policy and guards are the first's.
+const SHELVES_REGRADED: Table = Table {
+    name: "regraded shelves",
+    loaded: apps::shelves_regraded,
+    ..SHELVES
+};
+
+/// The shelves with worth, whose books gain a worth with no initial value: its moves' policy and guards are the first's.
+const SHELVES_WORTH: Table = Table {
+    name: "shelves with worth",
+    loaded: apps::shelves_worth,
+    ..SHELVES
+};
+
+/// held-first.qnt with a statement that lets its person read its counters (`apps::held_first_read`), which the older
+/// life's late-write scenario deploys: its moves' table is held-first's, as a read is no move.
+const HELD_FIRST_READ: Table = Table {
+    name: "held-first-read",
+    loaded: apps::held_first_read,
+    ..HELD_FIRST
+};
+
+/// The founders' moves, each of which a holder of the role `owner` makes: a paper's, and a Founder's, whose give or
+/// take of the role founder goes on by its outcome's path (`scenarios/suite/apps/founders.qnt`).
+const FOUNDERS_PAPER: &[&str] = &["write", "tear"];
+const FOUNDERS_MOVES: &[&str] = &["add", "given", "remove", "taken", "restore", "turned"];
+/// Of a Founder's moves, those a holder of the role `nominator` may make too (scenarios/roles_refused), and those only an
+/// owner may; and a Seat's, each an owner's (scenarios/roles_in_order).
+const FOUNDERS_NOMINATED: &[&str] = &["add", "given", "turned"];
+const FOUNDERS_OWNED: &[&str] = &["remove", "taken", "restore"];
+const FOUNDERS_SEAT: &[&str] = &["seat", "unseat", "reseat", "settled", "missed"];
+/// The founders' statements of moves, in `founders.qnt`'s module `founders` (its others are of reads, which no move is,
+/// and of changes of the app), and what its default deny leaves.
+const FOUNDERS_PAPER_STATEMENT: &str =
+    "founders' first statement: Permit HasRole(owner) MovesOf Paper [write, tear] when Always";
+const FOUNDERS_FOUNDER_STATEMENT: &str = "founders' fourth statement: Permit HasRole(owner) MovesOf Founder [add, given, \
+     remove, taken, restore, turned] when Always";
+const FOUNDERS_LACKS: &str = "no statement permits a founders' move but to a holder of the owner role (S-POLICY-01's \
+     default deny)";
+const FOUNDERS_NOMINATOR_STATEMENT: &str =
+    "founders' eighth statement: Permit HasRole(nominator) MovesOf Founder [add, given, turned] when Always";
+const FOUNDERS_NOMINATED_LACKS: &str = "no statement permits a Founder's add, given or turned but to a holder of the \
+     owner or the nominator role (S-POLICY-01's default deny)";
+const FOUNDERS_SEAT_STATEMENT: &str = "founders' tenth statement: Permit HasRole(owner) MovesOf Seat [seat, unseat, \
+     reseat, settled, missed] when Always";
+
+/// The founders roles_from_records' a_role_follows_its_record installs, by apps' founders: every move of theirs turns on
+/// the role `owner`, which the platform's grant gives, as the guarded counter's stop turns on `stopper`, and a Founder's
+/// add, given and turned on `nominator` too, which an owner gives (scenarios/roles_refused). The role founder a
+/// Founder's or a Seat's follow-on gives lets its holder read papers, and no move, so no row here turns on it. Why it is
+/// here: a bundle with no table breaks policy_holds on its first move (t-v2-b6-roles-from-records).
+const FOUNDERS: Table = Table {
+    name: "founders",
+    loaded: apps::founders,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_PAPER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_PAPER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_PAPER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_PAPER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_PAPER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_PAPER,
+            record: "Paper",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_NOMINATOR_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::LacksBoth("owner", "nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_NOMINATED_LACKS,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_NOMINATOR_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::LacksBoth("owner", "nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_NOMINATED_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_NOMINATOR_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::LacksBoth("owner", "nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_NOMINATED_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_NOMINATOR_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::LacksBoth("owner", "nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_NOMINATED_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_NOMINATOR_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::LacksBoth("owner", "nominator"),
+            actions: FOUNDERS_NOMINATED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_NOMINATED_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_FOUNDER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_OWNED,
+            record: "Founder",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_SEAT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_SEAT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_SEAT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_SEAT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FOUNDERS_SEAT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("owner"),
+            actions: FOUNDERS_SEAT,
+            record: "Seat",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: FOUNDERS_LACKS,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: FOUNDERS_PAPER,
+            by: PassBy::Role("owner"),
+            on_condition: false,
+        },
+        Passes {
+            actions: FOUNDERS_MOVES,
+            by: PassBy::Role("owner"),
+            on_condition: false,
+        },
+        Passes {
+            actions: FOUNDERS_NOMINATED,
+            by: PassBy::Role("nominator"),
+            on_condition: false,
+        },
+        Passes {
+            actions: FOUNDERS_SEAT,
+            by: PassBy::Role("owner"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("given", "A founder holds the role by how its give ended."),
+        ("taken", "A founder is gone by how its take ended."),
+        ("turned", "A founder turns by how its grant's change ended."),
+        ("settled", "A seat's change settles by how it ended."),
+        ("missed", "A seat's change misses by how it ended."),
+    ],
+};
+
+/// The crew (scenarios/agent_cap's an_agent_moves_only_by_the_roles_it_was_hired_for), by apps' crew: the guarded
+/// counter whose start only a person makes, whose bump a holder of `bumper` makes and whose stop a holder of `stopper`,
+/// and whose counters a holder of `watcher` reads. Its rows are what its text says to a caller holding its person's
+/// roles. An agent hired for fewer is refused more, which its credential says (S-AUTH-08) and no table does, so only
+/// that run judges it, by what each agent is told; a move a capped agent commits is one its person's roles permit, so
+/// these rows hold of it too.
+const CREW_START: &[&str] = &["start"];
+const CREW_BUMP: &[&str] = &["bump"];
+const CREW_STOP: &[&str] = &["stop"];
+const CREW_START_STATEMENT: &str = "crew's first statement: Permit CallerPerson MovesOf Counter [start] when Always";
+const CREW_BUMP_STATEMENT: &str = "crew's second statement: Permit HasRole(bumper) MovesOf Counter [bump] when Always";
+const CREW_STOP_STATEMENT: &str = "crew's third statement: Permit HasRole(stopper) MovesOf Counter [stop] when Always";
+const CREW_BUMP_LACKS: &str =
+    "no statement permits bump but to a holder of the bumper role (S-POLICY-01's default deny)";
+const CREW_STOP_LACKS: &str =
+    "no statement permits stop but to a holder of the stopper role (S-POLICY-01's default deny)";
+
+const CREW: Table = Table {
+    name: "crew",
+    loaded: apps::crew,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_START_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_BUMP_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_BUMP_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_BUMP_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_BUMP_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("bumper"),
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_BUMP_LACKS,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CREW_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("stopper"),
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: CREW_STOP_LACKS,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: CREW_START,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: CREW_BUMP,
+            by: PassBy::Role("bumper"),
+            on_condition: false,
+        },
+        Passes {
+            actions: CREW_STOP,
+            by: PassBy::Role("stopper"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
+};
+
+/// The plain counter (scenarios/agent_cap's an_agent_moves_only_by_the_roles_it_was_hired_for), by apps' plain: the
+/// guarded counter with no roles, whose start a person or an agent of the kind `fixer` makes, whose bump a person or
+/// any agent acting for one makes, and whose stop no one does. Its rows are what its text says to an uncapped caller:
+/// a capped one is refused the bump, which its credential says (S-AUTH-08) and no table does, and that run only asks
+/// it, by `POST /api/authorize`, which no table judges.
+const PLAIN_START_STATEMENT: &str =
+    "plain's first statement: Permit CallerPerson MovesOf Counter [start, bump] when Always";
+const PLAIN_FIXER_STATEMENT: &str =
+    "plain's second statement: Permit CallerAgentOfKind(fixer) MovesOf Counter [start] when Always";
+const PLAIN_AGENT_BUMP_STATEMENT: &str =
+    "plain's third statement: Permit CallerAgent MovesOf Counter [bump] when Always";
+const PLAIN_NO_STOP: &str = "no statement permits stop (S-POLICY-01's default deny)";
+
+const PLAIN: Table = Table {
+    name: "plain",
+    loaded: apps::plain,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PLAIN_START_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::OfKind("fixer"),
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PLAIN_FIXER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::NotOfKind("fixer"),
+            actions: CREW_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: KINDS_NOT_FIXER,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: CREW_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PLAIN_AGENT_BUMP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PLAIN_NO_STOP,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PLAIN_NO_STOP,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PLAIN_NO_STOP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PLAIN_NO_STOP,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: CREW_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: PLAIN_NO_STOP,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: GUARDED_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: CREW_START,
+            by: PassBy::AgentOfKind("fixer"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
+};
+
+/// The standing app's moves (`scenarios/upgrade_standing/standing.qnt`), each of which any person makes: a Giver's,
+/// a Caller's and a Clock's, each of whose gives of the role founder goes on by its outcome's path.
+const STANDING_GIVER: &[&str] = &["add", "given", "turned"];
+const STANDING_CALLER: &[&str] = &[
+    "ask",
+    "told",
+    "tell_failed",
+    "tell_unknown",
+    "tell_refused",
+    "given",
+    "turned",
+];
+const STANDING_CLOCK: &[&str] = &["wind", "fire", "given", "turned"];
+/// The standing app's three statements of moves, in `standing.qnt`'s module `standing` (its others are of reads, which
+/// no move is, and of a change of the app).
+const STANDING_GIVER_STATEMENT: &str =
+    "standing's first statement: Permit CallerPerson MovesOf Giver [add, given, turned] when Always";
+const STANDING_CALLER_STATEMENT: &str =
+    "standing's third statement: Permit CallerPerson MovesOf Caller [ask, told, tell_*, given, turned] when Always";
+const STANDING_CLOCK_STATEMENT: &str =
+    "standing's fifth statement: Permit CallerPerson MovesOf Clock [wind, fire, given, turned] when Always";
+
+/// The standing app scenarios/upgrade_standing's freezes hold, as `edited` makes it over the guarded counter's record:
+/// every move of its is any person's, as the filer's are, so a move a frozen row holds is judged without the grants
+/// given before the upgrade, which a run started from the freeze never sent; only its grants turn on the role `owner`.
+/// Why it is here: a bundle with no table breaks policy_holds on its first move (t-v2-b6-roles-from-records, the lead's
+/// ruling F1).
+const STANDING: Table = Table {
+    name: "standing",
+    loaded: standing,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: STANDING_GIVER,
+            record: "Giver",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: STANDING_GIVER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: STANDING_GIVER,
+            record: "Giver",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: STANDING_GIVER,
+            record: "Giver",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: STANDING_GIVER,
+            record: "Giver",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: STANDING_GIVER,
+            record: "Giver",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: STANDING_CALLER,
+            record: "Caller",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: STANDING_CALLER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: STANDING_CALLER,
+            record: "Caller",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: STANDING_CALLER,
+            record: "Caller",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: STANDING_CALLER,
+            record: "Caller",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: STANDING_CALLER,
+            record: "Caller",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: STANDING_CLOCK,
+            record: "Clock",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: STANDING_CLOCK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: STANDING_CLOCK,
+            record: "Clock",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: STANDING_CLOCK,
+            record: "Clock",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: STANDING_CLOCK,
+            record: "Clock",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: STANDING_CLOCK,
+            record: "Clock",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: STANDING_GIVER,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: STANDING_CALLER,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: STANDING_CLOCK,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("given", "A give ends by how it ended."),
+        ("turned", "A give ends by how it ended."),
+        ("told", "Only the call's end gives."),
+        ("tell_failed", "Only the call's end gives."),
+        ("tell_unknown", "Only the call's end gives."),
+        ("tell_refused", "Only the call's end gives."),
+        ("fire", "A clock fires only by its timer."),
+    ],
+};
+
+/// The standing app (`scenarios/upgrade_standing/standing.qnt`) through the one generator and the one loader, under
+/// the guarded counter's record as admission journals it, as `apps::edited` makes one.
+fn standing() -> Result<Loaded, String> {
+    apps::edited(("standing.qnt", STANDING_APP, &apps::guarded()?), |text| {
+        Some(text.to_owned())
+    })
+}
+const STANDING_APP: &str = include_str!("../upgrade_standing/standing.qnt");
+
 /// Every fixture bundle's table.
-// Both sides of train 1b added a table (OWNED, JOTS), B1 added PENS, t-v2-blob-bytes ALBUM, and hook-optional NOTED;
-// the count is 20.
-const TABLES: [&Table; 20] = [
+// Both sides of train 1b added a table (OWNED, JOTS), B1 added PENS, t-v2-blob-bytes ALBUM, hook-optional NOTED,
+// t-v2-evolve-never-scans-actors HELD_FIRST_READ, t-v2-index-copies-converted-fields HELD_CONVERTED, and
+// t-v2-index-copies-default-at-read the shelves' three, t-v2-subject-inputs PEOPLED, and t-v2-b6-roles-from-records
+// FOUNDERS, and its upgrade proof STANDING, and t-v2-credential-caps-agent-moves CREW and PLAIN, and
+// t-v2-retry-receipt-across-nodes RETRIED and RETRIED_LATER, and t-v2-list-decides-per-record SHELVES_WORTH, and
+// t-v2-blobs FILER_BRINGING_IN, and t-v2-held-app-originates-nothing PAGER_WAITING_LONGER, and
+// t-v2-door-middleware WEBHOOKS, and t-v2-blob-upload-streams LARGE_FILER; the count is 37.
+const TABLES: [&Table; 37] = [
     &COUNTER,
     &RELAY,
     &PAGER,
+    &PAGER_WAITING_LONGER,
     &LEDGER,
     &GUARDED,
     &WAITS,
+    &WEBHOOKS,
     &KEYED,
     &TELLER,
     &FILER,
     &CARRIED,
+    &PEOPLED,
     &KINDS,
     &NOTES,
     &TEXTS,
     &HELD_FIRST,
+    &HELD_FIRST_READ,
     &JOTS,
     &BELFRY,
     &OWNED,
     &PENS,
     &ALBUM,
     &NOTED,
+    &HELD_CONVERTED,
+    &SHELVES,
+    &SHELVES_GRADED,
+    &SHELVES_REGRADED,
+    &SHELVES_WORTH,
+    &FOUNDERS,
+    &STANDING,
+    &CREW,
+    &PLAIN,
+    &RETRIED,
+    &RETRIED_LATER,
+    &FILER_BRINGING_IN,
+    &LARGE_FILER,
 ];
 
 /// A table, with the bundle the storm loads it as.

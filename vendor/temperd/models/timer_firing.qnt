@@ -11,13 +11,15 @@ module timer_firing {
   pure val MAILBOX_LIMIT = 2
   pure val BACKOFF = 1
 
-  // gen numbers one setting of a timer. given and fails are ghost fields used by properties.
-  type Row = { gen: int, deadline: int, retries: int, attempt: int, given: int, fails: int, failedAt: int }
-  // The ghost sets are saved with the table, so a crash undoes them with it.
+  // gen numbers one setting of a timer. given and fails are ghost fields used by properties. A row that
+  // gaveUp has spent its retries, and its next run tells the actor so.
+  type Row = { gen: int, deadline: int, retries: int, attempt: int, given: int, fails: int, failedAt: int, gaveUp: bool }
+  // The ghost sets are saved with the table, so a crash undoes them with it. heard holds the settings
+  // whose give-up run committed.
   type Table = { rows: int -> Row, everSet: Set[int], fired: Set[int], cancelled: Set[int], replaced: Set[int],
-    gaveUp: Set[int], failedWrites: Set[int] }
+    gaveUp: Set[int], heard: Set[int], failedWrites: Set[int] }
   type Running = { kind: str, name: int, gen: int, deadline: int, startedAt: int, earlierWaiting: bool,
-    rowExisted: bool, firedBefore: bool, attempt: int, wrote: bool, previous: Set[int], earlyRetry: bool }
+    rowExisted: bool, firedBefore: bool, attempt: int, wrote: bool, previous: Set[int], earlyRetry: bool, giveUp: bool }
   type State = {
     clock: int,
     // saved is committed, txn is the running handler's uncommitted copy, stored survives a crash.
@@ -35,11 +37,11 @@ module timer_firing {
   }
   var s: State
 
-  pure val noRow: Row = { gen: 0, deadline: 0, retries: 0, attempt: 0, given: 0, fails: 0, failedAt: 0 }
+  pure val noRow: Row = { gen: 0, deadline: 0, retries: 0, attempt: 0, given: 0, fails: 0, failedAt: 0, gaveUp: false }
   pure val emptyTable: Table = { rows: NAMES.mapBy(_ => noRow), everSet: Set(), fired: Set(), cancelled: Set(),
-    replaced: Set(), gaveUp: Set(), failedWrites: Set() }
+    replaced: Set(), gaveUp: Set(), heard: Set(), failedWrites: Set() }
   pure val noRun: Running = { kind: "none", name: 0, gen: 0, deadline: 0, startedAt: 0, earlierWaiting: false,
-    rowExisted: false, firedBefore: false, attempt: 0, wrote: false, previous: Set(), earlyRetry: false }
+    rowExisted: false, firedBefore: false, attempt: 0, wrote: false, previous: Set(), earlyRetry: false, giveUp: false }
   pure val initial: State = { clock: 0, saved: emptyTable, txn: emptyTable, stored: emptyTable, started: Set(), repeats: 0, hint: 0, mailbox: [], cur: noRun,
     last: "none", timerStreak: 0, messageStreak: 0, awaitingRetry: Set(), nextGen: 1, sent: Set(), mut: "NONE" }
   action init = s' = initial
@@ -52,6 +54,7 @@ module timer_firing {
   action init_SPEND_AT_START = s' = { ...initial, mut: "SPEND_AT_START" }
   action init_NO_RETRY_SPEND = s' = { ...initial, mut: "NO_RETRY_SPEND" }
   action init_RETRY_FOREVER = s' = { ...initial, mut: "RETRY_FOREVER" }
+  action init_DELETE_ON_GIVE_UP = s' = { ...initial, mut: "DELETE_ON_GIVE_UP" }
   action init_RETRY_NOT_FIRST = s' = { ...initial, mut: "RETRY_NOT_FIRST" }
   action init_NO_BACKOFF = s' = { ...initial, mut: "NO_BACKOFF" }
   action init_KEEP_FAILED_WRITES = s' = { ...initial, mut: "KEEP_FAILED_WRITES" }
@@ -113,7 +116,7 @@ module timer_firing {
           earlierWaiting: firstDue(s.saved, s.clock) != 0 and r.gen != 0
             and s.saved.rows.get(firstDue(s.saved, s.clock)).deadline < r.deadline,
           rowExisted: r.gen != 0, firedBefore: s.stored.fired.contains(r.gen),
-          attempt: r.attempt, wrote: false, previous: Set(), earlyRetry: s.awaitingRetry.contains(k) },
+          attempt: r.attempt, wrote: false, previous: Set(), earlyRetry: s.awaitingRetry.contains(k), giveUp: r.gaveUp },
         started: s.started.union(Set((r.gen, r.attempt))),
         // Whether a firing has repeated. It stops at 1, so the state space stays finite.
         repeats: if (s.started.contains((r.gen, r.attempt))) 1 else s.repeats,
@@ -132,7 +135,7 @@ module timer_firing {
   action handlerSet(k, d, n) = { val g = s.nextGen val old = s.txn.rows.get(k)
     all { s.cur.kind != "none", g <= MAX_GENS,
       s' = { ...s, nextGen: g + 1, cur: { ...s.cur, wrote: true },
-        txn: { ...s.txn, rows: s.txn.rows.set(k, { gen: g, deadline: d, retries: n, attempt: 0, given: n, fails: 0, failedAt: 0 }),
+        txn: { ...s.txn, rows: s.txn.rows.set(k, { gen: g, deadline: d, retries: n, attempt: 0, given: n, fails: 0, failedAt: 0, gaveUp: false }),
           everSet: s.txn.everSet.union(Set(g)),
           replaced: if (old.gen != 0) s.txn.replaced.union(Set(old.gen)) else s.txn.replaced } } } }
   action handlerCancel(k) = { val old = s.txn.rows.get(k)
@@ -140,13 +143,16 @@ module timer_firing {
       s' = { ...s, cur: { ...s.cur, wrote: true },
         txn: { ...s.txn, rows: s.txn.rows.set(k, noRow), cancelled: s.txn.cancelled.union(Set(old.gen)) } } } }
 
-  // A success commits. A timer's row goes with it, unless the handler set the name again.
+  // A success commits. A timer's row goes with it, unless the handler set the name again. A give-up
+  // run's success says the actor heard of it, and is no firing.
   action succeed = { val k = s.cur.name val r = s.txn.rows.get(k)
+    val ended = if (s.cur.giveUp) { ...s.txn, heard: s.txn.heard.union(Set(s.cur.gen)) }
+      else { ...s.txn, fired: s.txn.fired.union(Set(s.cur.gen)) }
     all { s.cur.kind != "none",
       s' = { ...s, cur: noRun,
         saved: if (s.cur.kind == "timer" and s.mut != "KEEP_ROW_AFTER_FIRE" and r.gen == s.cur.gen)
-            { ...s.txn, rows: s.txn.rows.set(k, noRow), fired: s.txn.fired.union(Set(s.cur.gen)) }
-          else if (s.cur.kind == "timer") { ...s.txn, fired: s.txn.fired.union(Set(s.cur.gen)) }
+            { ...ended, rows: ended.rows.set(k, noRow) }
+          else if (s.cur.kind == "timer") ended
           else s.txn } } }
 
   // A failure rolls the handler back. A timer's retry is a separate run, which goes next.
@@ -158,11 +164,18 @@ module timer_firing {
         awaitingRetry: if (s.cur.kind == "timer" and kept.rows.get(k).gen == s.cur.gen)
             s.awaitingRetry.union(Set(k)) else s.awaitingRetry } } }
   // The retry run, in a commit of its own: spend one retry and set the next deadline, or give up.
-  // Only the failures it sees count, so a crash before this commit spends nothing.
+  // Only the failures it sees count, so a crash before this commit spends nothing. A give-up keeps the
+  // row, due now, so the actor hears of it next, and a failed give-up run waits for the backoff and
+  // spends nothing. DELETE_ON_GIVE_UP deletes the row, so the actor never hears.
   action retryRun(k) = { val cur = s.saved.rows.get(k)
     val after = if (cur.gen == 0) s.saved
-      else if (cur.retries == 0 and s.mut != "RETRY_FOREVER")
+      else if (cur.gaveUp) { ...s.saved, rows: s.saved.rows.set(k, { ...cur,
+          deadline: if (s.mut == "NO_BACKOFF") cur.deadline else s.clock + BACKOFF }) }
+      else if (cur.retries == 0 and s.mut == "DELETE_ON_GIVE_UP")
         { ...s.saved, rows: s.saved.rows.set(k, noRow), gaveUp: s.saved.gaveUp.union(Set(cur.gen)) }
+      else if (cur.retries == 0 and s.mut != "RETRY_FOREVER")
+        { ...s.saved, rows: s.saved.rows.set(k, { ...cur, gaveUp: true, deadline: s.clock }),
+          gaveUp: s.saved.gaveUp.union(Set(cur.gen)) }
       else { ...s.saved, rows: s.saved.rows.set(k, { ...cur,
           retries: if (s.mut == "NO_RETRY_SPEND" or s.mut == "RETRY_FOREVER") cur.retries else cur.retries - 1,
           attempt: cur.attempt + 1, fails: cur.fails + 1, failedAt: s.clock,
@@ -195,10 +208,10 @@ module timer_firing {
   val firesOnlyLiveRows = s.cur.kind != "timer" or s.cur.rowExisted
   // G3: a setting whose firing is stored never fires again.
   val storedFiringNotRepeated = s.cur.kind != "timer" or not(s.cur.firedBefore)
-  // G3: a stored timer ends only by firing, a cancel, a replacement or giving up.
+  // G3: a stored timer ends only by firing, a cancel, a replacement or a give-up its actor heard.
   val noTimerLost = s.stored.everSet.forall(g =>
     NAMES.exists(k => s.stored.rows.get(k).gen == g) or s.stored.fired.contains(g) or s.stored.cancelled.contains(g)
-    or s.stored.replaced.contains(g) or s.stored.gaveUp.contains(g))
+    or s.stored.replaced.contains(g) or s.stored.heard.contains(g))
   // G3: each failure seen spends one retry, and a crash spends none.
   pure def retriesAdd(t: Table): bool = NAMES.forall(k => { val r = t.rows.get(k)
     r.gen == 0 or (r.retries + r.fails == r.given and r.attempt == r.fails) })

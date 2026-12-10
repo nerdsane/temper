@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -432,11 +433,11 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for variant in variants {
                     let payload = match &variant.payload {
                         Some(payload) => self.annotation(module, payload, &mut held, below.child())?,
-                        None => Ty::Tuple(Vec::new()),
+                        None => Ty::Tuple(Arc::new(Vec::new())),
                     };
                     fields.insert(variant.label.text.to_string(), payload);
                 }
-                Ok(Ty::Sum(Row::closed(fields)))
+                Ok(Ty::Sum(Arc::new(Row::closed(fields))))
             }
         }
     }
@@ -480,26 +481,29 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
             },
             TypeKind::Named(name) => self.named_type(module, name, &[], ty.span, below.child())?,
-            TypeKind::Set(item) => Ty::Set(Box::new(self.annotation(module, item, held, below.child())?)),
-            TypeKind::List(item) => Ty::List(Box::new(self.annotation(module, item, held, below.child())?)),
+            TypeKind::Set(item) => Ty::Set(Arc::new(self.annotation(module, item, held, below.child())?)),
+            TypeKind::List(item) => Ty::List(Arc::new(self.annotation(module, item, held, below.child())?)),
             TypeKind::Function { argument, result } => Ty::Map(
-                Box::new(self.annotation(module, argument, held, below.child())?),
-                Box::new(self.annotation(module, result, held, below.child())?),
+                Arc::new(self.annotation(module, argument, held, below.child())?),
+                Arc::new(self.annotation(module, result, held, below.child())?),
             ),
             TypeKind::Operator { arguments, result } => {
                 let mut made = Vec::new();
                 for argument in arguments {
                     made.push(self.annotation(module, argument, held, below.child())?);
                 }
-                Ty::Oper(made, Box::new(self.annotation(module, result, held, below.child())?))
+                Ty::Oper(
+                    Arc::new(made),
+                    Arc::new(self.annotation(module, result, held, below.child())?),
+                )
             }
-            TypeKind::Unit => Ty::Tuple(Vec::new()),
+            TypeKind::Unit => Ty::Tuple(Arc::new(Vec::new())),
             TypeKind::Tuple(items) => {
                 let mut made = Vec::new();
                 for item in items {
                     made.push(self.annotation(module, item, held, below.child())?);
                 }
-                Ty::Tuple(made)
+                Ty::Tuple(Arc::new(made))
             }
             TypeKind::Record(row) => {
                 let mut fields = BTreeMap::new();
@@ -511,7 +515,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     Some(rest) => Tail::Named(rest.text.to_string()),
                     None => Tail::Closed,
                 };
-                Ty::Record(Row { fields, tail })
+                Ty::Record(Arc::new(Row::of(fields, tail)))
             }
             TypeKind::Application { constructor, arguments } => {
                 let mut made = Vec::new();
@@ -551,6 +555,7 @@ impl<'p, 'a> Checker<'p, 'a> {
     }
 
     fn check_definition(&mut self, module: usize, definition: &'a OperatorDefinition<'a>) -> Verdict {
+        self.unifier = Unifier::default();
         self.effects = Effects::default();
         self.unsettled_orders.clear();
         let span = definition.span;
@@ -628,7 +633,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 Ok(if types.is_empty() {
                     result
                 } else {
-                    Ty::Oper(types, Box::new(result))
+                    Ty::Oper(Arc::new(types), Arc::new(result))
                 })
             }
             Signature::Plain {
@@ -674,9 +679,9 @@ impl<'p, 'a> Checker<'p, 'a> {
                     .transpose()?;
                 let mut types = Vec::new();
                 let (given, result) = match (&annotated, parameters.is_empty()) {
-                    (Some(Ty::Oper(given, result)), false) => (given.clone(), (**result).clone()),
-                    (Some(whole), _) => (Vec::new(), whole.clone()),
-                    (None, _) => (Vec::new(), self.unifier.fresh()),
+                    (Some(Ty::Oper(given, result)), false) => (given.as_slice(), (**result).clone()),
+                    (Some(whole), _) => (&[][..], whole.clone()),
+                    (None, _) => (&[][..], self.unifier.fresh()),
                 };
                 for (at, parameter) in parameters.iter().enumerate() {
                     let ty = given.get(at).cloned().unwrap_or_else(|| self.unifier.fresh());
@@ -695,7 +700,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(if parameters.is_empty() {
             result
         } else {
-            Ty::Oper(parameters, Box::new(result))
+            Ty::Oper(Arc::new(parameters), Arc::new(result))
         })
     }
 
@@ -741,7 +746,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 let at = self.infer(module, index, env, below.child())?;
                 self.unify(module, index.span, &Ty::Int, &at, &below)?;
                 let item = self.unifier.fresh();
-                self.unify(module, list.span, &Ty::List(Box::new(item.clone())), &of, &below)?;
+                self.unify(module, list.span, &Ty::List(Arc::new(item.clone())), &of, &below)?;
                 Ok(item)
             }
             ExprKind::Negate(inner) => {
@@ -778,13 +783,13 @@ impl<'p, 'a> Checker<'p, 'a> {
                 Ok(Ty::Bool)
             }
             ExprKind::Match { scrutinee, arms } => self.infer_match(module, scrutinee, arms, span, env, below.child()),
-            ExprKind::Unit => Ok(Ty::Tuple(Vec::new())),
+            ExprKind::Unit => Ok(Ty::Tuple(Arc::new(Vec::new()))),
             ExprKind::Tuple(items) => {
                 let mut made = Vec::new();
                 for item in items {
                     made.push(self.infer(module, item, env, below.child())?);
                 }
-                Ok(Ty::Tuple(made))
+                Ok(Ty::Tuple(Arc::new(made)))
             }
             ExprKind::Record { spread, fields } => match spread {
                 None => {
@@ -793,7 +798,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                         let found = self.infer(module, &field.value, env, below.child())?;
                         made.insert(field.label.text.to_string(), found);
                     }
-                    Ok(Ty::Record(Row::closed(made)))
+                    Ok(Ty::Record(Arc::new(Row::closed(made))))
                 }
                 Some(spread) => {
                     let of = self.infer(module, spread, env, below.child())?;
@@ -811,7 +816,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     let found = self.infer(module, each, env, below.child())?;
                     self.unify(module, each.span, &item, &found, &below)?;
                 }
-                Ok(Ty::List(Box::new(item)))
+                Ok(Ty::List(Arc::new(item)))
             }
             ExprKind::If { branches, otherwise } => {
                 let result = self.infer(module, otherwise, env, below.child())?;
@@ -846,11 +851,11 @@ impl<'p, 'a> Checker<'p, 'a> {
                 env.truncate(bound);
                 // A tuple lambda takes its parameters as one tuple.
                 let takes = if matches!(expr.kind, ExprKind::TupleLambda { .. }) {
-                    vec![Ty::Tuple(types)]
+                    vec![Ty::Tuple(Arc::new(types))]
                 } else {
                     types
                 };
-                Ok(Ty::Oper(takes, Box::new(found?)))
+                Ok(Ty::Oper(Arc::new(takes), Arc::new(found?)))
             }
         }
     }
@@ -903,7 +908,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                             }
                             types.push(ty);
                         }
-                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, &below)?;
+                        self.unify(module, taken_apart.span, &Ty::Tuple(Arc::new(types)), &of, &below)?;
                     }
                     Pattern::Record(names) => {
                         for name in names {
@@ -1028,7 +1033,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     .map(|parameter| (parameter.text, Ty::Named(parameter.text.to_string())))
                     .collect();
                 let payload = self.annotation(behind, payload, &mut held, below.child())?;
-                Ty::Oper(vec![payload], Box::new(sum))
+                Ty::Oper(Arc::new(vec![payload]), Arc::new(sum))
             }
         };
         match instantiate(&mut self.unifier, &scheme, below.child()) {
@@ -1042,7 +1047,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         let mut fields = BTreeMap::new();
         fields.insert(field.to_string(), held.clone());
         let tail = self.unifier.fresh_tail();
-        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), below)?;
+        self.unify(module, span, of, &Ty::Record(Arc::new(Row::of(fields, tail))), below)?;
         Ok(held)
     }
 
@@ -1112,7 +1117,7 @@ impl<'p, 'a> Checker<'p, 'a> {
             module,
             span,
             &callee,
-            &Ty::Oper(given, Box::new(result.clone())),
+            &Ty::Oper(Arc::new(given), Arc::new(result.clone())),
             &below,
         )?;
         Ok(result)
@@ -1135,15 +1140,21 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for ty in &given {
                     self.unify(module, span, &item, ty, &below)?;
                 }
-                let item = Box::new(item);
+                let item = Arc::new(item);
                 Ok(if form == "Set" { Ty::Set(item) } else { Ty::List(item) })
             }
             "Map" => {
                 let (key, value) = (self.unifier.fresh(), self.unifier.fresh());
                 for ty in &given {
-                    self.unify(module, span, &Ty::Tuple(vec![key.clone(), value.clone()]), ty, &below)?;
+                    self.unify(
+                        module,
+                        span,
+                        &Ty::Tuple(Arc::new(vec![key.clone(), value.clone()])),
+                        ty,
+                        &below,
+                    )?;
                 }
-                Ok(Ty::Map(Box::new(key), Box::new(value)))
+                Ok(Ty::Map(Arc::new(key), Arc::new(value)))
             }
             "and" | "or" | "actionAll" | "actionAny" => {
                 for ty in &given {
@@ -1167,15 +1178,15 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
                 _ => self.refuse(module, span, Reason::WrongArgumentCount),
             },
-            "Tup" => Ok(Ty::Tuple(given)),
+            "Tup" => Ok(Ty::Tuple(Arc::new(given))),
             "tuples" => {
                 let mut items = Vec::new();
                 for ty in &given {
                     let item = self.unifier.fresh();
-                    self.unify(module, span, &Ty::Set(Box::new(item.clone())), ty, &below)?;
+                    self.unify(module, span, &Ty::Set(Arc::new(item.clone())), ty, &below)?;
                     items.push(item);
                 }
-                Ok(Ty::Set(Box::new(Ty::Tuple(items))))
+                Ok(Ty::Set(Arc::new(Ty::Tuple(Arc::new(items)))))
             }
             "with" | "field" => {
                 let Some(ExprKind::Text(label)) = arguments.get(1).map(|argument| &argument.kind) else {
@@ -1302,7 +1313,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 both(self, &Ty::Bool)?;
                 Ok(Ty::Bool)
             }
-            BinaryOperator::Pair => Ok(Ty::Tuple(vec![left.clone(), right.clone()])),
+            BinaryOperator::Pair => Ok(Ty::Tuple(Arc::new(vec![left.clone(), right.clone()]))),
         }
     }
 
@@ -1330,7 +1341,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                         env.push(Bound::plain(name.text, held.clone()));
                     }
                     if matches!(payload, ArmPayload::None) {
-                        self.unify(module, label.span, &Ty::Tuple(Vec::new()), &held, &below)?;
+                        self.unify(module, label.span, &Ty::Tuple(Arc::new(Vec::new())), &held, &below)?;
                     }
                     if fields.insert(label.text.to_string(), held).is_some() {
                         env.truncate(bound);
@@ -1348,7 +1359,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         } else {
             Tail::Closed
         };
-        self.unify(module, span, &of, &Ty::Sum(Row { fields, tail }), &below)?;
+        self.unify(module, span, &of, &Ty::Sum(Arc::new(Row::of(fields, tail))), &below)?;
         Ok(result)
     }
 }

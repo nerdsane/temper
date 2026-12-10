@@ -6,7 +6,7 @@ why: S-DOOR-10 (and S-DOOR-02): what comes back through the egress adapter holds
 diff --git a/crates/temper-egress/src/secret/egress.rs b/crates/temper-egress/src/secret/egress.rs
 --- a/crates/temper-egress/src/secret/egress.rs
 +++ b/crates/temper-egress/src/secret/egress.rs
-@@ -86,7 +86,7 @@
+@@ -86,7 +86,7 @@ pub async fn send(
              .collect(),
          body: descriptor.body.to_vec(),
      };
@@ -15,7 +15,7 @@ diff --git a/crates/temper-egress/src/secret/egress.rs b/crates/temper-egress/sr
          None => (as_made, &[]),
          Some(signing) => {
              // What the call got wrong itself keeps its own cause; what its signing module made that can't go ends as
-@@ -125,7 +125,7 @@
+@@ -125,7 +125,7 @@ pub async fn send(
              body,
          };
          let reply = match client.send(&request, APP_BOUNDS).await {

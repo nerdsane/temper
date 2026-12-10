@@ -38,7 +38,7 @@ use temper_io::net::{CertificateRefused, CountedNetwork, NetError, Network, Pend
 
 use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
-use temper_ir::limits::{Bytes, Limit, Milliseconds};
+use temper_ir::limits::{BLOB_UPLOAD_WITHIN, Bytes, Limit, Milliseconds, UPLOAD_STREAM_CHUNK};
 
 pub use target::{ParseRefused, Scheme, Target};
 
@@ -343,10 +343,10 @@ impl Client {
     /// rustls's standard provider, trusting exactly these authorities, which its operator names in one file. With none,
     /// no `https` target is reached.
     pub fn on_this_host(trusted: &Authorities, open: &OutsideConnections) -> Self {
-        let crypto = Arc::new(rustls::crypto::ring::default_provider());
+        let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         Self {
             network: Box::new(CountedNetwork::counted_in(open.0.clone())),
-            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
+            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), Arc::clone(&trusted.0)),
             signs: None,
         }
     }
@@ -395,6 +395,88 @@ impl Client {
         stream.send(&head, step).await.map_err(ClientError::Lost)?;
         stream.send(request.body, step).await.map_err(ClientError::Lost)?;
         read_reply(stream, request.method, bounds).await
+    }
+
+    /// Sends one request whose body is read from `reader` in `UPLOAD_STREAM_CHUNK` chunks without buffering the whole
+    /// payload in memory (S-READ-08), using the precomputed `body_hash` hex for S3 SigV4 signing when configured.
+    pub async fn send_stream<R: std::io::Read>(
+        &self,
+        method: Method,
+        target: &Target,
+        headers: &[(&str, &str)],
+        (length, body_hash): (u64, &str),
+        reader: &mut R,
+        bounds: Bounds,
+    ) -> Result<Reply, ClientError> {
+        let head = match &self.signs {
+            None => head_with_length(method, target, headers, length)?,
+            Some(keys) => {
+                let now = (self.guard.as_ref().ok())
+                    .and_then(|guard| guard.time_provider.current_time())
+                    .ok_or(malformed("the clock a signed request is made at"))?;
+                let signed = keys
+                    .headers_for_hash(
+                        method,
+                        (&target.authority(), target.path_and_query()),
+                        body_hash,
+                        now.as_secs(),
+                    )
+                    .ok_or(malformed("the clock a signed request is made at"))?;
+                let mut all = headers.to_vec();
+                all.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
+                head_with_length(method, target, &all, length)?
+            }
+        };
+        let step = bounds.step.value();
+        let now_secs = || {
+            self.guard
+                .as_ref()
+                .ok()
+                .and_then(|guard| guard.time_provider.current_time())
+                .map(|time| time.as_secs())
+        };
+        let upload_ms = BLOB_UPLOAD_WITHIN.value().0;
+        let upload_secs = core::time::Duration::from_millis(upload_ms).as_secs();
+        let deadline_secs = now_secs().map(|started| started.saturating_add(upload_secs));
+        let remaining_step = |step: Milliseconds| -> Result<Milliseconds, ClientError> {
+            let (Some(until), Some(now)) = (deadline_secs, now_secs()) else {
+                return Ok(step);
+            };
+            let left_secs = until.saturating_sub(now);
+            if left_secs == 0 {
+                return Err(ClientError::Lost(NetError::TimedOut));
+            }
+            let left_ms = u64::try_from(core::time::Duration::from_secs(left_secs).as_millis()).unwrap_or(u64::MAX);
+            Ok(Milliseconds(step.0.min(left_ms)))
+        };
+        let mut stream = self.connect(target, bounds).await?;
+        stream
+            .send(&head, remaining_step(step)?)
+            .await
+            .map_err(ClientError::Lost)?;
+        let chunk_size = usize::try_from(UPLOAD_STREAM_CHUNK.value().0.min(length)).unwrap_or(usize::MAX);
+        let mut buf = vec![0_u8; chunk_size];
+        let mut left = length;
+        while left > 0 {
+            let want = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
+            let read = loop {
+                match reader.read(buf.get_mut(..want).unwrap_or_default()) {
+                    Ok(count) => break count,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => return Err(ClientError::Lost(NetError::Closed)),
+                }
+            };
+            if read == 0 {
+                return Err(ClientError::Lost(NetError::Closed));
+            }
+            stream
+                .send(buf.get(..read).unwrap_or_default(), remaining_step(step)?)
+                .await
+                .map_err(ClientError::Lost)?;
+            left = left.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
+        }
+        let _ = remaining_step(step)?;
+        read_reply(stream, method, bounds).await
     }
 
     /// The client's one connect check. Every address the name gives must pass before any is dialled,
@@ -469,7 +551,7 @@ impl Client {
 fn guard_of(
     crypto: Arc<CryptoProvider>,
     calendar: Arc<dyn TimeProvider>,
-    trusted: RootCertStore,
+    trusted: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, NetError> {
     let mut config = ClientConfig::builder_with_details(crypto, calendar)
         .with_safe_default_protocol_versions()
@@ -766,21 +848,31 @@ fn is_same_place(one: SocketAddr, other: SocketAddr) -> bool {
 }
 
 fn head_of(request: &Request<'_>) -> Result<Vec<u8>, ClientError> {
+    let length = u64::try_from(request.body.len()).unwrap_or(u64::MAX);
+    head_with_length(request.method, request.target, request.headers, length)
+}
+
+fn head_with_length(
+    method: Method,
+    target: &Target,
+    headers: &[(&str, &str)],
+    length: u64,
+) -> Result<Vec<u8>, ClientError> {
     let mut head = Vec::new();
-    head.extend_from_slice(request.method.word().as_bytes());
+    head.extend_from_slice(method.word().as_bytes());
     head.push(b' ');
-    head.extend_from_slice(request.target.path_and_query().as_bytes());
+    head.extend_from_slice(target.path_and_query().as_bytes());
     head.extend_from_slice(b" HTTP/1.1\r\n");
-    push_header(&mut head, "host", &request.target.authority());
-    for (name, value) in request.headers {
+    push_header(&mut head, "host", &target.authority());
+    for (name, value) in headers {
         if !may_carry(name, value) {
             return Err(ClientError::Header);
         }
         push_header(&mut head, name, value);
     }
-    let sends_a_body = matches!(request.method, Method::Post | Method::Put | Method::Patch);
-    if sends_a_body || !request.body.is_empty() {
-        push_header(&mut head, "content-length", &request.body.len().to_string());
+    let sends_a_body = matches!(method, Method::Post | Method::Put | Method::Patch);
+    if sends_a_body || length > 0 {
+        push_header(&mut head, "content-length", &length.to_string());
     }
     push_header(&mut head, "connection", "close");
     head.extend_from_slice(b"\r\n");

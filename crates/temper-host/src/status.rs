@@ -54,9 +54,8 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
         .iter()
         .filter_map(|(key, value)| {
             let app = BoardApp::in_key(key, NodeRow::Pointer)?;
-            let Ok(ControlReply::Pointer { bundle, position }) = ControlReply::from_bytes(value) else {
-                return None;
-            };
+            let reply = ControlReply::from_bytes(value).ok()?;
+            let (bundle, position) = reply.pointer_named()?;
             // Nothing is deployed at position zero: the app serves no bundle yet.
             if position == 0 {
                 return None;
@@ -64,7 +63,7 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
             Some(AppServed {
                 actors: app.prefix().to_owned(),
                 serving: Serving {
-                    bundle,
+                    bundle: bundle.to_owned(),
                     control_position: position,
                 },
                 older_life: None,
@@ -94,7 +93,7 @@ pub fn node_report(
     }
 }
 
-/// This node's report, with how its pointer turns look at an older life for each app it serves, by the app's key prefix
+/// This node's report, with how its pointer turns wait for an older life for each app it serves, by the app's key prefix
 /// (`crate::pointers::PointerTurns::older_lives`).
 #[must_use]
 pub fn with_older_lives(mut report: NodeReport, looks: &[(String, OlderLife)]) -> NodeReport {

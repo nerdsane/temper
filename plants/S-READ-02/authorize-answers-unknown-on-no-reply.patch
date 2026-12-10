@@ -1,0 +1,24 @@
+check: an_authorize_that_decided_nothing_is_unavailable
+line: it decided no move at a position
+why: S-READ-02: an authorize whose ask of the record's actor got no reply decided none of its moves at a position, so it is told 503 unavailable; here heard_authorizing answers each asked move unknown and the request goes on to a 200, which a client cannot tell from an answer.
+by: v2-roles-plant
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 3db98a699f..9c12468188 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -4573,6 +4573,14 @@ impl Api {
+             .and_then(|reply| AskedAnswer::all_from_bytes(reply).ok())
+             .filter(|answers| !asking.is_empty() && answers.len() == asking.len())
+         else {
++            if reply.is_none() && !asking.is_empty() {
++                for at in &asking {
++                    if let (Some(asked), Some(slot)) = (authorizing.moves.get(*at), authorizing.answers.get_mut(*at)) {
++                        *slot = Some(authorize_answer(asked, &AskedAnswer::NotARepeat));
++                    }
++                }
++                return self.authorize_next(authorizing, actors);
++            }
+             return done(unavailable());
+         };
+         for (answered, at) in heard.iter().zip(&asking) {

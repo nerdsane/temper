@@ -1,0 +1,19 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: a_repeat_gets_its_first_receipt
+by: v2-gack-seed100
+why: S-COMMIT-03: a key's commit answers a repeat with its first receipt only when the repeat is the same write, matched by its action, its params as asked and its principal, and any other write under that key hears the typed conflict. The patch has every write under a held key take the first receipt as a repeat whatever it asks, so the storm's key-again step, which sends another input under a heard key, is told Replayed for a write that was never committed.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index fcfba920dd..692a43d843 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2790,7 +2790,8 @@ impl MoveMachine {
+         };
+         let digest = move_digest(request)?;
+         let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
+-        Ok(Some(entry.heard_by(same)))
++        let _ = same;
++        Ok(Some(entry.heard_by(true)))
+     }
+ 
+     /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log

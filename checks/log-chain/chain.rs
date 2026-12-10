@@ -23,6 +23,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::outcome::{CallEnded, ReadRequest, chain_head_named};
@@ -205,6 +206,9 @@ fn a_move(called: &str, id: &str, key: &str) -> Result<Vec<u8>, MachineError> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
 }
@@ -255,6 +259,7 @@ fn run(broken: &mut Vec<String>) -> Says {
         record: name("Item"),
         id: opaque("one"),
         principal: person("someone"),
+        under: 0,
     };
     let reply = machine.handle(&read.to_bytes().map_err(fails)?, &mut one).map_err(fails)?;
     if chain_head_named(CallEnded::Replied(&reply)).as_ref() != heads.last().map(|(_, head)| head) {

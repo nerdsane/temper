@@ -26,7 +26,7 @@ use temperd_ownership::Now;
 
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::overdue::{OverduePace, StatedOverdue};
-use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
+use temper_kernel::scope::{ActorId, AppId, AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, LoadedBundle, NodeBundles, share_bundle, table_of_stored};
 use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid, said_at_start};
 use temper_policy::CedarAuthorizer;
@@ -35,7 +35,7 @@ use temperd_execution::FailureKind;
 
 use crate::modules::{CachedAuthorizer, FoundBundles, cached_authorizer};
 use crate::pointers::{board_key, told_key};
-use crate::scope::{name_under, running_scope};
+use crate::scope::{name_in_app, name_under, running_scope};
 
 /// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
 pub mod told;
@@ -112,7 +112,7 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
 }
 
 /// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Given {
     bundles: NodeBundles,
     store: Option<BundleStore>,
@@ -122,13 +122,19 @@ pub struct Given {
     caps: Caps,
 }
 
+impl Default for Given {
+    fn default() -> Self {
+        Self::from(NodeBundles::default())
+    }
+}
+
 impl From<NodeBundles> for Given {
     fn from(bundles: NodeBundles) -> Self {
         Self {
             bundles,
             store: None,
             grants: None,
-            found: None,
+            found: Some(FoundBundles::default()),
             caps: Caps::Production,
         }
     }
@@ -229,8 +235,8 @@ impl FindsTables for AtItsTime<'_> {
     }
 
     fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
-        if let Some(held) = self.0.bundles.table_held(app, bundle) {
-            return Some(held.map(|table| share_bundle(table, None)));
+        if let Some(held) = self.0.bundles.loaded_held(app, bundle) {
+            return Some(held);
         }
         loaded_in(self.0.store.as_ref(), self.0.found.as_ref(), app, bundle)
     }
@@ -394,6 +400,12 @@ impl Txn for HandlerTxn<'_> {
             self.ctx.send(name_under(scope, to), id, body).map_err(MachineError)?;
         }
         Ok(())
+    }
+    /// Another app's actor is named under this machine's own tenant, so a message never leaves it.
+    fn send_to_app(&mut self, app: AppId, to: &ActorId, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
+        self.ctx
+            .send(name_in_app(&self.scope, app, to)?, id, body)
+            .map_err(MachineError)
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
         self.ctx
@@ -603,6 +615,9 @@ impl Txn for StartTxn<'_, '_> {
     fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         Err(a_start_writes_nothing())
     }
+    fn send_to_app(&mut self, _app: AppId, _to: &ActorId, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Err(a_start_writes_nothing())
     }
@@ -731,12 +746,21 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
+        if self.0.waits_while_held(&timer, &mut txn).map_err(|e| e.0)? {
+            return Ok(());
+        }
         self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
+        // A held app's timer gives up no more than it fires (S-EVOLVE-15): it is set again for a look later and nothing is
+        // journaled. Setting it again resets only its timer row, so the runtime's record of the give-up goes here too.
+        if self.0.waits_while_held(&timer, &mut txn).map_err(|e| e.0)? {
+            txn.ctx.forget_give_up(&timer.name)?;
+            return Ok(());
+        }
         let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;

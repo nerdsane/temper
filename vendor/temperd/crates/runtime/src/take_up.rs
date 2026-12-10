@@ -10,7 +10,8 @@
 //! its place in the load queue, or a wake's claim of it (a wake Messaging hands the engine inside its own step, which
 //! shows here only once its claim is won). It follows only actors on their way to their first run. A node with nothing
 //! loading pays a stage lookup or two for each message it receives; while it loads, one lookup at each step for each
-//! actor past the queue (at most the loads at once), and one for each queued actor only when the queue moved.
+//! actor past the queue (the loads at once, and the actors whose activation hook runs, which hold no load place), and
+//! one for each queued actor only when the queue moved.
 use std::collections::BTreeMap;
 use temperd_execution::core::{Execution, Stage};
 use temperd_execution::engine::{Done, Input, Output, Work};
@@ -30,8 +31,9 @@ pub(crate) struct TakeUp {
     first_run: BTreeMap<String, FirstRun>,
     /// Actors this step had a message, a load or a wake for, to look at once it ends.
     heard: Vec<String>,
-    /// How long the core's load queue was at the end of the last step that moved it, and who was at each end.
-    queued: (usize, Option<String>, Option<String>),
+    /// How long each of the core's two load lines was at the end of the last step that moved it, and who was at each
+    /// end.
+    queued: [(usize, Option<String>, Option<String>); 2],
 }
 
 /// One actor on its way to `Ready`.
@@ -95,7 +97,9 @@ impl TakeUp {
         };
         match input {
             Input::Receive(message) => self.heard_of(&message.actor, execution),
-            Input::Load { actor } | Input::Wake { actor, .. } => self.heard_of(actor, execution),
+            Input::Load { actor } | Input::LoadToRead { actor } | Input::Wake { actor, .. } => {
+                self.heard_of(actor, execution)
+            }
             Input::Done(Done::Returned { work, .. }) => {
                 let Some(actor) = execution.work_owner(*work) else {
                     return;
@@ -275,25 +279,23 @@ impl TakeUp {
     /// its way to `Ready`.
     pub(crate) fn end(&mut self, execution: &Execution) {
         let now = self.now_ms;
-        // The queue takes from its front and adds at its back, so a step that moved it changed its length or an end.
-        let ends = (execution.queued().next(), execution.queued().next_back());
-        let queue_moved = execution.queued().len() != self.queued.0
-            || ends.0 != self.queued.1.as_deref()
-            || ends.1 != self.queued.2.as_deref();
-        if queue_moved {
-            self.queued = (
-                execution.queued().len(),
+        // Each load line takes from its front and adds at its back, so a step that moved one changed its length or an
+        // end.
+        let mut queue_moved = false;
+        for (seen, line) in self.queued.iter_mut().zip(execution.queued()) {
+            let ends = (line.clone().next(), line.clone().next_back());
+            if line.len() == seen.0 && ends.0 == seen.1.as_deref() && ends.1 == seen.2.as_deref() {
+                continue;
+            }
+            queue_moved = true;
+            *seen = (
+                line.len(),
                 ends.0.map(str::to_owned),
                 ends.1.map(str::to_owned),
             );
-            // The queue adds only at its back, so what it holds that is not followed yet is its tail.
-            self.heard.extend(
-                execution
-                    .queued()
-                    .rev()
-                    .take_while(|actor| !self.loading.contains_key(*actor))
-                    .map(str::to_owned),
-            );
+            // A line adds only at its back, so what it holds that is not followed yet is its tail.
+            let tail = line.rev().take_while(|a| !self.loading.contains_key(*a));
+            self.heard.extend(tail.map(str::to_owned));
         }
         let mut heard = std::mem::take(&mut self.heard);
         for actor in heard.drain(..) {

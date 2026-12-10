@@ -1,0 +1,18 @@
+[package]
+name = "temper-stores"
+version = "0.1.0"
+description = "A node's store of verdicts across an IR bump: each stored app written again at this release's version"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "temper-stores"
+path = "src/bin/temper_stores.rs"
+
+[dependencies]
+temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
+
+[lints]
+workspace = true

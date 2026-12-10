@@ -62,9 +62,13 @@ BUGS = [
                     ticket,
                     Ticket {
                         message: run.message,
+                        paced: None,
                         outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
                         sends: vec![],
+                        notes: vec![],
                         retire: vec![],
+                        seq,
+                        times: run.times,
                     },
                 );
                 self.out.push(Effect::Hold {
@@ -97,10 +101,8 @@ BUGS = [
     ]),
     (RULES, "wakeup-past-refused-close", "A refused close still asks for its idle timer", [
         (CORE, """            if s.idle() && s.close_retry_at_ms.is_none() {
-                due(s.idle_since_ms + self.config.idle_ms);
-""", """            if s.idle() {
-                due(s.idle_since_ms + self.config.idle_ms);
-"""),
+                if s.let_go""", """            if s.idle() {
+                if s.let_go"""),
     ]),
     (RULES, "wakeup-past-return", "A deadline after the return still asks for a timer", [
         (CORE, """                .filter(|r| {
@@ -231,6 +233,9 @@ BUGS = [
     ]),
     (RULES, "resend-unknown", "A message that may have run is refused, so its sender sends it again", [
         (CORE, """        for t in tickets.into_values() {
+            if let Some(group) = &t.paced {
+                self.paces.ended(group);
+            }
             if let Some(message) = t.message {
                 self.out.push(Effect::Reply {
                     message,
@@ -239,6 +244,9 @@ BUGS = [
             }
         }
 """, """        for t in tickets.into_values() {
+            if let Some(group) = &t.paced {
+                self.paces.ended(group);
+            }
             if let Some(message) = t.message {
                 self.out.push(Effect::Refuse {
                     message,
@@ -250,7 +258,7 @@ BUGS = [
     ]),
     (RULES, "send-without-check", "A failed check still lets held sends out", [
         (CORE, """        for t in tickets.into_values() {
-            if let Some(message) = t.message {
+            if let Some(group) = &t.paced {
 """, """        for t in tickets.into_values() {
             for message in t.sends {
                 self.out.push(Effect::Deliver {
@@ -258,7 +266,7 @@ BUGS = [
                     message,
                 });
             }
-            if let Some(message) = t.message {
+            if let Some(group) = &t.paced {
 """),
     ]),
     (JOINS, "wrong-ticket", "The engine gives Node the wrong ticket number", [
@@ -309,7 +317,7 @@ BUGS = [
 """),
     ]),
     (ONLY, "waiters-front-only", "Only the actor at the front of the queue counts as waiting for room", [
-        (CORE, """                self.start_room_waits(now_ms, i);
+        (CORE, """                self.start_room_waits(now_ms);
 """, """                if s.room_since_ms.is_none() {
                     s.room_since_ms = Some(now_ms);
                     self.room_waiting += 1;
@@ -328,14 +336,10 @@ BUGS = [
 """),
     ]),
     (ONLY, "write-in-activate", "An activation hook can write", [
-        (DB, """        Txn {
-            db: self,
-            read_only: true,
-        }
-""", """        Txn {
-            db: self,
-            read_only: false,
-        }
+        (DB, """            read_only: true,
+            observing: false,
+""", """            read_only: false,
+            observing: false,
 """),
     ]),
     (ONLY, "ctx-after-fence", "A handler's Ctx still works after its actor left", [
@@ -381,16 +385,13 @@ BUGS = [
 """),
     ]),
     (THREADS, "acquire-parses-locked", "The capturer parses the whole log under the writer lock", [
-        (LOCAL, """        let log = {
-            let _writer = self.writer()?;
-            capturer.begin_read()?
-        };
+        (LOCAL, """            let log = capturer.begin_read()?;
+""", """            let log = capturer.begin_read()?;
+            capturer.note_log(&log);
+"""),
+        (LOCAL, """        };
         capturer.note_log(&log);
-        Ok(())
-""", """        let _writer = self.writer()?;
-        let log = capturer.begin_read()?;
-        capturer.note_log(&log);
-        Ok(())
+""", """        };
 """),
     ]),
     (THREADS, "spawn-outside", "A task starts outside spawn.rs", [
@@ -595,6 +596,7 @@ def main():
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--soak", type=int, default=1000)
     p.add_argument("--only", nargs="*")
+    p.add_argument("--check-patterns", action="store_true", help="only check that each patch's text still matches, which says nothing about whether it compiles")
     args = p.parse_args()
     args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -605,6 +607,9 @@ def main():
             replace((ROOT / name).read_text(), old, "", f"{slug}: {name}")
     for name, old, _ in HARNESS:
         replace((ROOT / name).read_text(), old, "", name)
+    if args.check_patterns:
+        print(f"all {len(chosen)} patches match; only a run shows that they compile")
+        return
     schedule = traces(args.work)
     print("traces:", len(schedule), flush=True)
 

@@ -2,6 +2,7 @@
 //! each list it holds has its own functions here.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::encoding::fields::{Reads, Wrote};
@@ -44,7 +45,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Binary(p0, p1, p2) => seq![12u8] + p0.encoded() + expr_form(*p1) + expr_form(*p2),
 //@         Expr::Many(p0, p1) => seq![13u8] + p0.encoded() + exprs_form(p1),
 //@         Expr::If { condition, then, otherwise } => seq![14u8] + expr_form(*condition) + expr_form(*then) + expr_form(*otherwise),
-//@         Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(p0.entries),
+//@         Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(*p0.entries),
 //@         Expr::With { of, field, value } => seq![16u8] + expr_form(*of) + field.encoded() + expr_form(*value),
 //@         Expr::MakeMap(p0) => seq![17u8] + expr_pairs_form(p0),
 //@         Expr::Put { map, key, value } => seq![18u8] + expr_form(*map) + expr_form(*key) + expr_form(*value),
@@ -155,7 +156,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Binary(p0, p1, p2) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat) && expr_ok(*p2, (levels - 1) as nat),
 //@         Expr::Many(p0, p1) => p0.is_value((levels - 1) as nat) && exprs_ok(p1, (levels - 1) as nat),
 //@         Expr::If { condition, then, otherwise } => expr_ok(*condition, (levels - 1) as nat) && expr_ok(*then, (levels - 1) as nat) && expr_ok(*otherwise, (levels - 1) as nat),
-//@         Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(p0.entries, (levels - 2) as nat),
+//@         Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(*p0.entries, (levels - 2) as nat),
 //@         Expr::With { of, field, value } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && field.is_value((levels - 2) as nat) && expr_ok(*value, (levels - 2) as nat),
 //@         Expr::MakeMap(p0) => levels > 1 && expr_pairs_ok(p0, (levels - 2) as nat),
 //@         Expr::Put { map, key, value } => levels > 1 && expr_ok(*map, (levels - 2) as nat) && expr_ok(*key, (levels - 2) as nat) && expr_ok(*value, (levels - 2) as nat),
@@ -256,7 +257,7 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
 //@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same_as(&p0_b) && exprs_same(p1, p1_b),
 //@         (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => expr_same(*condition, *condition_b) && expr_same(*then, *then_b) && expr_same(*otherwise, *otherwise_b),
-//@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries),
+//@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(*p0.entries, *p0_b.entries),
 //@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same_as(&field_b) && expr_same(*value, *value_b),
 //@         (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b),
 //@         (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => expr_same(*map, *map_b) && expr_same(*key, *key_b) && expr_same(*value, *value_b),
@@ -353,7 +354,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Binary(p0, p1, p2) => input[at] == 12u8 && holds_at(input, at + 1, p0.encoded()) && holds_at(input, at + 1 + (p0.encoded()).len(), expr_form(*p1)) && holds_at(input, at + 1 + (p0.encoded()).len() + (expr_form(*p1)).len(), expr_form(*p2)) && p0.is_value(levels) && expr_ok(*p1, levels) && expr_ok(*p2, levels) && expr_form(v).len() == 1 + (p0.encoded()).len() + (expr_form(*p1)).len() + (expr_form(*p2)).len(),
 //@         Expr::Many(p0, p1) => input[at] == 13u8 && holds_at(input, at + 1, p0.encoded()) && holds_at(input, at + 1 + (p0.encoded()).len(), exprs_form(p1)) && p0.is_value(levels) && exprs_ok(p1, levels) && expr_form(v).len() == 1 + (p0.encoded()).len() + (exprs_form(p1)).len(),
 //@         Expr::If { condition, then, otherwise } => input[at] == 14u8 && holds_at(input, at + 1, expr_form(*condition)) && holds_at(input, at + 1 + (expr_form(*condition)).len(), expr_form(*then)) && holds_at(input, at + 1 + (expr_form(*condition)).len() + (expr_form(*then)).len(), expr_form(*otherwise)) && expr_ok(*condition, levels) && expr_ok(*then, levels) && expr_ok(*otherwise, levels) && expr_form(v).len() == 1 + (expr_form(*condition)).len() + (expr_form(*then)).len() + (expr_form(*otherwise)).len(),
-//@         Expr::MakeRecord(p0) => input[at] == 15u8 && holds_at(input, at + 1, expr_entries_form(p0.entries)) && levels > 0 && expr_entries_ok(p0.entries, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_entries_form(p0.entries)).len(),
+//@         Expr::MakeRecord(p0) => input[at] == 15u8 && holds_at(input, at + 1, expr_entries_form(*p0.entries)) && levels > 0 && expr_entries_ok(*p0.entries, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_entries_form(*p0.entries)).len(),
 //@         Expr::With { of, field, value } => input[at] == 16u8 && holds_at(input, at + 1, expr_form(*of)) && holds_at(input, at + 1 + (expr_form(*of)).len(), field.encoded()) && holds_at(input, at + 1 + (expr_form(*of)).len() + (field.encoded()).len(), expr_form(*value)) && levels > 0 && expr_ok(*of, (levels - 1) as nat) && field.is_value((levels - 1) as nat) && expr_ok(*value, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*of)).len() + (field.encoded()).len() + (expr_form(*value)).len(),
 //@         Expr::MakeMap(p0) => input[at] == 17u8 && holds_at(input, at + 1, expr_pairs_form(p0)) && levels > 0 && expr_pairs_ok(p0, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_pairs_form(p0)).len(),
 //@         Expr::Put { map, key, value } => input[at] == 18u8 && holds_at(input, at + 1, expr_form(*map)) && holds_at(input, at + 1 + (expr_form(*map)).len(), expr_form(*key)) && holds_at(input, at + 1 + (expr_form(*map)).len() + (expr_form(*key)).len(), expr_form(*value)) && levels > 0 && expr_ok(*map, (levels - 1) as nat) && expr_ok(*key, (levels - 1) as nat) && expr_ok(*value, (levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*map)).len() + (expr_form(*key)).len() + (expr_form(*value)).len(),
@@ -478,7 +479,7 @@ use crate::values::{Name, Text, Value};
 //@             lemma_holds_at_tag(input, at, 14u8);
 //@         }
 //@         Expr::MakeRecord(p0) => {
-//@             lemma_holds_at_both(input, at, seq![15u8], expr_entries_form(p0.entries));
+//@             lemma_holds_at_both(input, at, seq![15u8], expr_entries_form(p0.list()));
 //@             lemma_holds_at_tag(input, at, 15u8);
 //@         }
 //@         Expr::With { of, field, value } => {
@@ -565,7 +566,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Binary(p0, p1, p2) => seq![12u8] + p0.encoded() + expr_form(*p1) + expr_form(*p2),
 //@         Expr::Many(p0, p1) => seq![13u8] + p0.encoded() + exprs_form(p1),
 //@         Expr::If { condition, then, otherwise } => seq![14u8] + expr_form(*condition) + expr_form(*then) + expr_form(*otherwise),
-//@         Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(p0.entries),
+//@         Expr::MakeRecord(p0) => seq![15u8] + expr_entries_form(*p0.entries),
 //@         Expr::With { of, field, value } => seq![16u8] + expr_form(*of) + field.encoded() + expr_form(*value),
 //@         Expr::MakeMap(p0) => seq![17u8] + expr_pairs_form(p0),
 //@         Expr::Put { map, key, value } => seq![18u8] + expr_form(*map) + expr_form(*key) + expr_form(*value),
@@ -612,7 +613,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Binary(p0, p1, p2) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat) && expr_ok(*p2, (levels - 1) as nat),
 //@         Expr::Many(p0, p1) => p0.is_value((levels - 1) as nat) && exprs_ok(p1, (levels - 1) as nat),
 //@         Expr::If { condition, then, otherwise } => expr_ok(*condition, (levels - 1) as nat) && expr_ok(*then, (levels - 1) as nat) && expr_ok(*otherwise, (levels - 1) as nat),
-//@         Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(p0.entries, (levels - 2) as nat),
+//@         Expr::MakeRecord(p0) => levels > 1 && expr_entries_ok(*p0.entries, (levels - 2) as nat),
 //@         Expr::With { of, field, value } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && field.is_value((levels - 2) as nat) && expr_ok(*value, (levels - 2) as nat),
 //@         Expr::MakeMap(p0) => levels > 1 && expr_pairs_ok(p0, (levels - 2) as nat),
 //@         Expr::Put { map, key, value } => levels > 1 && expr_ok(*map, (levels - 2) as nat) && expr_ok(*key, (levels - 2) as nat) && expr_ok(*value, (levels - 2) as nat),
@@ -657,7 +658,7 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Binary(p0, p1, p2), Expr::Binary(p0_b, p1_b, p2_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b) && expr_same(*p2, *p2_b),
 //@         (Expr::Many(p0, p1), Expr::Many(p0_b, p1_b)) => p0.same_as(&p0_b) && exprs_same(p1, p1_b),
 //@         (Expr::If { condition, then, otherwise }, Expr::If { condition: condition_b, then: then_b, otherwise: otherwise_b }) => expr_same(*condition, *condition_b) && expr_same(*then, *then_b) && expr_same(*otherwise, *otherwise_b),
-//@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(p0.entries, p0_b.entries),
+//@         (Expr::MakeRecord(p0), Expr::MakeRecord(p0_b)) => expr_entries_same(*p0.entries, *p0_b.entries),
 //@         (Expr::With { of, field, value }, Expr::With { of: of_b, field: field_b, value: value_b }) => expr_same(*of, *of_b) && field.same_as(&field_b) && expr_same(*value, *value_b),
 //@         (Expr::MakeMap(p0), Expr::MakeMap(p0_b)) => expr_pairs_same(p0, p0_b),
 //@         (Expr::Put { map, key, value }, Expr::Put { map: map_b, key: key_b, value: value_b }) => expr_same(*map, *map_b) && expr_same(*key, *key_b) && expr_same(*value, *value_b),
@@ -1837,12 +1838,14 @@ fn decode_expr_far(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, u
         b'\x0f' => {
             //@ proof {
             //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
-            //@         implies match other { Expr::MakeRecord(p0) => holds_at(input@, at + 1, expr_entries_form(p0.entries)) && expr_entries_ok(p0.entries, (levels - 2) as nat) && expr_form(other).len() == 1 + (expr_entries_form(p0.entries)).len(), _ => false } by {
+            //@         implies match other { Expr::MakeRecord(p0) => holds_at(input@, at + 1, expr_entries_form(*p0.entries)) && expr_entries_ok(*p0.entries, (levels - 2) as nat) && expr_form(other).len() == 1 + (expr_entries_form(*p0.entries)).len(), _ => false } by {
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
             let (got_p0, n1) = decode_expr_entries(input, n0, below.child())?;
-            let found = Expr::MakeRecord(SortedMap { entries: got_p0 });
+            let found = Expr::MakeRecord(SortedMap {
+                entries: Arc::new(got_p0),
+            });
             //@ proof {
             //@     lemma_expr_form(found);
             //@     lemma_expr_ok(found, levels);

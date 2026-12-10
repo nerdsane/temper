@@ -149,7 +149,12 @@ const LEASES_TO_SETTLE: u64 = 12;
 /// phase bounds each of its waits by it, the end of the faults (`Sim::quiet`) among them, and a scenario that holds a
 /// cut until something happens bounds the cut by it, so neither is a drawn time.
 pub fn wait_bound_ms(run: &Run) -> u64 {
-    LEASES_TO_SETTLE * run.sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
+    wait_bound_of(&run.sim)
+}
+
+/// The same bound, read of the run's simulator alone, for the fronts (front.rs), which hold no `Run`.
+pub fn wait_bound_of(sim: &Sim<PlatformMachine>) -> u64 {
+    LEASES_TO_SETTLE * sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
 }
 /// Where the pager's one destination answers, in the run's one outside world: keeper.declared.example, as pager.qnt
 /// declares it.
@@ -745,6 +750,8 @@ pub struct Judge {
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
     pub listened: Option<Vec<(usize, u64, Event)>>,
+    /// Each node whose runtime stopped itself, in order, with the transition it came at and why, for a schedule to say.
+    pub stopped: Vec<(usize, u64, String)>,
     /// What the grants-wait schedule watches of one node after every transition, and holds to S-CLUSTER-03 once the
     /// faults are over (grants_wait.rs). `None` while none watches.
     pub watch: Option<Watch>,
@@ -952,6 +959,9 @@ impl Scenario for Judge {
         }
         if let Some(listened) = self.listened.as_mut() {
             listened.push((world.transition(), world.elapsed_ms(), event.clone()));
+        }
+        if let Event::Stopped { node, reason } = event {
+            self.stopped.push((world.transition(), *node, reason.clone()));
         }
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
@@ -1324,6 +1334,17 @@ impl Judge {
         floor.map_err(fails)
     }
 
+    /// What the invariant of this name has judged so far, by its kinds (`Invariant::judged`); none if no invariant of
+    /// the run has that name.
+    #[must_use]
+    pub fn judged_by(&self, name: &str) -> Vec<(&'static str, u64)> {
+        self.invariants
+            .iter()
+            .find(|invariant| invariant.name() == name)
+            .map(|invariant| invariant.judged())
+            .unwrap_or_default()
+    }
+
     /// What each invariant has judged so far, by its kinds (`Invariant::judged`), in the order of `invariants`.
     fn judged_now(&self) -> Vec<Vec<(&'static str, u64)>> {
         self.invariants.iter().map(|invariant| invariant.judged()).collect()
@@ -1420,6 +1441,9 @@ pub struct Run {
     /// its actor: one that names a later epoch since is a takeover (`Run::after_a_takeover`).
     epochs: BTreeMap<String, u64>,
     made_new: u64,
+    /// A written schedule's own setup runs now, with the run's faults still held
+    /// (`Run::start_set_up_with_its_own_before_the_faults`): its moves go with the install path's mark.
+    own_setup: bool,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -1533,6 +1557,63 @@ impl Run {
             Ok(Err(why)) => Err(run.ended(Some(run.failed(why)))),
             Err(failure) => Err(run.ended(Some(failure))),
         }
+    }
+
+    /// As [`Self::start_set_up_before_the_faults`], and then the schedule's own setup, `own`, with the faults still held:
+    /// the records its subject is to find, made through the front, each request under the install path's mark
+    /// ([`Self::a_held_setup_move`]), as temperd's scripted scenarios set up their actors before their faults (decision
+    /// 207, as focus ruled for t-v2-deploy-accepted-never-served). `own` measures nothing: every step its schedule
+    /// measures comes once the faults have begun, and no move after that carries the mark. A setup that fails ends the
+    /// run.
+    pub fn start_set_up_with_its_own_before_the_faults<T>(
+        seed: u64,
+        more: Vec<(&'static str, Loaded)>,
+        own: impl FnOnce(&mut Self) -> Result<T, Failure>,
+    ) -> Result<(Self, T), Ending> {
+        let mut run = Self::starting(seed, &A_WRITTEN_SCHEDULE, more, |seed, options, judge| {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+        })?;
+        let set_up = run.set_up_before_the_faults().and_then(|()| {
+            run.own_setup = true;
+            let made = own(&mut run);
+            run.own_setup = false;
+            made
+        });
+        let begun = set_up.map(|made| run.sim.begin_faults().map(|()| made));
+        match begun {
+            Ok(Ok(made)) => Ok((run, made)),
+            Ok(Err(why)) => Err(run.ended(Some(run.failed(why)))),
+            Err(failure) => Err(run.ended(Some(failure))),
+        }
+    }
+
+    /// A POST of a written schedule's own setup, signed as this person, under its key, while its faults are still held
+    /// (`Run::start_set_up_with_its_own_before_the_faults`): the install path's mark goes with it, so the fronts and the
+    /// nodes take it then. Once the faults have begun no move carries it, and asking one ends the run. Its answer is the
+    /// last try's, or none if no node took work in all that time.
+    pub fn a_held_setup_move(
+        &mut self,
+        (issuer, subject): &(Issuer, String),
+        (path, key): (&str, &str),
+        body: &str,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        // Only the written setup's moves go held: one asked once its faults have begun fails the run, whatever asked it
+        // (focus's ruling on decision 207, bound 2).
+        if !self.own_setup || !self.sim.faults_held() {
+            return Err(self.failed(format!(
+                "a written schedule's own setup asked POST {path} once its faults had begun (decision 207)"
+            )));
+        }
+        let signer = Signer {
+            issuer: issuer.clone(),
+            audience: AUDIENCE.to_owned(),
+            subject: subject.clone(),
+            program: None,
+        };
+        let pass = HeldPass::of_the_install_path();
+        let (_, heard) =
+            self.at_the_front_by(To::Any, ("POST", path), (key, &[]), (Some(&signer), Some(pass)), body)?;
+        Ok(heard)
     }
 
     /// As [`Self::start_set_up_before_the_faults`], its nodes under the small-cap profile
@@ -1720,6 +1801,7 @@ impl Run {
             under_faults: None,
             nothing_asked: None,
             listened: None,
+            stopped: vec![],
             watch: None,
             moves: vec![],
             tried: vec![],
@@ -1764,6 +1846,7 @@ impl Run {
             back_draw: Schedule::stream(seed, "suite storm clock back"),
             epochs: BTreeMap::new(),
             made_new: 0,
+            own_setup: false,
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
@@ -2389,6 +2472,14 @@ impl Run {
         let request = Box::new(move |now_ms: u64| front::get(&path, Some(&signer.signed(now_ms))));
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, None, request, (now_ms, None))
+    }
+
+    /// The pager's destination, keeper.declared.example, does these from now on for this path under its prefix, one for
+    /// each request, the last for ever after ([`Outside::turns`]): a written schedule's script of how it answers.
+    pub fn keeper_does(&self, path: &str, turns: Vec<Turn>) {
+        let (_, [a, b, c, d]) = KEEPER;
+        let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+        self.outside.turns(address, &format!("/v1/{path}"), turns);
     }
 
     /// One caller's request at the fronts, each try made by `request` at that moment of the run's clock, its first at the
@@ -4050,7 +4141,7 @@ impl Run {
         let action = app.action(&asked.set, &asked.action)?;
         let one = |after: StatusAfter| match after {
             StatusAfter::OneOf(statuses) if statuses.len() == 1 => statuses.into_iter().next(),
-            StatusAfter::OneOf(_) | StatusAfter::Computed => None,
+            StatusAfter::OneOf(_) | StatusAfter::Computed(_) => None,
         };
         let mut left = None;
         for write in status_writes(app, action).into_iter().filter(|write| write.own_record) {

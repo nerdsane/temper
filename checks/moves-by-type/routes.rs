@@ -22,6 +22,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name_of;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -148,6 +149,9 @@ impl Cluster {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let asked = move_request.to_bytes().map_err(|why| format!("{whole}: {why:?}"))?;
         let body = AskedOfASet { set: set.clone(), asked }

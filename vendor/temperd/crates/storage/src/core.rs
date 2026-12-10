@@ -351,6 +351,18 @@ impl Storage {
             Event::Closing(a) => {
                 if let Some(s) = self.held_mut(&a) {
                     s.closing = true;
+                    // The newest file is already a stored snapshot of every commit, so a final one would hold nothing
+                    // more, and whoever lists the files would take it for a commit (v2's own patch).
+                    if matches!(s.stage, Stage::Active)
+                        && !s.final_stored
+                        && s.files.is_empty()
+                        && s.files_since_snapshot == 0
+                        && s.built_seq == s.committed_seq
+                    {
+                        s.final_stored = true;
+                        self.hit(Probe::FinalStored);
+                        self.out.push(Effect::FinalStored(a));
+                    }
                 }
             }
             Event::Evicted(a) => {
@@ -634,6 +646,7 @@ impl Storage {
         }
     }
     fn completed(&mut self, now: Now, id: RequestId, response: Response) {
+        let response = response.unless_refused();
         let Some((_, a, sending)) = self.pending.remove(&id) else {
             return;
         };

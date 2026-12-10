@@ -98,4 +98,27 @@ module execution_races {
     startHandler(1), handlerWrite(1), returnOk(1), commit(1),
     captureStart(1), captureDone(1), checkpoint(1), uploadLand(1), done,
   }
+
+  // ---- An activation hook beside another actor's load. The hook holds no load place. ----
+  pure def hookState(rule: str): State = {
+    val st = setup(rule, { ...emptyActor, stage: "building", epoch: 1, mailbox: [1] }, [(1, queued), (4, queued)])
+    { ...st, actors: st.actors.set(2, { ...emptyActor, stage: "waiting", mailbox: [4] }) }
+  }
+  action hookInit = s' = hookState("NONE")
+  action hookBroken = s' = hookState("HOOK_HOLDS_PLACE")
+  action hookStep = any { beginLoad(2), claimWon(2), restored(2), built(1), built(2), buildFailed(1), done }
+
+  // ---- Two wakes beside a message that arrives at any time. A wake's load goes after a message's and leaves it a
+  // place. ----
+  pure def wakeState(rule: str): State = {
+    val st = { ...initial, mut: rule }
+    { ...st, actors: st.actors.set(2, { ...emptyActor, stage: "waiting" }).set(3, { ...emptyActor, stage: "waiting" }) }
+  }
+  action wakeInit = s' = wakeState("NONE")
+  action wakeTakesAll = s' = wakeState("WAKES_TAKE_ALL")
+  action wakeGoesFirst = s' = wakeState("WAKES_GO_FIRST")
+  action wakeStep = {
+    nondet a = ACTORS.oneOf()
+    any { accept(1, true, false), beginLoad(a), claimWon(a), restored(a), built(a), done }
+  }
 }

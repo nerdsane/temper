@@ -199,15 +199,17 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 | `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
 | `row_among` | the row of a name, which is one of the rows given | yes |
 | `run_proof` | `accepts` and `isQuestion` on what was read | yes |
-| `check_by`, `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: they name SHA-256 and `RULES`, which Verus doesn't read |
+| `accept_by` | none: it makes the `Acceptance`, of a question `run_proof` accepted, holding its text as read, and that counts as a lemma for the hash the proof names and that text, under this checker | yes |
+| `check_by`, `check_within`, `check_traced`, `check` | none: one call each | no: they name SHA-256, `RULES` and `RECURSION`, which Verus doesn't read |
 | `GivenLemmas`, as `Outside` | none: what a stored lemma is | yes, as below |
 
 A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
 only when `Outside::accepted` said so, and `run_proof` promises that of each. `GivenLemmas::accepted` is proved to say so
-only of a lemma the hash names, whose question as read has the hash its `Acceptance` names, under this checker. What
+only of a lemma the hash names, whose question as read has the hash its `Acceptance` names and is the text it holds,
+under this checker. What
 SHA-256 computes and which checker this is come through `Hashing`, which takes each to be a function of what it reads,
 and no proof ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are
-private, so only `check_by` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
+private, so only `accept_by` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
 says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
 
 Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
@@ -382,20 +384,19 @@ Verus can say there are no others.
 - **That each lemma in `known` was refuted.** Lean's `hknown` asks it, and no Verus proof says it: `GivenLemmas::accepted`
   counts a lemma only when its `Acceptance` names the hash of its question as read, under this checker, and nothing proved
   says what an `Acceptance` is of. Three things would close it.
-  1. *An `Acceptance` holds what it names.* Its fields are private and `check_by` alone makes one, so a type invariant on it
-     could say that the question it names, as read, has facts `lean::accepts` took under the table, each lemma it cited
-     holding the same. Verus checks an invariant where a value is made, so `check_by` would have to be read, and it names
-     `RULES`, 160 rows built by `const fn`s outside any mark, and `Hash::of_hex`, in `hash.rs`.
+  1. *An `Acceptance` holds what it names.* Its fields are private and `accept_by` alone makes one, and Verus reads it:
+     what it makes holds the text of a question `run_proof` accepted (`earned_by`). A type invariant on `Acceptance` would
+     carry that to each lemma a later run is given, but `#[verifier::type_invariant]` is a `verifier::` attribute, which
+     `open_marks.py` refuses as a trust escape, so a lemma given to `GivenLemmas` is still taken as `check_by` made it.
   2. *One hash, one question.* From "this lemma's question hashes to what its `Acceptance` names" to "this is the question
      that was accepted" takes SHA-256 having no collision among the texts a run sees. No proof can say that of a hash, so
-     it would be a new row in `docs/TRUSTED-BASE.md`, which is Sesh's to add. The way with no new trust: an `Acceptance`
-     keeps its question's canonical text, and `accepted` compares that text as well as the hash, for one comparison of a
-     question's text per lemma cited. The hash then finds the lemma and proves nothing.
+     it would be a new row in `docs/TRUSTED-BASE.md`, which is Sesh's to add. This takes the way with no new trust: an
+     `Acceptance` keeps its question's canonical text, and `accepted` compares that text as well as the hash, for one
+     comparison of a question's text per lemma cited. The hash then finds the lemma and proves nothing.
   3. *`hash.rs` read by Verus*, which only the first way of (2) needs whole. `Hash` is a type Verus reads, and `sha256`
      isn't: it calls `rotate_right`, `to_be_bytes`, `from_be_bytes` and `as_chunks`, of which the pinned vstd states
      nothing. It would be written in what vstd does state, shifts, `wrapping_add` and indexing, and proved against a
-     statement of FIPS 180-4 that a person reads, as `Meaning.lean` is read. The second way needs only `hex` and
-     `of_hex`, a loop over a table of digits each way.
+     statement of FIPS 180-4 that a person reads, as `Meaning.lean` is read. The second way needs none of it.
   With (1) and the second way of (2), each lemma in `known` is one `lean::accepts` took, which
   `accepted_proof_refutes_the_facts` says is refuted, under its own question's declarations: the bullet above says what
   is not modelled of a lemma cited under others.

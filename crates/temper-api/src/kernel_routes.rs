@@ -28,7 +28,7 @@ impl KernelRoute {
 
 use crate::described::ASKED_MS_HEADER;
 pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
-use crate::query::CHECK_ONLY;
+use crate::query::{AUDIENCE, CHECK_ONLY, ISSUER};
 use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURCE, SOURCE_HEADER};
 
 const GET: &str = "GET";
@@ -119,6 +119,29 @@ const fn granting(path: &'static str, operation: &'static str, by_the_platform: 
     }
 }
 
+/// The platform's hold of an app, or its release (S-EVOLVE-15): while it is held its records are read and moved as
+/// ever, and its timers wait.
+const fn holding(path: &'static str, operation: &'static str) -> KernelRoute {
+    KernelRoute {
+        method: POST,
+        path,
+        operation,
+        principal: "the platform, which the library's built-in statements permit",
+        takes_key: true,
+        body: RouteBody::Json,
+        outcomes: &[
+            "position",
+            "key_conflict",
+            "no_key",
+            "not_allowed",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
+        ..BASE
+    }
+}
+
 /// One of the kernel's own descriptions, which any verified caller reads: its routes, OpenAPI document or client.
 const fn the_kernels(path: &'static str, operation: &'static str, outcomes: &'static [&'static str]) -> KernelRoute {
     KernelRoute {
@@ -171,6 +194,19 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         ..CHANGE_BINDING
     },
     KernelRoute {
+        path: "/tenants/{tenant}/issuers/cap",
+        operation: "set_cap",
+        ..CHANGE_BINDING
+    },
+    KernelRoute {
+        path: "/tenants/{tenant}/issuers/binding",
+        operation: "read_binding",
+        principal: "the platform",
+        options: &[ISSUER, AUDIENCE],
+        outcomes: &["binding", "not_allowed", "no_such", "gone", "unavailable"],
+        ..BASE
+    },
+    KernelRoute {
         method: POST,
         path: "/apps",
         operation: "make_app",
@@ -194,6 +230,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "admission_running",
             "refused_by_admission",
             "admission_unknown",
+            "admission_unreadable",
             "new_version_not_checked_yet",
             "not_admitted",
             "not_compiled",
@@ -268,7 +305,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         body: RouteBody::Json,
         outcomes: &[
             "answers",
-            "too_many_moves",
+            "too_many_asks",
             "no_bundle",
             "no_such",
             "gone",
@@ -308,6 +345,8 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
     granting("/apps/{app}/grants/take", "take_grant", false),
     granting("/tenants/{tenant}/apps/{app}/grants", "platform_give_grant", true),
     granting("/tenants/{tenant}/apps/{app}/grants/take", "platform_take_grant", true),
+    holding("/tenants/{tenant}/apps/{app}/hold", "platform_hold_app"),
+    holding("/tenants/{tenant}/apps/{app}/serve", "platform_serve_app"),
     KernelRoute {
         method: POST,
         path: "/apps/{app}/decisions",

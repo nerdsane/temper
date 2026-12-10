@@ -28,12 +28,6 @@ fn no_answer_while_an_old_handler_is_open(_: &Adoption, s: &State) -> bool {
     !s.answered_over_drain
 }
 
-/// S-EVOLVE-03: no turn reads the store for the older life and then asks for or moves the row. A turn's reads come before
-/// its work, one for each actor left, so the swap would wait on every one (a production node: 24,000, the row 6 minutes behind).
-fn no_look_holds_a_swap(_: &Adoption, s: &State) -> bool {
-    !s.looked_before_a_swap
-}
-
 /// Liveness, at rest: every position a Wants row named in this life is adopted, so a deploy the node heard of is never left
 /// behind. A life no request has reached since a deploy has heard of none, and owes nothing.
 fn every_deploy_this_life_heard_of_is_adopted(m: &Adoption, s: &State) -> bool {
@@ -52,7 +46,6 @@ pub fn all() -> Vec<Property<Adoption>> {
         Property::always("no_answer_while_an_older_life_can_write", no_answer_while_an_older_life_can_write),
         Property::always("no_answer_while_an_old_handler_is_open", no_answer_while_an_old_handler_is_open),
         Property::always("every_deploy_this_life_heard_of_is_adopted", every_deploy_this_life_heard_of_is_adopted),
-        Property::always("no_look_holds_a_swap", no_look_holds_a_swap),
         Property::always("every_asked_deploy_is_answered", every_asked_deploy_is_answered),
         Property::sometimes("a_second_deploy_is_adopted_and_answered", |_: &Adoption, s: &State| {
             s.board.pointer >= Some(2) && s.board.barrier >= Some(2)

@@ -11,7 +11,7 @@ publish.workspace = true
 # needs Sesh's words. Once the plant is anchored for it, this belongs in plain `[dependencies]`.
 [target.'cfg(all())'.dependencies]
 temper-ir = { path = "../temper-ir" }
-temper-quint = { path = "../temper-quint" }
+temper-load = { path = "../temper-load" }
 temper-step = { path = "../temper-step" }
 
 [lints]

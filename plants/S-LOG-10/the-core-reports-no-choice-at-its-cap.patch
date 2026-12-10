@@ -1,0 +1,20 @@
+check: a_waiting_message_goes_before_the_actors_own_work_at_its_cap
+line: at its size cap and the core reported no choice
+by: at-cap red
+why: S-LOG-10 at the size cap: the core reports its choice only when a message waited, as if only a contested slot were a choice, so a timer, retry, reconcile or cleanup run it starts at the cap with no message waiting has no report (t-v2-f1-fix-forward).
+
+diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+index 009e1000d..6cc24bbf8 100644
+--- a/vendor/temperd/crates/execution/src/core.rs
++++ b/vendor/temperd/crates/execution/src/core.rs
+@@ -1560,7 +1560,9 @@ impl Execution {
+             RunKind::Library(LibraryRun::Reconcile) => Chosen::Reconcile,
+             RunKind::Library(LibraryRun::Cleanup { .. }) => Chosen::Cleanup,
+         };
+-        let cap_choice = knew.map(|knew| CapChoice { chosen, ..knew });
++        let cap_choice = knew
++            .filter(|knew| knew.waiting > 0)
++            .map(|knew| CapChoice { chosen, ..knew });
+         let turn_before = s.last_turn;
+         match kind {
+             RunKind::Message => s.last_turn = Turn::Message,

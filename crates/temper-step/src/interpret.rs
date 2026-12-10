@@ -31,7 +31,8 @@ pub type Tables<T> = BTreeMap<Name, T>;
 
 struct Binding<'a, T> {
     name: &'a Name,
-    value: T,
+    /// What the name holds, read where it was made: a binder's item or a fold's total is not copied to be bound.
+    value: &'a T,
     outer: Option<&'a Binding<'a, T>>,
 }
 
@@ -207,7 +208,7 @@ spec fn bound_in<'a, T>(bound: Option<&'a Binding<'a, T>>, name: Name) -> Option
     decreases bound,
 {
     match bound {
-        Some(binding) => if binding.name@ == name@ { Some(binding.value) } else { bound_in(binding.outer, name) },
+        Some(binding) => if binding.name@ == name@ { Some(*binding.value) } else { bound_in(binding.outer, name) },
         None => None,
     }
 }
@@ -220,7 +221,7 @@ spec fn holding_one<'a, T>(frame: Frame<'a, T>, name: Name, value: T) -> Frame<'
         next_tables: frame.next_tables,
         this: frame.this,
         this_id: frame.this_id,
-        bound: Some(&Binding { name: &name, value, outer: frame.bound }),
+        bound: Some(&Binding { name: &name, value: &value, outer: frame.bound }),
     }
 }
 
@@ -1234,9 +1235,10 @@ pub fn evaluate<S: ValueSide>(
                     {
                         match &arm.bound {
                             Some(name) => {
+                                let payload = side.payload(&on, &arm.variant)?;
                                 let binding = Binding {
                                     name,
-                                    value: side.payload(&on, &arm.variant)?,
+                                    value: &payload,
                                     outer: frame.bound,
                                 };
                                 evaluate(side, &arm.body, &frame.holding(&binding), below.child())
@@ -1269,7 +1271,7 @@ pub fn evaluate<S: ValueSide>(
             {
                 let binding = Binding {
                     name: bound,
-                    value: copy_of::<S>(item),
+                    value: item,
                     outer: frame.bound,
                 };
                 evaluate(side, body, &frame.holding(&binding), below.child())
@@ -1310,12 +1312,12 @@ pub fn evaluate<S: ValueSide>(
                 {
                     let holding_total = Binding {
                         name: total,
-                        value: copy_of::<S>(so_far),
+                        value: so_far,
                         outer: frame.bound,
                     };
                     let holding_item = Binding {
                         name: bound,
-                        value: copy_of::<S>(item),
+                        value: item,
                         outer: Some(&holding_total),
                     };
                     evaluate(side, body, &frame.holding(&holding_item), below.child())
@@ -1414,7 +1416,7 @@ fn bound_value<S: ValueSide>(frame: &Frame<'_, S::Term>, name: &Name) -> Step<S:
     @*/
     {
         if binding.name.same(name) {
-            return Ok(copy_of::<S>(&binding.value));
+            return Ok(copy_of::<S>(binding.value));
         }
         current = binding.outer;
     }

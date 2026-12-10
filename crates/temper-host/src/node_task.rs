@@ -17,15 +17,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use temper_egress::effects::{EgressCall, EgressCalling, EgressSeen, attempt_hears, ended, status_hears};
+use temper_ir::kinds::App;
 use temper_ir::limits::{
-    ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
-    INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
+    ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_ACTORS,
+    INDEX_PASS_AFTER_START, INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::views::{Shown, View};
 use temper_kernel::Row;
+use temper_kernel::claims::root_type_of;
 use temper_kernel::commit::index::{
-    INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, is_index_actor, pass_feed_of, rows_ask, rows_in_parts,
+    INDEX_ACTOR, RowsAnswer, StoredAt, app_supports_per_record_indexes, behind_ask, behind_of, feed_of, index_actor,
+    index_record, is_index_actor, is_index_actor_name, pass_feed_of, rows_ask,
 };
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
@@ -126,9 +129,18 @@ pub trait NodeSeam: Send + Sync {
         bundle: &str,
         store: &crate::BundleStore,
     ) -> Option<temper_kernel::served::LoadedBundle>;
+    /// The bundle last loaded on this node's actor path for `app`, if any (`FoundBundles::last_of`).
+    fn last_found_bundle(&self, _app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)> {
+        None
+    }
     /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
     /// as one listing of the store names them, if this node holds that app's index now ([`files_for_the_index`]).
     fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a>;
+    /// Each actor under `under` that the node's store holds files of, with its newest file's place, when this node
+    /// holds `index` ([`files_for_named_index`]).
+    fn files_for_named_index<'a>(&'a self, app_prefix: &'a str, _index: &'a str, _under: &'a str) -> Listing<'a> {
+        self.files_for_the_index(app_prefix)
+    }
     /// Tells this record of the node's work to its telemetry (`node_io::NodeIo::tell`, S-OBSERVE-01).
     fn tell(&self, view: &View<'_>);
 }
@@ -141,16 +153,40 @@ pub trait NodeSeam: Send + Sync {
 /// all (`None`): the actors it would have named are the ones the index may be behind on, so a pass never takes a short
 /// listing for the whole.
 pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<(String, StoredAt)>> {
-    if reads.view_of(&format!("{prefix}{INDEX_ACTOR}")).is_none() {
+    files_for_named_index(reads, &format!("{prefix}{INDEX_ACTOR}"), prefix)
+}
+
+/// Each actor under `under` that the store holds files of, with its newest file's place, when this node holds `index`
+/// (`reads.view_of(index).is_some()`). For a per-record-type index (`index-<Record>`), `under` is
+/// `<app_prefix><Root>-`, scoping the bucket listing to that record's root type.
+pub fn files_for_named_index<R: NodeReads + ?Sized>(
+    reads: &R,
+    index: &str,
+    under: &str,
+) -> Option<Vec<(String, StoredAt)>> {
+    if reads.view_of(index).is_none() {
         return Some(Vec::new());
     }
-    let newest = newest_under(reads, prefix)?;
+    let newest = newest_under(reads, under)?;
     Some(
         newest
             .into_iter()
             .map(|(actor, file)| (actor, StoredAt::of(file.epoch, file.txid)))
             .collect(),
     )
+}
+
+/// `(record, root_type)` pairs for every record type declared by `app`, or empty if `app` itself declares a record
+/// literally named `"index"`.
+#[must_use]
+pub fn record_specs_of(app: &App) -> Vec<(Name, Name)> {
+    if !app_supports_per_record_indexes(app) {
+        return Vec::new();
+    }
+    app.records
+        .iter()
+        .map(|record| (record.name.clone(), root_type_of(app, &record.name).clone()))
+        .collect()
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -277,18 +313,46 @@ struct AppsWork<S> {
     /// back to that seam when the app's pointer names that bundle again, without loading it again.
     started: Option<(String, S)>,
     work: NodeWork<S>,
-    /// Its index's feed from the commits this node confirms (S-READ-04).
+    /// Its app-wide index's feed from the commits this node confirms (S-READ-04).
     index: IndexFeed<S>,
+    /// Per-record-type index feeds (`index-<Record>`), keyed by record type name with its root type, each with
+    /// completely independent backoff so a stalled or heavy record type never holds back another.
+    record_indexes: BTreeMap<Name, (Name, IndexFeed<S>)>,
 }
 
 impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
     fn of(prefix: String, bundle: Option<String>, seam: S) -> Self {
+        let index_name = format!("{prefix}{INDEX_ACTOR}");
         Self {
-            index: IndexFeed::new(seam.clone(), format!("{prefix}{INDEX_ACTOR}")),
+            index: IndexFeed::new(seam.clone(), prefix.clone(), index_name, None),
+            record_indexes: BTreeMap::new(),
             work: NodeWork::new(seam),
             started: None,
             bundle,
             prefix,
+        }
+    }
+
+    /// Ensures every declared `(record, root)` has an independent per-record-type `IndexFeed`, preserving any existing
+    /// feed's in-flight batch and backoff and pruning feeds for record types removed by schema changes.
+    fn sync_records(&mut self, records: &[(Name, Name)]) {
+        self.record_indexes
+            .retain(|record, _| records.iter().any(|(declared, _)| declared == record));
+        for (record, root) in records {
+            if let Some((held_root, _)) = self.record_indexes.get_mut(record) {
+                if held_root != root {
+                    *held_root = root.clone();
+                }
+            } else {
+                let target = format!("{}{}", self.prefix, index_actor(record));
+                let feed = IndexFeed::new(
+                    self.index.seam.clone(),
+                    self.prefix.clone(),
+                    target,
+                    Some(record.clone()),
+                );
+                self.record_indexes.insert(record.clone(), (root.clone(), feed));
+            }
         }
     }
 
@@ -322,7 +386,9 @@ type Passing = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// next pass ([`catch_up`]), on this node's next life or any other's.
 struct IndexFeed<S> {
     seam: S,
+    prefix: String,
     index: String,
+    only_record: Option<Name>,
     heard: BTreeMap<String, ()>,
     going: Option<Feeding>,
     /// The actors of the batch under way.
@@ -338,10 +404,12 @@ struct IndexFeed<S> {
 }
 
 impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
-    fn new(seam: S, index: String) -> Self {
+    fn new(seam: S, prefix: String, index: String, only_record: Option<Name>) -> Self {
         Self {
             seam,
+            prefix,
             index,
+            only_record,
             heard: BTreeMap::new(),
             going: None,
             asking: Vec::new(),
@@ -382,8 +450,15 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
                     self.heard.remove(actor);
                 }
                 self.asking.clone_from(&batch);
-                let (seam, index) = (self.seam.clone(), self.index.clone());
-                self.going = Some(Box::pin(async move { fed(&seam, &index, batch).await }));
+                let (seam, prefix, index, only_record) = (
+                    self.seam.clone(),
+                    self.prefix.clone(),
+                    self.index.clone(),
+                    self.only_record.clone(),
+                );
+                self.going = Some(Box::pin(async move {
+                    fed(&seam, &prefix, &index, only_record.as_ref(), batch).await
+                }));
                 continue;
             }
             if !self.wait_for_the_soonest(cx, now) {
@@ -465,15 +540,25 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
     }
 }
 
-/// One batch of an index's feed: each actor asked for its rows at once (`rows_of`), and what they answered handed to
-/// the index in feeds that fit in an ask ([`feeds_within`]), one after another until the index does not take one. An
-/// actor that answered no rows has none here to give (another node holds it, and that node feeds it).
-async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Fed<String> {
-    let (answers, mut ended) = rows_of(seam, &batch, String::clone).await;
+/// One batch of an index's feed: each actor asked for its rows at once (`rows_of`), filtered to `only_record` when
+/// feeding a per-record-type index, and what they answered handed to the index in feeds that fit in an ask
+/// ([`feeds_within`]), one after another until the index does not take one. An actor that answered no rows has none
+/// here to give (another node holds it, and that node feeds it).
+async fn fed<S: NodeSeam>(
+    seam: &S,
+    prefix: &str,
+    index: &str,
+    only_record: Option<&Name>,
+    batch: Vec<String>,
+) -> Fed<String> {
+    let (raw, mut ended) = rows_of(seam, &batch, String::clone).await;
+    // Empty filtered answers stay on per-record feeds so same-root commits with zero child rows advance the child
+    // index's reached position (`X-Temper-Min-Position`, S-LOG-03).
+    let answers = prepare_answers(&read_answers(&raw), only_record, seam.caps());
     let feed =
         |answers: &[(String, Vec<u8>)]| feed_of(&answers.iter().map(|(_, answer)| answer.clone()).collect::<Vec<_>>());
     let feeds = feeds_within(&answers, &feed, &mut ended, seam.caps());
-    tell_too_long(seam, index, &ended.too_long);
+    tell_too_long(seam, prefix, index, &ended.too_long);
     for (body, part) in feeds {
         if ended.refused.is_empty() {
             ended.sent = ended.sent.saturating_add(1);
@@ -519,11 +604,9 @@ impl<T> Fed<T> {
     }
 }
 
-/// Each of these actors asked for its rows at once, by its name (`name`): what each that answered said, and the batch
-/// so far, with each whose ask found no answer. An answer longer than one part of rows (`ROWS_PART`) is replaced by
-/// its parts (`rows_in_parts`), each beside its actor, in their order, so [`feeds_within`] packs them as whole answers
-/// and a feed that holds one always fits in an ask; one that is no rows, or one of whose records alone is longer than a
-/// part, stays whole, and if no feed can carry it, it is the batch's own failure (`too_long`).
+/// Each of these actors asked for its rows at once, by its name (`name`): raw answers and the batch so far, with each
+/// whose ask found no answer. Call [`read_answers`] and then [`prepare_answers`] to filter by record type and split
+/// answers longer than `ROWS_PART` into parts.
 async fn rows_of<S: NodeSeam, T: Clone>(
     seam: &S,
     actors: &[T],
@@ -541,14 +624,41 @@ async fn rows_of<S: NodeSeam, T: Clone>(
     let mut answers = Vec::new();
     for (actor, said) in actors.iter().zip(all_of(asks).await) {
         match said {
-            Ok(answer) => match rows_in_parts(&answer, seam.caps()) {
-                Some(parts) => answers.extend(parts.into_iter().map(|one| (actor.clone(), one))),
-                None => answers.push((actor.clone(), answer)),
-            },
+            Ok(answer) => answers.push((actor.clone(), answer)),
             Err(AskFailed) => ended.failed.push(actor.clone()),
         }
     }
     (answers, ended)
+}
+
+/// An actor's answer, with its rows read once ([`RowsAnswer::read`]) for every feed made from it.
+type ReadAnswer<'a, T> = (&'a T, &'a [u8], Option<RowsAnswer<'a>>);
+
+/// Each raw answer's rows, read once.
+fn read_answers<T>(raw: &[(T, Vec<u8>)]) -> Vec<ReadAnswer<'_, T>> {
+    raw.iter()
+        .map(|(actor, answer)| (actor, answer.as_slice(), RowsAnswer::read(answer)))
+        .collect()
+}
+
+/// Read answers kept to `only_record` (if set), any longer than `ROWS_PART` split into parts so `feeds_within` packs
+/// them within `ASK_BODY` ([`RowsAnswer::kept`]). An answer that is not rows goes as it came to an app-wide feed, and
+/// to no per-record one.
+fn prepare_answers<'a, T: Clone + 'a>(
+    read: impl IntoIterator<Item = &'a ReadAnswer<'a, T>>,
+    only_record: Option<&Name>,
+    caps: Caps,
+) -> Vec<(T, Vec<u8>)> {
+    let mut answers = Vec::new();
+    for (actor, answer, rows) in read {
+        let parts = match rows {
+            Some(rows) => rows.kept(only_record, caps),
+            None if only_record.is_none() => vec![answer.to_vec()],
+            None => continue,
+        };
+        answers.extend(parts.into_iter().map(|one| ((*actor).clone(), one)));
+    }
+    answers
 }
 
 /// A feed's body, and the answers it holds, each by its actor.
@@ -597,17 +707,18 @@ fn feeds_within<'a, T: Clone>(
 /// asked again on its own wait and never reach the index while one of its records alone is past what a feed carries, so
 /// its lists, totals and changes stop while a single read of it stays live; on staging that went unsaid but for a count
 /// in the passes' views (t-v2-list-projection-frozen).
-fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str>, u64)]) {
+fn tell_too_long<S: NodeSeam>(seam: &S, prefix: &str, index: &str, too_long: &[(impl AsRef<str>, u64)]) {
     let Some((tenant, app)) = named_app(index) else {
         return;
     };
-    let prefix = index.strip_suffix(INDEX_ACTOR).unwrap_or(index);
+    let bare_index = OpaqueId::new(index.strip_prefix(prefix).unwrap_or(index).to_owned());
     for (actor, bytes) in too_long {
         let actor = actor.as_ref();
         let actor = OpaqueId::new(actor.strip_prefix(prefix).unwrap_or(actor).to_owned());
         let fields = [
             ("tenant", Shown::Name(&tenant)),
             ("app", Shown::Name(&app)),
+            ("index", Shown::Id(&bare_index)),
             ("actor", Shown::Id(&actor)),
             ("bytes", Shown::Number(*bytes)),
         ];
@@ -616,6 +727,54 @@ fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str
             fields: &fields,
         });
     }
+}
+
+/// Which index actor of one app an entry names: app-wide `index` or a per-record-type `index-<Record>`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum IndexKey {
+    AppWide,
+    Record(Name),
+}
+
+impl IndexKey {
+    fn from_bare(bare: &str) -> Option<Self> {
+        if bare == INDEX_ACTOR {
+            Some(Self::AppWide)
+        } else {
+            index_record(bare)
+                .and_then(|record| Name::parse(record).ok())
+                .map(Self::Record)
+        }
+    }
+
+    fn bare(&self) -> String {
+        match self {
+            Self::AppWide => INDEX_ACTOR.to_owned(),
+            Self::Record(record) => index_actor(record),
+        }
+    }
+}
+
+/// Another index actor of the same app that shares actors with this pass (e.g. app-wide `index` beside
+/// `index-<Record>`, or sibling child/parent record indexes sharing a root actor), updated best-effort from the same
+/// `rows_ask` so two passes never wake the same idle actor back and forth while keeping backoff completely independent.
+#[derive(Clone)]
+struct MirrorTarget {
+    key: IndexKey,
+    index: String,
+    only_record: Option<Name>,
+    under: String,
+}
+
+/// What one index's `catch_up` loop targets.
+struct PassTarget {
+    prefix: String,
+    index: String,
+    only_record: Option<Name>,
+    per_record_enabled: bool,
+    under: String,
+    mirrors: Vec<MirrorTarget>,
+    began: Option<u64>,
 }
 
 /// An app's index caught up from its actors' logs (S-READ-04), soon after this node's life begins and every so often
@@ -628,7 +787,7 @@ fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str
 /// again on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an
 /// actor by its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the
 /// index's wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on
-/// beside the pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as
+/// beside the pass's batches, a batch (`INDEX_PASS_ACTORS`) at a time, the soonest by its own wait first, each begun as
 /// the last ends once the soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the
 /// next pass, which lists every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after
 /// the wait of up to 10 s for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's
@@ -645,10 +804,20 @@ fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str
 /// those the index was behind on and were asked for their rows, how many feeds it sent and got through, and how many
 /// actors' rows no feed could carry, under the epoch the passes began in when a take-up began them; and so is each batch
 /// of its asks again ([`Pass::again`]). A take-up is a round 1 under a new epoch.
-async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Option<u64>) {
+async fn catch_up<S: NodeSeam>(seam: S, target: PassTarget) {
+    let PassTarget {
+        prefix,
+        index,
+        only_record,
+        per_record_enabled,
+        under,
+        mirrors,
+        began,
+    } = target;
     let control = format!("{prefix}{CONTROL_ACTOR}");
+    let bare_index = OpaqueId::new(index.strip_prefix(&prefix).unwrap_or(&index).to_owned());
     let page = usize::try_from(INDEX_PASS_PAGE.under(seam.caps()).value().0).unwrap_or(usize::MAX);
-    let batch = usize::try_from(INDEX_FEED_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
+    let batch = usize::try_from(INDEX_PASS_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
     // An index's passes are its app's, and what they share is kept under that app's scope. A name the egress adapter reads as no
     // app's never passes, and is not begun again either, as the board serves it.
     let Some(app) = seam.app_of(&index) else {
@@ -656,34 +825,61 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     };
     seam.after(INDEX_PASS_AFTER_START.value()).await;
     let (named, mut round) = (named_app(&prefix), 0_u64);
+    // Persist independent per-sibling mirror backoff across rounds so a permanently at-cap sibling stays at max wait.
+    let mirror_waited: Mutex<ScopedMap<MirrorWaits>> = Mutex::new(ScopedMap::new());
     loop {
         // The index names an actor as its own machine does, by what follows its app's prefix.
-        let Some(listing) = seam.files_for_the_index(&prefix).await else {
+        let Some(listing) = seam.files_for_named_index(&prefix, &index, &under).await else {
             seam.after(INDEX_PASS_RELIST.value()).await;
             continue;
         };
+        let is_skipped_index = |bare: &str| bare == INDEX_ACTOR || (per_record_enabled && is_index_actor_name(bare));
         let listed: Vec<(String, StoredAt)> = listing
             .into_iter()
-            .filter(|(actor, _)| *actor != control && *actor != index)
-            .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
+            .filter(|(actor, _)| *actor != control && *actor != index && actor.starts_with(&under))
+            .filter_map(|(actor, at)| {
+                let bare = actor.strip_prefix(&prefix)?;
+                (!is_skipped_index(bare)).then(|| (bare.to_owned(), at))
+            })
             .collect();
-        // A pass over an index this node does not hold lists nothing (`files_for_the_index`), and tells nothing.
+        // A pass over an index this node does not hold lists nothing (`files_for_named_index`), and tells nothing.
         round = round.saturating_add(u64::from(!listed.is_empty()));
+        // On app-wide `index`'s first active round, send a read-only empty `behind_ask` to every sibling
+        // `index-<Record>` so cold record types with zero live writes wake on their owner nodes and begin their own
+        // root-prefix-scoped warm-up passes immediately (even if app-wide `index` itself is at cap).
+        if only_record.is_none()
+            && round == 1
+            && !listed.is_empty()
+            && let Ok(ping) = behind_ask(&[])
+        {
+            let wakes: Vec<Asking<'_>> = mirrors
+                .iter()
+                .map(|target| seam.ask(&target.index, ping.clone()))
+                .collect();
+            let _ = all_of(wakes).await;
+        }
         let pass = Pass {
             seam: &seam,
+            prefix: &prefix,
             index: &index,
+            bare_index: &bare_index,
+            only_record: only_record.as_ref(),
+            mirrors: &mirrors,
+            mirror_waited: &mirror_waited,
             told: named.as_ref().map(|(tenant, app)| (tenant, app, began, round)),
             app: &app,
             asks: Mutex::new(ScopedMap::new()),
         };
         let scan = async {
             let (mut behind_on, mut feeds, mut through, mut too_long) = (0_usize, 0_u64, 0_u64, 0_u64);
+            let mut behind_answered = true;
             for listed in listed.chunks(page.max(1)) {
                 let Ok(body) = behind_ask(listed) else { continue };
                 pass.takes_its_turn().await;
                 let asked = seam.ask(&index, body).await;
                 pass.ends_its_turn();
                 let Some(behind) = asked.ok().and_then(|reply| behind_of(&reply)) else {
+                    behind_answered = false;
                     continue;
                 };
                 let behind: BTreeSet<String> = behind.into_iter().collect();
@@ -696,7 +892,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                     too_long = too_long.saturating_add(u64::try_from(ended.too_long.len()).unwrap_or(u64::MAX));
                 }
             }
-            if !listed.is_empty() {
+            if !listed.is_empty() && (behind_answered || behind_on > 0) {
                 let count = |many: usize| u64::try_from(many).unwrap_or(u64::MAX);
                 let counts = [
                     ("listed", count(listed.len())),
@@ -741,13 +937,26 @@ impl Scoped for Asks {
     type Scope = AppScope;
 }
 
+/// Independent per-sibling wait for best-effort mirror feeds, persisted across catch-up rounds under the app's scope.
+#[derive(Default)]
+struct MirrorWaits(BTreeMap<IndexKey, (Milliseconds, u64)>);
+
+impl Scoped for MirrorWaits {
+    type Scope = AppScope;
+}
+
 /// One round of an app's index's passes, as its feeds go through it and tell it: the seam, its index, and, if its prefix
 /// names a tenant and an app, those with the epoch a take-up began the passes under and the round; the app's scope; and
 /// what its batches and its asks again share, kept under that scope (`checks/48-scope`: a value shared between them is
 /// keyed by its full scope), each holding it only between its own asks.
 struct Pass<'a, S> {
     seam: &'a S,
+    prefix: &'a str,
     index: &'a str,
+    bare_index: &'a OpaqueId,
+    only_record: Option<&'a Name>,
+    mirrors: &'a [MirrorTarget],
+    mirror_waited: &'a Mutex<ScopedMap<MirrorWaits>>,
     told: Option<(&'a Name, &'a Name, Option<u64>, u64)>,
     app: &'a ScopeHandle<AppScope>,
     asks: Mutex<ScopedMap<Asks>>,
@@ -765,18 +974,30 @@ impl<S: NodeSeam> Pass<'_, S> {
         changed
     }
 
-    /// Tells this of the round as a view (S-OBSERVE-01): its tenant, app, epoch if a take-up began it, round, and these
-    /// counts.
+    fn mirror_waits<R>(&self, change: impl FnOnce(&mut BTreeMap<IndexKey, (Milliseconds, u64)>) -> R) -> R {
+        let mut kept = self.mirror_waited.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waits = kept.remove(self.app).unwrap_or_default();
+        let changed = change(&mut waits.0);
+        kept.insert(self.app, waits);
+        changed
+    }
+
+    /// Tells this of the round as a view (S-OBSERVE-01): its tenant, app, index actor, epoch if a take-up began it,
+    /// round, and these counts.
     fn tell(&self, what: &'static str, counts: &[(&'static str, u64)]) {
         let Some((tenant, app, began, round)) = self.told else {
             return;
         };
-        let fields: Vec<_> = [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))]
-            .into_iter()
-            .chain(began.map(|epoch| ("epoch", Shown::Number(epoch))))
-            .chain([("round", Shown::Number(round))])
-            .chain(counts.iter().map(|(label, count)| (*label, Shown::Number(*count))))
-            .collect();
+        let fields: Vec<_> = [
+            ("tenant", Shown::Name(tenant)),
+            ("app", Shown::Name(app)),
+            ("index", Shown::Id(self.bare_index)),
+        ]
+        .into_iter()
+        .chain(began.map(|epoch| ("epoch", Shown::Number(epoch))))
+        .chain([("round", Shown::Number(round))])
+        .chain(counts.iter().map(|(label, count)| (*label, Shown::Number(*count))))
+        .collect();
         self.seam.tell(&View { what, fields: &fields });
     }
 
@@ -822,7 +1043,9 @@ impl<S: NodeSeam> Pass<'_, S> {
     /// since. Then each actor of the batch is set to be asked again, or done, by what it came to ([`Self::came_to`]).
     async fn fed(&self, asked: &[(String, StoredAt)]) -> Fed<(String, StoredAt)> {
         let prefix = self.app.app_key_prefix();
-        let (answers, mut ended) = rows_of(self.seam, asked, |(actor, _)| format!("{prefix}{actor}")).await;
+        let (raw, mut ended) = rows_of(self.seam, asked, |(actor, _)| format!("{prefix}{actor}")).await;
+        let read = read_answers(&raw);
+        let answers = prepare_answers(&read, self.only_record, self.seam.caps());
         let feed = |answers: &[((String, StoredAt), Vec<u8>)]| {
             let answers: Vec<(String, StoredAt, Vec<u8>)> = answers
                 .iter()
@@ -836,7 +1059,7 @@ impl<S: NodeSeam> Pass<'_, S> {
             .iter()
             .map(|((actor, _), bytes)| (actor.as_str(), *bytes))
             .collect();
-        tell_too_long(self.seam, self.index, &too_long);
+        tell_too_long(self.seam, self.prefix, self.index, &too_long);
         for (body, part) in feeds {
             // An actor's rows in parts may span feeds: once a feed holding a part of it is refused, no later feed
             // holding another is sent, or its last part could set its place in the index while an earlier part is
@@ -861,7 +1084,68 @@ impl<S: NodeSeam> Pass<'_, S> {
             }
         }
         self.came_to(asked, &ended);
+        if !raw.is_empty() && !self.mirrors.is_empty() {
+            self.mirror_batch(&prefix, &read, &feed).await;
+        }
         ended
+    }
+
+    /// Best-effort mirror of already-fetched `ActorRows` to sibling index actors sharing the same actors, advancing
+    /// their `stored_at` so two passes never ping-pong on idle actors. Each sibling tracks its own backoff in
+    /// `mirror_waited`; failures never delay or affect this pass.
+    async fn mirror_batch(
+        &self,
+        prefix: &str,
+        read: &[ReadAnswer<'_, (String, StoredAt)>],
+        feed: &impl Fn(&[((String, StoredAt), Vec<u8>)]) -> Option<Vec<u8>>,
+    ) {
+        let caps = self.seam.caps();
+        for target in self.mirrors {
+            let now = self.seam.mono_ms();
+            let ends = self.mirror_waits(|waits| waits.get(&target.key).map(|(_, ends)| *ends));
+            if ends.is_some_and(|ends| ends > now) {
+                continue;
+            }
+            let matched: Vec<_> = read
+                .iter()
+                .filter(|((actor, _), _, _)| format!("{prefix}{actor}").starts_with(&target.under))
+                .collect();
+            if matched.is_empty() {
+                continue;
+            }
+            let answers = prepare_answers(matched, target.only_record.as_ref(), caps);
+            let mut scratch = Fed {
+                failed: Vec::new(),
+                too_long: Vec::new(),
+                refused: Vec::new(),
+                sent: 0,
+                through: 0,
+            };
+            let feeds = feeds_within(&answers, feed, &mut scratch, caps);
+            let too_long: Vec<(&str, u64)> = scratch
+                .too_long
+                .iter()
+                .map(|((actor, _), bytes)| (actor.as_str(), *bytes))
+                .collect();
+            tell_too_long(self.seam, self.prefix, &target.index, &too_long);
+            let mut failed = false;
+            for (body, _) in feeds {
+                if self.seam.ask(&target.index, body).await.is_err() {
+                    failed = true;
+                    break;
+                }
+            }
+            let now = self.seam.mono_ms();
+            self.mirror_waits(|waits| {
+                if failed {
+                    let prev = waits.get(&target.key).map(|(wait, _)| *wait);
+                    let wait = ask_again_after(prev);
+                    waits.insert(target.key.clone(), (wait, now.saturating_add(wait.0)));
+                } else {
+                    waits.remove(&target.key);
+                }
+            });
+        }
     }
 
     /// What each actor of a batch came to, each cause on its own as the feed's: each actor whose ask found no answer, or
@@ -936,12 +1220,12 @@ impl<S: NodeSeam> Pass<'_, S> {
 
     /// One batch of asks again: the actors whose own wait and the index's have ended by `now`, the one whose own wait
     /// ended soonest first, so an actor due before the index's wait ended is never held behind those due after it, up to a
-    /// batch of them (`INDEX_FEED_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told as a
+    /// batch of them (`INDEX_PASS_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told as a
     /// view (S-OBSERVE-01): how many it asked again, how many feeds it sent and got through, how many actors' rows
     /// no feed could carry, and how many are left to ask again, none of them under way, so a round that fed nothing and
     /// caught up on its asks again says so.
     async fn again(&self, now: u64) {
-        let batch = usize::try_from(INDEX_FEED_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
+        let batch = usize::try_from(INDEX_PASS_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
         let mut due: Vec<(u64, String, StoredAt)> = self.asks(|asks| {
             let index_ends = asks.index_waited.map_or(0, |(_, ends)| ends);
             asks.again
@@ -1004,10 +1288,16 @@ async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>)
 pub struct OutsideWork<S> {
     apps: Vec<AppsWork<S>>,
     finding: Option<Finding<S>>,
+    /// Store from which IR bundles are read to discover per-record index specs, independent of module loading.
+    bundle_store: Option<crate::BundleStore>,
     /// The bundle each app's pointer on this node's board names, by the app's key prefix ([`Self::pointed`]).
     serving: BTreeMap<String, String>,
-    /// Each app's index's passes ([`catch_up`]), by the app's key prefix, with the epoch of the index's holding here that
-    /// began them, if a commit of the index did: one for every app this node serves, over the seam they ask through.
+    /// Declared `(record, root_type)` specs per app key prefix, refreshed as bundles are loaded or deployed.
+    app_records: BTreeMap<String, Vec<(Name, Name)>>,
+    /// The bundle hash from which `app_records` was last populated for each app key prefix.
+    records_bundle: BTreeMap<String, String>,
+    /// Each index actor's passes ([`catch_up`]), keyed by the index actor's runtime name (`<prefix>index` and each
+    /// `<prefix>index-<Record>`), with the epoch of the index's holding here that began them, if a take-up did.
     passes: BTreeMap<String, (Option<u64>, Passing)>,
     passing_over: Option<S>,
 }
@@ -1059,9 +1349,184 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         Self {
             apps,
             finding: None,
+            bundle_store: None,
             serving: BTreeMap::new(),
+            app_records: BTreeMap::new(),
+            records_bundle: BTreeMap::new(),
             passes: BTreeMap::new(),
             passing_over: None,
+        }
+    }
+
+    /// Registers `(record, root_type)` specs for an app started statically (e.g. `--app` without `--stores`), enabling
+    /// parallel per-record-type feeds and catch-up passes for it.
+    pub fn serves_records(&mut self, prefix: &str, records: &[(Name, Name)]) {
+        self.app_records.insert(prefix.to_owned(), records.to_vec());
+        if let Some(work) = self.apps.iter_mut().find(|work| work.prefix == prefix) {
+            work.sync_records(records);
+        }
+    }
+
+    /// Refreshes `app_records` (and any matching `AppsWork`) from the app's currently served bundle when it changes.
+    fn sync_app_records(&mut self, prefix: &str) {
+        let seam = self
+            .finding
+            .as_ref()
+            .map(|finding| &finding.seam)
+            .or(self.passing_over.as_ref());
+        let Some(seam) = seam else {
+            return;
+        };
+        let Some(app_handle) = seam.app_of(&index_of(prefix)) else {
+            return;
+        };
+        let (bundle, loaded) = if let Some(bundle) = self.serving.get(prefix).cloned() {
+            if self.records_bundle.get(prefix).map(String::as_str) == Some(bundle.as_str()) {
+                return;
+            }
+            let Some(store) = self
+                .bundle_store
+                .as_ref()
+                .or_else(|| self.finding.as_ref().map(|finding| &finding.found_in.store))
+            else {
+                return;
+            };
+            let Some(loaded) = seam.found_bundle(&app_handle, &bundle, store) else {
+                return;
+            };
+            (bundle, loaded)
+        } else {
+            let Some((bundle, loaded)) = seam.last_found_bundle(&app_handle) else {
+                return;
+            };
+            if self.records_bundle.get(prefix).map(String::as_str) == Some(bundle.as_str()) {
+                return;
+            }
+            (bundle, loaded)
+        };
+        let specs = record_specs_of(loaded.app());
+        let changed = self.app_records.get(prefix) != Some(&specs);
+        self.records_bundle.insert(prefix.to_owned(), bundle);
+        self.app_records.insert(prefix.to_owned(), specs.clone());
+        if let Some(work) = self.apps.iter_mut().find(|work| work.prefix == prefix) {
+            work.sync_records(&specs);
+        }
+        if changed && let Some(seam) = self.passing_over.clone() {
+            let per_record_enabled = !specs.is_empty();
+            let app_wide = format!("{prefix}{INDEX_ACTOR}");
+            let had_app_wide = self.passes.contains_key(&app_wide);
+            if let Some((began, _)) = self.passes.remove(&app_wide) {
+                let mirrors = self.mirrors_for(prefix, None, None);
+                let pass = catch_up(
+                    seam.clone(),
+                    PassTarget {
+                        prefix: prefix.to_owned(),
+                        index: app_wide.clone(),
+                        only_record: None,
+                        per_record_enabled,
+                        under: prefix.to_owned(),
+                        mirrors,
+                        began,
+                    },
+                );
+                self.passes.insert(app_wide.clone(), (began, Box::pin(pass)));
+            }
+            let active_per_record: BTreeMap<String, (Name, Name)> = specs
+                .iter()
+                .map(|(record, root)| {
+                    (
+                        format!("{prefix}{}", index_actor(record)),
+                        (record.clone(), root.clone()),
+                    )
+                })
+                .collect();
+            let existing_per_record: Vec<String> = self
+                .passes
+                .keys()
+                .filter(|key| key.starts_with(prefix) && key.as_str() != app_wide.as_str())
+                .cloned()
+                .collect();
+            for key in existing_per_record {
+                let Some((began, _)) = self.passes.remove(&key) else {
+                    continue;
+                };
+                if let Some((record, root)) = active_per_record.get(&key) {
+                    let mirrors = self.mirrors_for(prefix, Some(record), Some(root));
+                    let pass = catch_up(
+                        seam.clone(),
+                        PassTarget {
+                            prefix: prefix.to_owned(),
+                            index: key.clone(),
+                            only_record: Some(record.clone()),
+                            per_record_enabled: true,
+                            under: format!("{prefix}{}-", root.as_str()),
+                            mirrors,
+                            began,
+                        },
+                    );
+                    self.passes.insert(key, (began, Box::pin(pass)));
+                }
+            }
+            if had_app_wide {
+                for (key, (record, root)) in active_per_record {
+                    if !self.passes.contains_key(&key) {
+                        let mirrors = self.mirrors_for(prefix, Some(&record), Some(&root));
+                        let pass = catch_up(
+                            seam.clone(),
+                            PassTarget {
+                                prefix: prefix.to_owned(),
+                                index: key.clone(),
+                                only_record: Some(record),
+                                per_record_enabled: true,
+                                under: format!("{prefix}{}-", root.as_str()),
+                                mirrors,
+                                began: None,
+                            },
+                        );
+                        self.passes.insert(key, (None, Box::pin(pass)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Best-effort sibling mirrors for an index pass, keeping app-wide `index` and same-root `index-<Record>` actors in
+    /// sync on idle actors without cross-blocking backoff.
+    fn mirrors_for(&self, prefix: &str, only_record: Option<&Name>, root: Option<&Name>) -> Vec<MirrorTarget> {
+        let specs = self.app_records.get(prefix);
+        match (only_record, root) {
+            (None, _) => specs
+                .into_iter()
+                .flatten()
+                .map(|(record, root)| MirrorTarget {
+                    key: IndexKey::Record(record.clone()),
+                    index: format!("{prefix}{}", index_actor(record)),
+                    only_record: Some(record.clone()),
+                    under: format!("{prefix}{}-", root.as_str()),
+                })
+                .collect(),
+            (Some(wanted), Some(root)) => {
+                let mut mirrors = vec![MirrorTarget {
+                    key: IndexKey::AppWide,
+                    index: format!("{prefix}{INDEX_ACTOR}"),
+                    only_record: None,
+                    under: prefix.to_owned(),
+                }];
+                if let Some(specs) = specs {
+                    for (other_rec, other_root) in specs {
+                        if other_root == root && other_rec != wanted {
+                            mirrors.push(MirrorTarget {
+                                key: IndexKey::Record(other_rec.clone()),
+                                index: format!("{prefix}{}", index_actor(other_rec)),
+                                only_record: Some(other_rec.clone()),
+                                under: format!("{prefix}{}-", root.as_str()),
+                            });
+                        }
+                    }
+                }
+                mirrors
+            }
+            (Some(_), None) => Vec::new(),
         }
     }
 
@@ -1087,15 +1552,60 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// has its index's passes here from now on, for as long as this life lasts. A pass lists nothing while this node does
     /// not hold the app's index (`files_for_the_index`), so one node in the cluster passes over each app.
     pub fn serves(&mut self, prefixes: impl IntoIterator<Item = String>) {
-        let Some(seam) = self.passing_over.as_ref() else {
+        if self.passing_over.is_none() {
             return;
-        };
-        for prefix in prefixes {
-            self.passes.entry(prefix).or_insert_with_key(|prefix| {
-                let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"), None);
-                (None, Box::pin(pass))
-            });
         }
+        for prefix in prefixes {
+            self.sync_app_records(&prefix);
+            let Some(seam) = self.passing_over.clone() else {
+                return;
+            };
+            let specs = self.app_records.get(&prefix).cloned().unwrap_or_default();
+            let per_record_enabled = !specs.is_empty();
+            let app_wide = format!("{prefix}{INDEX_ACTOR}");
+            if !self.passes.contains_key(&app_wide) {
+                let mirrors = self.mirrors_for(&prefix, None, None);
+                let pass = catch_up(
+                    seam.clone(),
+                    PassTarget {
+                        prefix: prefix.clone(),
+                        index: app_wide.clone(),
+                        only_record: None,
+                        per_record_enabled,
+                        under: prefix.clone(),
+                        mirrors,
+                        began: None,
+                    },
+                );
+                self.passes.insert(app_wide, (None, Box::pin(pass)));
+            }
+            for (record, root) in specs {
+                let per_record = format!("{prefix}{}", index_actor(&record));
+                if !self.passes.contains_key(&per_record) {
+                    let mirrors = self.mirrors_for(&prefix, Some(&record), Some(&root));
+                    let pass = catch_up(
+                        seam.clone(),
+                        PassTarget {
+                            prefix: prefix.clone(),
+                            index: per_record.clone(),
+                            only_record: Some(record),
+                            per_record_enabled: true,
+                            under: format!("{prefix}{}-", root.as_str()),
+                            mirrors,
+                            began: None,
+                        },
+                    );
+                    self.passes.insert(per_record, (None, Box::pin(pass)));
+                }
+            }
+        }
+    }
+
+    /// Allows index passes to read app IR bundles from `store` even when module loading (`finding_others_by`) is off.
+    #[must_use]
+    pub fn reading_bundles_from(mut self, store: crate::BundleStore) -> Self {
+        self.bundle_store = Some(store);
+        self
     }
 
     /// From here on an app this node was not started with has work here too, once this life has found it in this store
@@ -1103,6 +1613,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// `seam` loads for it ([`NodeSeam::load_app`]).
     #[must_use]
     pub fn finding_others_by(mut self, found_in: FoundIn, seam: S) -> Self {
+        self.bundle_store = Some(found_in.store.clone());
         self.finding = Some(Finding {
             found_in,
             seam,
@@ -1117,13 +1628,78 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// soon after, whether or not anything commits to the index after its take-up (a list's take-up writes nothing), and
     /// not only at the next `INDEX_PASS_EVERY` of passes that began while the index was held elsewhere.
     pub fn took_up(&mut self, actor: &str, epoch: u64) {
-        if let Some(seam) = self.passing_over.as_ref()
-            && is_index_actor(seam.running(actor).as_ref())
-            && let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix())
-            && self.passes.get(&prefix).is_none_or(|(began, _)| *began != Some(epoch))
-        {
-            let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned(), Some(epoch));
-            self.passes.insert(prefix, (Some(epoch), Box::pin(pass)));
+        let Some(seam) = self.passing_over.clone() else {
+            return;
+        };
+        if !is_index_actor(seam.running(actor).as_ref()) {
+            return;
+        }
+        let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix()) else {
+            return;
+        };
+        self.sync_app_records(&prefix);
+        if self.passes.get(actor).is_some_and(|(began, _)| *began == Some(epoch)) {
+            return;
+        }
+        let bare = actor.strip_prefix(&prefix).unwrap_or(actor);
+        let is_app_wide = bare == INDEX_ACTOR;
+        let per_record_enabled = self.app_records.get(&prefix).is_some_and(|specs| !specs.is_empty());
+        let target = if is_app_wide {
+            let mirrors = self.mirrors_for(&prefix, None, None);
+            PassTarget {
+                prefix: prefix.clone(),
+                index: actor.to_owned(),
+                only_record: None,
+                per_record_enabled,
+                under: prefix.clone(),
+                mirrors,
+                began: Some(epoch),
+            }
+        } else if let Some(record_str) = index_record(bare) {
+            let found = self
+                .app_records
+                .get(&prefix)
+                .and_then(|specs| specs.iter().find(|(record, _)| record.as_str() == record_str))
+                .cloned();
+            let Some((record, root)) = found else {
+                return;
+            };
+            let mirrors = self.mirrors_for(&prefix, Some(&record), Some(&root));
+            PassTarget {
+                under: format!("{prefix}{}-", root.as_str()),
+                prefix: prefix.clone(),
+                index: actor.to_owned(),
+                only_record: Some(record),
+                per_record_enabled: true,
+                mirrors,
+                began: Some(epoch),
+            }
+        } else {
+            return;
+        };
+        let pass = catch_up(seam.clone(), target);
+        self.passes.insert(actor.to_owned(), (Some(epoch), Box::pin(pass)));
+        if is_app_wide {
+            let specs = self.app_records.get(&prefix).cloned().unwrap_or_default();
+            for (record, root) in specs {
+                let per_record = format!("{prefix}{}", index_actor(&record));
+                if !self.passes.contains_key(&per_record) {
+                    let mirrors = self.mirrors_for(&prefix, Some(&record), Some(&root));
+                    let pass = catch_up(
+                        seam.clone(),
+                        PassTarget {
+                            prefix: prefix.clone(),
+                            index: per_record.clone(),
+                            only_record: Some(record),
+                            per_record_enabled: true,
+                            under: format!("{prefix}{}-", root.as_str()),
+                            mirrors,
+                            began: None,
+                        },
+                    );
+                    self.passes.insert(per_record, (None, Box::pin(pass)));
+                }
+            }
         }
     }
 
@@ -1141,13 +1717,34 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     pub fn heard(&mut self, actor: &str, epoch: u64) {
         self.took_up(actor, epoch);
         self.follow_the_pointer(actor);
-        let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
-        // Which of its app's actors this is, the kernel says from the scope the runtime holds it under.
-        if let Some(app) = its_app {
-            let running = app.work.seam.running(actor);
-            if !is_control_actor(running.as_ref()) && !is_index_actor(running.as_ref()) {
-                app.work.heard(actor, epoch);
-                app.index.heard(actor);
+        let prefix = self
+            .apps
+            .iter()
+            .find(|app| actor.starts_with(&app.prefix))
+            .map(|app| app.prefix.clone());
+        if let Some(prefix) = prefix {
+            self.sync_app_records(&prefix);
+            let specs = self.app_records.get(&prefix).cloned();
+            if let Some(app) = self.apps.iter_mut().find(|app| app.prefix == prefix) {
+                if let Some(specs) = specs.as_deref() {
+                    app.sync_records(specs);
+                }
+                let running = app.work.seam.running(actor);
+                let bare = actor.strip_prefix(&app.prefix).unwrap_or(actor);
+                let per_record_enabled = specs.as_deref().is_some_and(|declared| !declared.is_empty());
+                let is_idx = bare == INDEX_ACTOR || (per_record_enabled && is_index_actor_name(bare));
+                if !is_control_actor(running.as_ref()) && !is_idx {
+                    app.work.heard(actor, epoch);
+                    app.index.heard(actor);
+                    let actor_root = actor
+                        .strip_prefix(&app.prefix)
+                        .and_then(|bare| bare.split_once('-').map(|(set, _)| set));
+                    for (root, feed) in app.record_indexes.values_mut() {
+                        if actor_root == Some(root.as_str()) {
+                            feed.heard(actor);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1200,6 +1797,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         for app in &mut self.apps {
             app.work.turn(cx);
             app.index.turn(cx);
+            for (_, feed) in app.record_indexes.values_mut() {
+                feed.turn(cx);
+            }
         }
         // A pass never ends but with its node; one that did is begun again by the next word of what this node serves.
         self.passes
@@ -1617,46 +2217,55 @@ async fn attempt_once(
 #[derive(Clone, Default)]
 pub struct TakenUp(Arc<Mutex<(ScopedMap<TakenUnder>, Option<Waker>)>>);
 
-/// The epoch a start here took an app's index up under, kept under that index's own scope (S-TENANT-01).
-pub struct TakenUnder(u64);
+/// The epochs a start here took an app's index actors (`index` and `index-<Record>`) up under, kept under that app's
+/// own scope (S-TENANT-01).
+#[derive(Default)]
+pub struct TakenUnder(BTreeMap<IndexKey, u64>);
 
 impl Scoped for TakenUnder {
-    type Scope = ActorScope;
+    type Scope = AppScope;
 }
 
 impl TakenUp {
-    /// A start of this actor here under this epoch ended well; only an app's index is kept.
+    /// A start of this actor here under this epoch ended well; only an app's index actors are kept.
     pub fn told(&self, actor: &ScopeHandle<ActorScope>, epoch: u64) {
-        if actor.runtime_name() != index_of(&actor.app().app_key_prefix()) {
+        let Some(key) = IndexKey::from_bare(actor.scope().actor().as_str()) else {
             return;
-        }
+        };
         let waker = {
             let (taken, waker) = &mut *self.locked();
             let Some(waker) = waker.clone() else {
                 return;
             };
-            taken.insert(actor, TakenUnder(epoch));
+            let app = actor.app();
+            let mut held = taken.remove(&app).unwrap_or_default();
+            held.0.insert(key, epoch);
+            taken.insert(&app, held);
             waker
         };
         waker.wake();
     }
 
     /// Each of these indexes, of the apps the board serves, taken up since it was last heard, by the name the runtime
-    /// holds it under, with its epoch, looked up by its own scope; this turn's waker is the one told from now on. An index taken up before its app's pointer is on the board
-    /// stays kept until it is: the app is not served before then, so its index's pass starts when it is served (focus,
-    /// 23 Nov, a Forum post).
+    /// holds it under, with its epoch, looked up by its own scope; this turn's waker is the one told from now on.
+    /// An index taken up before its app's pointer is on the board stays kept until it is: the app is not served before
+    /// then, so its index's pass starts when it is served (focus, 23 Nov, a Forum post).
     pub fn heard(&self, turn: &Context<'_>, served: &[ScopeHandle<ActorScope>]) -> Vec<(String, u64)> {
         let (taken, waker) = &mut *self.locked();
         if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
             *waker = Some(turn.waker().clone());
         }
-        served
-            .iter()
-            .filter_map(|index| {
-                let TakenUnder(epoch) = taken.remove(index)?;
-                Some((index.runtime_name(), epoch))
-            })
-            .collect()
+        let mut out = Vec::new();
+        for index in served {
+            let app = index.app();
+            if let Some(TakenUnder(entries)) = taken.remove(&app) {
+                let prefix = app.app_key_prefix();
+                for (key, epoch) in entries {
+                    out.push((format!("{prefix}{}", key.bare()), epoch));
+                }
+            }
+        }
+        out
     }
 
     /// These indexes' apps are served here now, as a pointer this node's board adopted says: a take-up kept for one of
@@ -1667,7 +2276,7 @@ impl TakenUp {
             let (taken, waker) = &*self.locked();
             served
                 .iter()
-                .any(|index| taken.get(index).is_some())
+                .any(|index| taken.get(&index.app()).is_some_and(|held| !held.0.is_empty()))
                 .then(|| waker.clone())
                 .flatten()
         };

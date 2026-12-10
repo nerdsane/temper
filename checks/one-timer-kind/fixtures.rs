@@ -20,6 +20,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::scope::AppId;
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::policy::{Authority, Authorizer};
@@ -240,6 +241,9 @@ fn request(called: &str, key: &str) -> MoveRequest {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 

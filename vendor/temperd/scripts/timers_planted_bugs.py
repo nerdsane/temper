@@ -45,7 +45,7 @@ BUGS = [
          "minute_ms: names::minute_of(earliest.min(names::MAX_DEADLINE_MS) + 3_600_000),"),
     ]),
     (PLAN, "scan-stops-early", "A scan stops one minute early", [
-        (TIMERS, "if name.minute_ms > now.wall_ms {", "if name.minute_ms + 60_000 > now.wall_ms {"),
+        (TIMERS, "if minute_ms > now.wall_ms {", "if minute_ms + 60_000 > now.wall_ms {"),
     ]),
     (PLAN, "scan-drops-token", "A scan drops the continuation token", [
         (TIMERS, "if let Some(token) = next {", "if let Some(token) = next.filter(|_| false) {"),
@@ -82,18 +82,18 @@ BUGS = [
          "    pub fn set_current_entry(&mut self, current: Option<&str>) -> Result {\n        self.writable()?;\n"),
     ]),
     (PLAN, "scan-stops-at-junk", "A scan stops at a key it cannot parse", [
-        (TIMERS, "                self.reached.hit(Probe::SkippedKey);\n                continue;\n",
-         "                self.reached.hit(Probe::SkippedKey);\n                self.scan.listing = false;\n                return;\n"),
+        (TIMERS, "                        self.reached.hit(Probe::SkippedKey);\n                        continue;\n",
+         "                        self.reached.hit(Probe::SkippedKey);\n                        self.scan.listing = false;\n                        return;\n"),
     ]),
     (PLAN, "reconcile-no-test", "A reconcile skips its test at run start", [
         (RUN, "if Timers::needs_reconcile(&summary(slot)?, now) {", "if Timers::needs_reconcile(&summary(slot)?, now) || true {"),
     ]),
     (PLAN, "slash-not-encoded", "An actor name with a slash is not encoded", [
-        (NAMES, "        actor_segment(&name.actor),\n", "        name.actor,\n"),
+        (NAMES, "        bucket_segment(&name.actor),\n", "        name.actor,\n"),
     ]),
     (PLAN, "wake-in-mailbox", "A wake takes a mailbox place", [
-        (CORE, "        s.woken = true;\n        if s.stage == Stage::Waiting {\n            self.enqueue(now_ms, &actor);\n        }\n",
-         "        s.woken = true;\n        s.mailbox.push_back(Message {\n            id: u64::MAX,\n            actor: actor.clone(),\n            body: vec![],\n            limit_ms: None,\n            may_wait_for_room: true,\n        });\n        if s.stage == Stage::Waiting {\n            self.enqueue(now_ms, &actor);\n        }\n"),
+        (CORE, "        s.woken = true;\n",
+         "        s.woken = true;\n        s.mailbox.push_back(Message {\n            id: u64::MAX,\n            actor: actor.clone(),\n            body: vec![],\n            limit_ms: None,\n            may_wait_for_room: true,\n            known_owner: None,\n        });\n"),
     ]),
     (PLAN, "reconcile-beside-handler", "A reconcile runs while a handler runs", [
         (CORE, "        if s.stage != Stage::Ready || s.run.is_some() || s.log_full(&config) {\n",
@@ -104,7 +104,7 @@ BUGS = [
     ]),
     # ---- The model's rule switches, in Rust ----
     (RULES, "entry-with-file", "ENTRY_WITH_FILE: a commit does not wait for its entry", [
-        (CORE, "        if wait {\n            run.holding_entry = true;\n        } else {\n", "        if false && wait {\n            run.holding_entry = true;\n        } else {\n"),
+        (CORE, "        if wait {\n            run.holding_entry = true;\n", "        if false && wait {\n            run.holding_entry = true;\n"),
     ]),
     (RULES, "skip-entry-on-earlier", "SKIP_ENTRY_ON_EARLIER: an earlier deadline gets no new entry", [
         (TIMERS, "let covered = old_minute.is_some_and(|m| names::covers(m, earliest));", "let covered = old_minute.is_some();"),
@@ -141,17 +141,17 @@ BUGS = [
         (RUN, "if row.retries_left == 0 {", "if false {"),
     ]),
     (RULES, "retry-not-first", "RETRY_NOT_FIRST: a message goes ahead of a retry run", [
-        (CORE, "let library = if let Some(firing) = s.retry.take() {", "let library = if s.mailbox.is_empty() && s.retry.is_some() {\n            s.retry.take().map(LibraryRun::Retry)\n        } else if !s.mailbox.is_empty() {\n            None\n        } else if let Some(firing) = s.retry.take() {"),
+        (CORE, "        } else if let Some(firing) = s.retry.take() {\n", "        } else if !s.mailbox.is_empty() && s.retry.is_some() {\n            None\n        } else if let Some(firing) = s.retry.take() {\n"),
     ]),
     (RULES, "no-backoff", "NO_BACKOFF: a retry does not wait", [
         (RUN, "let deadline = now.wall_ms.saturating_add(wait);", "let deadline = now.wall_ms.saturating_add(wait * 0);"),
     ]),
     (RULES, "timers-first", "TIMERS_FIRST: a timer never gives way to a message", [
-        (CORE, "(false, true) if s.last_turn == Turn::Timer => RunKind::Message,\n", ""),
+        (CORE, "(false, true) if last_turn == Turn::Timer => RunKind::Message,\n", "(false, true) if last_turn == Turn::Timer && false => RunKind::Message,\n"),
     ]),
     (RULES, "messages-first", "MESSAGES_FIRST: a message never gives way to a timer", [
-        (CORE, "                (false, true) if s.last_turn == Turn::Timer => RunKind::Message,\n                (false, true) => RunKind::Timer,\n",
-         "                (false, true) => RunKind::Message,\n"),
+        (CORE, "                (false, true) if last_turn == Turn::Timer => RunKind::Message,\n",
+         "                (false, true) if last_turn == Turn::Timer || true => RunKind::Message,\n"),
     ]),
     (RULES, "scanner-never-replaced", "SCANNER_NEVER_REPLACED: an expired record is never taken", [
         (TIMERS, "Ok(record) if record.expires_ms > now.wall_ms => {", "Ok(_) => {"),

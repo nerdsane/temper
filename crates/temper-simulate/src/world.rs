@@ -17,6 +17,7 @@ use std::pin::pin;
 use std::sync::mpsc;
 use std::task::{Context, Poll, Waker};
 
+pub use temper_api::drawn::record_named;
 use temper_api::json::{as_value, parse};
 use temper_api::refusal::of_move;
 use temper_ir::errors::NotSimulable;
@@ -26,6 +27,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::{actor_name_of, root_of};
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
 use temper_kernel::grants::AdoptedGrants;
@@ -149,6 +151,15 @@ pub enum Event {
         record: (Name, OpaqueId),
         ended: Option<ModuleEnded>,
     },
+    /// One asked move the route refused before any step, as a move route refuses it: one of its own subjects, which its
+    /// draw gave, names no one the route found (`temper_api::subject_named`). It takes no step and touches no record.
+    Intercepted {
+        now_ms: u64,
+        record: (Name, OpaqueId),
+        action: Name,
+        asked: (Json, usize),
+        code: &'static str,
+    },
     /// One egress call of a calling module's run, at its place in the run, by its destination and digest, and its reply.
     Egress {
         place: u32,
@@ -254,6 +265,9 @@ pub fn request_of(
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -361,6 +375,18 @@ impl<'a, R: EgressReplies> World<'a, R> {
         self.settle();
     }
 
+    /// One asked move at its time that the route refuses, by this code, before it reaches its step.
+    pub fn refuse_intercepted(&mut self, at_ms: u64, request: &MoveRequest, asked: (Json, usize), code: &'static str) {
+        self.advance_to(self.shared.now_ms.saturating_add(at_ms));
+        self.events.push(Event::Intercepted {
+            now_ms: self.now_ms,
+            record: (request.set.clone(), request.record.clone()),
+            action: request.action.clone(),
+            asked,
+            code,
+        });
+    }
+
     /// The rest of the run: each timer due by this offset fires.
     pub fn finish(&mut self, until_ms: u64) {
         self.advance_to(self.shared.now_ms.saturating_add(until_ms));
@@ -415,6 +441,15 @@ impl<'a, R: EgressReplies> World<'a, R> {
     fn decide(&mut self, work: &Work) -> Result<Moved, Stopped> {
         let request = &work.request;
         let now = time_of(self.now_ms);
+        let refused = |why: RefusedFor| Stopped::Refused(why);
+        let under = self.policy_at(&now).ok_or_else(|| {
+            refused(RefusedFor::EngineError {
+                why: "no policy door".to_owned(),
+            })
+        })?;
+        if !under.authority().lets_act(&request.principal) {
+            return Err(refused(RefusedFor::PolicyRefused));
+        }
         let (app, table) = (self.shared.app, self.shared.table);
         let declared = app
             .action(&request.set, &request.action)
@@ -429,8 +464,7 @@ impl<'a, R: EgressReplies> World<'a, R> {
             .reached(&actor, (&declared.record, &request.record))
             .cloned()
             .ok_or(Stopped::Unreached)?;
-        let refused = |why: RefusedFor| Stopped::Refused(why);
-        let under = self.policy_at(&now).ok_or_else(|| {
+        let under = self.authorizer.as_ref().ok_or_else(|| {
             refused(RefusedFor::EngineError {
                 why: "no authorizer".to_owned(),
             })
@@ -820,6 +854,21 @@ impl<'a, R: EgressReplies> World<'a, R> {
         pending
     }
 
+    /// Each timer armed now: the record it fires on, by its type and id, the action it fires, and when it is due, counted
+    /// from the run's start.
+    pub fn armed(&self) -> impl Iterator<Item = (&Name, &OpaqueId, &Name, u64)> {
+        let base = self.shared.now_ms;
+        self.timers.values().map(move |armed| {
+            let request = &armed.request;
+            (
+                &request.set,
+                &request.record,
+                &request.action,
+                armed.due_ms.saturating_sub(base),
+            )
+        })
+    }
+
     /// The records of each actor the run reached, as it left them.
     pub fn records(&self) -> impl Iterator<Item = &ActorRecords> {
         self.actors.values().map(|held| &held.records)
@@ -843,17 +892,4 @@ pub fn text<'j>(json: &'j Json, key: &str) -> Option<&'j str> {
         Some(Json::Text(value)) => Some(value),
         Some(_) | None => None,
     }
-}
-
-/// `<Type>('<id>')`, as a route names a record.
-///
-/// # Errors
-///
-/// Why the text names no record so.
-pub fn record_named(named: &str) -> Result<(Name, OpaqueId), NotSimulable> {
-    let refused = || NotSimulable(format!("{named} names no record as <Type>('<id>')"));
-    let (set, rest) = named.split_once("('").ok_or_else(refused)?;
-    let id = rest.strip_suffix("')").ok_or_else(refused)?;
-    let set = Name::parse(set).map_err(|_| refused())?;
-    Ok((set, OpaqueId::new(id.to_owned())))
 }

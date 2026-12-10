@@ -18,6 +18,12 @@
 //! later commit that writes the record replaces what an earlier one left. A read shows only the fields its caller may
 //! read, so a field the answer leaves out is not judged.
 //!
+//! A field that commit left out, the record untouched since a deploy that declared it, shows its declared start under
+//! the bundle the read ran under (S-EVOLVE-02), which the read's reply names (`bundle_named`): it holds that start
+//! there exactly, and a read that names no bundle, or one the run never loaded, holds none. (Focus, a Forum post
+//! and a Forum post, for t-v2-index-copies-default-at-read: this judge held every shown field to the last commit,
+//! and broke on a correct read of such a record.)
+//!
 //! A read is judged when it is answered, not later: at the look after the step its client heard it answered, against
 //! each node's log of its actor up to the read's position, and compared across the nodes that hold that range. A record
 //! actor's log starts at its one checkpoint once that checkpoint has taken out the commits before it (S-LOG-10), so the
@@ -60,7 +66,7 @@ use temper_kernel::chain::chain_head;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::outcome::{ReadOutcome, ReadRequest};
+use temper_kernel::outcome::{ReadOutcome, ReadRequest, bundle_named};
 use temper_kernel::scope::mint_running;
 
 use super::invariant::{
@@ -96,6 +102,8 @@ struct AnsweredRead {
     id: OpaqueId,
     position: u64,
     answer: ReadSaid,
+    /// The bundle its reply says it was read under, if it says one.
+    bundle: Option<String>,
 }
 
 /// What `AReadHoldsItsLogAtItsPosition` has judged, and the reads it holds for a later look.
@@ -217,7 +225,7 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
                 }
             }
             match verdict(&shows) {
-                Some(last) => self.hold(&read, last, &mut judged)?,
+                Some(last) => self.hold(seen, &read, last, &mut judged)?,
                 None => judged.waiting.push(read),
             }
         }
@@ -295,7 +303,7 @@ impl AReadHoldsItsLogAtItsPosition {
         for read in waiting {
             let (shows, past) = self.served_to(seen, &read)?;
             match verdict(&shows) {
-                Some(last) => self.hold(&read, last, &mut judged)?,
+                Some(last) => self.hold(seen, &read, last, &mut judged)?,
                 None if past => judged.passed.push(read),
                 None => judged.waiting.push(read),
             }
@@ -327,8 +335,15 @@ impl AReadHoldsItsLogAtItsPosition {
     }
 
     /// This read's answer, against the last write of its record at or before its position: found, it shows what that
-    /// write left in each field it shows; absent, there is none.
-    fn hold(&self, read: &AnsweredRead, last: Written, judged: &mut ReadsJudged) -> Result<(), Broken> {
+    /// write left in each field it shows, and in each that write left out, that field's declared start under the bundle
+    /// the read names; absent, there is none.
+    fn hold(
+        &self,
+        seen: &dyn Sees,
+        read: &AnsweredRead,
+        last: Written,
+        judged: &mut ReadsJudged,
+    ) -> Result<(), Broken> {
         let what = |said: String| {
             self.broken(format!(
                 "{}: a read of {} {:?} at position {} {said}",
@@ -344,11 +359,22 @@ impl AReadHoldsItsLogAtItsPosition {
             )),
             (ReadSaid::Found(shown), Written::At(at, fields)) => {
                 for (field, value) in shown {
-                    if fields.get(field) != Some(value) {
+                    let Some(left) = fields.get(field) else {
+                        let start = declared_start(seen, read, field);
+                        if start != Some(value) {
+                            return Err(what(format!(
+                                "shows {} as {value:?}, and the commit at {at}, the last there to write it, left it out, \
+                                 whose declared start under the bundle the read names ({:?}) is {start:?}",
+                                field.as_str(),
+                                read.bundle
+                            )));
+                        }
+                        continue;
+                    };
+                    if left != value {
                         return Err(what(format!(
-                            "shows {} as {value:?}, and the commit at {at}, the last there to write it, left {:?}",
-                            field.as_str(),
-                            fields.get(field)
+                            "shows {} as {value:?}, and the commit at {at}, the last there to write it, left {left:?}",
+                            field.as_str()
                         )));
                     }
                 }
@@ -485,10 +511,21 @@ fn written_by(read: &AnsweredRead, commit: &CommitRecord) -> Option<Written> {
     Some(Written::At(commit.position, written.fields.clone()))
 }
 
+/// This field's declared start in the read's record type, under the bundle the read's reply names, if it names one the
+/// run loaded and that bundle declares one.
+fn declared_start<'s>(seen: &'s dyn Sees, read: &AnsweredRead, field: &Name) -> Option<&'s Value> {
+    let app = seen.app_of(read.bundle.as_deref()?)?;
+    let record = app.record(&read.record)?;
+    let declared = record.fields.iter().find(|declared| declared.name == *field)?;
+    declared.initial.as_ref()
+}
+
 /// The record read this ask made, if it was one and its answer named a position: found, or absent there.
 fn read_of(heard: &Heard) -> Option<AnsweredRead> {
     let asked = ReadRequest::from_bytes(&heard.body).ok()?;
-    let (answer, reflects) = match heard.ended.as_ref()?.read_outcome()? {
+    let ended = heard.ended.as_ref()?;
+    let bundle = ended.call_ended().and_then(|(_, ended)| bundle_named(ended));
+    let (answer, reflects) = match ended.read_outcome()? {
         ReadOutcome::Found { fields, reflects } => (ReadSaid::Found(fields), reflects),
         ReadOutcome::Absent { reflects } => (ReadSaid::Absent, reflects),
         ReadOutcome::Failed { .. } => return None,
@@ -499,6 +536,7 @@ fn read_of(heard: &Heard) -> Option<AnsweredRead> {
         id: asked.id,
         position: reflects.position?,
         answer,
+        bundle,
     })
 }
 
