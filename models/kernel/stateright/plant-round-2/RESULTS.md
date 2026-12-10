@@ -240,8 +240,8 @@ S-COMMIT-04 with S-LOG-01, S-IR-05 and S-WORK-05: one actor for one id, whoever 
 | `conflict-names-the-groups-root` | a conflict names the claiming actor's first record, not the holder | `default` | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-childs-own-actor` | the registry records the claim as made by the child's own actor | `default` | `a_conflict_names_who_holds_the_value` (4) |
 | `registry-names-the-actor-by-its-raw-id` | the registry names the actor from the raw id, the dot dropped (S-LOG-01, S-IR-05) | `default` | `a_conflict_names_who_holds_the_value` (4) |
-| `authorizer-reads-a-roots-id-from-the-right-too` | the authorizer splits a root's own id at a dot | `default` | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), and one more (3) |
-| `send-reads-the-id-from-the-left` | reorder of a parse: a send reads a child's root from the left, the authorizer from the right (S-WORK-05) | `default` | `a_message_lands_where_its_record_is` (4) |
+| `actor-name-reads-a-roots-id-from-the-right-too` | the actor name encoder splits a root's own id at a dot | `default` | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), and one more (3) |
+| `send-reads-the-id-from-the-left` | reorder of a parse: a send reads a child's root from the left, the actor name encoder from the right (S-WORK-05) | `default` | `a_message_lands_where_its_record_is` (4) |
 | `own-part-with-a-dot-under-a-plain-root` | an own part may hold a dot under a root whose id has none | `default` | `what_the_step_made_is_reached_by_its_id` (2), and three more (3 to 4) |
 | `a-message-is-dropped` | message dropped: a message lands nowhere (S-WORK-05) | `default` | NOT CAUGHT, explained |
 | `get-or-create-on-a-request` | SPEC's planted defect (L2-066): a request on a record its actor doesn't hold creates it | `default` | NOT CAUGHT: it can't act here (E-3) |

@@ -191,8 +191,8 @@ impl EntityGroups {
         }
     }
 
-    /// The actor the actor names for this record, by its id alone.
-    pub fn actor name encoder(&self, (set, id): &Record) -> String {
+    /// The actor that holds this record, determined by its set and id.
+    pub fn actor_name(&self, (set, id): &Record) -> String {
         match set {
             Set::Parent => self.name_of(id),
             Set::Child => self.name_of(&self.root_of(id)),
@@ -202,7 +202,7 @@ impl EntityGroups {
     /// The actor a send names for this record.
     fn sent_to(&self, record: &Record) -> String {
         if self.has("a_send_goes_to_the_groups_actor") {
-            self.actor name encoder(record)
+            self.actor_name(record)
         } else {
             format!("{:?}-{}", record.0, record.1)
         }
@@ -357,7 +357,7 @@ impl EntityGroups {
                     next.refused_a_held_id = true;
                     return Some(next);
                 }
-                let actor = self.actor name encoder(&record);
+                let actor = self.actor_name(&record);
                 next.opened.push(record.1.clone());
                 next.opened.sort();
                 next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: None });
@@ -367,7 +367,7 @@ impl EntityGroups {
                 if !Self::exists(s, &parent_record) {
                     return None;
                 }
-                let actor = self.actor name encoder(&parent_record);
+                let actor = self.actor_name(&parent_record);
                 let id = self.child_id(&parent, &part)?;
                 let record = (Set::Child, id.clone());
                 if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
@@ -399,7 +399,7 @@ impl EntityGroups {
                     return None;
                 }
                 // Without the rule, as the code does: the child goes into the spawner's own actor under the id it was given.
-                let spawner = self.actor name encoder(&(Set::Parent, parent.clone()));
+                let spawner = self.actor_name(&(Set::Parent, parent.clone()));
                 let child = (Set::Child, id.clone());
                 let held_here = s.logs.get(&spawner).is_some_and(|log| log.iter().any(|held| held.record == child));
                 if !Self::exists(s, &(Set::Parent, parent.clone())) || held_here || s.registry.contains_key(&value) {
@@ -410,7 +410,7 @@ impl EntityGroups {
                 next.logs.entry(spawner).or_default().push(Held { record: child, moves: 0, value: Some(value) });
             }
             Step::Request(record) => {
-                let actor = self.actor name encoder(&record);
+                let actor = self.actor_name(&record);
                 if !Self::moved(&mut next, &actor, &record) {
                     // One that exists and wasn't where its id led was missed. Any other action on an absent id is refused as not found.
                     if Self::exists(s, &record) {

@@ -8,7 +8,7 @@ use stateright::Property;
 fn what_the_step_made_is_reached_by_its_id(m: &EntityGroups, s: &State) -> bool {
     s.logs
         .iter()
-        .all(|(actor, log)| log.iter().all(|held| m.actor name encoder(&held.record) == *actor))
+        .all(|(actor, log)| log.iter().all(|held| m.actor_name(&held.record) == *actor))
 }
 
 /// Each record is in one log, so its moves are one order.

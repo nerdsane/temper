@@ -17,7 +17,7 @@ OPEN_GUARD = """                if Self::exists(s, &record) {
                     next.refused_a_held_id = true;
                     return Some(next);
                 }
-                let actor = self.actor name encoder(&record);
+                let actor = self.actor_name(&record);
                 next.opened.push(record.1.clone());"""
 
 SPAWN_PARENT_GUARD = """                if !Self::exists(s, &parent_record) {
@@ -42,7 +42,7 @@ CLAIM = """                next.registry.insert(value, actor.clone());
                 next.made.push((parent, part, id));"""
 
 SENT_TO = """        if self.has("a_send_goes_to_the_groups_actor") {
-            self.actor name encoder(record)"""
+            self.actor_name(record)"""
 
 LAND = """                if !Self::moved(&mut next, &actor, &record) {
                     // EG3-5: a message to an id nobody made is refused as not found where it lands, as a request is.
@@ -97,7 +97,7 @@ PLANTS = [
     Plant(
         "a-create-onto-an-existing-root-opens-it-afresh",
         "check",
-        [(M, OPEN_GUARD, """                let actor = self.actor name encoder(&record);
+        [(M, OPEN_GUARD, """                let actor = self.actor_name(&record);
                 if Self::exists(s, &record) {
                     // Planted: a create onto an existing root opens it again from its blank record, as a get-or-create would.
                     let log = next.logs.entry(actor).or_default();
@@ -169,7 +169,7 @@ PLANTS = [
             // Planted: a send names a root's actor from its id as it stands, without the actor name encoder's digest for an id with a dot.
             match record {
                 (Set::Parent, id) => format!("Parent-{id}"),
-                _ => self.actor name encoder(record),
+                _ => self.actor_name(record),
             }""")],
         "S-WORK-05, S-LOG-01, S-IR-05: a send reads the id as the actor name encoder does; here a second spelling of a root's actor name "
         "in the send path, right for an id with no dot and wrong for one with a dot",
@@ -295,7 +295,7 @@ FIX_STEPS = [
                     // Round 3: a create onto an existing id is a step, refused as a typed conflict, and writes nothing.
                     return Some(next);
                 }
-                let actor = self.actor name encoder(&record);
+                let actor = self.actor_name(&record);
                 next.opened.push(record.1.clone());"""),
     (M, SPAWN_EXISTING_GUARD, """                if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
                     // Round 3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
