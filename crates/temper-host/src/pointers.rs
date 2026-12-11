@@ -219,15 +219,13 @@ pub struct OpenWork {
 pub enum Standing {
     /// No owner record names a holder, so it was handed off clean.
     Clean,
-    /// Its owner record names this life, and a snapshot is stored under the epoch it names, held in memory or not.
+    /// The current local or live sibling claim has a stored snapshot, held in memory or not.
     Stored,
     /// This life holds it under the epoch its owner record names, and its first snapshot there is on its way.
     Claimed,
     /// A holder other than this life is named, this life's claim has no snapshot stored and is not held, or the store
     /// did not say.
     Older,
-    /// A live sibling must seal the claim. A local load would only be redirected.
-    PeerClaim,
 }
 
 /// What a node's turn reads of the node and its bucket.
@@ -240,6 +238,11 @@ pub trait NodeFacts {
     /// The actors the bucket holds files of under this name's start, or `None` for a listing not taken whole.
     fn stored_under(&self, prefix: &str) -> Option<Vec<String>>;
     fn standing(&self, actor: &str) -> Standing;
+    /// A live sibling that must seal the claim is returned separately. Other
+    /// readers can keep reporting the four original kinds of standing.
+    fn barrier_standing(&self, actor: &str) -> Result<Standing, temperd_ownership::Process> {
+        Ok(self.standing(actor))
+    }
 }
 
 /// A node's facts for its turn, read through what it reads of itself (`temperd_execution::facts::NodeReads`): its clock,
@@ -267,30 +270,27 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
         Some(newest.into_iter().map(|(actor, _)| actor).collect())
     }
     fn standing(&self, actor: &str) -> Standing {
-        match barrier_standing(self.0, actor) {
-            Err(_) => Standing::PeerClaim,
-            Ok(Stands::Clean) => Standing::Clean,
-            Ok(Stands::Stored) => Standing::Stored,
-            Ok(Stands::Claimed) => Standing::Claimed,
-            Ok(Stands::Older) => Standing::Older,
-        }
+        self.barrier_standing(actor).unwrap_or(Standing::Older)
+    }
+    fn barrier_standing(&self, actor: &str) -> Result<Standing, temperd_ownership::Process> {
+        barrier_standing(self.0, actor).map(|stands| match stands {
+            Stands::Clean => Standing::Clean,
+            Stands::Stored => Standing::Stored,
+            Stands::Claimed => Standing::Claimed,
+            Stands::Older => Standing::Older,
+        })
     }
 }
 
 /// What a node asked an actor, for its reply to come back to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
-    /// A read routed to the sibling to activate its actor. Only a later store look settles it.
-    PeerClaim,
     /// What the node wanted when this ask began: a reply says nothing of a position heard after that (the board model's
     /// `each_ask_remembers_what_it_is_from_before`, and its F-2).
-    Pointer {
-        app: BoardApp,
-        wanted: Option<u64>,
-    },
-    Conversion {
-        app: BoardApp,
-    },
+    Pointer { app: BoardApp, wanted: Option<u64> },
+    /// Completion of background deploy work for this app. Both a conversion
+    /// and a read to activate an older claim discard the reply body.
+    Conversion { app: BoardApp },
 }
 
 /// What whoever drives the node does for it.
@@ -433,15 +433,18 @@ impl Pointers {
         // 14,500 actors took every turn's reads, and Axia's and Pulse's answers waited on all of them).
         let mut looking = self.apps.values().filter(|on| !swaps && on.looks_now(now_ms)).count();
         for (app, on) in &mut self.apps {
+            let mut asked_peer = false;
             if !swaps && on.looks_now(now_ms) {
                 let share = reads.div_ceil(looking.max(1));
                 let mut left = share;
-                on.look_at_the_older_life(app, facts, &mut left, &mut self.said, &mut work);
+                asked_peer = on.look_at_the_older_life(app, facts, &mut left, &mut self.said, &mut work);
                 reads = reads.saturating_sub(share.saturating_sub(left));
                 looking = looking.saturating_sub(1);
             }
             on.give_the_answer(app, facts, &mut work);
-            on.go_on_with_the_pass(app, facts, &mut self.said, &mut work)?;
+            if !asked_peer {
+                on.go_on_with_the_pass(app, facts, &mut self.said, &mut work)?;
+            }
         }
         Ok(work)
     }
@@ -454,7 +457,6 @@ impl Pointers {
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
         match asked {
-            Asked::PeerClaim => {}
             Asked::Pointer { app, wanted } => {
                 let on = self.apps.entry(app.clone()).or_default();
                 let (now_ms, since) = (facts.now_ms(), on.asking_since_ms.take());
@@ -565,6 +567,7 @@ impl OnNode {
     /// hold 24,000, so a turn reads at most `OLDER_LIFE_READS_PER_TURN` and the next goes on from there; a look begins
     /// again a `POINTER_ASK_AGAIN` after the last one ended, never while a pointer ask is out or due (on a production node the
     /// row stayed 6 minutes behind a deploy while one turn read).
+    /// Returns whether a routed read took this turn's background ask for the app.
     fn look_at_the_older_life(
         &mut self,
         app: &BoardApp,
@@ -572,9 +575,9 @@ impl OnNode {
         reads: &mut usize,
         said: &mut Vec<String>,
         work: &mut Vec<NodeWork>,
-    ) {
+    ) -> bool {
         if !self.looks_now(facts.now_ms()) || *reads == 0 {
-            return;
+            return false;
         }
         if self.older_life.is_none() {
             *reads = reads.saturating_sub(1);
@@ -582,7 +585,7 @@ impl OnNode {
         }
         let Some(left) = &mut self.older_life else {
             self.look_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
-            return;
+            return false;
         };
         let from = self.look_from.take();
         if from.is_none() {
@@ -599,22 +602,27 @@ impl OnNode {
         let ended = next.len() < *reads;
         for actor in next {
             *reads = reads.saturating_sub(1);
-            match facts.standing(&actor) {
-                Standing::Clean | Standing::Stored => _ = left.remove(&actor),
-                Standing::Claimed => self.read_claimed = self.read_claimed.saturating_add(1),
-                Standing::PeerClaim => {
+            match facts.barrier_standing(&actor) {
+                Ok(Standing::Clean | Standing::Stored) => _ = left.remove(&actor),
+                Ok(Standing::Claimed) => self.read_claimed = self.read_claimed.saturating_add(1),
+                Err(_) => {
                     self.read_older = self.read_older.saturating_add(1);
                     self.look_from = Some(actor.clone());
+                    // Both background asks use the same completion tag. Never
+                    // issue a peer read over an outstanding conversion.
+                    if self.pass.as_ref().is_some_and(|pass| pass.asking_since_ms.is_some()) {
+                        return false;
+                    }
                     work.push(NodeWork::Ask {
-                        asked: Asked::PeerClaim,
+                        asked: Asked::Conversion { app: app.clone() },
                         actor,
                         body: temper_kernel::commit::index::rows_ask(),
                     });
                     // At most one routed read per app per turn. Resume past it,
                     // even on refusal, and revisit it on the next sweep.
-                    return;
+                    return true;
                 }
-                Standing::Older => {
+                Ok(Standing::Older) => {
                     self.read_older = self.read_older.saturating_add(1);
                     work.push(NodeWork::Load { actor: actor.clone() });
                 }
@@ -626,6 +634,7 @@ impl OnNode {
             // The answer is asked again every 2 s, so a look each second after the last ended answers it no later.
             self.look_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
         }
+        false
     }
 
     /// Whether a look at the older life goes on now, or begins: its answer is asked, the older life is not yet settled,
@@ -761,9 +770,12 @@ impl PointerTurns {
 
     /// How the ask out now ended: its reply, or none.
     pub fn heard(&mut self, reply: Option<Vec<u8>>) {
-        if let Some(asked) = self.asking.take()
-            && asked != Asked::PeerClaim
-        {
+        if let Some(asked) = self.asking.take() {
+            let reply = if matches!(asked, Asked::Conversion { .. }) {
+                None
+            } else {
+                reply
+            };
             self.replies.push((asked, reply));
         }
     }
