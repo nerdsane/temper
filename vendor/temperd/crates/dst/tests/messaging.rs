@@ -1280,3 +1280,23 @@ fn a_crash_between_the_write_and_the_refusal_leaves_a_free_record() {
         );
     }
 }
+
+#[test]
+fn draining_sender_refuses_new_call_even_with_cached_remote_route() {
+    let mut run = Run::seeded(5, &[1, 2], ExecTuning::default());
+    run.load_on(2, ACTOR, 1);
+    run.awaiting.insert(2);
+    run.send(1, ACTOR, 2, vec![Op::Await, Op::Write]);
+    run.settle();
+    assert!(run.started(2));
+    run.step(Step::Shutdown(1));
+    run.send(1, ACTOR, 3, vec![Op::Write]);
+    run.free(2);
+    run.settle();
+    assert!(run.result_of(2).is_ok());
+    assert!(!run.started(3), "fresh caller ran during drain");
+    assert_eq!(
+        run.never_ran(3),
+        NeverRan::Refused(RefuseReason::ShuttingDown)
+    );
+}

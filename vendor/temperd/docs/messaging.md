@@ -405,3 +405,10 @@ Wakes:
 - **Real S3:** not run.
 - **A node's new address:** connections are kept per node number, and only a lookup can replace one. A send that follows a `Moved` naming the new address, or one holding an older route or copy of the leases, still goes out on the connection as it is, and the refusal it hears leads to that lookup. A connection still opening to the old address is left to open. Replacing a connection ends every call waiting on it with the unknown error, as a break does. Two lookups that overlap across a change of address can finish out of order, and the late one puts the old address back until the next refusal.
 - **A `Response` during a planned shutdown:** the node still has to live until the send ends. It goes to another node only if this process is still running when the actor is free, and nothing holds the process open for it.
+
+During drain the router refuses new, unbudgeted caller sends before consulting
+a cached route. Existing sends, handler deliveries and budgeted work retain
+their usual paths. The two-node simulated schedule holds a remote write open
+across shutdown and checks that only that write runs. The busy_node model
+bounds outstanding sends at two and clock steps at two (30 states, both
+controls violated). It does not model network delivery.

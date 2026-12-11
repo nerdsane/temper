@@ -222,6 +222,20 @@ impl Router {
                 has_caller,
                 retry_ms,
             } => {
+                // Refuse before route lookup, including a cached remote route.
+                // Existing sends, handler deliveries and budgeted retries continue.
+                if has_caller
+                    && retry_ms.is_none()
+                    && self.engine.execution().refusal()
+                        == Some(temperd_execution::RefuseReason::ShuttingDown)
+                {
+                    return vec![Output::Finish {
+                        call,
+                        result: Err(SendError::NeverRan(crate::NeverRan::Refused(
+                            temperd_execution::RefuseReason::ShuttingDown,
+                        ))),
+                    }];
+                }
                 let local = self.local(&actor);
                 self.todo.push_back(Todo::Core(Event::Send {
                     call,

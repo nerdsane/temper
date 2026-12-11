@@ -1681,3 +1681,22 @@ fn the_same_events_give_the_same_effects() {
     let mut b = Rig::scanner();
     assert_eq!(events(&mut a), events(&mut b));
 }
+
+#[test]
+fn busy_inputs_cross_a_deadline_without_losing_the_first_notice() {
+    let mut r = Rig::live();
+    let at = r.now + 2;
+    r.load(1, Some(at), None);
+    for delta in 1..=3 {
+        r.now = at - 2 + delta;
+        assert_eq!(
+            r.core.next_wakeup_ms(r.clock()),
+            Some(at.saturating_sub(r.now))
+        );
+    }
+    assert!(r.step(Event::Timer).contains(&Effect::Due(activation(1))));
+    assert_ne!(r.core.next_wakeup_ms(r.clock()), Some(0));
+    r.load(1, Some(at + 2), None);
+    r.now = at + 3;
+    assert_eq!(r.core.next_wakeup_ms(r.clock()), Some(0));
+}
