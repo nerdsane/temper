@@ -327,6 +327,8 @@ pub struct CommitTimes {
     pub confirmed_ms: u64,
 }
 
+type HandlerReturn = (Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>);
+
 #[derive(Debug)]
 struct Running {
     work: u64,
@@ -353,7 +355,7 @@ struct Running {
     nothing: bool,
     cancelled: bool,
     /// The handler returned OK, and its commit has not reported.
-    returned: Option<(Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>)>,
+    returned: Option<HandlerReturn>,
     /// The handler failed, or its commit did, and its rollback has not reported.
     failed: Option<String>,
     /// When it started, returned and asked to commit, so far.

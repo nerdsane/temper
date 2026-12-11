@@ -274,3 +274,9 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules or all sizes.
+
+A loaded deadline stays immediately actionable until its first due notice.
+A timer turn still repeats overdue notices at other wakeups. Reload and
+table updates rearm the notice. The busy-input regression crosses a deadline
+without an idle turn and checks that the next delay becomes positive after
+notification. Scanner election and retry times are unchanged.

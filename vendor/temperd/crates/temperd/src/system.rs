@@ -26,9 +26,9 @@ use temperd_execution::actor::Shared;
 use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::router::Input;
 use temperd_messaging::{CALLER_LIMIT, NeverRan, SendError};
-use temperd_ownership::boot::{Next, Raise};
-use temperd_ownership::store::{ObjectStore, Response};
-use temperd_ownership::{Process, REQUEST_MS, RETRY_MS};
+use temperd_ownership::Process;
+use temperd_ownership::boot::Raise;
+use temperd_ownership::store::ObjectStore;
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, Threads, net, spawn};
 use tokio::sync::{oneshot, watch};
 
@@ -190,6 +190,7 @@ pub struct Builder {
     node: Option<u64>,
     bucket: Option<Arc<dyn ObjectStore>>,
     messaging: Option<MessagingOptions>,
+    features: temperd_runtime::RuntimeFeatures,
     data_dir: Option<PathBuf>,
     message_limit: Option<usize>,
     execution: ExecutionConfig,
@@ -209,6 +210,13 @@ impl fmt::Debug for Builder {
 }
 
 impl Builder {
+    /// Explicitly select peer transport and SQLite reclamation. Defaults to
+    /// mutual TLS and no automatic reclamation.
+    #[must_use]
+    pub const fn runtime_features(mut self, features: temperd_runtime::RuntimeFeatures) -> Self {
+        self.features = features;
+        self
+    }
     /// Add an actor type this node runs.
     #[must_use]
     pub fn register<A: Registered>(mut self) -> Self {
@@ -452,8 +460,14 @@ impl Builder {
             record: false,
             shared,
         };
-        let mut runtime = Runtime::<Dispatch>::start_with_messaging(options, bucket, messaging)
-            .map_err(|e| StartError::Io(e.to_string()))?;
+        let mut runtime = Runtime::<Dispatch>::start_configured(
+            options,
+            bucket,
+            Arc::default(),
+            messaging,
+            self.features,
+        )
+        .map_err(|e| StartError::Io(e.to_string()))?;
         let events = runtime
             .take_events()
             .ok_or_else(|| StartError::Io("the node's events are already taken".to_owned()))?;
@@ -493,37 +507,20 @@ fn raise_boot(bucket: &Arc<dyn ObjectStore>, node: u64) -> Result<u64, StartErro
             .enable_all()
             .build()
             .map_err(|e| StartError::Io(e.to_string()))
-            .and_then(|runtime| runtime.block_on(raise(bucket.as_ref(), node)));
+            .and_then(|runtime| {
+                runtime
+                    .block_on(temperd_runtime::node::raise_counter(
+                        bucket.as_ref(),
+                        Raise::new(node),
+                    ))
+                    .map_err(StartError::NoBootNumber)
+            });
         let _ = answer.send(raised);
     })
     .map_err(|e| StartError::Io(e.to_string()))?;
     answered
         .recv()
         .map_err(|_| StartError::Io("the thread that asks the bucket stopped".to_owned()))?
-}
-
-/// Carry out what `Raise` asks. Its requests have the limit a node's own requests have, and it waits as they do before a retry.
-async fn raise(bucket: &dyn ObjectStore, node: u64) -> Result<u64, StartError> {
-    let limit = Duration::from_millis(REQUEST_MS);
-    let mut raise = Raise::new(node);
-    let mut operation = raise.read();
-    loop {
-        let response = tokio::time::timeout(limit, bucket.execute(&operation))
-            .await
-            .unwrap_or_else(|_| Response::Failed(format!("no answer within {limit:?}")));
-        let retrying = matches!(
-            response,
-            Response::Failed(_) | Response::Conflict | Response::Contended
-        );
-        match raise.step(response) {
-            Next::Send(next) => operation = next,
-            Next::Boot(boot) => return Ok(boot),
-            Next::Failed(why) => return Err(StartError::NoBootNumber(why)),
-        }
-        if retrying {
-            tokio::time::sleep(Duration::from_millis(RETRY_MS)).await;
-        }
-    }
 }
 
 /// Take what the node reports, until it stops. The channel closes with the runtime, so this holds no strong reference to it.

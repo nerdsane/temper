@@ -11,6 +11,11 @@ impl LocalFiles for SimFiles {
     fn read(&self, path: &str) -> Vec<u8> {
         self.0.read(path)
     }
+    fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>, Failure> {
+        self.0
+            .try_read(path)
+            .map_err(|said| Failure::new(temperd_storage::failure::FailureKind::DiskRefused, said))
+    }
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), Failure> {
         if !self.0.spend_write() {
             return Err("the disk failed".into());

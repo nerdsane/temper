@@ -27,6 +27,16 @@ pub mod written;
 /// journal open, so 8 at once. A node sizes how many actors it keeps loaded by this (v2's own patch, W-kernel-a).
 pub const FILES_PER_LOADED_ACTOR: u64 = 8;
 
+/// Whether writing commits reclaim free SQLite pages. Existing databases
+/// without pointer maps are never converted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vacuum {
+    #[default]
+    Off,
+    /// Create new databases with pointer maps and reclaim up to 16 pages per write.
+    Incremental,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Upload a fresh snapshot after this many change files.

@@ -254,6 +254,7 @@ impl Slot {
 
 #[derive(Debug)]
 pub struct LocalActors {
+    vacuum: crate::Vacuum,
     disk: LocalDisk,
     root: String,
     config: Config,
@@ -268,10 +269,17 @@ impl LocalActors {
         Self {
             disk,
             root: root.into(),
+            vacuum: crate::Vacuum::Off,
             config,
             slots: Mutex::new(BTreeMap::new()),
             let_go: Mutex::new(BTreeMap::new()),
         }
+    }
+    /// Select space reclamation for subsequent installs and reopens.
+    #[must_use]
+    pub fn with_vacuum(mut self, vacuum: crate::Vacuum) -> Self {
+        self.vacuum = vacuum;
+        self
     }
     #[must_use]
     pub fn dir(&self, actor: &str) -> String {
@@ -309,7 +317,13 @@ impl LocalActors {
         self.close(&a.actor);
         locked(&self.let_go)?.remove(&a.actor);
         let files = decode_objects(plan, objects)?;
-        let db = ActorDb::install(&self.disk, &self.dir(&a.actor), &files, &self.config)?;
+        let db = ActorDb::install_with_vacuum(
+            &self.disk,
+            &self.dir(&a.actor),
+            &files,
+            &self.config,
+            self.vacuum,
+        )?;
         self.first_file(a, db, timestamp_ms)
     }
     /// Open the local files as they are, which the owner's final snapshot made safe, held at the first snapshot to
@@ -328,7 +342,13 @@ impl LocalActors {
         kept: Option<PageSums>,
         timestamp_ms: u64,
     ) -> Result<Built> {
-        let db = ActorDb::reopen(&self.disk, &self.dir(&a.actor), &self.config, kept)?;
+        let db = ActorDb::reopen_with_vacuum(
+            &self.disk,
+            &self.dir(&a.actor),
+            &self.config,
+            kept,
+            self.vacuum,
+        )?;
         self.first_file(a, db, timestamp_ms)
     }
     fn first_file(&self, a: &Activation, mut db: ActorDb, timestamp_ms: u64) -> Result<Built> {

@@ -53,7 +53,9 @@ pub use temperd_macros::actor;
 pub use temperd_messaging::NeverRan;
 pub use temperd_ownership::store::{self, ObjectStore};
 pub use temperd_runtime::store_choice::{PostgresCommit, STARTUP_LIMIT, StoreChoice, open_store};
-pub use temperd_runtime::{MessagingOptions, TLS_NAME, Threads, Tls};
+pub use temperd_runtime::{
+    MessagingOptions, PeerTransport, RuntimeFeatures, TLS_NAME, Threads, Tls, Vacuum,
+};
 pub use temperd_s3::Bucket;
 
 /// What a handler returns. A handler's error text crosses the network as a string, as it does in Execution.

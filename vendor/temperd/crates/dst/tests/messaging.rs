@@ -1280,3 +1280,68 @@ fn a_crash_between_the_write_and_the_refusal_leaves_a_free_record() {
         );
     }
 }
+
+#[test]
+fn draining_sender_refuses_new_call_even_with_cached_remote_route() {
+    let mut run = Run::seeded(5, &[1, 2], ExecTuning::default());
+    run.load_on(2, ACTOR, 1);
+    run.awaiting.insert(2);
+    run.send(1, ACTOR, 2, vec![Op::Await, Op::Write]);
+    run.settle();
+    assert!(run.started(2));
+    run.step(Step::Shutdown(1));
+    run.send(1, ACTOR, 3, vec![Op::Write]);
+    run.free(2);
+    run.settle();
+    assert!(run.result_of(2).is_ok());
+    assert!(!run.started(3), "fresh caller ran during drain");
+    assert_eq!(
+        run.never_ran(3),
+        NeverRan::Refused(RefuseReason::ShuttingDown)
+    );
+}
+
+#[test]
+fn deploy_look_distinguishes_live_restarted_and_dead_siblings() {
+    use temperd_execution::core::View;
+    use temperd_execution::facts::{NodeReads, Standing, standing};
+    use temperd_ownership::{Now, Process, store::Response};
+    struct Here<'a>(&'a Cluster);
+    impl NodeReads for Here<'_> {
+        fn now_ms(&self) -> u64 {
+            self.0.on_its_clock(1, || Now::sample().wall_ms)
+        }
+        fn life(&self) -> Option<Process> {
+            self.0.process_on(1)
+        }
+        fn of_store(&self, op: Operation) -> Option<Response> {
+            self.0.read_now(&op)
+        }
+        fn view_of(&self, actor: &str) -> Option<View> {
+            self.0.engine(1)?.execution().view(actor)
+        }
+        fn views(&self) -> std::collections::BTreeMap<String, View> {
+            unreachable!()
+        }
+    }
+    for seed in 1..=8 {
+        let mut run = Run::seeded(seed, &[1, 2], ExecTuning::default());
+        run.load_on(2, ACTOR, 1);
+        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Stored);
+        run.step(Step::Crash(2));
+        run.step(Step::Boot(2));
+        run.settle();
+        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Older);
+        assert_eq!(
+            temperd_execution::facts::barrier_standing(&Here(&run.c), ACTOR),
+            Err(run.c.process_on(2).unwrap())
+        );
+        run.send(1, ACTOR, 2, vec![Op::Read]);
+        run.settle();
+        assert!(run.result_of(2).is_ok());
+        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Stored);
+        run.step(Step::Crash(2));
+        run.time_passes(LEASE_MS + 1);
+        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Older);
+    }
+}

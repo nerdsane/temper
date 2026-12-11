@@ -131,6 +131,7 @@ pub struct ScannerRecord {
 struct Loaded {
     activation: Activation,
     earliest_ms: Option<u64>,
+    due_told: bool,
     current: Option<EntryName>,
     next_sequence: u64,
     reconcile_queued: bool,
@@ -288,13 +289,12 @@ impl Timers {
         let elect = self.elect_at.map(|t| t.saturating_sub(now.mono_ms));
         let scan = (self.is_scanner(now) && !self.scan.listing)
             .then(|| self.scan.next_at.saturating_sub(now.mono_ms));
-        // An overdue actor has been told, so it does not keep the executor spinning.
+        // Busy inputs can cross a deadline before a timer turn tells the actor.
         let due = self
             .actors
             .values()
-            .filter_map(|a| a.earliest_ms)
-            .filter(|t| *t > now.wall_ms)
-            .map(|t| t - now.wall_ms);
+            .filter_map(|a| a.earliest_ms.filter(|t| !a.due_told || *t > now.wall_ms))
+            .map(|t| t.saturating_sub(now.wall_ms));
         requests
             .chain(resends)
             .chain(elect)
@@ -464,9 +464,12 @@ impl Timers {
         }
         let due: Vec<_> = self
             .actors
-            .values()
+            .values_mut()
             .filter(|a| a.earliest_ms.is_some_and(|t| t <= now.wall_ms))
-            .map(|a| a.activation.clone())
+            .map(|a| {
+                a.due_told = true;
+                a.activation.clone()
+            })
             .collect();
         self.out.extend(due.into_iter().map(Effect::Due));
     }
@@ -483,6 +486,7 @@ impl Timers {
             Some(a) if a.activation == activation => {
                 self.reached.hit(Probe::RebuildKeptSequence);
                 a.earliest_ms = change.earliest_ms;
+                a.due_told = false;
                 a.planned_ms = None;
                 a.current = current;
                 a.open = None;
@@ -496,6 +500,7 @@ impl Timers {
                     Loaded {
                         activation,
                         earliest_ms: change.earliest_ms,
+                        due_told: false,
                         current,
                         next_sequence: 1,
                         reconcile_queued: false,
@@ -515,6 +520,7 @@ impl Timers {
         match self.actors.get_mut(&activation.actor) {
             Some(a) if a.activation == *activation => {
                 a.earliest_ms = change.earliest_ms;
+                a.due_told = false;
                 a.planned_ms = None;
                 a.current = change
                     .current
@@ -531,6 +537,7 @@ impl Timers {
             return;
         };
         if a.earliest_ms.is_some_and(|t| t <= now.wall_ms) {
+            a.due_told = true;
             self.out.push(Effect::Due(a.activation.clone()));
         }
         let moves = match (&a.current, a.earliest_ms) {

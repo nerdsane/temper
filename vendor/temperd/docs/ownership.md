@@ -143,3 +143,16 @@ The counter starts again from 1. The startup probe for that number is still in t
 - `crates/s3` is tested against a loopback server around `MemoryBucket`. Nothing here runs against AWS S3.
 - Liveness is checked by the quiet phase and the recovery at the end of each storm. See [simulation.md](simulation.md).
 - A claim may start from Messaging's lookup when it found no owner record (`claimFromLookup`, `Event::Claim { known: Some(OwnerRead::Absent) }`), and then writes epoch 1 with no read first. TLC checks that path only from `init`: it must reach the step, and must report `safety` violated once the write's condition is removed (`unconditionalClaimFromLookup`). Its own TLC search runs from `readyInit`, where a record already exists, so the safe side of this path is checked by the random search from `init` and by the DST storms, not by TLC. `Step::Claim` and the conformance journal claim with `known: None`, so they do not exercise it. `dst/tests/messaging.rs` `a_first_claim_reads_the_owner_record_once` does.
+
+Serve raises the stored boot counter above the current lease boot, including
+a legacy wall timestamp ahead of the local clock. An unreadable lease or an
+exhausted counter stops startup. A fresh start must replace a strictly older
+lease by tag. A live process adopting after revocation can reacquire its own
+lease with a new revision. Conditional-write probe failures identify the
+phase and retain the store error.
+
+The lease_start model checks two competing starts above a legacy lease (27
+states, both controls violated). The counter CAS is atomic in this model.
+The separate boot_counter model covers lost answers. Older binaries do not
+honor the boot fence. Never overlap versions on one node number or delete
+the lease, probes or counter to force a restart.

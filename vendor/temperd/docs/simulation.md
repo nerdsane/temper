@@ -199,3 +199,11 @@ The startup probe failed in 400 of 400 `storm` seeds. One lost or failed respons
 - The swarm moved every storm seed. The results in [storage.md](storage.md) and [execution.md](execution.md), including the soak seeds 973 and 3497 that caught planted bugs, were measured before it and point at other runs now.
 - The quiet phase covers `storm`. It does not check how fast a cluster recovers, only that it does within its budget.
 - Swarm values are a fixed menu. Nothing searches the space between them.
+
+The wake, messaging and release storms retain all their earlier seeds.
+With recovery and admission changes, wake seeds 64 and 73 cover the
+shutdown handoff, a sender waiting for a capable node, and cancellation
+at an await. The wake storm also now requires the picker to skip a node
+that refused the send. Messaging seed 202 covers a give-up on a stopped
+node. Release seed 1200 covers a conflicting give-up write. No formerly
+required probe was added to a never-taken list.

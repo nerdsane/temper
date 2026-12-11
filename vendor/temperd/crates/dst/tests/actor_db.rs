@@ -1017,3 +1017,119 @@ fn a_database_from_before_the_timer_tables_restores_and_gains_them() {
         assert!(in_handler(&mut restored, |txn| txn.timer("t")).is_some());
     });
 }
+
+#[test]
+fn failed_log_read_is_not_an_empty_pass_or_a_reset() {
+    let bed = Bed::simulated();
+    let mut db = bed.fresh();
+    let first = pass(&mut db, 1, true).unwrap();
+    let disk = bed.sim.as_ref().unwrap();
+    disk.refuse_next_read(true);
+    assert_eq!(
+        db.pass(2, false, WHEN).unwrap_err().kind,
+        FailureKind::DiskRefused
+    );
+    disk.refuse_next_read(true);
+    assert_eq!(db.checkpoint().unwrap_err().kind, FailureKind::DiskRefused);
+    write(&mut db, "survives", b"v");
+    let second = pass(&mut db, 2, false).unwrap();
+    assert_eq!(keys(&[first, second]), ["survives"]);
+}
+
+#[test]
+fn first_snapshot_refuses_an_unreadable_sqlite_page() {
+    let bed = Bed::simulated();
+    let mut db = bed.fresh();
+    write(&mut db, "uncached", &[42; 400_000]);
+    db.acquire().unwrap();
+    let disk = bed.sim.as_ref().unwrap();
+    disk.refuse_sqlite_page();
+    let result = db.pass(1, true, WHEN);
+    assert_eq!(disk.take_failed_reads(), 1);
+    assert!(result.is_err(), "snapshot accepted a failed page read");
+}
+
+#[test]
+fn a_transient_header_write_error_aborts_the_mode_switch() {
+    let bed = Bed::simulated();
+    bed.sim.as_ref().unwrap().refuse_header_write();
+    let open = ActorDb::install(&bed.disk, &bed.dir("a"), &[], &Config::default());
+    assert!(open.is_err(), "started after a failed WAL switch");
+    let mut db = bed.fresh();
+    assert!(pass(&mut db, 1, true).is_some());
+}
+
+#[test]
+fn backup_matches_every_source_byte_after_schema_changes() {
+    both(|bed| {
+        let mut db = bed.fresh();
+        db.begin().unwrap();
+        db.txn().unwrap().sql("CREATE TABLE extra(n)", &[]).unwrap();
+        db.commit().unwrap();
+        let first = pass(&mut db, 1, true).unwrap();
+        let source = rusqlite::Connection::open_with_flags_and_vfs(
+            ActorDb::path(&bed.dir("a")),
+            rusqlite::OpenFlags::default(),
+            bed.disk.vfs.as_deref().unwrap(),
+        )
+        .unwrap();
+        let expected = source.serialize(rusqlite::MAIN_DB).unwrap();
+        assert_eq!(rebuild(&[first]).unwrap(), expected.to_vec());
+    });
+}
+
+#[test]
+fn incremental_vacuum_round_trips_shrink_and_regrowth_in_one_pass() {
+    use temperd_storage::Vacuum;
+    both(|bed| {
+        let mut db = ActorDb::install_with_vacuum(
+            &bed.disk,
+            &bed.dir("a"),
+            &[],
+            &Config::default(),
+            Vacuum::Incremental,
+        )
+        .unwrap();
+        write(&mut db, "old", &[1; 48_000]);
+        let mut files = vec![pass(&mut db, 1, true).unwrap()];
+        write(&mut db, "old", &[2; 48_000]);
+        db.begin().unwrap();
+        db.txn().unwrap().delete(b"old").unwrap();
+        db.commit().unwrap();
+        write(&mut db, "new", &[3; 12_000]);
+        files.push(pass(&mut db, 2, false).unwrap());
+        assert!(files[1].db_pages < files[0].db_pages);
+        let whole = pass(&mut db, 3, true).unwrap();
+        assert_eq!(rebuild(&files).unwrap(), rebuild(&[whole]).unwrap());
+        assert!(db.checkpoint().unwrap());
+        write(&mut db, "larger", &[4; 80_000]);
+        files.push(pass(&mut db, 3, false).unwrap());
+        let whole = pass(&mut db, 4, true).unwrap();
+        let image = rebuild(&files).unwrap();
+        assert_eq!(image, rebuild(&[whole]).unwrap());
+        let mut restored = bed.restored(&files).unwrap();
+        assert_eq!(
+            image,
+            rebuild(&[pass(&mut restored, 1, true).unwrap()]).unwrap()
+        );
+        assert_eq!(keys(&files), ["larger", "new"]);
+    });
+}
+
+#[test]
+fn opting_in_keeps_legacy_images_unchanged() {
+    both(|bed| {
+        let mut db = bed.fresh();
+        write(&mut db, "kept", &[1; 16_000]);
+        let first = pass(&mut db, 1, true).unwrap();
+        let mut restored = ActorDb::install_with_vacuum(
+            &bed.disk,
+            &bed.dir("b"),
+            std::slice::from_ref(&first),
+            &Config::default(),
+            temperd_storage::Vacuum::Incremental,
+        )
+        .unwrap();
+        assert_eq!(pass(&mut restored, 1, true).unwrap(), first);
+    });
+}

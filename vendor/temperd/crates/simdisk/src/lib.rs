@@ -110,6 +110,8 @@ struct State {
     reads_fail: bool,
     /// The next read of a file is refused.
     next_read_refused: bool,
+    refuse_sqlite_page: bool,
+    refuse_header_write: bool,
     /// Reads that went wrong either way, since the last time someone asked.
     failed_reads: u64,
     /// Changes to the files that reach no write through a handle: a power loss, a corruption, a file written,
@@ -276,6 +278,15 @@ impl SimDisk {
     #[must_use]
     pub fn refused_writes(&self) -> u64 {
         self.inner.lock().refused_writes
+    }
+    /// Refuse one database header write without failing subsequent writes.
+    pub fn refuse_header_write(&self) {
+        self.inner.lock().refuse_header_write = true;
+    }
+    /// Refuse the next full page read through SQLite, leaving log inspection
+    /// and smaller reads (such as headers) available.
+    pub fn refuse_sqlite_page(&self) {
+        self.inner.lock().refuse_sqlite_page = true;
     }
     /// How many reads this disk has served.
     #[must_use]
@@ -456,6 +467,21 @@ impl SimDisk {
             .files
             .get(path)
             .map_or_else(Vec::new, |f| f.current.clone())
+    }
+    /// Read a log through the same read faults as SQLite. A missing file
+    /// and a refused or torn read have different outcomes.
+    pub fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut state = self.inner.lock();
+        if state.reads_fail || std::mem::take(&mut state.next_read_refused) {
+            state.failed_reads += 1;
+            return Err(format!("reading {path}: disk refused"));
+        }
+        state.reads += 1;
+        if state.tearing_reads && state.files.contains_key(path) {
+            state.torn_reads += 1;
+            return Err(format!("reading {path}: torn read"));
+        }
+        Ok(state.files.get(path).map(|f| f.current.clone()))
     }
     /// A file's current image as an observer of the disk reads it, outside every handle and every connection: no read
     /// is counted and no fault is taken (v2's own patch, decision 217). Empty if it does not exist.
@@ -747,7 +773,8 @@ unsafe extern "C" fn x_read(
     let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
-            if state.reads_fail {
+            if state.reads_fail || (amount == 4096 && std::mem::take(&mut state.refuse_sqlite_page))
+            {
                 state.failed_reads += 1;
                 return ffi::SQLITE_IOERR_READ;
             }
@@ -789,6 +816,12 @@ unsafe extern "C" fn x_write(
     let src = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), amount as usize) };
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, _| {
+            if offset == 0
+                && src.starts_with(b"SQLite format 3")
+                && std::mem::take(&mut state.refuse_header_write)
+            {
+                return ffi::SQLITE_IOERR_WRITE;
+            }
             if state.full {
                 state.refused_writes += 1;
                 return ffi::SQLITE_FULL;

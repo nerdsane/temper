@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{
+    Lease, Owner, Process, actor_prefix, is_shortened, lease_key, named_in, owner_key,
+};
 use temperd_storage::names::{Name, parse_stored};
 
 use crate::MessageId;
@@ -110,7 +112,7 @@ pub struct OpenWork {
 pub enum Standing {
     /// No owner record names a holder, so it was handed off clean.
     Clean,
-    /// Its owner record names this life, and a snapshot is stored under the epoch it names, whether or not this life
+    /// Its owner record names this life or a live sibling, and a snapshot is stored under the epoch it names, whether or not this life
     /// holds it in memory now.
     Stored,
     /// This life holds it under the epoch its owner record names, and its first snapshot there is on its way.
@@ -208,36 +210,67 @@ pub fn newest_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Option<Vec
 /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
 #[must_use]
 pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
-    let asked = reads.of_store(Operation::get(owner_key(actor)));
-    let Some(read) = asked.map(Response::object::<Owner>) else {
-        return Standing::Older;
+    barrier_standing(reads, actor).unwrap_or(Standing::Older)
+}
+
+/// An older incarnation of a live sibling cannot be claimed by loading
+/// locally. Return that sibling so the barrier can route a read to it.
+/// A reply alone never settles the barrier: check the owner and snapshot again.
+pub fn barrier_standing<R: NodeReads + ?Sized>(
+    reads: &R,
+    actor: &str,
+) -> Result<Standing, Process> {
+    let owner = match reads
+        .of_store(Operation::get(owner_key(actor)))
+        .map(Response::object::<Owner>)
+    {
+        Some(Ok(Some((owner, _)))) => owner,
+        Some(Ok(None)) => return Ok(Standing::Clean),
+        _ => return Ok(Standing::Older),
     };
-    let owner = match read {
-        Ok(Some((owner, _))) => owner,
-        Ok(None) => return Standing::Clean,
-        Err(_) => return Standing::Older,
+    let Some(holder) = owner.holder else {
+        return Ok(Standing::Clean);
     };
-    if owner.holder.is_none() {
-        return Standing::Clean;
+    let Some(here) = reads.life() else {
+        return Ok(Standing::Older);
+    };
+    if holder.node == here.node {
+        if holder != here {
+            return Ok(Standing::Older);
+        }
+    } else {
+        let lease = reads
+            .of_store(Operation::get(lease_key(holder.node)))
+            .map(Response::object::<Lease>);
+        let Some(Ok(Some((lease, _)))) = lease else {
+            return Ok(Standing::Older);
+        };
+        if lease.revoked || lease.expires_ms <= reads.now_ms() || lease.holder.node != holder.node {
+            return Ok(Standing::Older);
+        }
+        if lease.holder.boot > holder.boot {
+            return Err(lease.holder);
+        }
+        if lease.holder != holder {
+            return Ok(Standing::Older);
+        }
     }
-    // By the owner record, not by what is in memory: an actor put out idle or to make room keeps its record naming this
-    // life, and a claim only moves its epoch on, so a snapshot under the epoch the record names now was stored by this
-    // life's latest claim (a production node, 30 November: read by memory, every actor put out read older and was loaded again).
-    if owner.holder != reads.life() {
-        return Standing::Older;
-    }
+    // Even if evicted, a current claim with a snapshot seals earlier epochs.
     let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
     if listed(reads, &epoch_files)
         .iter()
         .any(|key| key.ends_with(".snapshot"))
     {
-        return Standing::Stored;
+        return Ok(Standing::Stored);
+    }
+    if here != holder {
+        return Err(holder);
     }
     let holds = reads.view_of(actor).and_then(|view| view.activation);
     if holds.is_some_and(|held| held.epoch == owner.epoch) {
-        Standing::Claimed
+        Ok(Standing::Claimed)
     } else {
-        Standing::Older
+        Ok(Standing::Older)
     }
 }
 

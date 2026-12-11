@@ -83,14 +83,15 @@ fn run(seed: u64) -> storm::Outcome {
 fn release_storms_keep_the_audit_clean_and_reach_every_required_path() {
     let mut reached: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut postponed = 0;
-    for seed in 0..SEEDS {
+    // Seed 1200 races a give-up write with another claimant.
+    for seed in (0..SEEDS).chain([1_200]) {
         let outcome = run(seed);
         postponed += outcome.timers_postponed;
         for path in outcome.coverage {
             *reached.entry(path).or_default() += 1;
         }
     }
-    println!("runs reaching each path, of {SEEDS}: {reached:#?}");
+    println!("runs reaching each path, of {SEEDS} plus seed 1200: {reached:#?}");
     let missing: Vec<_> = REACHED
         .iter()
         .filter(|r| !reached.contains_key(*r))

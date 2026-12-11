@@ -5,7 +5,8 @@ use temperd_dst::scenarios::{MessagingKind, Swarm, messaging_storm};
 use temperd_dst::{Cluster, Step, all_probes, messaging_probes};
 
 const STEPS: usize = 1_500;
-const SEEDS: u64 = 200;
+// Seed 202 reaches a give-up on a node that is no longer live.
+const SEEDS: u64 = 203;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 22] = [
     "a sender heard moved",

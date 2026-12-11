@@ -21,8 +21,9 @@ use temperd_execution::core::View;
 use temperd_execution::facts::{self, NodeReads, WithFiles, Woken};
 use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::{NeverRan, SendError};
+use temperd_ownership::boot::{Next, Raise};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Now, Process};
+use temperd_ownership::{Lease, Now, Process, REQUEST_MS, RETRY_MS, lease_key};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
@@ -70,7 +71,7 @@ pub struct NodeSettings {
 /// table that the node's actors' stores share.
 #[derive(Debug)]
 struct AtMost {
-    bucket: Bucket,
+    bucket: Arc<dyn ObjectStore>,
     room: tokio::sync::Semaphore,
 }
 
@@ -401,6 +402,68 @@ fn hear_events(
     }
 }
 
+/// Carry out what `Raise` asks. Its requests have the limit a node's own requests have, and it waits as they do before a retry.
+pub async fn raise_counter(bucket: &dyn ObjectStore, mut raise: Raise) -> Result<u64, String> {
+    let limit = Duration::from_millis(REQUEST_MS);
+    let mut operation = raise.read();
+    loop {
+        let response = tokio::time::timeout(limit, bucket.execute(&operation))
+            .await
+            .unwrap_or_else(|_| Response::Failed(format!("no answer within {limit:?}")));
+        let retrying = matches!(
+            response,
+            Response::Failed(_) | Response::Conflict | Response::Contended
+        );
+        match raise.step(response) {
+            Next::Send(next) => operation = next,
+            Next::Boot(boot) => return Ok(boot),
+            Next::Failed(why) => return Err(why),
+        }
+        if retrying {
+            tokio::time::sleep(Duration::from_millis(RETRY_MS)).await;
+        }
+    }
+}
+
+/// Serve used wall milliseconds before the counter. Read the lease on every
+/// start, including when a counter already exists from another entry point.
+/// The lease CAS and boot fence protect the interval after this read.
+fn serve_boot(store: Arc<dyn ObjectStore>, node: u64) -> io::Result<u64> {
+    let (tx, rx) = mpsc::channel();
+    spawn::thread(format!("temperd-boot-{node}"), move || {
+        let raised = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .and_then(|rt| {
+                rt.block_on(async {
+                    let key = lease_key(node);
+                    let read = Operation::get(&key);
+                    let reply = tokio::time::timeout(
+                        Duration::from_millis(REQUEST_MS),
+                        store.execute(&read),
+                    )
+                    .await
+                    .map_err(|e| io::Error::other(format!("{key}: {e}")))?;
+                    let floor = match reply
+                        .object::<Lease>()
+                        .map_err(|why| io::Error::other(format!("{key}: {why}")))?
+                    {
+                        None => 0,
+                        Some((lease, _)) if lease.holder.node == node => lease.holder.boot,
+                        Some(_) => {
+                            return Err(io::Error::other("the lease record names another node"));
+                        }
+                    };
+                    raise_counter(store.as_ref(), Raise::above(node, floor))
+                        .await
+                        .map_err(io::Error::other)
+                })
+            });
+        let _ = tx.send(raised);
+    })?;
+    rx.recv().map_err(io::Error::other)?
+}
+
 /// Messaging's port, as its operator named it. A port alone is on loopback.
 fn bound(listen: &str) -> io::Result<TcpListener> {
     match listen.strip_prefix(':') {
@@ -440,7 +503,7 @@ fn files_for_actors(beside: u64) -> io::Result<u64> {
 
 impl<A: Actor> Node<A> {
     /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
-    /// a new boot of its node, by the clock.
+    /// a new boot of its node, allocated by the store.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
         Self::start_hearing(settings, given, None)
     }
@@ -453,6 +516,24 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
+        Self::start_configured(
+            settings,
+            given,
+            hear,
+            &crate::store_choice::StoreChoice::S3,
+            crate::RuntimeFeatures::default(),
+        )
+    }
+
+    /// Start on an explicitly selected store with optional runtime features.
+    /// The same request and file limits apply to either store.
+    pub fn start_configured(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+        choice: &crate::store_choice::StoreChoice,
+        features: crate::RuntimeFeatures,
+    ) -> io::Result<Self> {
         said::node_starts();
         let beside = settings
             .files_beside_actors
@@ -464,12 +545,36 @@ impl<A: Actor> Node<A> {
         ));
         execution.timers.scan_ms = settings.scan_ms;
         let listener = bound(&settings.messaging.listen)?;
+        let address = listener.local_addr()?.to_string();
+        let messaging = MessagingOptions::new(
+            listener,
+            Tls {
+                authority: settings.messaging.authority,
+                certificate: settings.messaging.certificate,
+                key: settings.messaging.key,
+            },
+        );
+        features.peer_transport.validate(&messaging.tls)?;
+        let bucket = crate::store_choice::open_store(choice, || {
+            Ok(Arc::new(Bucket::new(
+                settings.bucket_keys,
+                settings.bucket_name,
+                Some(&settings.bucket_endpoint),
+            )))
+        })
+        .map_err(io::Error::other)?;
+        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
+            bucket,
+            room: tokio::sync::Semaphore::new(
+                usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
+            ),
+        });
         let options = Options {
             process: Process {
                 node: settings.node,
-                boot: Now::sample().wall_ms,
+                boot: serve_boot(Arc::clone(&store), settings.node)?,
             },
-            address: listener.local_addr()?.to_string(),
+            address,
             root: settings.root,
             execution,
             storage: temperd_storage::Config {
@@ -481,30 +586,13 @@ impl<A: Actor> Node<A> {
             record: false,
             shared: Arc::new(()),
         };
-        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
-            bucket: Bucket::new(
-                settings.bucket_keys,
-                settings.bucket_name,
-                Some(&settings.bucket_endpoint),
-            ),
-            room: tokio::sync::Semaphore::new(
-                usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
-            ),
-        });
         let (given, life) = (Arc::new(given), options.process);
-        let messaging = MessagingOptions::new(
-            listener,
-            Tls {
-                authority: settings.messaging.authority,
-                certificate: settings.messaging.certificate,
-                key: settings.messaging.key,
-            },
-        );
-        let mut runtime = Runtime::start_with_given_and_messaging(
+        let mut runtime = Runtime::start_configured(
             options,
             Arc::clone(&store),
             given.clone(),
             messaging,
+            features,
         )?;
         let listing = runtime.control_handle();
         let events = runtime

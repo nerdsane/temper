@@ -256,3 +256,13 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 - **A commit on the core thread:** the planted bug `commit-on-core` passes every test on a quiet machine, because a commit writes little on a healthy disk, and no test slows a real disk.
 - **Not built:** delivery between nodes, typed handlers, durable sends and durable timers.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules.
+
+For a deploy barrier, a current sibling's epoch is settled only when its
+lease is live and its snapshot is stored. An older owner on a live sibling
+needs a routed read to make the peer claim it. The next sweep checks the
+store again. A dead owner still needs a local load. Local eviction needs no
+load when the current epoch already has a snapshot. Each sibling check
+adds one lease read, and the host issues at most one peer ask per app per
+turn. The two-node simulation covers restart and expiry on eight seeds.
+The peer_claim model covers one actor and one restart (eight states, both
+controls violated). It abstracts away transport and clock skew.

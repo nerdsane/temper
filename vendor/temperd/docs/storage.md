@@ -298,3 +298,33 @@ What these leave out: two writers at once, a server that fails or is slow, a rea
 - **Other readers' files:** `ChangeFile::decode` refuses valid LTX with rolling checksums off, or a page size other than 4096, or with several TXIDs that are not a snapshot, because temperd never writes those and could not restore from them.
 - **Not built:** old epochs are never deleted, restore is not lazy, and the key-value API stores bytes.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules.
+
+### Failed local reads
+
+Capture reads the WAL through `LocalFiles::try_read`. Only a missing file
+counts as an absent log. Adapters implementing only the old infallible read
+retain its limitations. Opening the database steps the mode switch to completion.
+The simulated refusal at pass and checkpoint leaves the next commit recoverable.
+The two-commit capture_reads model abstracts away SQLite and checks that a
+failed read cannot advance the baseline (six states, ignore control violated).
+
+Snapshots use online backup from the pinned read transaction into memory.
+A failed pager read aborts capture even before the first checksum baseline.
+Serialization runs on the completed copy, with the source schema cookie
+restored in its header. The extra in-memory database lasts only for the
+snapshot. Tests compare all bytes on both disks after DDL and inject a
+one-shot SQLite page read failure and a failed journal-mode header write.
+
+### Optional incremental vacuum
+
+`Vacuum::Off` is the default. `Vacuum::Incremental` creates new databases
+with pointer maps and reclaims up to 16 pages inside each writing commit
+on databases already in incremental mode. It never converts legacy images.
+Disabling reclamation leaves the pointer maps in place. Neither setting
+changes the 256 MiB growth cap or 512 MiB SQLite statement ceiling.
+
+Capture applies truncation at each WAL commit boundary and clears regrown
+holes in the delta. LTX retains its existing format. The round trip compares
+a rebuilt delta chain with full snapshots across shrink, regrowth and a
+checkpoint on real and simulated disks. The capture_size model checks just
+the last page (four states, keep control violated). It omits SQLite and I/O.
