@@ -1017,3 +1017,21 @@ fn a_database_from_before_the_timer_tables_restores_and_gains_them() {
         assert!(in_handler(&mut restored, |txn| txn.timer("t")).is_some());
     });
 }
+
+#[test]
+fn failed_log_read_is_not_an_empty_pass_or_a_reset() {
+    let bed = Bed::simulated();
+    let mut db = bed.fresh();
+    let first = pass(&mut db, 1, true).unwrap();
+    let disk = bed.sim.as_ref().unwrap();
+    disk.refuse_next_read(true);
+    assert_eq!(
+        db.pass(2, false, WHEN).unwrap_err().kind,
+        FailureKind::DiskRefused
+    );
+    disk.refuse_next_read(true);
+    assert_eq!(db.checkpoint().unwrap_err().kind, FailureKind::DiskRefused);
+    write(&mut db, "survives", b"v");
+    let second = pass(&mut db, 2, false).unwrap();
+    assert_eq!(keys(&[first, second]), ["survives"]);
+}

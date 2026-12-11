@@ -89,6 +89,11 @@ fn note_log_frames(_: &rusqlite::hooks::Wal, frames: c_int) -> rusqlite::Result<
 pub trait LocalFiles: fmt::Debug + Send + Sync {
     /// A file's bytes. Empty if it does not exist.
     fn read(&self, path: &str) -> Vec<u8>;
+    /// Read a log, distinguishing absence from I/O failure. Legacy adapters
+    /// retain their original read semantics until they override this method.
+    fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        Ok(Some(self.read(path)))
+    }
     /// `len` bytes of a file from `offset`, or fewer where it ends.
     fn read_range(&self, path: &str, offset: usize, len: usize) -> Vec<u8> {
         let bytes = self.read(path);
@@ -109,6 +114,16 @@ pub struct RealFiles;
 impl LocalFiles for RealFiles {
     fn read(&self, path: &str) -> Vec<u8> {
         fs::read(path).unwrap_or_default()
+    }
+    fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Failure::new(
+                FailureKind::DiskRefused,
+                format!("reading {path}: {e}"),
+            )),
+        }
     }
     fn read_range(&self, path: &str, offset: usize, len: usize) -> Vec<u8> {
         use std::io::{Read, Seek, SeekFrom};
@@ -308,7 +323,7 @@ impl ActorDb {
     ) -> Result<Self> {
         disk.files.create_dir_all(dir)?;
         let mut db = Self::open(disk, dir, config)?;
-        let wal = db.capturer.read_wal();
+        let wal = db.capturer.read_wal()?;
         db.capturer.salts = wal.salts;
         db.capturer.captured = wal.committed();
         db.capturer.sums = kept;
@@ -323,11 +338,20 @@ impl ActorDb {
         writer
             .pragma_update(None, "page_size", PAGE_SIZE as i64)
             .map_err(failed)?;
-        let mode: String = writer
-            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
-            .map_err(failed)?;
-        if mode != "wal" {
-            return Err(format!("could not enter WAL mode: {mode}").into());
+        {
+            // SQLite returns the mode before it commits the switch. Step to DONE
+            // so a late write or sync error cannot leave us in rollback mode.
+            let mut switch = writer.prepare("PRAGMA journal_mode=WAL").map_err(failed)?;
+            let mut rows = switch.query([]).map_err(failed)?;
+            let mode: String = rows
+                .next()
+                .map_err(failed)?
+                .ok_or("no journal mode")?
+                .get(0)
+                .map_err(failed)?;
+            if rows.next().map_err(failed)?.is_some() || mode != "wal" {
+                return Err(format!("could not enter WAL mode: {mode}").into());
+            }
         }
         writer.execute_batch(SCHEMA).map_err(failed)?;
         let seq = writer
@@ -343,7 +367,13 @@ impl ActorDb {
                 Authorization::Allow
             }
         }));
-        let log_frames = Wal::parse(&disk.files.read(&format!("{path}-wal"))).committed() as u64;
+        let log_frames = Wal::parse(
+            &disk
+                .files
+                .try_read(&format!("{path}-wal"))?
+                .unwrap_or_default(),
+        )
+        .committed() as u64;
         writer.wal_hook(Some(note_log_frames));
         let written = Written::read(&writer, timer_query(&writer).map_err(failed)?, &damage)?;
         Ok(Self {
@@ -677,12 +707,22 @@ impl Capturer {
         self.reader
             .execute_batch("BEGIN")
             .map_err(|e| self.damage.of_sqlite(e))?;
-        self.mark_seq = self
+        self.reading = true;
+        let pinned = self
             .reader
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
-            .map_err(|e| self.damage.of_sqlite(e))? as u64;
-        self.reading = true;
-        Ok(self.disk.files.read(&self.wal_path()))
+            .map_err(|e| self.damage.of_sqlite(e))
+            .and_then(|seq| self.log_bytes().map(|log| (seq, log)));
+        match pinned {
+            Ok((seq, log)) => {
+                self.mark_seq = seq as u64;
+                Ok(log)
+            }
+            Err(error) => {
+                self.release()?;
+                Err(error)
+            }
+        }
     }
     /// What `acquire` saw, held to what the writer, under the same lock, knows it committed: the commit number in the
     /// database, and, with no handler's transaction open, the log's committed frames, which SQLite counted at the last
@@ -746,7 +786,7 @@ impl Capturer {
             return Err("in LTX a file starting at TXID 1 is a snapshot".into());
         }
         self.damage.refused()?;
-        let bytes = self.disk.files.read(&self.wal_path());
+        let bytes = self.log_bytes()?;
         let wal = Wal::parse(&bytes);
         // With frames still to copy, the read transaction holds the log: SQLite resets it under no frame it can see.
         // So a log that now parses to fewer committed frames, or under other salts, than it did as the read began was
@@ -853,7 +893,7 @@ impl Capturer {
         if !self.reading || self.captured < self.mark {
             return Ok(false);
         }
-        let wal = self.read_wal();
+        let wal = self.read_wal()?;
         if wal.salts != self.salts {
             return Ok(false);
         }
@@ -916,8 +956,15 @@ impl Capturer {
     pub fn wal_path(&self) -> String {
         format!("{}-wal", ActorDb::path(&self.dir))
     }
-    fn read_wal(&self) -> Wal {
-        Wal::parse(&self.disk.files.read(&self.wal_path()))
+    fn log_bytes(&self) -> Result<Vec<u8>> {
+        Ok(self
+            .disk
+            .files
+            .try_read(&self.wal_path())?
+            .unwrap_or_default())
+    }
+    fn read_wal(&self) -> Result<Wal> {
+        Ok(Wal::parse(&self.log_bytes()?))
     }
     /// The next `SCRUB_PAGES` pages of the database file, from where the last scrub stopped, held to what the files so
     /// far say each holds, as `rewritten_from_the_file` holds a page a commit rewrites: a byte changed where it lay in a

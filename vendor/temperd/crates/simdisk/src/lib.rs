@@ -457,6 +457,21 @@ impl SimDisk {
             .get(path)
             .map_or_else(Vec::new, |f| f.current.clone())
     }
+    /// Read a log through the same read faults as SQLite. A missing file
+    /// and a refused or torn read have different outcomes.
+    pub fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut state = self.inner.lock();
+        if state.reads_fail || std::mem::take(&mut state.next_read_refused) {
+            state.failed_reads += 1;
+            return Err(format!("reading {path}: disk refused"));
+        }
+        state.reads += 1;
+        if state.tearing_reads && state.files.contains_key(path) {
+            state.torn_reads += 1;
+            return Err(format!("reading {path}: torn read"));
+        }
+        Ok(state.files.get(path).map(|f| f.current.clone()))
+    }
     /// A file's current image as an observer of the disk reads it, outside every handle and every connection: no read
     /// is counted and no fault is taken (v2's own patch, decision 217). Empty if it does not exist.
     #[must_use]

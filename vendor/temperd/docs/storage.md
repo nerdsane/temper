@@ -298,3 +298,12 @@ What these leave out: two writers at once, a server that fails or is slow, a rea
 - **Other readers' files:** `ChangeFile::decode` refuses valid LTX with rolling checksums off, or a page size other than 4096, or with several TXIDs that are not a snapshot, because temperd never writes those and could not restore from them.
 - **Not built:** old epochs are never deleted, restore is not lazy, and the key-value API stores bytes.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules.
+
+### Failed local reads
+
+Capture reads the WAL through `LocalFiles::try_read`. Only a missing file
+counts as an absent log. Adapters implementing only the old infallible read
+retain its limitations. Opening the database steps the mode switch to completion.
+The simulated refusal at pass and checkpoint leaves the next commit recoverable.
+The two-commit capture_reads model abstracts away SQLite and checks that a
+failed read cannot advance the baseline (six states, ignore control violated).
