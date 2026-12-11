@@ -811,11 +811,7 @@ impl Capturer {
             pages.insert(f.page, page);
         }
         let file = if snapshot {
-            let image = self
-                .reader
-                .serialize(MAIN_DB)
-                .map_err(|e| self.damage.of_sqlite(e))?
-                .to_vec();
+            let image = self.snapshot_image()?;
             let (db_pages, whole) = image_pages(&image);
             let mut sums = PageSums::default();
             sums.apply(db_pages, &whole);
@@ -955,6 +951,31 @@ impl Capturer {
     #[must_use]
     pub fn wal_path(&self) -> String {
         format!("{}-wal", ActorDb::path(&self.dir))
+    }
+    /// sqlite3_serialize can zero a page whose read failed. Back up the pinned
+    /// read transaction first: SQLite's backup step propagates pager errors.
+    fn snapshot_image(&self) -> Result<Vec<u8>> {
+        use rusqlite::backup::{Backup, StepResult};
+        let failed = |e| self.damage.of_sqlite(e);
+        let cookie: i32 = self
+            .reader
+            .pragma_query_value(None, "schema_version", |r| r.get(0))
+            .map_err(failed)?;
+        let mut copy = Connection::open_in_memory().map_err(failed)?;
+        {
+            let backup = Backup::new(&self.reader, &mut copy).map_err(failed)?;
+            if !matches!(backup.step(-1).map_err(failed)?, StepResult::Done) {
+                return Err("SQLite snapshot backup did not finish".into());
+            }
+        }
+        // Backup increments the destination schema cookie to invalidate cached
+        // statements. LTX needs the source bytes, including this header field.
+        let mut image = copy.serialize(MAIN_DB).map_err(failed)?.to_vec();
+        image
+            .get_mut(40..44)
+            .ok_or("short SQLite backup")?
+            .copy_from_slice(&cookie.to_be_bytes());
+        Ok(image)
     }
     fn log_bytes(&self) -> Result<Vec<u8>> {
         Ok(self

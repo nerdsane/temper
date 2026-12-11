@@ -307,3 +307,10 @@ retain its limitations. Opening the database steps the mode switch to completion
 The simulated refusal at pass and checkpoint leaves the next commit recoverable.
 The two-commit capture_reads model abstracts away SQLite and checks that a
 failed read cannot advance the baseline (six states, ignore control violated).
+
+Snapshots use online backup from the pinned read transaction into memory.
+A failed pager read aborts capture even before the first checksum baseline.
+Serialization runs on the completed copy, with the source schema cookie
+restored in its header. The extra in-memory database lasts only for the
+snapshot. Tests compare all bytes on both disks after DDL and inject a
+one-shot SQLite page read failure and a failed journal-mode header write.

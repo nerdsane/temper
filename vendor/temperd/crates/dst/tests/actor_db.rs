@@ -1035,3 +1035,45 @@ fn failed_log_read_is_not_an_empty_pass_or_a_reset() {
     let second = pass(&mut db, 2, false).unwrap();
     assert_eq!(keys(&[first, second]), ["survives"]);
 }
+
+#[test]
+fn first_snapshot_refuses_an_unreadable_sqlite_page() {
+    let bed = Bed::simulated();
+    let mut db = bed.fresh();
+    write(&mut db, "uncached", &[42; 400_000]);
+    db.acquire().unwrap();
+    let disk = bed.sim.as_ref().unwrap();
+    disk.refuse_sqlite_page();
+    let result = db.pass(1, true, WHEN);
+    assert_eq!(disk.take_failed_reads(), 1);
+    assert!(result.is_err(), "snapshot accepted a failed page read");
+}
+
+#[test]
+fn a_transient_header_write_error_aborts_the_mode_switch() {
+    let bed = Bed::simulated();
+    bed.sim.as_ref().unwrap().refuse_header_write();
+    let open = ActorDb::install(&bed.disk, &bed.dir("a"), &[], &Config::default());
+    assert!(open.is_err(), "started after a failed WAL switch");
+    let mut db = bed.fresh();
+    assert!(pass(&mut db, 1, true).is_some());
+}
+
+#[test]
+fn backup_matches_every_source_byte_after_schema_changes() {
+    both(|bed| {
+        let mut db = bed.fresh();
+        db.begin().unwrap();
+        db.txn().unwrap().sql("CREATE TABLE extra(n)", &[]).unwrap();
+        db.commit().unwrap();
+        let first = pass(&mut db, 1, true).unwrap();
+        let source = rusqlite::Connection::open_with_flags_and_vfs(
+            ActorDb::path(&bed.dir("a")),
+            rusqlite::OpenFlags::default(),
+            bed.disk.vfs.as_deref().unwrap(),
+        )
+        .unwrap();
+        let expected = source.serialize(rusqlite::MAIN_DB).unwrap();
+        assert_eq!(rebuild(&[first]).unwrap(), expected.to_vec());
+    });
+}
