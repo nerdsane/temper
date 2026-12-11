@@ -190,6 +190,7 @@ pub struct Builder {
     node: Option<u64>,
     bucket: Option<Arc<dyn ObjectStore>>,
     messaging: Option<MessagingOptions>,
+    features: temperd_runtime::RuntimeFeatures,
     data_dir: Option<PathBuf>,
     message_limit: Option<usize>,
     execution: ExecutionConfig,
@@ -209,6 +210,13 @@ impl fmt::Debug for Builder {
 }
 
 impl Builder {
+    /// Explicitly select peer transport and SQLite reclamation. Defaults to
+    /// mutual TLS and no automatic reclamation.
+    #[must_use]
+    pub const fn runtime_features(mut self, features: temperd_runtime::RuntimeFeatures) -> Self {
+        self.features = features;
+        self
+    }
     /// Add an actor type this node runs.
     #[must_use]
     pub fn register<A: Registered>(mut self) -> Self {
@@ -452,8 +460,14 @@ impl Builder {
             record: false,
             shared,
         };
-        let mut runtime = Runtime::<Dispatch>::start_with_messaging(options, bucket, messaging)
-            .map_err(|e| StartError::Io(e.to_string()))?;
+        let mut runtime = Runtime::<Dispatch>::start_configured(
+            options,
+            bucket,
+            Arc::default(),
+            messaging,
+            self.features,
+        )
+        .map_err(|e| StartError::Io(e.to_string()))?;
         let events = runtime
             .take_events()
             .ok_or_else(|| StartError::Io("the node's events are already taken".to_owned()))?;

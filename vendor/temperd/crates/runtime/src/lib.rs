@@ -50,7 +50,15 @@ use temperd_storage::node::{IoId, Notice};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
 use tokio::task::AbortHandle;
 
-pub use net::{MessagingOptions, TLS_NAME, Tls};
+pub use net::{MessagingOptions, PeerTransport, TLS_NAME, Tls};
+pub use temperd_storage::Vacuum;
+
+/// Optional runtime behavior, separate from the original settings literals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuntimeFeatures {
+    pub peer_transport: PeerTransport,
+    pub vacuum: Vacuum,
+}
 
 /// The core thread keeps the time of its longest step here.
 pub type LongestStep = Arc<AtomicU64>;
@@ -334,6 +342,7 @@ impl<A: Actor> Runtime<A> {
             Brain::Engine(Box::new(engine)),
             None,
             given,
+            RuntimeFeatures::default(),
         )
     }
     /// A node on `store` that takes part in Messaging, whose actors' code starts with this, for every
@@ -344,6 +353,17 @@ impl<A: Actor> Runtime<A> {
         store: S,
         given: Arc<A::Given>,
         messaging: MessagingOptions,
+    ) -> io::Result<Self> {
+        Self::start_configured(options, store, given, messaging, RuntimeFeatures::default())
+    }
+
+    /// Start a messaging node with explicit peer transport and disk options.
+    pub fn start_configured<S: ObjectStore + 'static>(
+        options: Options,
+        store: S,
+        given: Arc<A::Given>,
+        messaging: MessagingOptions,
+        features: RuntimeFeatures,
     ) -> io::Result<Self> {
         let mut router = Router::new(
             options.process,
@@ -361,6 +381,7 @@ impl<A: Actor> Runtime<A> {
             Brain::Router(Box::new(router)),
             Some(messaging),
             given,
+            features,
         )
     }
     fn run(
@@ -369,6 +390,7 @@ impl<A: Actor> Runtime<A> {
         brain: Brain,
         messaging: Option<MessagingOptions>,
         given: Arc<A::Given>,
+        features: RuntimeFeatures,
     ) -> io::Result<Self> {
         let (to_core, from_all) = mpsc::channel();
         let (to_owner, events) = mpsc::channel();
@@ -383,6 +405,7 @@ impl<A: Actor> Runtime<A> {
                 Some(net::Transport::start(
                     options.process.node,
                     messaging,
+                    features.peer_transport,
                     report,
                     queued.clone(),
                     QUEUED_MESSAGE_LIMIT,
@@ -398,7 +421,7 @@ impl<A: Actor> Runtime<A> {
             to_core.clone(),
             to_owner.clone(),
             transport,
-            (given, board.clone()),
+            (given, board.clone(), features.vacuum),
             wakes.clone(),
         )?;
         let control = executor.control();
@@ -732,16 +755,15 @@ impl<A: Actor> Executor<A> {
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
-        (given, board): (Arc<A::Given>, Arc<NodeBoard>),
+        (given, board, vacuum): (Arc<A::Given>, Arc<NodeBoard>, Vacuum),
         wakes: Arc<Mutex<WakeCounts>>,
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
-            local: Arc::new(LocalActors::new(
-                LocalDisk::real(),
-                options.root.clone(),
-                options.storage,
-            )),
+            local: Arc::new(
+                LocalActors::new(LocalDisk::real(), options.root.clone(), options.storage)
+                    .with_vacuum(vacuum),
+            ),
             store,
             control: Some(pool(
                 &format!("temperd-control-{node}"),

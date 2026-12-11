@@ -144,3 +144,96 @@ fn serve_migrates_a_future_wall_boot_and_keeps_counting_after_restart() {
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn plaintext_requires_opt_in_and_routes_in_both_directions() {
+    use temperd_runtime::{PeerTransport, RuntimeFeatures, Tls, store_choice::StoreChoice};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel();
+    let server = std::thread::spawn(move || Store::default().serve_blocking(listener, stopped));
+    let root = std::env::temp_dir().join(format!("peer-mode-{}", std::process::id()));
+    let plaintext = RuntimeFeatures {
+        peer_transport: PeerTransport::Plaintext,
+        ..RuntimeFeatures::default()
+    };
+    let start = |s| Node::<Echo>::start_configured(s, (), None, &StoreChoice::S3, plaintext);
+    let secure = settings(endpoint.clone(), &root, common::Authority::new().node());
+    assert!(start(secure).is_err(), "discarded TLS credentials");
+    let empty = Tls {
+        authority: vec![],
+        certificate: vec![],
+        key: vec![],
+    };
+    let mut s = settings(endpoint, &root.join("1"), empty);
+    assert!(
+        Node::<Echo>::start(s.clone(), ()).is_err(),
+        "silently disabled TLS"
+    );
+    let a = start(s.clone()).unwrap();
+    s.node = 2;
+    s.root = root.join("2").to_string_lossy().into_owned();
+    let b = start(s).unwrap();
+    for (owner, peer, actor) in [(&a, &b, "echo/one"), (&b, &a, "echo/two")] {
+        assert_eq!(
+            owner.ask(actor, b"local"),
+            Asked::Replied(b"local".to_vec())
+        );
+        assert_eq!(
+            peer.ask(actor, b"remote"),
+            Asked::Replied(b"remote".to_vec())
+        );
+    }
+    drop((a, b));
+    stop.send(()).unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn postgres_node_restores_a_write_on_a_clean_disk() {
+    use temperd_runtime::{RuntimeFeatures, Vacuum, store_choice::StoreChoice};
+
+    #[derive(Debug)]
+    struct Saved;
+    impl Actor for Saved {
+        type Given = ();
+        async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
+            Ok(Self)
+        }
+        async fn handle(
+            &mut self,
+            _: &(),
+            body: Vec<u8>,
+            ctx: &mut Ctx,
+        ) -> Result<Vec<u8>, String> {
+            if !body.is_empty() {
+                ctx.put(b"value", &body)?;
+            }
+            Ok(ctx.get(b"value")?.unwrap_or_default())
+        }
+    }
+
+    let Some(url) = option_env!("TEMPERD_POSTGRES_URL") else {
+        eprintln!(
+            "skipped: run with scripts/postgres_tests.py --test node_listing --filter postgres"
+        );
+        return;
+    };
+    let choice = StoreChoice::from_flags(Some("postgres"), Some(url), None).unwrap();
+    let root = std::env::temp_dir().join(format!("pg-node-{}", std::process::id()));
+    let ca = common::Authority::new();
+    for (dir, body) in [("first", &b"saved"[..]), ("restart", &b""[..])] {
+        let settings = settings(String::new(), &root.join(dir), ca.node());
+        let features = RuntimeFeatures {
+            vacuum: Vacuum::Incremental,
+            ..RuntimeFeatures::default()
+        };
+        let node = Node::<Saved>::start_configured(settings, (), None, &choice, features).unwrap();
+        assert_eq!(
+            node.ask("saved/one", body),
+            Asked::Replied(b"saved".to_vec())
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

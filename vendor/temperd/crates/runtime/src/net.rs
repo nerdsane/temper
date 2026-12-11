@@ -68,6 +68,34 @@ pub fn use_ring() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// Transport for both directions of peer RPC. There is no negotiation or fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PeerTransport {
+    #[default]
+    MutualTls,
+    /// Unauthenticated HTTP/2. Use only on a separately protected network.
+    Plaintext,
+}
+
+impl PeerTransport {
+    pub(crate) fn validate(self, tls: &Tls) -> io::Result<()> {
+        let absent = [
+            tls.authority.is_empty(),
+            tls.certificate.is_empty(),
+            tls.key.is_empty(),
+        ];
+        match self {
+            Self::MutualTls if absent.contains(&true) => Err(io::Error::other(
+                "mutual TLS requires authority, certificate and key",
+            )),
+            Self::Plaintext if absent.contains(&false) => Err(io::Error::other(
+                "plaintext peer transport conflicts with TLS credentials",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// PEM files. The authority is the only one this node trusts, for what it connects to and for what
 /// connects to it.
 #[derive(Clone, Debug)]
@@ -170,7 +198,7 @@ impl Drop for Link {
 /// The connections this node has opened, and the answers it owes.
 pub(crate) struct Transport {
     runtime: Option<Tokio>,
-    tls: ClientTlsConfig,
+    tls: Option<ClientTlsConfig>,
     ping_after: Duration,
     ping_wait: Duration,
     open_ms: u64,
@@ -186,6 +214,7 @@ impl Transport {
     pub(crate) fn start(
         node: u64,
         options: MessagingOptions,
+        mode: PeerTransport,
         report: Reporter,
         queued: Arc<AtomicU64>,
         queue_limit: u64,
@@ -196,15 +225,27 @@ impl Transport {
             .thread_name(format!("temperd-net-{node}"))
             .enable_all()
             .build()?;
-        let identity = Identity::from_pem(&options.tls.certificate, &options.tls.key);
-        let authority = Certificate::from_pem(&options.tls.authority);
-        let server = Server::builder()
-            .tls_config(
-                ServerTlsConfig::new()
-                    .identity(identity.clone())
-                    .client_ca_root(authority.clone()),
-            )
-            .map_err(io::Error::other)?
+        mode.validate(&options.tls)?;
+        let (server, tls) = match mode {
+            PeerTransport::Plaintext => (Server::builder(), None),
+            PeerTransport::MutualTls => {
+                let identity = Identity::from_pem(&options.tls.certificate, &options.tls.key);
+                let authority = Certificate::from_pem(&options.tls.authority);
+                let server = Server::builder()
+                    .tls_config(
+                        ServerTlsConfig::new()
+                            .identity(identity.clone())
+                            .client_ca_root(authority.clone()),
+                    )
+                    .map_err(io::Error::other)?;
+                let client = ClientTlsConfig::new()
+                    .ca_certificate(authority)
+                    .identity(identity)
+                    .domain_name(TLS_NAME);
+                (server, Some(client))
+            }
+        };
+        let server = server
             .http2_keepalive_interval(Some(options.ping_after))
             .http2_keepalive_timeout(Some(options.ping_wait))
             .max_concurrent_streams(Some(MAX_STREAMS))
@@ -232,10 +273,7 @@ impl Transport {
         });
         Ok(Self {
             runtime: Some(runtime),
-            tls: ClientTlsConfig::new()
-                .ca_certificate(authority)
-                .identity(identity)
-                .domain_name(TLS_NAME),
+            tls,
             ping_after: options.ping_after,
             ping_wait: options.ping_wait,
             open_ms: options.config.open_ms,
@@ -342,8 +380,13 @@ impl Transport {
         });
     }
     fn endpoint(&self, address: &str) -> Result<Endpoint, tonic::transport::Error> {
-        Ok(Endpoint::from_shared(format!("https://{address}"))?
-            .tls_config(self.tls.clone())?
+        let endpoint = match &self.tls {
+            Some(tls) => {
+                Endpoint::from_shared(format!("https://{address}"))?.tls_config(tls.clone())?
+            }
+            None => Endpoint::from_shared(format!("http://{address}"))?,
+        };
+        Ok(endpoint
             .connect_timeout(Duration::from_millis(self.open_ms))
             .http2_keep_alive_interval(self.ping_after)
             .keep_alive_timeout(self.ping_wait)

@@ -83,6 +83,7 @@ use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
     run_here,
 };
+use temperd_runtime::{PeerTransport, RuntimeFeatures, Vacuum, store_choice::StoreChoice};
 use temperd_s3::PlainSettings;
 
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
@@ -157,6 +158,9 @@ struct Settings {
     bucket_endpoint: String,
     bucket: String,
     bucket_keys: String,
+    store: Option<String>,
+    postgres_url_file: Option<String>,
+    features: RuntimeFeatures,
     data: String,
     root_key: String,
     platform_issuer: String,
@@ -205,6 +209,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         match flag.as_str() {
             "--node" => settings.node = next("--node takes a number")?,
             "--listen" => settings.listen = next("--listen takes an address")?,
+            "--store" => settings.store = Some(next("--store takes s3 or postgres")?),
+            "--postgres-url-file" => settings.postgres_url_file = Some(next("--postgres-url-file takes a file")?),
+            "--peer-plaintext" => settings.features.peer_transport = PeerTransport::Plaintext,
+            "--incremental-vacuum" => settings.features.vacuum = Vacuum::Incremental,
             "--bucket-endpoint" => settings.bucket_endpoint = next("--bucket-endpoint takes a URL")?,
             "--bucket" => settings.bucket = next("--bucket takes a name")?,
             "--bucket-keys" => settings.bucket_keys = next("--bucket-keys takes a file")?,
@@ -242,21 +250,43 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     let told = [
         &settings.node,
         &settings.listen,
-        &settings.bucket_endpoint,
         &settings.bucket,
-        &settings.bucket_keys,
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
         &settings.messaging,
-        &settings.node_authority,
-        &settings.node_certificate,
-        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --moves, --api-name and --overdue-fires is needed",
+            "--node, --listen, --bucket, --data, --root-key, --platform-issuer and --messaging are required",
         ));
+    }
+    match settings.store.as_deref() {
+        None | Some("s3")
+            if settings.postgres_url_file.is_none()
+                && !settings.bucket_endpoint.is_empty()
+                && !settings.bucket_keys.is_empty() => {}
+        Some("postgres")
+            if settings.postgres_url_file.as_ref().is_some_and(|p| !p.is_empty())
+                && settings.bucket_endpoint.is_empty()
+                && settings.bucket_keys.is_empty() => {}
+        _ => {
+            return Err(WillNotServe::Usage(
+                "supply --bucket-endpoint and --bucket-keys for S3, or --store postgres and --postgres-url-file",
+            ));
+        }
+    }
+    let tls = [&settings.node_authority, &settings.node_certificate, &settings.node_key];
+    match settings.features.peer_transport {
+        PeerTransport::MutualTls if tls.iter().any(|path| path.is_empty()) => {
+            return Err(WillNotServe::Usage(
+                "mutual TLS requires --node-authority, --node-certificate and --node-key",
+            ));
+        }
+        PeerTransport::Plaintext if tls.iter().any(|path| !path.is_empty()) => {
+            return Err(WillNotServe::Usage("--peer-plaintext conflicts with node TLS files"));
+        }
+        _ => {}
     }
     let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
     if !settings.overdue_fires.iter().all(names_an_app) {
@@ -1019,13 +1049,33 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .node
         .parse()
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
-    let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
+    let (store, bucket_keys) = match &settings.postgres_url_file {
+        Some(file) => {
+            let url = read("the Postgres URL", file)?;
+            let store = StoreChoice::from_flags(settings.store.as_deref(), Some(url.trim()), None)
+                .map_err(|_| WillNotServe::Malformed("invalid Postgres store configuration"))?;
+            let unused = PlainSettings {
+                region: String::new(),
+                access_key: String::new(),
+                secret_key: String::new(),
+            };
+            (store, unused)
+        }
+        None => (
+            StoreChoice::S3,
+            bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?,
+        ),
+    };
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let peer_file = |what, path: &str| match settings.features.peer_transport {
+        PeerTransport::MutualTls => read(what, path).map(String::into_bytes),
+        PeerTransport::Plaintext => Ok(Vec::new()),
+    };
     let messaging = NodeMessaging {
         listen: settings.messaging.clone(),
-        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
-        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
-        key: read("the node's key", &settings.node_key)?.into_bytes(),
+        authority: peer_file("the node's authority", &settings.node_authority)?,
+        certificate: peer_file("the node's certificate", &settings.node_certificate)?,
+        key: peer_file("the node's key", &settings.node_key)?,
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
@@ -1103,7 +1153,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         }
         told.tell(StatusMoved::Start(actor));
     };
-    let node = Node::start_hearing(
+    let node = Node::start_configured(
         NodeSettings {
             node: node_number,
             root: settings.data.clone(),
@@ -1124,6 +1174,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
         Some(Box::new(hear)),
+        &store,
+        settings.features,
     )
     .map_err(node_failed("starting the node"))?;
     // This life of the node, which its vault's draws, its nonces and its jitter are keyed on (`temper_host::VaultDraws`,

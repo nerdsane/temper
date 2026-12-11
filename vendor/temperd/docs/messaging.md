@@ -412,3 +412,13 @@ their usual paths. The two-node simulated schedule holds a remote write open
 across shutdown and checks that only that write runs. The busy_node model
 bounds outstanding sends at two and clock steps at two (30 states, both
 controls violated). It does not model network delivery.
+
+### Explicit transport selection
+
+Existing constructors use mutual TLS. With `Runtime::start_configured`,
+`Node::start_configured` or `Builder::runtime_features`, select
+`RuntimeFeatures::peer_transport` explicitly. `PeerTransport::Plaintext`
+requires all three TLS fields to be empty and provides neither encryption
+nor peer authentication. Use it only within a separately secured network.
+A TLS failure never retries over HTTP. Every peer must use the same mode.
+The timed loopback test checks both directions and rejects mixed settings.

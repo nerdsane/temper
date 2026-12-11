@@ -71,7 +71,7 @@ pub struct NodeSettings {
 /// table that the node's actors' stores share.
 #[derive(Debug)]
 struct AtMost {
-    bucket: Bucket,
+    bucket: Arc<dyn ObjectStore>,
     room: tokio::sync::Semaphore,
 }
 
@@ -516,6 +516,24 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
+        Self::start_configured(
+            settings,
+            given,
+            hear,
+            &crate::store_choice::StoreChoice::S3,
+            crate::RuntimeFeatures::default(),
+        )
+    }
+
+    /// Start on an explicitly selected store with optional runtime features.
+    /// The same request and file limits apply to either store.
+    pub fn start_configured(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+        choice: &crate::store_choice::StoreChoice,
+        features: crate::RuntimeFeatures,
+    ) -> io::Result<Self> {
         said::node_starts();
         let beside = settings
             .files_beside_actors
@@ -527,12 +545,26 @@ impl<A: Actor> Node<A> {
         ));
         execution.timers.scan_ms = settings.scan_ms;
         let listener = bound(&settings.messaging.listen)?;
-        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
-            bucket: Bucket::new(
+        let address = listener.local_addr()?.to_string();
+        let messaging = MessagingOptions::new(
+            listener,
+            Tls {
+                authority: settings.messaging.authority,
+                certificate: settings.messaging.certificate,
+                key: settings.messaging.key,
+            },
+        );
+        features.peer_transport.validate(&messaging.tls)?;
+        let bucket = crate::store_choice::open_store(choice, || {
+            Ok(Arc::new(Bucket::new(
                 settings.bucket_keys,
                 settings.bucket_name,
                 Some(&settings.bucket_endpoint),
-            ),
+            )))
+        })
+        .map_err(io::Error::other)?;
+        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
+            bucket,
             room: tokio::sync::Semaphore::new(
                 usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
             ),
@@ -542,7 +574,7 @@ impl<A: Actor> Node<A> {
                 node: settings.node,
                 boot: serve_boot(Arc::clone(&store), settings.node)?,
             },
-            address: listener.local_addr()?.to_string(),
+            address,
             root: settings.root,
             execution,
             storage: temperd_storage::Config {
@@ -555,19 +587,12 @@ impl<A: Actor> Node<A> {
             shared: Arc::new(()),
         };
         let (given, life) = (Arc::new(given), options.process);
-        let messaging = MessagingOptions::new(
-            listener,
-            Tls {
-                authority: settings.messaging.authority,
-                certificate: settings.messaging.certificate,
-                key: settings.messaging.key,
-            },
-        );
-        let mut runtime = Runtime::start_with_given_and_messaging(
+        let mut runtime = Runtime::start_configured(
             options,
             Arc::clone(&store),
             given.clone(),
             messaging,
+            features,
         )?;
         let listing = runtime.control_handle();
         let events = runtime
