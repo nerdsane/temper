@@ -33,7 +33,7 @@ use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, positi
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::status::OlderLife;
 use temper_kernel::{MachineError, NodeRow, Row};
-use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, newest_under, open_work, standing};
+use temperd_execution::facts::{NodeReads, Standing as Stands, barrier_standing, held_under, newest_under, open_work};
 
 use temper_ir::limits::{
     CONVERSION_PASS_AFTER, OLDER_LIFE_READS_PER_TURN, POINTER_ASK_AGAIN, POINTER_ASK_LASTS, POINTER_TURN_EVERY,
@@ -226,6 +226,8 @@ pub enum Standing {
     /// A holder other than this life is named, this life's claim has no snapshot stored and is not held, or the store
     /// did not say.
     Older,
+    /// A live sibling must seal the claim. A local load would only be redirected.
+    PeerClaim,
 }
 
 /// What a node's turn reads of the node and its bucket.
@@ -265,11 +267,12 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
         Some(newest.into_iter().map(|(actor, _)| actor).collect())
     }
     fn standing(&self, actor: &str) -> Standing {
-        match standing(self.0, actor) {
-            Stands::Clean => Standing::Clean,
-            Stands::Stored => Standing::Stored,
-            Stands::Claimed => Standing::Claimed,
-            Stands::Older => Standing::Older,
+        match barrier_standing(self.0, actor) {
+            Err(_) => Standing::PeerClaim,
+            Ok(Stands::Clean) => Standing::Clean,
+            Ok(Stands::Stored) => Standing::Stored,
+            Ok(Stands::Claimed) => Standing::Claimed,
+            Ok(Stands::Older) => Standing::Older,
         }
     }
 }
@@ -277,6 +280,8 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
 /// What a node asked an actor, for its reply to come back to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
+    /// A read routed to the sibling to activate its actor. Only a later store look settles it.
+    PeerClaim,
     /// What the node wanted when this ask began: a reply says nothing of a position heard after that (the board model's
     /// `each_ask_remembers_what_it_is_from_before`, and its F-2).
     Pointer {
@@ -449,6 +454,7 @@ impl Pointers {
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
         match asked {
+            Asked::PeerClaim => {}
             Asked::Pointer { app, wanted } => {
                 let on = self.apps.entry(app.clone()).or_default();
                 let (now_ms, since) = (facts.now_ms(), on.asking_since_ms.take());
@@ -591,11 +597,23 @@ impl OnNode {
             .cloned()
             .collect();
         let ended = next.len() < *reads;
-        *reads = reads.saturating_sub(next.len());
         for actor in next {
+            *reads = reads.saturating_sub(1);
             match facts.standing(&actor) {
                 Standing::Clean | Standing::Stored => _ = left.remove(&actor),
                 Standing::Claimed => self.read_claimed = self.read_claimed.saturating_add(1),
+                Standing::PeerClaim => {
+                    self.read_older = self.read_older.saturating_add(1);
+                    self.look_from = Some(actor.clone());
+                    work.push(NodeWork::Ask {
+                        asked: Asked::PeerClaim,
+                        actor,
+                        body: temper_kernel::commit::index::rows_ask(),
+                    });
+                    // At most one routed read per app per turn. Resume past it,
+                    // even on refusal, and revisit it on the next sweep.
+                    return;
+                }
                 Standing::Older => {
                     self.read_older = self.read_older.saturating_add(1);
                     work.push(NodeWork::Load { actor: actor.clone() });
@@ -743,7 +761,9 @@ impl PointerTurns {
 
     /// How the ask out now ended: its reply, or none.
     pub fn heard(&mut self, reply: Option<Vec<u8>>) {
-        if let Some(asked) = self.asking.take() {
+        if let Some(asked) = self.asking.take()
+            && asked != Asked::PeerClaim
+        {
             self.replies.push((asked, reply));
         }
     }
