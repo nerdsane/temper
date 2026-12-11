@@ -44,6 +44,7 @@ pub enum Next {
 #[derive(Debug)]
 pub struct Raise {
     node: u64,
+    floor: u64,
     tries: u32,
     /// The number the write in flight is asking for.
     writing: Option<u64>,
@@ -52,8 +53,15 @@ pub struct Raise {
 impl Raise {
     #[must_use]
     pub const fn new(node: u64) -> Self {
+        Self::above(node, 0)
+    }
+    /// Allocate above both the stored counter and a previously issued lease
+    /// boot, even when the latter came from a clock that has since gone back.
+    #[must_use]
+    pub const fn above(node: u64, floor: u64) -> Self {
         Self {
             node,
+            floor,
             tries: RAISE_TRIES,
             writing: None,
         }
@@ -74,13 +82,14 @@ impl Raise {
         if let Response::Failed(why) = response {
             return self.again(&why);
         }
-        match response.object::<Counter>() {
-            Ok(None) => self.write(1, Condition::Absent),
-            Ok(Some((counter, etag))) => match counter.boot.checked_add(1) {
-                Some(boot) => self.write(boot, Condition::Matches(etag)),
-                None => Next::Failed(format!("{} is exhausted", boot_key(self.node))),
-            },
-            Err(why) => Next::Failed(format!("{}: {why}", boot_key(self.node))),
+        let (last, condition) = match response.object::<Counter>() {
+            Ok(None) => (0, Condition::Absent),
+            Ok(Some((counter, etag))) => (counter.boot, Condition::Matches(etag)),
+            Err(why) => return Next::Failed(format!("{}: {why}", boot_key(self.node))),
+        };
+        match last.max(self.floor).checked_add(1) {
+            Some(boot) => self.write(boot, condition),
+            None => Next::Failed(format!("{} is exhausted", boot_key(self.node))),
         }
     }
     fn write_ended(&mut self, boot: u64, response: Response) -> Next {
@@ -184,6 +193,7 @@ mod tests {
         fn step(&mut self, response: Response) -> Next {
             let mut raise = Raise {
                 node: 1,
+                floor: 0,
                 tries: self.tries,
                 writing: self.writing,
             };

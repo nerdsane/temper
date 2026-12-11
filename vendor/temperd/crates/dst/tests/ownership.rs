@@ -1057,3 +1057,24 @@ fn a_renewal_after_a_clock_jump_with_one_millisecond_left_gets_a_limit() -> Resu
     assert!(!c.live(1), "the lease has run out");
     Ok(())
 }
+
+#[test]
+fn delayed_start_cannot_take_a_newer_or_equal_lease() {
+    let now = Now {
+        wall_ms: 10,
+        mono_ms: 0,
+    };
+    for boot in [1, 2] {
+        let mut bucket = MemoryBucket::default();
+        let mut newer = Ownership::new(Process { node: 1, boot: 2 }, "new");
+        settle(&mut bucket, &mut newer, now, Event::Start);
+        assert!(newer.is_live());
+        // A probe can have been cleaned up independently of the lease.
+        bucket.execute(&Operation::Delete {
+            key: "probes/1/2".into(),
+        });
+        let mut late = Ownership::new(Process { node: 1, boot }, "late");
+        settle(&mut bucket, &mut late, now, Event::Start);
+        assert!(!late.is_live(), "boot {boot} replaced boot 2");
+    }
+}

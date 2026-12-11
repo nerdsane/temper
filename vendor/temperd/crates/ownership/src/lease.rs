@@ -52,9 +52,25 @@ impl Ownership {
                     Pending::LeaseRead,
                 );
             }
-            _ => {
+            (phase, response) => {
                 self.hit(P::StartupProbeFailed);
-                self.stop("S3 startup conditional-write probe failed");
+                let phase = match phase {
+                    Probe::Create => "create",
+                    Probe::Duplicate(_) => "reject duplicate",
+                    Probe::Replace(_) => "replace",
+                    Probe::Stale(_) => "reject stale tag",
+                };
+                let why = match response {
+                    Response::Failed(why) => why,
+                    Response::Conflict | Response::Contended => "conflict".into(),
+                    Response::Stored { .. } => {
+                        "unexpected successful write or unchanged tag".into()
+                    }
+                    _ => "unexpected store response".into(),
+                };
+                self.stop(format!(
+                    "startup conditional-write probe failed ({phase}): {why}"
+                ));
             }
         }
     }
@@ -65,8 +81,26 @@ impl Ownership {
             // previous process still runs, its next renewal is rejected and it stops.
             // A revoked lease stays that way until the machine here has adopted.
             Ok(Some((old, tag))) if old.holder.node == self.process.node => {
+                let reacquiring = self.is_live() && old.holder == self.process;
+                if old.holder.boot >= self.process.boot && !reacquiring {
+                    self.hit(P::LeaseNotEstablished);
+                    self.stop(format!(
+                        "boot {} cannot replace lease of boot {}",
+                        self.process.boot, old.holder.boot
+                    ));
+                    return;
+                }
+                let revision = if reacquiring {
+                    let Some(next) = old.revision.checked_add(1) else {
+                        self.stop("lease revision exhausted");
+                        return;
+                    };
+                    next
+                } else {
+                    1
+                };
                 self.revoked = self.seam && old.revoked && !self.has_adopted;
-                self.propose_lease(now, Condition::Matches(tag), 1);
+                self.propose_lease(now, Condition::Matches(tag), revision);
             }
             Ok(Some(_)) => {
                 self.hit(P::LeaseNamesAnotherNode);
@@ -165,7 +199,9 @@ impl Ownership {
         let held = self.lease.is_some() && (self.seam || !self.lease_expired(now));
         match r.object::<Lease>() {
             // Someone took the lease away while this renewal was on its way.
-            Ok(Some((record, tag))) if held && self.seam && record.revoked => {
+            Ok(Some((record, tag)))
+                if held && self.seam && record.holder == self.process && record.revoked =>
+            {
                 self.revoked = true;
                 self.lease_busy = false;
                 if let Some(l) = &mut self.lease {
