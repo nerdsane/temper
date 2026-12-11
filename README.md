@@ -197,10 +197,10 @@ val runway_is_one_slot: bool = rule(
 )
 ```
 
-For the live deployment (`a85m08yh6p79` v6):
+For the live deployment (`a85m08yh6p79` v7):
 
 - Verus proved all 10 of 10 Rust WASM modules (`sepcheck`, `feed`, `jev`, `dispatch`, `bearer`, and the 5 native agent-loop modules) and caught an unbounded counter overflow in `feed.rs` before admission.
-- Admission proved 14 of 23 Quint rules inductively on the live node (with the remaining 9 map-quantified rules enforced on every move at runtime and moving to full SMT proof), and stock Lean 4 (`4.34.0`) independently verified the exported Clearance & Instruction theorems in 8.96 s with 0 `sorry` and only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
+- Admission proved all **23 of 23** Quint safety rules inductively on the live builder in 22.1 s (0 `runtime-enforced`, 0 translation gaps) — and refused a deliberately broken rule (`only_approved_clearances_read_back`) at admission with `rejected-false`. Stock Lean 4 (`4.34.0`) independently verified exported theorems with 0 `sorry` and only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 - Deterministic simulation passed 8 of 8 seeds (742 commits, 126 module calls, 49 takeovers, and 3,785 injected faults across 30 fault classes, with 0 safety violations).
 - Live on real Sydney traffic, System 0 refused a heading-only vector for descending flight `QLK426D` (projected to 963 ft, below the 3,000 ft floor), refused `CCA173` converging with `CSN325`'s active cleared path (4.57 nm / 635 ft), and refused clearing `QLK203D` onto runway `07` while `QLK2D` held crossing runway `34L`.
 
