@@ -5,7 +5,8 @@ use temperd_dst::timers_scenarios::routed_storm;
 use temperd_dst::{Cluster, Step, all_probes, messaging_probes, timer_probes};
 
 const STEPS: usize = 2_000;
-const SEEDS: u64 = 60;
+// Seeds 64 and 73 exercise shutdown handoff and cancellation after a wake.
+const SEEDS: u64 = 74;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 12] = [
     "a wake crossed the network",
@@ -22,9 +23,9 @@ const REACHED: [&str; 12] = [
     "every timer ended after recovery",
 ];
 
-/// The code probes these 60 seeds never take. The list is exact, so a probe that starts or stops
+/// The code probes these 74 seeds never take. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 39] = [
+const NEVER_TAKEN: [&str; 38] = [
     "execution: commit failed",
     "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
@@ -41,7 +42,6 @@ const NEVER_TAKEN: [&str; 39] = [
     "messaging: lease listing took a second page",
     "messaging: no node can run this, and the send ended",
     "messaging: owner's lease names another node",
-    "messaging: pick left out a node that refused this send",
     "messaging: pick left out a node whose lease lacks the actor type",
     "messaging: refusal names this node",
     "messaging: send too large",
