@@ -14,7 +14,7 @@
 //! the same files as plain bytes. Production passes SQLite's default and `std::fs`.
 //! Tests pass an in-memory disk.
 use crate::{
-    Config,
+    Config, Vacuum,
     failure::{Failure, FailureKind},
     ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
     wal::Wal,
@@ -190,6 +190,7 @@ pub struct Writer {
     /// The most pages a transaction may grow the database to: `Config::max_db_bytes`, or its size when it was opened
     /// if that was more.
     page_limit: u64,
+    vacuum: bool,
     /// `Self::within_its_cap` rolled back the latest handler's transaction.
     at_its_cap: Cell<bool>,
     /// The newest committed sequence number.
@@ -286,6 +287,17 @@ impl ActorDb {
         files: &[ChangeFile],
         config: &Config,
     ) -> Result<Self> {
+        Self::install_with_vacuum(disk, dir, files, config, Vacuum::Off)
+    }
+    /// Install with explicit space reclamation. Only a new database gets
+    /// pointer maps. A restored image keeps its layout and checksum.
+    pub fn install_with_vacuum(
+        disk: &LocalDisk,
+        dir: &str,
+        files: &[ChangeFile],
+        config: &Config,
+        vacuum: Vacuum,
+    ) -> Result<Self> {
         disk.files.remove_all(dir)?;
         disk.files.create_dir_all(dir)?;
         let mut installed = None;
@@ -294,7 +306,7 @@ impl ActorDb {
             disk.files.write(&Self::path(dir), &image)?;
             installed = Some(image);
         }
-        let mut db = Self::open(disk, dir, config)?;
+        let mut db = Self::open(disk, dir, config, vacuum, files.is_empty())?;
         // What the files make the database is what every later page is held to, from the first snapshot on.
         if let Some(image) = installed {
             let (db_pages, pages) = image_pages(&image);
@@ -321,15 +333,31 @@ impl ActorDb {
         config: &Config,
         kept: Option<PageSums>,
     ) -> Result<Self> {
+        Self::reopen_with_vacuum(disk, dir, config, kept, Vacuum::Off)
+    }
+    /// Reuse an existing file without changing its auto-vacuum mode.
+    pub fn reopen_with_vacuum(
+        disk: &LocalDisk,
+        dir: &str,
+        config: &Config,
+        kept: Option<PageSums>,
+        vacuum: Vacuum,
+    ) -> Result<Self> {
         disk.files.create_dir_all(dir)?;
-        let mut db = Self::open(disk, dir, config)?;
+        let mut db = Self::open(disk, dir, config, vacuum, false)?;
         let wal = db.capturer.read_wal()?;
         db.capturer.salts = wal.salts;
         db.capturer.captured = wal.committed();
         db.capturer.sums = kept;
         Ok(db)
     }
-    fn open(disk: &LocalDisk, dir: &str, config: &Config) -> Result<Self> {
+    fn open(
+        disk: &LocalDisk,
+        dir: &str,
+        config: &Config,
+        vacuum: Vacuum,
+        fresh: bool,
+    ) -> Result<Self> {
         let path = Self::path(dir);
         // A database whose files SQLite reads as corrupt fails its open as damage, as a read of it would.
         let damage = Damage::default();
@@ -338,6 +366,16 @@ impl ActorDb {
         writer
             .pragma_update(None, "page_size", PAGE_SIZE as i64)
             .map_err(failed)?;
+        if fresh && vacuum == Vacuum::Incremental {
+            writer
+                .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+                .map_err(failed)?;
+        }
+        let vacuum = vacuum == Vacuum::Incremental
+            && writer
+                .pragma_query_value(None, "auto_vacuum", |r| r.get::<_, u32>(0))
+                .map_err(failed)?
+                == 2;
         {
             // SQLite returns the mode before it commits the switch. Step to DONE
             // so a late write or sync error cannot leave us in rollback mode.
@@ -399,6 +437,7 @@ impl ActorDb {
                 open: false,
                 wrote: false,
                 page_limit,
+                vacuum,
                 at_its_cap: Cell::new(false),
                 seq,
                 log_frames,
@@ -601,6 +640,16 @@ impl Writer {
                 self.connection
                     .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
                     .map_err(|e| self.failed(e))?;
+                if self.vacuum {
+                    // The pragma yields one row per page. Step it to completion
+                    // inside the writing transaction so capture sees one commit.
+                    let mut stmt = self
+                        .connection
+                        .prepare_cached("PRAGMA incremental_vacuum(16)")
+                        .map_err(|e| self.failed(e))?;
+                    let mut rows = stmt.query([]).map_err(|e| self.failed(e))?;
+                    while rows.next().map_err(|e| self.failed(e))?.is_some() {}
+                }
                 self.within_its_cap()?;
             }
             self.connection
@@ -805,10 +854,32 @@ impl Capturer {
         if frames.is_empty() && !snapshot {
             return Ok(None);
         }
+        let before = self.sums.as_ref().map_or(0, PageSums::pages);
+        let mut smallest = before;
         let mut pages = BTreeMap::new();
         for f in frames {
             let page = bytes[f.data_at..f.data_at + PAGE_SIZE].to_vec();
             pages.insert(f.page, page);
+            if f.commit_size != 0 {
+                // Every commit truncates the logical image, even when a later
+                // commit in this same pass grows it back.
+                smallest = smallest.min(f.commit_size);
+                if pages
+                    .last_key_value()
+                    .is_some_and(|(&n, _)| n > f.commit_size)
+                {
+                    pages.split_off(&(f.commit_size + 1));
+                }
+            }
+        }
+        if let Some(last) = frames.last() {
+            // LTX applies a single final resize. Explicitly clear any regrown
+            // holes it would otherwise inherit from the pre-shrink baseline.
+            for n in smallest..before.min(last.commit_size) {
+                if n + 1 != crate::ltx::LOCK_PAGE {
+                    pages.entry(n + 1).or_insert_with(|| vec![0; PAGE_SIZE]);
+                }
+            }
         }
         let file = if snapshot {
             let image = self.snapshot_image()?;
@@ -844,15 +915,6 @@ impl Capturer {
                 .map(|f| f.commit_size)
                 .find(|&s| s != 0)
                 .ok_or("a change file with no database size")?;
-            // LTX cannot hold a page past the end. A database here cannot shrink: it has
-            // no auto-vacuum, and a handler runs in a transaction, where VACUUM fails.
-            // So such a page has no commit after it, and must not be dropped in silence.
-            if let Some(number) = pages.keys().next_back().filter(|n| **n > db_pages) {
-                return Err(format!(
-                    "page {number} is past the end of a database of {db_pages} pages"
-                )
-                .into());
-            }
             self.rewritten_from_the_file(&wal, frames)?;
             let sums = self
                 .sums

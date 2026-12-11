@@ -314,3 +314,17 @@ Serialization runs on the completed copy, with the source schema cookie
 restored in its header. The extra in-memory database lasts only for the
 snapshot. Tests compare all bytes on both disks after DDL and inject a
 one-shot SQLite page read failure and a failed journal-mode header write.
+
+### Optional incremental vacuum
+
+`Vacuum::Off` is the default. `Vacuum::Incremental` creates new databases
+with pointer maps and reclaims up to 16 pages inside each writing commit
+on databases already in incremental mode. It never converts legacy images.
+Disabling reclamation leaves the pointer maps in place. Neither setting
+changes the 256 MiB growth cap or 512 MiB SQLite statement ceiling.
+
+Capture applies truncation at each WAL commit boundary and clears regrown
+holes in the delta. LTX retains its existing format. The round trip compares
+a rebuilt delta chain with full snapshots across shrink, regrowth and a
+checkpoint on real and simulated disks. The capture_size model checks just
+the last page (four states, keep control violated). It omits SQLite and I/O.

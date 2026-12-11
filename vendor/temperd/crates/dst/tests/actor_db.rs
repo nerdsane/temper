@@ -1077,3 +1077,59 @@ fn backup_matches_every_source_byte_after_schema_changes() {
         assert_eq!(rebuild(&[first]).unwrap(), expected.to_vec());
     });
 }
+
+#[test]
+fn incremental_vacuum_round_trips_shrink_and_regrowth_in_one_pass() {
+    use temperd_storage::Vacuum;
+    both(|bed| {
+        let mut db = ActorDb::install_with_vacuum(
+            &bed.disk,
+            &bed.dir("a"),
+            &[],
+            &Config::default(),
+            Vacuum::Incremental,
+        )
+        .unwrap();
+        write(&mut db, "old", &[1; 48_000]);
+        let mut files = vec![pass(&mut db, 1, true).unwrap()];
+        write(&mut db, "old", &[2; 48_000]);
+        db.begin().unwrap();
+        db.txn().unwrap().delete(b"old").unwrap();
+        db.commit().unwrap();
+        write(&mut db, "new", &[3; 12_000]);
+        files.push(pass(&mut db, 2, false).unwrap());
+        assert!(files[1].db_pages < files[0].db_pages);
+        let whole = pass(&mut db, 3, true).unwrap();
+        assert_eq!(rebuild(&files).unwrap(), rebuild(&[whole]).unwrap());
+        assert!(db.checkpoint().unwrap());
+        write(&mut db, "larger", &[4; 80_000]);
+        files.push(pass(&mut db, 3, false).unwrap());
+        let whole = pass(&mut db, 4, true).unwrap();
+        let image = rebuild(&files).unwrap();
+        assert_eq!(image, rebuild(&[whole]).unwrap());
+        let mut restored = bed.restored(&files).unwrap();
+        assert_eq!(
+            image,
+            rebuild(&[pass(&mut restored, 1, true).unwrap()]).unwrap()
+        );
+        assert_eq!(keys(&files), ["larger", "new"]);
+    });
+}
+
+#[test]
+fn opting_in_keeps_legacy_images_unchanged() {
+    both(|bed| {
+        let mut db = bed.fresh();
+        write(&mut db, "kept", &[1; 16_000]);
+        let first = pass(&mut db, 1, true).unwrap();
+        let mut restored = ActorDb::install_with_vacuum(
+            &bed.disk,
+            &bed.dir("b"),
+            std::slice::from_ref(&first),
+            &Config::default(),
+            temperd_storage::Vacuum::Incremental,
+        )
+        .unwrap();
+        assert_eq!(pass(&mut restored, 1, true).unwrap(), first);
+    });
+}
