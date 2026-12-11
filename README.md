@@ -16,23 +16,40 @@
 
 ## Why Temper
 
-Temper is a runtime for cognitive applications. You build one by composing automatons.
+Temper is a runtime for cognitive applications. You build one by composing verified automatons.
 
-Software today comes in two kinds. Apps are deterministic, durable and auditable, but they break when input is ambiguous. Agents act on their own, but they work outside the software, through tool calls, chat logs and guardrails that fail easily. We think this split is temporary. Most code is human judgment written down once and frozen. When judgment can run inside a verified state machine, apps and agents become one thing. We call it the automaton.
+Agents now get longer jobs, more tools and more authority. Agent systems went from one agent with tools, to a few agents with roles, to swarms working toward one goal. Durable actors keep each agent running across crashes, and teams borrow management practice to coordinate them. When agents act on real work, three things are still missing:
 
-An automaton is a self-contained unit of software that acts on its own under rules it can't change by itself. It mixes deterministic rules with model judgment in any ratio, including no judgment at all, and it can combine with other automatons or build new ones. The judgment runs at three speeds:
+- Cognition routing: the runtime doesn't say which decisions need reasoning, which need a fast prediction and which need a fixed rule, so every step calls a model.
+- Explicit transitions: the allowed statuses and moves are implicit in prompts and handler code.
+- Verification: durable delivery proves that a message arrived and was saved, but it doesn't prove that two aircraft stay 5 nm apart.
 
-| | What runs | Speed and cost | What it decides |
-| --- | --- | --- | --- |
-| System 0 | Proven state machines (Quint lowered to Temper's IR), Rust modules proved with Verus, Cedar policy, a hash-chained log | Microseconds, $0 | Hard rules for authority, money and uniqueness, so autonomous software is safe to run fast. |
-| System 1 | Small one-pass models (local, distilled, classifiers, tiny LLMs) | About 10 to 150 ms, cents or less | Which allowed move happens when input is ambiguous. The model can only pick a move that is enabled and that policy allows, and the spec is proven safe for every answer the model can give. |
-| System 2 | Frontier reasoning models, agent loops, computer use under policy | Seconds to minutes | Unfamiliar cases, open-ended research and work, and writing or changing automaton blueprints. |
+Cognitive systems engineering has studied this problem since 1983, in cockpits, control rooms and air traffic control. Hollnagel and Woods treat people and software as one joint system, Leveson treats safety as enforcing constraints, and Rasmussen separates skills, rules and knowledge. Temper applies those ideas to agents. A cognitive application is that joint system, with people, agents and models working inside one spec whose rules the runtime enforces.
 
-Automatons compose into automatons, the way two Unix processes or two living cells together make another. A plain Temper app is a System 0 automaton, and it makes no model calls. A specialist is mostly judgment, open-ended reasoning inside System 0 rules for its identity, grants, budget and sandbox lease. An app that calls a specialist is also an automaton, and so is a group of specialists and shared tools behind one boundary. Automatons talk to each other through typed, durable moves and call outside services only through egress, and policy checks both.
+Its decisions run in three modes. The names borrow Kahneman's System 1 and System 2 and add a System 0, close to Rasmussen's skills, rules and knowledge:
 
-An automaton can also rebuild itself, which von Neumann called self-construction. Ordinary software changes its data at runtime but its blueprint only at deploy. An automaton treats its own blueprint (spec, rules, policy, model calls, interface) as data it can read, rewrite, verify and copy into new automatons. Temper admits a changed blueprint only after the checks the first one passed.
+| | What runs | Speed and interface | What it decides | Checked by |
+| --- | --- | --- | --- | --- |
+| System 0, mechanical | Proven state machines (Quint lowered to Temper's IR), Rust modules proved with Verus, Cedar policy, a hash-chained log | Microseconds, typed calls, $0 | Hard rules for authority, money and uniqueness, so autonomous software is safe to run fast. | Tests, simulation and proof |
+| System 1, fast | Classifiers, predictors and forecasters (Jev, Toto), distilled or tiny models | Milliseconds, a typed decision with a probability | Which allowed move happens when input is ambiguous. The model can only pick a move that is enabled and that policy allows, and the spec is proven safe for every answer the model can give. | Accuracy and calibration |
+| System 2, deliberate | Frontier reasoning models, agent loops, computer use under policy | Seconds to hours, natural language | Unfamiliar cases, long multi-turn work, and writing or changing automaton blueprints. | Evaluating behavior on scenarios |
 
-Over time judgment turns into rules. Work a person did moves to a System 2 agent, then to a System 1 model, then to a System 0 rule, and when a fixed rule stops fitting, the work opens back up to System 1, System 2 and a person. Temper today runs the verified System 0 layer, calls System 1 and System 2 through explicit module calls, and checks every blueprint change at admission. Temper does not move work between layers automatically from production traces yet, though that is where we are going.
+Platform engineering (Fournier and Nowland) says to keep the building blocks few, so Temper has one, the automaton. An automaton is a communicating state machine with its behavior, data, policy and logic, small enough to fit in your head. It acts on its own under rules it can't change by itself, and it mixes fixed rules with model judgment in any ratio, including none. The same unit covers four uses:
+
+- An agent loop is mostly System 2, open-ended reasoning inside System 0 rules for its identity, grants, budget and sandbox lease.
+- A smart workflow triages with System 1 and acts through System 0 moves.
+- A deterministic workflow (sync, record, notify) is System 0 and makes no model calls.
+- A safety check is System 0 and passes only what is proven safe.
+
+Automatons compose into automatons, the way two Unix processes or two living cells together make another. An app that calls an agent is also an automaton, and so is a group of agents and shared tools behind one boundary. Automatons talk to each other through typed, durable moves and call outside services only through egress, and policy checks both.
+
+An automaton can also rebuild itself, which von Neumann called self-construction. Ordinary software changes its data at runtime but its blueprint only at deploy. An automaton treats its own blueprint (spec, rules, policy, model calls, interface) as data it can read, rewrite, verify and copy into new automatons. Temper admits a changed blueprint only after it passes the same checks as the original. An automaton can be replaced under a running node, and the promises about that are the `S-EVOLVE` entries in [SPEC.md](SPEC.md). Temper has no barrier yet that confirms every node has taken a change.
+
+People decide how much autonomy an automaton gets, and they set it per move at one of four levels: suggest, act with approval, act and report, or act within bounds. This is Andy Grove's task-relevant maturity applied to agents. The policy on each move enforces the level, and a person confirms any change to it.
+
+Work also moves between the modes as the application is used. A new or uncertain case escalates from System 0 to System 1 to System 2. Recurring work moves down. Distillation turns System 2 work into a System 1 model once there are enough examples, and crystallization turns System 1 decisions into System 0 rules that can be verified. Observability traces and production feedback show what should move.
+
+Temper today runs the verified System 0 layer, calls System 1 and System 2 through explicit module calls, enforces autonomy per move through policy, and checks every blueprint change at admission. It does not yet distill or crystallize work from production traces automatically, or propose autonomy changes from past decisions.
 
 Our motto is "safely, without limits". The kernel checks authority, legal moves, durability and bounds, and it does not restrict automatons to a fixed set of templates, because the proofs, policy and log let an automaton change itself safely.
 
@@ -166,53 +183,70 @@ Temper's own parser accepts a subset of Quint and nothing else. It lowers an aut
 
 ### Composing automatons: Sydney air traffic control
 
-[Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) is a research application running live on Temper through UniKon. It reads public ADS-B traffic around Sydney Airport (`SYD`) from `opendata.adsb.fi` every 15 seconds, and four controller roles (`APP`, `TWR`, `DEP` and `FLOW`) coordinate the flights it sees. The app issues no instructions to real aircraft.
+[Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) is a research application that runs on Temper through UniKon. It reads public ADS-B traffic around Sydney Kingsford Smith (`YSSY`) every 15 seconds, and four controller agents (`APP`, `TWR`, `DEP` and `FLOW`) coordinate the flights it sees. The app issues no instructions to real aircraft.
 
-One Quint spec composes the airspace automatons (`Sector`, `Clearance`, `Instruction`) with native TemperPaw LLM controller automatons (`Agent`, `Session`, `Turn`, `ToolCall`, `Computer`) and 10 Rust modules proved with Verus, running across all three speeds:
+We built the same app on standard stacks first, with the same model, Claude Opus 5.5, on the same traffic and with no planted defects. Two builds got the same 10 explicit safety rules as the Temper build. The Next.js and Postgres build passed 20 of its 20 tests, and the Cloudflare Durable Objects build passed 28 of its 30 checks. Each build still broke a rule on real traffic:
 
-- System 0: `feed` parses the 15-second ADS-B sweeps. `sepcheck` checks 4D separation in exact fixed-point integer arithmetic (5.0 nm horizontal or 1,000 ft vertical, across 21 steps over 5 minutes) against live traffic and against every active clearance another controller already holds, plus Sydney's 3,000 ft minimum safe altitude floor. The spec's rules cover the crossing runways `34L` and `07/25`, Tower-only runway authority, handoffs with one owner at a time (`APP` → `TWR` → `DEP`), emergency priority, and final verdicts that can't be overwritten.
-- System 1: `jev` triages each sweep into `quiet`, `watch` or `escalate`, so routine sweeps skip System 2 calls.
-- System 2: native controller agents (`Agent` / `Session` / `Turn` / `ToolCall`) run Codex in isolated Tensorlake sandboxes and call back into System 0 over MCP; System 0 decides every clearance and instruction before state changes.
+- A build from an open-ended prompt checked separation against raw ADS-B and never against other controllers' active clearances. Two agents approved conflicting clearances for `VOZ524` and `QLK1992` 5 ms apart (1.52 nm, 568 ft).
+- The Next.js build projected descending `QLK14D` (5,800 ft, -1,152 fpm) as level at 5,757 ft on a heading-only clearance, and approved the clearance and an `APP` to `TWR` handoff below the 3,000 ft floor.
+- The Durable Objects build approved an `APP` to `TWR` handoff for `QLK224D` at 525 ft, because it read a stale clearance record instead of live radar.
 
-Every approved clearance must hold 4D separation, the 3,000 ft floor, and picture freshness:
+Each failure is a missing part of an automaton. Policy gave the shared airspace no owner, the separation logic was tested but not proved, and the data came from a clearance record instead of the radar.
+
+On Temper, one Quint spec composes the airspace automatons (`Sector`, `Clearance` and `Instruction`) with the controller agents' own loop automatons (`Agent`, `Session`, `Turn`, `ToolCall` and `Computer`). It names 10 Rust modules compiled to WebAssembly and proved with Verus: `sepcheck`, `feed`, `jev`, `dispatch` and `bearer`, plus five that run the agent loop. Each step names its mode:
+
+- System 0: `feed` takes the 15-second sweeps. `sepcheck` checks 4D separation in fixed-point arithmetic (5 nm horizontal or 1,000 ft vertical, 21 steps over 300 seconds) and the 3,000 ft floor, against live traffic and every active clearance. The `Sector` automaton owns the crossing runways `34L` and `07/25`, the active clearances, handoffs and emergency priority.
+- System 1: `jev` sorts each sweep into `quiet`, `watch` or `escalate`, so routine sweeps make no System 2 call.
+- System 2: the four controller agents run as native agent loops inside Temper and act on the airspace through UniKon's MCP endpoint. They propose moves and can't approve their own clearances, and a refusal goes back into their next turn.
+
+Only the separation check decides a clearance. Its answer has to cover all 21 steps, stay above the floor and be at most 90 seconds old. It also has to match the current version of the active clearances (`clr_version`), so a second clearance request 5 ms after the first has to run the check again:
 
 ```quint
-val approved_keeps_separation_and_floor: bool = rule(
-  every(clearance_record_rows, k => k.verdict == Approved implies (
-    k.violations == 0 and k.steps == 21 and k.min_alt_ft >= 3000 and k.age_s >= 0 and k.age_s <= 90
-  )),
-  "Every approved clearance keeps 5 nm or 1,000 ft from all traffic and the 3,000 ft floor at all 21 steps, on a picture at most 90 s old."
-)
+pure def approves(t: Row, i: SepOut): bool =
+  i.ok and i.approved and i.clr_version == t.clr_version and i.violations == 0 and i.steps == 21
+    and i.min_alt_ft >= 3000 and i.age_s >= 0 and i.age_s <= 90
+    and (t.phase != Emergency or (i.callsign == t.emergency_cs and i.priority >= 100))
+
+pure def vector_decided_guard(t: Row, i: SepOut, c: Ctx): bool = require(by_module_answer(c), "Only System 0's check decides a clearance.")
 ```
 
-Runways `34L` and `07/25` physically intersect, so one slot governs both:
+Runways `34L` and `07/25` intersect, and a rule on `Sector` treats them as one slot:
 
 ```quint
 val runway_is_one_slot: bool = rule(
-  every(sector_record_rows, s =>
-    (s.runway == 0 or s.runway == 34 or s.runway == 7)
-    and ((s.runway == 0) iff (s.holder == ""))
-  ),
+  every(sector_record_rows, s => (s.runway == 0 or s.runway == 34 or s.runway == 7) and ((s.runway == 0) iff (s.holder == ""))),
   "The crossing runways 34L and 07/25 are one slot: free with no holder, or one runway with exactly one holder."
 )
 ```
 
-For the live deployment (`a85m08yh6p79` v7):
+For version 10 of the app:
 
-- Verus proved all 10 of 10 Rust WASM modules (`sepcheck`, `feed`, `jev`, `dispatch`, `bearer`, and the 5 native agent-loop modules) and caught an unbounded counter overflow in `feed.rs` before admission.
-- Admission proved all **23 of 23** Quint safety rules inductively on the live builder in 22.1 s (0 `runtime-enforced`, 0 translation gaps) — and refused a deliberately broken rule (`only_approved_clearances_read_back`) at admission with `rejected-false`. Stock Lean 4 (`4.34.0`) independently verified exported theorems with 0 `sorry` and only the standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
-- Deterministic simulation passed 8 of 8 seeds (742 commits, 126 module calls, 49 takeovers, and 3,785 injected faults across 30 fault classes, with 0 safety violations).
-- Live on real Sydney traffic, System 0 refused a heading-only vector for descending flight `QLK426D` (projected to 963 ft, below the 3,000 ft floor), refused `CCA173` converging with `CSN325`'s active cleared path (4.57 nm / 635 ft), and refused clearing `QLK203D` onto runway `07` while `QLK2D` held crossing runway `34L`.
+- Admission on the live node proved all 27 rules inductively in 24.5 s, with none left to runtime enforcement.
+- Verus proved all 10 modules, and before deployment it refused a counter in `feed.rs` that could overflow.
+- Stock Lean 4.34.0 checks 299 of 299 verification conditions of `sepcheck.rs` (593 theorems) and 16 of the 27 rules (157 obligations, 330 theorems), with 0 `sorry` and only the standard axioms. The other 11 rules use map quantifiers or mutual induction that the Lean export can't express yet, and admission proves them with cvc5 and Temper's Lean-verified proof checker.
+- The simulator passed 8 of 8 seeds, with 742 commits, 126 WASM calls and 3,785 injected faults of 30 kinds, and found 0 violations.
+- On live traffic, System 0 refused a clearance for descending `QLK426D` (lowest predicted altitude 963 ft), a clearance for `CCA173` that conflicted with an active clearance for `CSN325` (4.57 nm, 635 ft), and a flight onto runway `07` while another flight held `34L`.
 
-The live ADS-B transponders, the React interface and the trusted base in [docs/TRUSTED-BASE.md](docs/TRUSTED-BASE.md) are outside the proof.
+The proofs cover the spec under its assumptions. The accuracy of the ADS-B transponders, the agents' judgment, human oversight, the React interface and the trusted base in [docs/TRUSTED-BASE.md](docs/TRUSTED-BASE.md) are outside them. Formal checks also prove only the rules people write down. Given the open-ended prompt, a Temper build also missed active-clearance separation, because the prompt never asked for it.
+
 ---
 
 ## What gets verified
 
+Who verifies the agents? Temper's answer is to specify and verify the application they work in, and let people decide how much autonomy it gets. Each part of the joint system gets the evidence that fits it:
+
+| Part | What must hold | Evidence |
+| --- | --- | --- |
+| System 1 and System 2 models and agents | Decision quality | Scenario evaluation, accuracy and calibration |
+| Automatons | Permitted moves and declared rules | Proofs at admission, model checks and simulation |
+| Rust modules | What each module returns | Verus contracts |
+| Temper runtime and toolchain | Faithful execution | Kernel models, Lean proofs and a written trusted base |
+| Inputs and people | Data and oversight | Data validation and evaluation of the joint system |
+
 An automaton has to pass four layers before a node serves it.
 
 - Parser: Temper's own, accepting only the Quint subset and refusing anything outside it.
-- Proofs: admission turns each rule into SMT obligations, cvc5 (with Z3 as a second opinion) discharges them, and Temper's own small Rust proof checker — whose rules are proved sound in Lean 4 — accepts or rejects every proof certificate (obligations can also be exported for direct verification in stock Lean 4). Temper does not take a solver's "unsat" on trust.
+- Proofs: admission turns each rule into SMT obligations, cvc5 (with Z3 as a second opinion) discharges them, and Temper's own small Rust proof checker (whose rules are proved sound in Lean 4) accepts or rejects every proof certificate. Obligations can also be exported for direct verification in stock Lean 4. Temper does not take a solver's "unsat" on trust.
 - Rust modules: proved against their stated rules with Verus.
 - Simulation: the automaton runs on fixed seeds under injected faults.
 
@@ -285,14 +319,14 @@ Temper is a verified runtime for cognitive applications, which people and agents
 | --- | --- |
 | The runtime the agent runs in | Hosted agent platforms and CLIs run the agent itself. Temper runs the automatons an agent calls, composes and changes, from wherever the agent runs. |
 | A framework for the agent loop | SDKs handle prompts, tools and conversation. In Temper, model judgment runs inside an automaton's rules: verified state machines, egress checked by policy, typed APIs. |
-| A backend-as-a-service | A BaaS gives you CRUD from a data schema and leaves the rules of the system implicit. Temper compiles an automaton from an explicit contract (legal moves, required invariants, policy) and verifies it before it runs. |
+| A backend-as-a-service | A BaaS gives you CRUD from a data schema and leaves the rules of the system implicit. Temper compiles an automaton from explicit legal moves, invariants and policy, and verifies it before it runs. |
 | A workflow builder | There is no flow editor. You declare capabilities as verified automatons that any person, model or agent can call. |
 
 ---
 
 ## Status
 
-Temper is under active development and the API is not frozen. It is running live multi-actor cognitive applications in production (Quint specs, Verus-proved WASM modules, Cedar policies, and Lean-verified proofs). [SPEC.md](SPEC.md) is the canonical list of kernel promises, and [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) is an earlier point-in-time snapshot; run `temper-v2 check` for the current status on your checkout.
+Temper is under active development and the API is not frozen. It runs live multi-actor cognitive applications (Quint specs, Verus-proved WASM modules, Cedar policies and Lean-verified proofs). [SPEC.md](SPEC.md) lists the kernel promises, and [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) is an earlier snapshot. Run the checks for the current status on your checkout.
 
 ## How it is built
 
