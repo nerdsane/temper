@@ -29,19 +29,21 @@
 
 ## Why Temper
 
-Most agent infrastructure focuses on recovery. Durable actors and workflows save a model's output and pick up after a crash, but they don't tell you whether a decision was valid or whether it is still valid when the application acts on it.
+Treating agents like employees you manage runs into the substitution myth: dropping automation in to replace workers doesn't remove human work, it shifts it into coordination and oversight, and human attention runs out under load. Most agent infrastructure also stops at recovery. Durable actors and workflows save a model's output and pick up after a crash, but they don't tell you whether a decision was valid or whether it is still valid when the application acts on it.
 
-Temper is a runtime for cognitive applications: software where people, agents and deterministic code share one specification whose rules the runtime enforces. The unit you build is an automaton, a communicating state machine with a configurable amount of cognition. Each automaton declares the records it maintains, the moves it allows, who may request each move (suggest, act with approval, act and report, or act within bounds), and the logic that runs on each move across three speeds:
+Temper treats agents as cognitive machines (automatons) that you program for configurable agency. People and automatons work as one joint system, with the control loop engineered for common ground, observability, directability, and runtime-enforced autonomy with bounds. People direct, set bounds and stay accountable for the problem and how it evolves, while automatons run the loop and escalate to people when a decision needs judgment or approval.
+
+Each automaton is a communicating state machine small enough to read. It declares the records it maintains, the state transitions it allows (called `moves` in Temper), who may request each transition (suggest, act with approval, act and report, or act within bounds), and the logic that runs on each transition across three speeds:
 
 | | What runs | Speed | Job |
 | --- | --- | --- | --- |
 | System 0 | Quint state machines (lowered to Temper's IR), Verus-proved Rust WASM modules, Cedar policy, durable log | Microseconds | Enforces hard rules for authority, separation, money and uniqueness. |
-| System 1 | Small one-pass models (classifiers, predictors, forecasters like Jev or Toto) | Milliseconds | Fast judgment for recurring ambiguous calls like triage. Can only pick enabled, policy-allowed moves. |
+| System 1 | Small one-pass models (classifiers, predictors, forecasters like Jev or Toto) | Milliseconds | Fast judgment for recurring ambiguous calls like triage. Can only pick enabled, policy-allowed transitions. |
 | System 2 | Frontier reasoning models and coding agents under policy | Seconds to hours | Unfamiliar situations, multi-turn work, and writing or updating automaton specs. |
 
-Automatons compose through typed, durable, policy-checked moves and call outside services only through policy-checked egress. A plain Temper app is a System 0 automaton with no model calls, while an agent loop runs System 2 inside System 0 rules for its identity, grants and sandbox lease. Because an automaton's spec, policy and modules are data, an agent can propose a new version while the app runs, and Temper admits it only after it passes the same verification checks.
+Automatons compose through typed, durable, policy-checked transitions and call outside services only through policy-checked egress. A plain Temper app is a System 0 automaton with no model calls, while an agent loop runs System 2 inside System 0 rules for its identity, grants and sandbox lease. Because an automaton's spec, policy and modules are data, an agent can propose a new version while the app runs, and Temper admits it only after it passes the same verification checks.
 
-Today Temper runs the verified System 0 layer, calls System 1 and System 2 explicitly through modules, enforces per-move policy, and checks spec changes at admission. Moving recurring work from System 2 down to System 1 (distillation) or System 0 (crystallization) automatically from production traces is not built yet.
+Today Temper runs the verified System 0 layer, calls System 1 and System 2 explicitly through modules, enforces per-transition policy, and checks spec changes at admission. Moving recurring work from System 2 down to System 1 (distillation) or System 0 (crystallization) automatically from production traces is not built yet.
 
 [UniKon](https://unikon.dev) is built on top of Temper, adding multi-tenant hosting, sign-in and sharing, live React interfaces, vault-injected egress credentials, and an MCP endpoint for building and updating automatons live. For a live example built on Temper through UniKon, see [Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) ([details below](#example-sydney-air-traffic-control)).
 
@@ -93,9 +95,9 @@ To run an automaton on a node end to end, follow `tools/first-run/run.sh` and [d
 
 An automaton is one [Quint](https://quint-lang.org) file plus any Rust modules it calls. It defines four parts:
 
-- Behavior: states, allowed moves, guards, and invariants.
+- Behavior: states, allowed state transitions (declared as `moves` in Quint), guards, and invariants.
 - Data: record and input types, which become the typed API.
-- Authorization: Cedar policy for who may request each move.
+- Authorization: Cedar policy for who may request each transition.
 - Application logic: Verus-proved Rust modules compiled to WebAssembly (pure code or external/model calls).
 
 Here is the start of `docs/first-run/spec.qnt`, a System 0 note automaton with no model calls:
@@ -134,7 +136,7 @@ module note_record {
 
 [Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) is a live research application built on Temper through UniKon. It reads public ADS-B traffic around Sydney (`YSSY`) every 15 seconds and runs four controller agents (`APP`, `TWR`, `DEP` and `FLOW`) inside the app, sending no instructions to real aircraft.
 
-One Quint spec composes the airspace automatons (`Sector`, `Clearance`, `Instruction`) with the controllers' own loop automatons (`Agent`, `Session`, `Turn`, `ToolCall`, `Computer`) and 10 Verus-proved Rust WASM modules. The deterministic System 0 modules (`feed` and `sepcheck`) ingest radar sweeps and check 4D separation (5 nm horizontal or 1,000 ft vertical over 21 steps / 300 seconds, plus a 3,000 ft floor) against live traffic and every active clearance. For System 1, `jev` triages each sweep into `quiet`, `watch` or `escalate` so routine traffic skips System 2. When a sweep escalates, System 2 wakes the controller agents over UniKon's MCP endpoint, where they can propose moves but can't approve their own clearances.
+One Quint spec composes the airspace automatons (`Sector`, `Clearance`, `Instruction`) with the controllers' own loop automatons (`Agent`, `Session`, `Turn`, `ToolCall`, `Computer`) and 10 Verus-proved Rust WASM modules. The deterministic System 0 modules (`feed` and `sepcheck`) ingest radar sweeps and check 4D separation (5 nm horizontal or 1,000 ft vertical over 21 steps / 300 seconds, plus a 3,000 ft floor) against live traffic and every active clearance. For System 1, `jev` triages each sweep into `quiet`, `watch` or `escalate` so routine traffic skips System 2. When a sweep escalates, System 2 wakes the controller agents over UniKon's MCP endpoint, where they can propose transitions (like a clearance or runway order) but can't approve their own clearances.
 
 ```quint
 pure def approves(t: Row, i: SepOut): bool =
@@ -161,7 +163,7 @@ The proofs only cover what is specified (ADS-B accuracy, agent judgment, human o
 
 Before a node serves an automaton, admission runs four checks:
 
-- Parser: accepts only Temper's Quint subset and lowers it to a content-hashed move table run by one pure interpreter (`temper-step`) in the prover, simulator and production binary.
+- Parser: accepts only Temper's Quint subset and lowers it to a content-hashed transition table run by one pure interpreter (`temper-step`) in the prover, simulator and production binary.
 - Proofs: turns each declared rule into SMT obligations, discharges them with cvc5 (and Z3), and checks every proof certificate with Temper's small Rust checker (whose rules are proved sound in Lean 4). Obligations can also be exported to stock Lean 4.
 - Rust modules: Verus checks each module against its contracts before compiling to WebAssembly.
 - Deterministic simulation: `crates/temper-sim` runs 3 to 5 production nodes in one process under a seeded scheduler that injects network, disk, crash and clock faults. Same seed gives the same trace.
