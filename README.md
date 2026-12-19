@@ -311,19 +311,6 @@ Decision logic is a pure step, `(state, input) -> (state, effects)`. No clock, t
 
 ---
 
-## What Temper is and is not
-
-Temper is a verified runtime for cognitive applications, which people and agents build by composing automatons.
-
-| It is not | Why |
-| --- | --- |
-| The runtime the agent runs in | Hosted agent platforms and CLIs run the agent itself. Temper runs the automatons an agent calls, composes and changes, from wherever the agent runs. |
-| A framework for the agent loop | SDKs handle prompts, tools and conversation. In Temper, model judgment runs inside an automaton's rules: verified state machines, egress checked by policy, typed APIs. |
-| A backend-as-a-service | A BaaS gives you CRUD from a data schema and leaves the rules of the system implicit. Temper compiles an automaton from explicit legal moves, invariants and policy, and verifies it before it runs. |
-| A workflow builder | There is no flow editor. You declare capabilities as verified automatons that any person, model or agent can call. |
-
----
-
 ## Status
 
 Temper is under active development and the API is not frozen. It runs live multi-actor cognitive applications (Quint specs, Verus-proved WASM modules, Cedar policies and Lean-verified proofs). [SPEC.md](SPEC.md) lists the kernel promises, and [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) is an earlier snapshot. Run the checks for the current status on your checkout.
