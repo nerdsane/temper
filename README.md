@@ -14,6 +14,19 @@
 
 ---
 
+<p align="center">
+  <a href="https://a8zuxxawxqj9.unikon.app/">
+    <img src="assets/neurips-2026-keynote.png" alt="Agents as socio-technical systems, Sesh Nalla's NeurIPS 2026 keynote on UniKon" width="760">
+  </a>
+  <br>
+  <sub>
+    <a href="https://a8zuxxawxqj9.unikon.app/"><strong>NeurIPS 2026 keynote: Agents as socio-technical systems</strong></a>
+    (interactive deck and speaker notes on <a href="https://unikon.dev">UniKon</a>, built on Temper)
+    &middot;
+    Built on Temper example: <a href="https://a85m08yh6p79.unikon.app/"><strong>Sydney Air Traffic Control</strong></a>
+  </sub>
+</p>
+
 ## Why Temper
 
 Temper is a runtime for cognitive applications. You build one by composing verified automatons.
@@ -80,7 +93,7 @@ People, models, agents and other automatons
 Automatons build on automatons.
 ```
 
-[UniKon](https://unikon.dev) (Universal Constructor) is built on top of Temper. Temper, the open kernel, verifies and runs automatons. UniKon adds multi-tenant hosting, sign-in and sharing, live React interfaces for people, credentials from a vault that egress injects into outside calls, and an MCP endpoint where coding agents (Claude Code, Codex) or automatons themselves construct, inspect and change verified automatons while they run.
+[UniKon](https://unikon.dev) (Universal Constructor) is built on top of Temper. Temper, the open kernel, verifies and runs automatons. UniKon adds multi-tenant hosting, sign-in and sharing, live React interfaces for people, credentials from a vault that egress injects into outside calls, and an MCP endpoint where coding agents (Claude Code, Codex) or automatons themselves construct, inspect and change verified automatons while they run. For a live example built on Temper through UniKon, see [Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) ([details below](#composing-automatons-sydney-air-traffic-control)).
 
 ---
 
