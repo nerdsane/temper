@@ -48,6 +48,9 @@ pub struct HistoryRequest {
     pub after: Option<HistoryCursor>,
     /// The most moves this page may hold, which the kernel's own limit caps too.
     pub most: u64,
+    /// The position of its app's control log its front read the pointer at, as a single read's
+    /// (`ReadRequest::under`). Zero for none.
+    pub under: u64,
 }
 
 impl HistoryRequest {
@@ -58,9 +61,11 @@ impl HistoryRequest {
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
         put_position(self.after.map(|cursor| cursor.after), &mut out);
         write_u64(self.most, &mut out);
+        write_u64(self.under, &mut out);
         Ok(out)
     }
 
+    /// Its form gained `under` on 3 December 2026, with no reader for the form before it, as `ReadRequest`'s.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
         let mut reader = Reader::over(bytes);
@@ -74,6 +79,7 @@ impl HistoryRequest {
         };
         let after = read_position(&mut reader)?.map(|after| HistoryCursor { after });
         let most = reader.number()?;
+        let under = reader.number()?;
         reader.finished()?;
         Ok(Self {
             record,
@@ -81,6 +87,7 @@ impl HistoryRequest {
             principal,
             after,
             most,
+            under,
         })
     }
 }

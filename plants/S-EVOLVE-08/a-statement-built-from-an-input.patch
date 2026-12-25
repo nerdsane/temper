@@ -16,4 +16,4 @@ index 1c577270e6..b734f3d325 100644
 +
  pub fn policy_of(
      types: &Types,
-     app: &App,
+     (app, itself): (&App, Option<&OpaqueId>),

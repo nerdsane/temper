@@ -29,7 +29,7 @@ use temper_quint::library::TEXT as LIBRARY;
 use temper_quint::lower_app::{APP_FORMS, RECORD_FORMS};
 use temper_quint::program::{Program, TypeDeclared};
 use temper_quint::typecheck::{Verdict, typecheck};
-use temper_quint::{BUILTIN_MODULE, Reason, Source, builtin_names, builtin_tree, builtins, read_spec, write_generated};
+use temper_quint::{BUILTIN_MODULE, GENERATED_BEGIN, GENERATED_END, Reason, Source, builtin_names, builtin_tree, builtins, read_spec};
 use temper_quint_parser::{Spec, parse};
 
 /// What the library's first line says of its version, which the IR's encoding version also versions (S-IR-03).
@@ -146,7 +146,7 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
 
     whole_form_loads(&mut run, &shop);
     let mut quint_files = vec![tree.join("temper.qnt"), tree.join("shop.qnt")];
-    quint_files.extend(edited_parts(&mut run, &shop, &tree)?);
+    legacy_generated_parts(&mut run, &shop)?;
     let refused = named_refusals(&mut run, fixtures, &tree)?;
     quint_files.extend(refused);
     let ill_typed = ill_typed_files(fixtures, &tree)?;
@@ -169,7 +169,6 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
 
     let quint = ask_quint(&run, &quint_files)?;
     ill_typed_are_refused(&mut run, &ill_typed, &quint);
-    partial_assignment_is_quints_to_miss(&mut run, &tree, &quint);
     let mut totals = Totals::default();
     for file in [tree.join("temper.qnt"), tree.join("shop.qnt")].iter().chain(&compared_files) {
         compare_file(&mut run, file, &quint, &mut totals)?;
@@ -190,12 +189,11 @@ fn fixture_apps(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<PathB
     for path in sorted_files(&fixtures.join("apps"))?.into_iter().chain(sorted_files(&fixtures.join("forms"))?) {
         let shown = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let text = fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
-        let generated = with_generated(&text);
-        if let Err(refusal) = read_spec(&generated) {
+        if let Err(refusal) = read_spec(&text) {
             run.broken.push(format!("{shown} is refused: {refusal:?}"));
         }
         let copy = tree.join(format!("app_{shown}"));
-        fs::write(&copy, generated).map_err(|e| e.to_string())?;
+        fs::write(&copy, text).map_err(|e| e.to_string())?;
         written.push(copy);
     }
     if written.is_empty() {
@@ -298,64 +296,70 @@ fn whole_form_loads(run: &mut Run, shop: &str) {
     if let Err(refusal) = read_spec(shop) {
         run.broken.push(format!("the whole-form fixture is refused: {refusal:?}"));
     }
-    match write_generated(shop) {
-        Ok(written) if written == shop => {}
-        Ok(_) => run.broken.push("the generator writes the fixture differently from how it stands".to_string()),
-        Err(refusal) => run.broken.push(format!("the generator refuses the whole-form fixture: {refusal:?}")),
-    }
 }
 
-/// A spec whose marked part was edited by hand, each way. Returns the file Quint is asked about.
-fn edited_parts(run: &mut Run, shop: &str, tree: &Path) -> Result<Vec<PathBuf>, String> {
+fn strip_marked_lines(text: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed == GENERATED_BEGIN {
+            skipping = true;
+            continue;
+        }
+        if trimmed == GENERATED_END {
+            skipping = false;
+            continue;
+        }
+        if !skipping {
+            out.push_str(line);
+        }
+    }
+    if skipping {
+        return Err("the fixture's marked part has no end".to_string());
+    }
+    Ok(out)
+}
+
+/// Legacy `// temper:generated` blocks are ignored cleanly and produce the exact same IR as specs without them,
+/// while unbalanced markers remain refused with `MarkerMisplaced`.
+fn legacy_generated_parts(run: &mut Run, shop: &str) -> Result<(), String> {
     let begin = "  // temper:generated begin\n";
     let end = "  // temper:generated end\n";
-    let assignment = "item_record_out' =";
-    let Some(start) = shop.find(begin) else {
-        return Err("the fixture has no marked part".to_string());
-    };
-    let Some(close) = shop.find(end) else {
-        return Err("the fixture's marked part has no end".to_string());
-    };
-    if !shop.contains(assignment) {
-        return Err("the fixture's marked part has no assignment to drop".to_string());
+    if !shop.contains(begin) || !shop.contains(end) {
+        return Err("the fixture has no legacy marked part".to_string());
     }
-    // Dropped from every action of its table, Quint's typechecker has nothing to compare it with.
-    let dropped: String = shop.split_inclusive('\n').filter(|line| !line.contains(assignment)).collect();
-    let edits = [
-        ("a character changed", shop.replacen("Set(Held)", "Set(Returned)", 1), "GeneratedPartDiffers"),
-        ("one assignment dropped", dropped.clone(), "GeneratedPartDiffers"),
-        ("the begin marker gone", shop.replacen(begin, "", 1), "MarkerMisplaced"),
-        ("the end marker gone", shop.replacen(end, "", 1), "MarkerMisplaced"),
-        (
-            "the part gone",
-            format!("{}{}", &shop[..start], &shop[close + end.len()..]),
-            "GeneratedPartMissing",
-        ),
-    ];
-    for (what, edited, reason) in &edits {
-        match read_spec(edited) {
-            Ok(_) => run.broken.push(format!("a spec with {what} in its marked part is accepted")),
-            Err(refusal) if !format!("{:?}", refusal.reason).starts_with(reason) => run.broken.push(format!(
-                "a spec with {what} in its marked part is refused as {:?}, not {reason}",
-                refusal.reason
-            )),
+    let stripped = strip_marked_lines(shop)?;
+    let edited_inside = shop.replacen("Set(Held)", "Set(Returned)", 1);
+    match (read_spec(shop), read_spec(&stripped), read_spec(&edited_inside)) {
+        (Ok(with_blocks), Ok(without_blocks), Ok(with_edited_block)) => {
+            if with_blocks != without_blocks {
+                run.broken.push("shop.qnt lowers differently with vs without its legacy generated blocks".to_string());
+            }
+            if with_edited_block != without_blocks {
+                run.broken.push("shop.qnt lowers differently after editing inside its legacy generated block".to_string());
+            }
+        }
+        (a, b, c) => run.broken.push(format!(
+            "legacy generated block compatibility failed: with={:?} without={:?} edited={:?}",
+            a.err(),
+            b.err(),
+            c.err()
+        )),
+    }
+    for (what, broken_markers) in [
+        ("the begin marker gone", shop.replacen(begin, "", 1)),
+        ("the end marker gone", shop.replacen(end, "", 1)),
+    ] {
+        match read_spec(&broken_markers) {
+            Ok(_) => run.broken.push(format!("a spec with {what} is accepted")),
+            Err(refusal) if !matches!(refusal.reason, Reason::MarkerMisplaced) => {
+                run.broken.push(format!("a spec with {what} is refused as {:?}, not MarkerMisplaced", refusal.reason));
+            }
             Err(_) => {}
         }
     }
-    let partial = tree.join("partial_assignment.qnt");
-    fs::write(&partial, &dropped).map_err(|e| e.to_string())?;
-    Ok(vec![partial])
-}
-
-fn partial_assignment_is_quints_to_miss(run: &mut Run, tree: &Path, quint: &Quint) {
-    match quint.files.get(&tree.join("partial_assignment.qnt")) {
-        Some(file) if file.accepted => {}
-        Some(file) => run.broken.push(format!(
-            "Quint refuses the dropped assignment, so this does not show what the loader adds: {}",
-            file.first_error
-        )),
-        None => run.broken.push("Quint said nothing of the dropped assignment".to_string()),
-    }
+    Ok(())
 }
 
 fn sorted_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -366,10 +370,6 @@ fn sorted_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     found.sort();
     Ok(found)
-}
-
-fn with_generated(text: &str) -> String {
-    write_generated(text).unwrap_or_else(|_| text.to_string())
 }
 
 /// Each file under `refused/`, and where a generated copy of it stands for Quint.
@@ -388,10 +388,8 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
         };
         // A file refused for what it lacks is refused at its first line, so its first line is the one to mark.
         let reason = reason.split(" // here").next().unwrap_or(reason);
-        let generated = write_generated(&text);
-        // The generated part stands before later modules, so the line is the line of what is read.
-        let here = marked_place(generated.as_ref().unwrap_or(&text));
-        let outcome = generated.as_ref().map_or_else(|refusal| Err(refusal.clone()), |ready| read_spec(ready).map(|_| ()));
+        let here = marked_place(&text);
+        let outcome = read_spec(&text).map(|_| ());
         match outcome {
             Ok(()) => run.broken.push(format!("{shown} is accepted, and must be refused as {reason}")),
             Err(refusal) => {
@@ -417,7 +415,7 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
             }
         }
         let copy = tree.join(format!("refused_{shown}"));
-        fs::write(&copy, generated.unwrap_or(text)).map_err(|e| e.to_string())?;
+        fs::write(&copy, text).map_err(|e| e.to_string())?;
         written.push(copy);
     }
     Ok(written)
@@ -455,10 +453,9 @@ fn ill_typed_files(fixtures: &Path, tree: &Path) -> Result<Vec<IllTyped>, String
             Some("// ill-typed: any") => false,
             _ => return Err(format!("{shown} does not say what kind of ill-typed it is")),
         };
-        let generated = with_generated(&text);
         let written = tree.join(format!("ill_typed_{shown}"));
-        fs::write(&written, &generated).map_err(|e| e.to_string())?;
-        found.push(IllTyped { shown, by_the_typechecker, written, text: generated });
+        fs::write(&written, &text).map_err(|e| e.to_string())?;
+        found.push(IllTyped { shown, by_the_typechecker, written, text });
     }
     if found.is_empty() {
         return Err(format!("{} holds no fixture", dir.display()));
@@ -482,10 +479,6 @@ fn ill_typed_are_refused(run: &mut Run, files: &[IllTyped], quint: &Quint) {
                     "{}: v2 refuses it as {:?}, and its typechecker should have",
                     file.shown, refusal.reason
                 ));
-            }
-            // A file whose part could not be written says nothing of the form it was written to show.
-            Err(refusal) if matches!(refusal.reason, Reason::GeneratedPartMissing) => {
-                run.broken.push(format!("{}: v2 refuses it only for its missing generated part", file.shown));
             }
             Err(_) => {}
         }

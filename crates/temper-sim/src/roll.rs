@@ -69,7 +69,8 @@ impl<M: MakesMachine> Sim<M> {
             fell: BTreeSet::new(),
         });
         self.roll = Some(roll);
-        self.fire(FaultKind::RollingUpgrade);
+        let first_node = self.roll.as_ref().and_then(|r| r.left.first().copied()).unwrap_or(1);
+        self.land_seen(FaultKind::RollingUpgrade, first_node);
     }
 
     /// A move of the roll, the start of an install or a scan, when the seed says so now.

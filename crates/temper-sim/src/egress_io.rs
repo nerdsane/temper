@@ -38,6 +38,8 @@ struct Desk {
     took_ms: Option<u64>,
     /// Whether the node's life had seen a file of the actor asked when the request handler took the ask.
     knows_files: bool,
+    /// The rows the ingress told the node's turns at its pointers, for the run to put on its board.
+    puts: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One request's request handler I/O on one node.
@@ -78,7 +80,12 @@ impl CallIo {
         self.desk().replied = Some(reply);
     }
 
-    /// What the request handler last said, for whoever runs the node.
+    /// The rows the ingress told the pointers since this was last asked, which the run puts on the node's board.
+    pub(crate) fn puts(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        std::mem::take(&mut self.desk().puts)
+    }
+
+    /// What the ingress last said, for whoever runs the node.
     pub(crate) fn said(&self) -> String {
         self.desk().said.clone()
     }
@@ -176,8 +183,13 @@ impl InterceptIo for CallIo {
         self.desk().board.get(key).cloned()
     }
 
-    /// The run takes the request from here, as its actor's: the request handler's work ends, and this never does. The run tells the
-    /// ask's step once its call ends, as serve's request handler does once `Node::ask` returns.
+    /// The run puts it on the node's board once the ingress is polled, as serve's ingress puts it there itself.
+    fn tell_the_pointers(&self, row: (Vec<u8>, Vec<u8>)) {
+        self.desk().puts.push(row);
+    }
+
+    /// The run takes the request from here, as its actor's: the ingress's work ends, and this never does. The run tells the
+    /// ask's step once its call ends, as serve's ingress does once `Node::ask` returns.
     fn hand_on(&self, _actor: &str, _body: Vec<u8>) -> Going<AskEnded> {
         self.waiting(Some(Wants::HandOn), |_| None)
     }

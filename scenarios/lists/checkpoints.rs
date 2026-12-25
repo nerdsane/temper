@@ -58,10 +58,16 @@ pub(super) const AFTER: u64 = INDEX_CHECKPOINT_AFTER.value().0;
 /// place for each, so a checkpoint comes about every `2 * AFTER` starts, and these see one after the first, with room
 /// for the setup's own records.
 pub(super) const CHECKPOINT_STARTS: u64 = AFTER.saturating_mul(2).saturating_add(4);
-/// About how many bytes of text the heavy wait's note holds: past `AFTER` times a checkpoint of the small waits alone,
-/// so the first commit to copy it brings a checkpoint at once, and many times what the starts' places write in all.
-/// Changed for t-v2-actor-db-cap: new, so the byte rule cannot come before the entries rule.
-const HEAVY_NOTE_BYTES: usize = 524_288;
+/// How many starts `an_index_checkpoints_its_places_too` makes so the entries rule fires even with `HEAVY_WAITS`
+/// unread heavy waits keeping the checkpoint row large under `INDEX_INLINE_VALUE_BYTES` TOAST.
+const PLACE_CHECKPOINT_STARTS: u64 = AFTER.saturating_mul(3).saturating_add(4);
+/// How many unread heavy waits keep the checkpoint row large without crossing `INDEX_INLINE_VALUE_BYTES` (4 KiB):
+/// three `3_800`-byte inline notes make the checkpoint row ~14 KiB (~140 KiB at 10x), well above the ~40 KiB of
+/// place commits written across `PLACE_CHECKPOINT_STARTS` starts, so only the entries rule can trigger the checkpoint.
+const HEAVY_WAITS: usize = 3;
+/// About how many bytes of text each heavy wait's note holds: just under `INDEX_INLINE_VALUE_BYTES` (4 KiB) so it
+/// stays inline in the index checkpoint.
+const HEAVY_NOTE_BYTES: usize = 3_800;
 
 /// `AFTER` times this many entries.
 pub(super) fn times_after(entries: usize) -> usize {
@@ -86,12 +92,16 @@ fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let waits = installed_jots(run)?;
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
-    let heavy = format!("ch-{seed}");
-    moved(run, &waits, (&heavy, "open"), &format!("{heavy}-open"))?;
-    moved(run, &waits, (&heavy, "settle"), &format!("{heavy}-settle"))?;
     let note = "heavy ".repeat(HEAVY_NOTE_BYTES.checked_div(6).unwrap_or(1));
-    jotted(run, &waits, &heavy, (&note, &format!("{heavy}-jot")))?;
-    started_again(run, &waits, &format!("cw-{seed}"), CHECKPOINT_STARTS)?;
+    let mut heavies = Vec::with_capacity(HEAVY_WAITS);
+    for at in 0..HEAVY_WAITS {
+        let heavy = format!("ch-{seed}-{at}");
+        moved(run, &waits, (&heavy, "open"), &format!("{heavy}-open"))?;
+        moved(run, &waits, (&heavy, "settle"), &format!("{heavy}-settle"))?;
+        jotted(run, &waits, &heavy, (&note, &format!("{heavy}-jot")))?;
+        heavies.push(heavy);
+    }
+    started_again(run, &waits, &format!("cw-{seed}"), PLACE_CHECKPOINT_STARTS)?;
     let index = waits.place.actor(INDEX_ACTOR);
     let log = stored_log(run, &index)?;
     let Some((checkpoint, size, since, held)) = since_the_checkpoint(&log) else {
@@ -104,23 +114,25 @@ fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     };
     // Changed for t-v2-actor-db-cap: the premise held, or nothing is tested.
-    let copy = (WAIT_SET.to_owned(), heavy.clone());
-    if !held.contains(&copy) {
-        return Err(failure_of(
-            run,
-            format!(
-                "nothing tested: the index's checkpoint at {checkpoint} holds no copy of the heavy wait {heavy}, so its \
-                 row may be small enough for its places' bytes to bring the next ({} commits in its log)",
-                log.len()
-            ),
-        ));
+    for heavy in &heavies {
+        let copy = (WAIT_SET.to_owned(), heavy.clone());
+        if !held.contains(&copy) {
+            return Err(failure_of(
+                run,
+                format!(
+                    "nothing tested: the index's checkpoint at {checkpoint} holds no copy of the heavy wait {heavy}, so its \
+                     row may be small enough for its places' bytes to bring the next ({} commits in its log)",
+                    log.len()
+                ),
+            ));
+        }
     }
     let most = times_after(size);
     if since >= most {
         return Err(failure_of(
             run,
             format!(
-                "after {CHECKPOINT_STARTS} starts the commits after the index's checkpoint at {checkpoint}, all but the \
+                "after {PLACE_CHECKPOINT_STARTS} starts the commits after the index's checkpoint at {checkpoint}, all but the \
                  last, write {since} entries, and a checkpoint now would hold {size}: the next take-up of the index \
                  folds more than the {most} the next checkpoint is due at, {AFTER} times what it holds ({} commits in \
                  its log)",

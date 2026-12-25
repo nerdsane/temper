@@ -116,13 +116,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_no_gap::view_starts_at;
-use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{
+    Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, checkpoints_and_waits, decoded_row,
+};
 use super::unread::Unread;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{OpaqueId, Time, Value};
 use temper_kernel::Row;
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::commit::{
     CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
@@ -751,6 +754,9 @@ impl Walks {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         }))
     }
 
@@ -912,7 +918,8 @@ fn refused_beside_the_step(
         | RefusedFor::DispatchTransient
         | RefusedFor::NoKey
         | RefusedFor::KeyConflict
-        | RefusedFor::RecordMoved => Err(format!(
+        | RefusedFor::RecordMoved
+        | RefusedFor::AppHeld => Err(format!(
             "its commit says it was refused for {reason:?}, which only a caller's request is refused for, and a \
              refused request commits nothing"
         )),
@@ -944,7 +951,8 @@ const fn says_what_its_position_held(reason: &RefusedFor) -> bool {
         | RefusedFor::EngineError { .. }
         | RefusedFor::NoKey
         | RefusedFor::KeyConflict
-        | RefusedFor::RecordMoved => false,
+        | RefusedFor::RecordMoved
+        | RefusedFor::AppHeld => false,
     }
 }
 
@@ -1091,7 +1099,7 @@ fn checkpoints_beside(seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row])
     if !past_0 || is_index_actor(mint_running(actor).ok().as_ref()) {
         return Ok(vec![]);
     }
-    Ok(seen.checkpoints(node, actor)?.unwrap_or_default())
+    Ok(checkpoints_and_waits(seen, (node, actor))?.unwrap_or_default())
 }
 
 /// The commit at this position of these rows, which run on one after another from the first's position: a log that

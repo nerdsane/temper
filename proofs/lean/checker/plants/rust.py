@@ -223,8 +223,8 @@ PLANTS = [
     ("cnf-or-neg-row-leaves-out-its-item",TB,"        \"(or (or xs F ys) (not F))\",","        \"(or (or xs ys) (not F))\","),
 ]
 
-GATE = "crates/temper-admission/src/bin/proof_gate.rs"
-SOLVERS = "crates/temper-admission/src/solvers.rs"
+GATE = "crates/temper-lean/src/bin/proof_gate/main.rs"
+SOLVERS = "crates/temper-solvers/src/solvers.rs"
 BASIS = "crates/temper-check/src/checker/basis.rs"
 # What only the proof check holds, each from an audit of it: `check.sh` has no reason to see these.
 GATE_PLANTS = [
@@ -264,7 +264,7 @@ def run_plant(worker_root, target, name, file, old, new):
     path.write_text(text.replace(old, new))
     try:
         env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-        build = subprocess.run(["cargo", "build", "-q", "--locked", "-p", "temper-admission", "--bin", "proof-gate"],
+        build = subprocess.run(["cargo", "build", "-q", "--locked", "-p", "temper-lean", "--bin", "proof-gate"],
                                cwd=worker_root, env=env, capture_output=True, text=True)
         if build.returncode != 0:
             return name, "NO-BUILD", build.stderr[-300:].replace("\n", " ")
@@ -363,7 +363,7 @@ def main():
         # On the tree as it stands the comparison must see nothing, or a catch would mean nothing.
         tree, target = trees.get()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-        subprocess.run(["cargo", "build", "-q", "--locked", "-p", "temper-admission", "--bin", "proof-gate"],
+        subprocess.run(["cargo", "build", "-q", "--locked", "-p", "temper-lean", "--bin", "proof-gate"],
                        cwd=tree, env=env, check=True)
         clean = SEES(tree, target)
         trees.put((tree, target))

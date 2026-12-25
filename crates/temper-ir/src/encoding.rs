@@ -369,44 +369,68 @@ pub(crate) fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), In
 //@     forall|bytes: Seq<u8>| #[trigger] holds_at(input@, at as int, counted(bytes))
 //@         ==> (result matches Ok((found, next)) && found@ == bytes && next == at + counted(bytes).len()),
 {
+    let (taken, next) = read_byte_slice(input, at)?;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(taken);
+    Ok((bytes, next))
+}
+
+/// Reads some bytes' form, as the part of the input that holds them, so a reader that keeps them its own way copies
+/// them once.
+pub(crate) fn read_byte_slice(input: &[u8], at: usize) -> Result<(&[u8], usize), InputError>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((bytes, next)) ==> at < next <= input@.len()
+//@         && input@.subrange(at as int, next as int) == counted(bytes@),
+//@     forall|bytes: Seq<u8>| #[trigger] holds_at(input@, at as int, counted(bytes))
+//@         ==> (result matches Ok((found, next)) && found@ == bytes && next == at + counted(bytes).len()),
+{
     //@ proof {
     //@     assert forall|bytes: Seq<u8>| #[trigger] holds_at(input@, at as int, counted(bytes))
     //@         implies holds_at(input@, at as int, highest_first(bytes.len() as u64)) by {
     //@         lemma_holds_at_both(input@, at as int, highest_first(bytes.len() as u64), bytes);
     //@     }
     //@ }
-    let (count, mut next) = read_u64(input, at)?;
-    //@ let ghost start = next;
-    let mut bytes = Vec::new();
-    let mut done: u64 = 0;
-    while done < count
-    //@ invariant
-    //@     at + 8 == start,
-    //@     input@.len() <= usize::MAX,
-    //@     done <= count,
-    //@     next == start + done,
-    //@     next <= input@.len(),
-    //@     bytes@ == input@.subrange(start as int, next as int),
-    //@     input@.subrange(at as int, start as int) == highest_first(count),
-    //@     forall|other: Seq<u8>| #[trigger] holds_at(input@, at as int, counted(other)) ==> other.len() == count,
-    //@ decreases count - done,
-    {
-        let (byte, after) = read_byte(input, next)?;
-        //@ assert(input@.subrange(start as int, after as int)
-        //@     =~= input@.subrange(start as int, next as int).push(byte));
-        bytes.push(byte);
-        next = after;
-        done = done.saturating_add(1);
-    }
+    let (count, start) = read_u64(input, at)?;
+    // The bytes are taken in one go, once the input is known to hold them all, so a count past the end allocates
+    // nothing: it is refused as running out of bytes, as reading them one at a time refused it.
+    let found = match (input.split_at_checked(start), usize::try_from(count)) {
+        (Some((_, rest)), Ok(size)) => match (rest.split_at_checked(size), start.checked_add(size)) {
+            (Some((taken, _)), Some(next)) => Some((taken, next)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (taken, next) = match found {
+        Some(found) => found,
+        None => return Err(InputError::Malformed { reading: "a byte" }),
+    };
     //@ proof {
     //@     lemma_subrange_join(input@, at as int, start as int, next as int);
     //@     assert forall|other: Seq<u8>| #[trigger] holds_at(input@, at as int, counted(other))
-    //@         implies bytes@ == other by {
+    //@         implies taken@ == other by {
     //@         lemma_holds_at_both(input@, at as int, highest_first(other.len() as u64), other);
-    //@         assert(other =~= bytes@);
+    //@         assert(other =~= taken@);
     //@     }
     //@ }
-    Ok((bytes, next))
+    Ok((taken, next))
+}
+
+/// An empty list with room for `count` items, as far as the input left after `next` could hold that many: every item's
+/// form takes a byte at least, so a count past the end reserves no more items than there are bytes left, and a list
+/// read whole grows once instead of doubling through every size below its own.
+pub(crate) fn reserved<T>(count: u64, input: &[u8], next: usize) -> Vec<T>
+//@ ensures result@.len() == 0,
+{
+    let left = match input.split_at_checked(next) {
+        Some((_, rest)) => rest.len(),
+        None => 0,
+    };
+    let room = match usize::try_from(count) {
+        Ok(count) if count < left => count,
+        _ => left,
+    };
+    Vec::with_capacity(room)
 }
 
 /// Refuses a key whose form does not come after the last one's.
@@ -845,7 +869,7 @@ impl<T: Canonical> Canonical for Vec<T> {
         //@ }
         let (count, mut next) = read_u64(input, at)?;
         //@ let ghost start = next;
-        let mut items: Vec<T> = Vec::new();
+        let mut items: Vec<T> = reserved(count, input, next);
         let mut done: u64 = 0;
         //@ proof {
         //@     assert(input@.subrange(start as int, next as int) =~= seq![]);
@@ -1136,7 +1160,7 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, 
 /// serves what the release before admitted (S-EVOLVE-04). Any other is refused by its number. A release that moves
 /// `IR_VERSION` on writes the reader of the one it leaves behind (`before`), or does not build.
 pub const READS: &[IrVersion] = &[IR_VERSION, IrVersion(before::VERSION)];
-const _: () = assert!(before::VERSION + 1 == IR_VERSION.0);
+const _: [(); 1] = [(); if before::VERSION + 1 == IR_VERSION.0 { 1 } else { 0 }];
 
 /// Why stored bytes were not read as an app.
 #[derive(Debug)]

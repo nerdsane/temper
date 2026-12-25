@@ -16,7 +16,7 @@ use std::{
 };
 use temperd::frame::ResponseKind;
 use temperd::requests::Counts;
-use temperd::{ActorRef, CallError, System};
+use temperd::{ActorRef, Builder, CallError};
 use temperd_dst::messaging::{Measures, MessagingTuning};
 use temperd_dst::scenarios::{
     Kind, Swarm, admitting, block_steps, damage_steps, disk_error_steps, hiding_steps,
@@ -781,7 +781,7 @@ pub fn releases_builder_with_no_nodes(
 }
 
 fn releases_builder(seed: u64, observed: Arc<Observed>) -> crate::TestClusterBuilder {
-    let new = System::builder()
+    let new = Builder::default()
         .register::<Account>()
         .register::<NewTally>()
         .register::<Ledger>()

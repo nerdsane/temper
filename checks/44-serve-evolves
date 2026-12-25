@@ -7,11 +7,12 @@
 # the move only it has. A version whose evidence is another version's files and one given no evidence are refused by
 # admission, and none is ever admitted. A version admitted over the first, proposed while the second is served, and one
 # admitted as a first version, naming no parent, are refused at their route, `new_version_not_checked_yet`, since each
-# verdict is over another version. What a version changes is not refused and not held: a version whose stored note would
-# strand, one with a move off a status the one it replaces left final and one that changes an action are each admitted
-# over the version served, deployed and taken up, and so is one with two concerns, over a first version in an app of its
-# own. The verdict of each says in its bound line what changed, and for the stranding one it names the record type, which
-# clause of the strand definition it fails and the converter or initial value that would fix it (S-EVOLVE-13).
+# verdict is over another version. What a version changes is not refused and not held: one with a move off a status the
+# one it replaces left final and one that changes an action are each admitted over the version served, deployed and
+# taken up, and so is one with two concerns, over a first version in an app of its own. The verdict of each says in its
+# bound line what changed. The exception is a version that adds a field its stored note lacks, with no initial value:
+# admission refuses it, naming the record type, the field and the converter or initial value that would fix it
+# (S-EVOLVE-13), and it is never deployed.
 # Amended 27 Nov 2026 to Rita's decision ("edit freely like v1"): what a version changes is admitted and written in its verdict, never refused or held for it (S-EVOLVE-02, S-EVOLVE-06, S-EVOLVE-07).
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
@@ -47,6 +48,7 @@ mkdir -p "$work/data" "$work/secrets"
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
 read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
 [ -n "${listen:-}" ] || { echo "serve-evolves: no ports here are free, so this can't run"; exit 2; }
@@ -177,11 +179,21 @@ grep -qxF "\$ the status after the version compared with nothing names ${second_
     wrong "after the version compared with nothing was refused, the app does not serve the additive version"
 
 # What a version changes is admitted (Rita, 27 Nov 2026), each over the version served.
-# A version whose stored note would strand: admitted, deployed and served; its verdict names the type, the clause and the fix.
-admitted_as_changed "stranding version" notes-tagged.input "${second_hash:-none}" 7 \
-    "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note"
+# Its exception: a version that adds a field the stored note lacks, with no initial value, is refused by admission,
+# naming the type, the field and the fix, and never deployed.
+told=$(admission_of notes-tagged.input)
+case "$told" in
+"admission: refused "*"Note's tag"*"give the field an initial value, or add a converter on Note"*) ;;
+*) wrong "admission did not refuse the stranding version naming Note's tag and its initial value: ${told:0:400}" ;;
+esac
+case "$(answer_to "$deploys" 7)" in
+*'"code":"refused_by_admission"'*) ;;
+*) wrong "the stranding version was not refused by admission at its proposal: $(answer_to "$deploys" 7 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the stranding version names ${second_hash:-none}" "$printed" ||
+    wrong "after the stranding version was refused, the app does not serve the additive version"
 # A move off a status the version it replaces left final: admitted, its verdict naming the move and the status.
-admitted_as_changed "version off a final status" notes-reopened.input "$(hash_of 'stranding version')" 8 \
+admitted_as_changed "version off a final status" notes-reopened.input "${second_hash:-none}" 8 \
     "the move reopen leaves Note in Closed"
 # A version that changes an action: admitted, its verdict naming the action, not held for the approver.
 admitted_as_changed "version that changes an action" notes-rewritten.input "$(hash_of 'version off a final status')" 9 \

@@ -258,9 +258,17 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         self.modules.found.as_ref()?.peek_or_load(app, bundle, store)?.ok()
     }
 
+    fn last_found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)> {
+        self.modules.found.as_ref()?.last_of(app)
+    }
+
     /// The node's store, listed as its own reads list it.
     fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a> {
         self.io.beside(self.io.files_for_the_index(prefix))
+    }
+
+    fn files_for_named_index<'a>(&'a self, app_prefix: &'a str, index: &'a str, under: &'a str) -> Listing<'a> {
+        self.io.beside(self.io.files_for_named_index(app_prefix, index, under))
     }
 
     /// As the node says anything, for whoever runs it.
@@ -280,6 +288,8 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
 pub struct OutsideBegins {
     pub apps: Vec<AppHeld>,
     pub finding: Option<(FoundBundles, FoundIn)>,
+    /// Optional IR bundle store + cache for per-record index discovery when `finding` (module loading) is absent.
+    pub bundles: Option<(FoundBundles, crate::BundleStore)>,
     pub clock: DeadlineClock,
     pub jitter: KeyBytes,
     pub held: Held,
@@ -293,6 +303,7 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
     let OutsideBegins {
         apps,
         finding,
+        bundles,
         clock,
         jitter,
         held,
@@ -313,7 +324,14 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
     for app in apps {
         modules.insert(&app.app, app.modules);
     }
-    let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
+    let (found, found_in, bundle_store) = match (finding, bundles) {
+        (Some((found, found_in)), _) => {
+            let store = found_in.store.clone();
+            (Some(found), Some(found_in), Some(store))
+        }
+        (None, Some((found, store))) => (Some(found), None, Some(store)),
+        (None, None) => (None, None, None),
+    };
     let here = ModulesHere {
         held: Arc::new(modules),
         clock: clock.clone(),
@@ -335,6 +353,9 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         },
     ))
     .passing_over(OnANode::over_no_integrations(io.clone(), none.clone(), made()));
+    if let Some(store) = bundle_store {
+        works = works.reading_bundles_from(store);
+    }
     if let Some(found_in) = found_in {
         works = works.finding_others_by(found_in, OnANode::over_no_integrations(io.clone(), none, made()));
     }

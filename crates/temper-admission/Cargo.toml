@@ -11,13 +11,14 @@ name = "temper-admission"
 path = "src/bin/temper_admission.rs"
 
 [[bin]]
-name = "proof-gate"
-path = "src/bin/proof_gate.rs"
+name = "temper-mutants"
+path = "src/bin/temper_mutants.rs"
 
 [dependencies]
 temper-check = { path = "../temper-check" }
 temper-ir = { path = "../temper-ir" }
 temper-io = { path = "../temper-io" }
+temper-solvers = { path = "../temper-solvers" }
 temper-step = { path = "../temper-step" }
 
 [lints]

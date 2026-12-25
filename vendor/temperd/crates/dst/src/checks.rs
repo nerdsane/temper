@@ -4,9 +4,29 @@ use super::exec::SimActor;
 use super::{Cluster, Host};
 use temperd_execution::core::Probe as ExecutionProbe;
 use temperd_messaging::core::Probe as MessagingProbe;
+use temperd_ownership::LeaseState;
 use temperd_ownership::probe::Probe as OwnershipProbe;
 use temperd_storage::core::Probe as StorageProbe;
 use temperd_timers::core::Probe as TimersProbe;
+
+/// Where `ProbeBits` holds the timers core's probes.
+const TIMERS_BITS: usize = 3;
+/// A process first failed a run at the timers' entry limit in a step after which its node held its
+/// lease and admitted work.
+pub const ENTRY_LIMIT_HELD: &str =
+    "timers: a run failed at the entry limit while its node held its lease";
+/// A process first failed a run at the entry limit in a step after which its lease had lapsed, or
+/// it no longer admitted work, though it had not stopped.
+pub const ENTRY_LIMIT_NOT_HELD: &str =
+    "timers: a run failed at the entry limit off a held lease or while shutting down";
+
+/// The bit `Reached` sets for this timers probe.
+fn timers_bit(probe: TimersProbe) -> u64 {
+    TimersProbe::ALL
+        .iter()
+        .position(|p| *p == probe)
+        .map_or(0, |i| 1 << i)
+}
 
 /// Every code probe the cores can take: ownership's and storage's, and with `engine`,
 /// Execution's too. A sweep reports the ones no run took.
@@ -35,11 +55,23 @@ pub fn timer_probes() -> Vec<&'static str> {
 impl<A: SimActor> Cluster<A> {
     /// Add the code probes every core on every node has taken to `coverage`. A process takes a new
     /// probe rarely, and `coverage` only grows, so bits it has seen on a node add no name to it.
+    /// The first time a process takes the entry limit, it also says whether its node held its
+    /// lease and admitted work after that step. Bits stay set for the process's life, so a later
+    /// hit goes unseen, but a hit after the lease lapsed is never counted as held.
     pub(super) fn note_probes(&mut self) {
+        let entry_limit = timers_bit(TimersProbe::EntryLimit);
         for (node, host) in &self.nodes {
             let bits = host.probe_bits();
-            if self.probes_noted.get(node) != Some(&bits) {
+            let before = self.probes_noted.get(node).copied().unwrap_or_default();
+            if before != bits {
                 self.coverage.extend(host.probes());
+                if bits[TIMERS_BITS] & entry_limit != 0 && before[TIMERS_BITS] & entry_limit == 0 {
+                    self.coverage.insert(if host.holds_its_lease_and_admits() {
+                        ENTRY_LIMIT_HELD
+                    } else {
+                        ENTRY_LIMIT_NOT_HELD
+                    });
+                }
                 self.probes_noted.insert(*node, bits);
             }
         }
@@ -76,6 +108,15 @@ impl<A: SimActor> Host<A> {
             self.node.engine().map_or(0, |e| e.timers().probe_bits()),
             self.node.router().map_or(0, |r| r.messaging().probe_bits()),
         ]
+    }
+    /// This process's lease holds now, and its engine admits work: it is neither stopped nor
+    /// shutting down.
+    fn holds_its_lease_and_admits(&self) -> bool {
+        self.node.ownership().lease_state(self.now()) == LeaseState::Held
+            && self
+                .node
+                .engine()
+                .is_some_and(|e| e.execution().admitting())
     }
     /// The names of the code probes this process's cores have taken.
     pub(super) fn probes(&self) -> Vec<&'static str> {

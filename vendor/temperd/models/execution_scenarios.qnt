@@ -222,6 +222,27 @@ module execution_scenarios {
     .then(violates(loadedBounded))
   run ctlNoLoadingLimitTest = initMut("NO_LOADING_LIMIT").then(accept(1, true, false)).then(accept(4, true, false)).then(beginLoad(1)).then(beginLoad(2))
     .then(violates(loadingBounded))
+  // Actor 1 runs its activation hook, and actor 2's load still starts under a limit of one place.
+  run hookLeavesLoadRoomTest = init.then(accept(1, true, false)).then(beginLoad(1)).then(claimWon(1)).then(restored(1))
+    .then(accept(4, true, false)).then(beginLoad(2))
+    .then(all { x(1).stage == "building", x(2).stage == "claiming", safety, s' = s })
+  run ctlHookHoldsPlaceTest = initMut("HOOK_HOLDS_PLACE").then(accept(1, true, false)).then(beginLoad(1)).then(claimWon(1)).then(restored(1))
+    .then(accept(4, true, false)).then(violates(hookLeavesLoadRoom)).then(beginLoad(2).fail())
+  // A wake loads actor 2 with no message and it becomes ready.
+  run wakeLoadsTest = init.then(wake(2)).then(beginLoad(2)).then(claimWon(2)).then(restored(2)).then(built(2))
+    .then(all { x(2).stage == "ready", x(2).woke, not(witnessWakeLoaded), safety, s' = s })
+  // Actor 2's wake holds the one place wakes may take, so actor 3's wake waits, and actor 1's message still loads.
+  run wakeLeavesRoomTest = init.then(wake(2)).then(beginLoad(2)).then(claimWon(2)).then(restored(2)).then(wake(3))
+    .then(all { not(mayBegin(3)), s' = s }).then(accept(1, true, false)).then(beginLoad(1))
+    .then(all { x(1).stage == "claiming", x(2).stage == "building", x(3).stage == "waiting", safety, s' = s })
+  run ctlWakesTakeAllTest = initMut("WAKES_TAKE_ALL").then(wake(2)).then(beginLoad(2)).then(claimWon(2))
+    .then(restored(2)).then(wake(3)).then(beginLoad(3)).then(accept(1, true, false))
+    .then(violates(askedLoadHasRoom)).then(beginLoad(1).fail())
+  // Actor 2 was woken first, and actor 3's message loads before it.
+  run messagesLoadFirstTest = init.then(wake(2)).then(accept(5, true, false)).then(all { not(mayBegin(2)), s' = s })
+    .then(beginLoad(3)).then(all { x(3).stage == "claiming", x(2).stage == "waiting", safety, s' = s })
+  run ctlWakesGoFirstTest = initMut("WAKES_GO_FIRST").then(wake(2)).then(accept(5, true, false))
+    .then(violates(messagesLoadFirst)).then(beginLoad(2))
   run ctlRefuseRanMessageTest = readyMut("REFUSE_RAN_MESSAGE").then(startHandler(1)).then(leaseStop).then(rejoin)
     .then(violates(refusedNeverRan))
   run ctlRefuseRanRunsTwiceTest = readyMut("REFUSE_RAN_MESSAGE").then(startHandler(1)).then(leaseStop).then(rejoin)

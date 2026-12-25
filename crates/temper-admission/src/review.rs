@@ -1,11 +1,11 @@
-//! The stand-in reviewer (S-VERIFY-08's default, Sesh's decision 115): for temper-v2's own sample modules only, and named
+//! The stand-in reviewer (S-VERIFY-08's default, decision 115): for temper-v2's own sample modules only, and named
 //! as a stand-in in every verdict that holds its answer. It passes a module whose source is one of those samples, word for
 //! word, and gives no answer on anything else, so every other module is refused with the reviewer's silence, which is never
 //! stored, and an actual reviewer slots in at the same seam later and is asked afresh.
 //!
 //! On an operator's own machine it may also be handed a list of sources by their hashes, from a file outside every repo
 //! that admission's command line names, and it passes those too, each verdict naming it "stand-in reviewer, not a review"
-//! and the list by its digest (Sesh, decision 143, item 10). With no list it is what it was.
+//! and the list by its digest (decision 143, item 10). With no list it is what it was.
 
 use temper_check::checker::hash::sha256;
 use temper_check::gate::{ReviewAsk, Reviewer};

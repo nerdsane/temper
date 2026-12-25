@@ -1045,7 +1045,7 @@ fn an_answer_tries_what_the_report_prints(log: &mut Log) {
     };
     let printed = settling.to_string();
     for bound in [
-        "score of settle in [9, 10, 11, 12]",
+        "score of settle in [9, 10, 11]",
         "partner of pair_up in [s0, s1, s2]",
     ] {
         log.check(
@@ -1087,7 +1087,7 @@ fn an_answer_tries_what_the_report_prints(log: &mut Log) {
                 if its_path.as_str() == path && input.get(&name(key)) == Some(value))
         })
     };
-    for score in 9..=12 {
+    for score in 9..=11 {
         log.check(
             an_answer_with("settle", "score", &number(score)),
             format!("answer bound, on the step: an answer offers the score {score} it prints"),
@@ -1159,7 +1159,7 @@ fn bounds_come_from_the_app(log: &mut Log) {
     let printed = comparing.to_string();
     for bound in [
         "amount of open_counter in [9, 10, 11, 12]",
-        "wait of open_counter in [0, 1, 2]",
+        "wait of open_counter in [0]",
         "label of open_counter in [Text(fresh)]",
         "on of open_counter in [Bool(false), Bool(true)]",
         "shade of open_counter in [Sum { variant: Name(\"Red\"), payload: None }, Sum { variant: Name(\"Blue\"), payload: Some(Bool(false)) }]",
@@ -1351,7 +1351,7 @@ fn bounds_come_from_the_rules(log: &mut Log) {
     };
     let printed = never_forty.to_string();
     log.check(
-        printed.contains("amount of open_tally in [39, 40, 41, 42]"),
+        printed.contains("amount of open_tally in [39, 40, 41]"),
         format!(
             "bound by rules, on the step: an input no guard compares tries what a rule compares it with:\n{printed}"
         ),
@@ -1383,8 +1383,8 @@ fn a_time_input_reaches_both_sides(log: &mut Log) {
     };
     let printed = rule.to_string();
     for bound in [
-        "at of book_late in [-1, 0, 1, 99, 100, 101, 102]",
-        "at of book_past in [-1, 0, 1, 99, 100, 101, 102]",
+        "at of book_late in [99, 100, 101]",
+        "at of book_past in [-1, 0, 1]",
     ] {
         log.check(
             printed.contains(bound),

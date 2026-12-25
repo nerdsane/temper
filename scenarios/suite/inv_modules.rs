@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::inv_no_gap::view_starts_at;
-use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, checkpoints_and_waits};
 use super::unread::Unread;
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::integration::{Integration, Reach};
@@ -295,7 +295,7 @@ fn calling_hosts(seen: &dyn Sees, actor: &str) -> Vec<String> {
         .iter()
         .filter_map(|contract| match &contract.form {
             ModuleForm::Calling { destinations } => Some(destinations.iter().map(Name::as_str)),
-            ModuleForm::Pure | ModuleForm::Signing => None,
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => None,
         })
         .flatten()
         .collect();
@@ -370,7 +370,7 @@ impl History {
         let keys = if first == 0 {
             vec![]
         } else {
-            match seen.checkpoints(node, actor) {
+            match checkpoints_and_waits(seen, (node, actor)) {
                 Ok(keys) => keys.unwrap_or_default(),
                 Err(LogUnread::Poisoned(why)) => return Err(why),
                 Err(LogUnread::Failed(why)) => {

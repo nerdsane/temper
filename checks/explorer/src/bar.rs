@@ -472,7 +472,7 @@ use std::path::Path;
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState, Pick};
 use temper_check::explorer::bounds::instance_for;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::rule::RuleForm;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
@@ -537,7 +537,6 @@ fn ending_word(ending: &Ending<AppMove>) -> &'static str {
 pub fn app_rules(path: &str, most: u64) -> Result<(), String> {
     let at = Path::new(path);
     let text = std::fs::read_to_string(at).map_err(|e| format!("{path}: {e}"))?;
-    let text = generate_marked_part(&text).unwrap_or(text);
     let files = [BundleFile {
         path: at.display().to_string(),
         text,

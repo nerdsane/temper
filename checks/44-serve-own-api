@@ -51,6 +51,7 @@ mkdir -p "$work/data" "$work/secrets"
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
 # The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
 # no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.

@@ -57,7 +57,12 @@ fn found(bytes: &[u8]) -> Response {
 /// A new actor at this epoch: active, with TXID 1 being uploaded. Returns the PUT's ID.
 fn active(s: &mut Storage, a: &Activation) -> RequestId {
     let (id, _) = only_send(&s.step(AT, Event::Activate(a.clone())));
-    let installed = s.step(AT, Event::Completed(id, listed(&[], None)));
+    let mut installed = s.step(AT, Event::Completed(id, listed(&[], None)));
+    if a.epoch > 1 {
+        // The epoch before stored nothing, so every epoch is listed.
+        let (whole, _) = only_send(&installed);
+        installed = s.step(AT, Event::Completed(whole, listed(&[], None)));
+    }
     assert_eq!(
         installed,
         [Effect::Install {
@@ -91,12 +96,23 @@ fn settled(s: &mut Storage, a: &Activation) {
         [Effect::Durable {
             activation: a.clone(),
             txid: 1,
+            seq: 0,
         }]
     );
 }
 
+fn sends(effects: &[Effect]) -> Vec<(RequestId, Operation)> {
+    effects
+        .iter()
+        .map(|e| match e {
+            Effect::Send(Request { id, operation }) => (*id, operation.clone()),
+            other => panic!("expected only requests: {other:?}"),
+        })
+        .collect()
+}
+
 #[test]
-fn a_restore_lists_every_page_then_gets_each_chosen_object_in_order() {
+fn a_restore_lists_every_page_of_the_epoch_before_then_gets_the_chosen_objects_together() {
     let mut s = core();
     let a = activation(3);
     let name = |epoch, txid, snapshot| Name {
@@ -106,25 +122,38 @@ fn a_restore_lists_every_page_then_gets_each_chosen_object_in_order() {
     };
     let key = |n| object_key(A, n);
     let (first, op) = only_send(&s.step(AT, Event::Activate(a.clone())));
-    assert_eq!(op, Operation::list("actors/account-42/e", None));
+    assert_eq!(op, Operation::list("actors/account-42/e2/", None));
 
-    let page = [key(name(1, 1, true)), key(name(2, 1, true))];
+    let page = [key(name(2, 1, true))];
     let (second, op) = only_send(&s.step(AT, Event::Completed(first, listed(&page, Some("t")))));
-    assert_eq!(op, Operation::list("actors/account-42/e", Some("t".into())));
+    assert_eq!(
+        op,
+        Operation::list("actors/account-42/e2/", Some("t".into()))
+    );
 
     let page = [
         key(name(2, 2, false)),
         key(name(2, 3, true)),
         key(name(2, 4, false)),
     ];
-    let (get3, op) = only_send(&s.step(AT, Event::Completed(second, listed(&page, None))));
-    assert_eq!(op, Operation::get(key(name(2, 3, true))));
-    let (get4, op) = only_send(&s.step(AT, Event::Completed(get3, found(b"three"))));
-    assert_eq!(op, Operation::get(key(name(2, 4, false))));
+    let gets = sends(&s.step(AT, Event::Completed(second, listed(&page, None))));
+    let ops: Vec<_> = gets.iter().map(|(_, op)| op.clone()).collect();
+    assert_eq!(
+        ops,
+        [
+            Operation::get(key(name(2, 3, true))),
+            Operation::get(key(name(2, 4, false))),
+        ],
+        "both objects are asked for at once"
+    );
+    let [(get3, _), (get4, _)] = gets[..] else {
+        unreachable!()
+    };
+    assert_eq!(s.step(AT, Event::Completed(get4, found(b"four"))), []);
     assert!(!s.may_handle(&a), "no handler before the database is ready");
 
     assert_eq!(
-        s.step(AT, Event::Completed(get4, found(b"four"))),
+        s.step(AT, Event::Completed(get3, found(b"three"))),
         [Effect::Install {
             activation: a.clone(),
             plan: Some(Plan {
@@ -132,8 +161,36 @@ fn a_restore_lists_every_page_then_gets_each_chosen_object_in_order() {
                 objects: vec![name(2, 3, true), name(2, 4, false)],
             }),
             objects: vec![b"three".to_vec(), b"four".to_vec()],
-        }]
+        }],
+        "objects install in plan order whatever order they came back in"
     );
+}
+
+#[test]
+fn a_restore_whose_epoch_before_stored_nothing_lists_every_epoch() {
+    let mut s = core();
+    let a = activation(3);
+    let snapshot = object_key(
+        A,
+        Name {
+            epoch: 1,
+            txid: 1,
+            snapshot: true,
+        },
+    );
+    let (narrow, op) = only_send(&s.step(AT, Event::Activate(a.clone())));
+    assert_eq!(op, Operation::list("actors/account-42/e2/", None));
+    let (whole, op) = only_send(&s.step(AT, Event::Completed(narrow, listed(&[], None))));
+    assert_eq!(op, Operation::list("actors/account-42/e", None));
+    let (get, op) = only_send(&s.step(
+        AT,
+        Event::Completed(whole, listed(std::slice::from_ref(&snapshot), None)),
+    ));
+    assert_eq!(op, Operation::get(snapshot));
+    assert!(matches!(
+        s.step(AT, Event::Completed(get, found(b"one"))).as_slice(),
+        [Effect::Install { plan: Some(_), .. }]
+    ));
 }
 
 #[test]
@@ -507,29 +564,100 @@ fn closing_stops_handlers_and_reports_when_the_final_snapshot_is_stored() {
     let mut s = core();
     let a = activation(1);
     settled(&mut s, &a);
+    let effects = s.step(
+        AT,
+        Event::Built {
+            activation: a.clone(),
+            file: file(2, false, 1),
+        },
+    );
+    let (put, _) = only_send(&effects);
+    s.step(AT, Event::Completed(put, stored()));
     assert!(s.may_close(&a));
-    s.step(AT, Event::Closing(a.clone()));
+    assert_eq!(s.step(AT, Event::Closing(a.clone())), []);
     assert!(!s.may_handle(&a));
     assert!(!s.may_finish_closing(&a));
     let effects = s.step(
         AT,
         Event::Built {
             activation: a.clone(),
-            file: file(2, true, 0),
+            file: file(3, true, 1),
         },
     );
     let (put, op) = only_send(&effects);
-    assert_eq!(op.key(), "actors/account-42/e1/2.snapshot");
+    assert_eq!(op.key(), "actors/account-42/e1/3.snapshot");
     assert_eq!(
         s.step(AT, Event::Completed(put, stored())),
         [
             Effect::Durable {
                 activation: a.clone(),
-                txid: 2,
+                txid: 3,
+                seq: 1,
             },
             Effect::FinalStored(a.clone()),
         ]
     );
+    assert!(s.may_finish_closing(&a));
+}
+
+#[test]
+fn closing_on_a_stored_snapshot_of_every_commit_stores_no_other() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert_eq!(
+        s.step(AT, Event::Closing(a.clone())),
+        [Effect::FinalStored(a.clone())]
+    );
+    assert!(!s.may_handle(&a));
+    assert!(s.may_finish_closing(&a));
+}
+
+#[test]
+fn closing_before_the_database_is_installed_reports_no_final_snapshot() {
+    let a = activation(2);
+    let key = object_key(
+        A,
+        Name {
+            epoch: 1,
+            txid: 1,
+            snapshot: true,
+        },
+    );
+
+    let mut listing = core();
+    listing.step(AT, Event::Activate(a.clone()));
+    assert_eq!(listing.step(AT, Event::Closing(a.clone())), []);
+    assert!(!listing.may_finish_closing(&a));
+
+    let mut fetching = core();
+    let (list, _) = only_send(&fetching.step(AT, Event::Activate(a.clone())));
+    only_send(&fetching.step(AT, Event::Completed(list, listed(&[key], None))));
+    assert_eq!(fetching.step(AT, Event::Closing(a.clone())), []);
+    assert!(!fetching.may_finish_closing(&a));
+
+    let mut installing = core();
+    let (narrow, _) = only_send(&installing.step(AT, Event::Activate(a.clone())));
+    let (list, _) = only_send(&installing.step(AT, Event::Completed(narrow, listed(&[], None))));
+    let effects = installing.step(AT, Event::Completed(list, listed(&[], None)));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Install { .. }]),
+        "{effects:?}"
+    );
+    assert_eq!(installing.step(AT, Event::Closing(a.clone())), []);
+    assert!(!installing.may_finish_closing(&a));
+}
+
+#[test]
+fn a_second_closing_reports_no_second_final_snapshot() {
+    let mut s = core();
+    let a = activation(1);
+    settled(&mut s, &a);
+    assert_eq!(
+        s.step(AT, Event::Closing(a.clone())),
+        [Effect::FinalStored(a.clone())]
+    );
+    assert_eq!(s.step(AT, Event::Closing(a.clone())), []);
     assert!(s.may_finish_closing(&a));
 }
 
@@ -561,5 +689,50 @@ fn discarding_forgets_the_requests_of_that_actor() {
     let put = active(&mut s, &a);
     s.step(AT, Event::Discard(A.into()));
     assert_eq!(s.step(AT, Event::Completed(put, stored())), []);
+    assert_eq!(s.next_wakeup_ms(AT), None);
+}
+
+/// A holder at a later epoch deletes no file of the epochs below it, nor lists them to: until a durable copy holds what
+/// they hold, they are the only copy of the history its checkpoints took out (S-LOG-10; online pruning, 8979ee96c, is
+/// held back). Its first file, a change file, a snapshot and another change file asks the bucket for uploads alone.
+#[test]
+fn a_holder_above_old_epochs_deletes_none_of_their_files() {
+    let mut s = core();
+    let a = activation(5);
+    let first = active(&mut s, &a);
+    let mut effects = s.step(AT, Event::Completed(first, stored()));
+    for (txid, snapshot) in [(2, false), (3, true), (4, false)] {
+        let built = Event::Built {
+            activation: a.clone(),
+            file: file(txid, snapshot, txid),
+        };
+        let mut step = s.step(AT, built);
+        loop {
+            let put = step.iter().find_map(|effect| match effect {
+                Effect::Send(Request {
+                    id,
+                    operation: Operation::Put { .. },
+                }) => Some(*id),
+                _ => None,
+            });
+            effects.append(&mut step);
+            let Some(put) = put else { break };
+            step = s.step(AT, Event::Completed(put, stored()));
+        }
+    }
+    let asked: Vec<&Operation> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(Request { operation, .. }) => Some(operation),
+            _ => None,
+        })
+        .collect();
+    assert!(!asked.is_empty(), "the files after the first are uploaded");
+    assert!(
+        asked
+            .iter()
+            .all(|operation| matches!(operation, Operation::Put { .. })),
+        "uploads alone, no listing and no delete: {asked:?}"
+    );
     assert_eq!(s.next_wakeup_ms(AT), None);
 }

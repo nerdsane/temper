@@ -50,7 +50,10 @@
 //! a later look is another to look for; one first told at a later look is looked for in every ask read before. Each
 //! node's log of an actor keeps the rows a look read, each with the commit it reads as, the first platform log of another
 //! tenant it read, and each tenant kept that it names; a later look that reads those same rows first reads only the rows
-//! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
+//! past them, and one that reads them with the rows before a checkpoint taken out (S-LOG-10) keeps those it read before
+//! (`walk_goes_on`), so a message or a copy's source the trim took out still counts; any other change reads the rows
+//! again from the first.
+//! What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
 //! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
 //! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision
@@ -74,7 +77,10 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{
+    Broken, Heard, HeardSoFar, Invariant, Observed, Seen, Sees, Snapshot, SpecId, checkpoints_of, decoded_row,
+    log_position, walk_goes_on,
+};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -191,10 +197,15 @@ fn source_of(copy: &WrittenRecord) -> Option<(String, u64)> {
 /// commit/index.rs `word::PLACE`, facts.rs `Fact::IndexPlace`).
 const INDEX_PLACE: &str = "index_place";
 
-/// The actor an index's own entry says where its files stood (temper-kernel commit/index.rs `stored_at_entry`): an
-/// `index_place` fact whose id is the actor's name, which its `actor` field holds.
+/// The kernel's word for the fact an index's commit says it has seen all of an actor of its app by, one with no row of
+/// the index's record type (temper-kernel commit/index.rs `word::REACHED`, facts.rs `Fact::IndexReached`).
+const INDEX_REACHED: &str = "index_reached";
+
+/// The actor an index's own entry names (temper-kernel commit/index.rs `stored_at_entry`, `reached_entry`): an
+/// `index_place` fact saying where its files stood, or an `index_reached` fact saying the index has seen all of it,
+/// each with the actor's name as its id and in its `actor` field.
 fn stored_at_of(entry: &WrittenRecord) -> Option<String> {
-    if entry.record.as_str() != INDEX_PLACE {
+    if entry.record.as_str() != INDEX_PLACE && entry.record.as_str() != INDEX_REACHED {
         return None;
     }
     let Value::Text(actor) = entry.fields.get(&Name::parse("actor").ok()?)? else {
@@ -362,21 +373,31 @@ impl Carried {
         }
     }
 
-    /// This node's log of this actor as its rows read now: those that begin as the rows kept for it did are taken as kept,
-    /// and each after them is decoded and read for the tenants it names; the first that does not decode is `Err`.
-    fn read(&mut self, (node, actor): (u64, &str), rows: &[temper_kernel::Row]) -> Result<(), String> {
+    /// This node's log of this actor as its rows read now. Where the walk of the rows kept for it goes on
+    /// (`walk_goes_on`: the rows now overlap those kept, each byte for byte, or start just past them, at a checkpoint
+    /// at their first, as a node serves its log once it took out the rows before its checkpoint, S-LOG-10), the rows
+    /// kept up to the first one new stand, those before the rows' first among them, so a message or a copy's source a
+    /// trim took out still counts; anything else starts again from the rows now. Each new row is decoded and read for
+    /// the tenants it names; the first that does not decode is `Err`.
+    fn read(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: &[temper_kernel::Row]) -> Result<(), String> {
         let own = self.tenant_of(actor);
         let mut kept = self
             .logs
             .get_mut(&node)
             .and_then(|of_node| of_node.remove(actor))
             .unwrap_or_default();
-        let same = kept
-            .iter()
-            .zip(rows)
-            .take_while(|(kept, row)| kept.row == **row)
-            .count();
-        kept.truncate(same);
+        let first = || rows.first().and_then(|(_, row)| CommitRecord::from_row(row).ok());
+        let goes_on = walk_goes_on(
+            (&kept, rows),
+            (
+                |kept: &RowRead| Some(kept.commit.position),
+                |(key, _): &temper_kernel::Row| log_position(key),
+            ),
+            |kept, row| kept.row == *row,
+            || checkpoints_of(seen, (node, actor), first().as_ref()),
+        );
+        let (stand, same) = goes_on.unwrap_or((0, 0));
+        kept.truncate(stand);
         for row in rows.iter().skip(same) {
             let commit = decoded_row(node, actor, &row.1)?;
             let crossed_read = own.and_then(|own| {
@@ -403,7 +424,7 @@ impl Carried {
     /// Each tenant told (by its place) that this commit of an app's index may name: of each copy it writes, what the
     /// rows kept of its source name, on any node, up to the source's position (`source_of`), a copy holding its record
     /// as its source's commits to that position left it; and of each of its own entries saying where an actor's files
-    /// stood (`stored_at_of`), what that actor's name names, a name the runtime gave it under this app's scope, as a
+    /// stood or that it has seen all of that actor (`stored_at_of`), what that actor's name names, a name the runtime gave it under this app's scope, as a
     /// request may have named it (a desk named by another tenant's whole runtime name, at the S-TENANT-07 reach).
     fn copied_into(&self, app: &str, commit: &CommitRecord) -> BTreeSet<usize> {
         // An index names an actor as the actor named itself in the rows it answered, within its app (`Runner-r0`, seen
@@ -460,7 +481,7 @@ impl NoTenantCrossed {
         };
         let mut logs = vec![];
         for (node, actor, rows) in read.map_err(|why| self.broken(why))? {
-            kept.read((node, &actor), &rows).map_err(|why| self.broken(why))?;
+            kept.read(seen, (node, &actor), &rows).map_err(|why| self.broken(why))?;
             logs.push((node, actor));
         }
         Ok(logs)

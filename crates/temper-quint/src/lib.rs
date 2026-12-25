@@ -6,7 +6,6 @@ extern crate alloc;
 pub mod builtins;
 pub mod closed;
 pub mod forms;
-pub mod generate;
 pub mod library;
 pub mod lower;
 pub mod lower_app;
@@ -18,19 +17,22 @@ pub mod types;
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use temper_quint_parser::{DeclarationKind, Definition, Location, Spec, parse};
+use temper_quint_parser::{DeclarationKind, Definition, Location, Span, Spec, parse};
 
 pub use lower_app::{SpecRead, TemplateUse};
 pub use program::{Program, Source};
-pub use refusal::{Reason, Refusal, TypeWord};
+pub use refusal::{LocatedLine, Reason, Refusal, TypeWord, locate_in_spec};
 
 use crate::forms::record_of;
-use crate::generate::{first_difference, generated_part, marked_part, with_generated_parts};
 use crate::lower_app::lower_spec;
 use crate::typecheck::typecheck;
 
 pub const BUILTIN_MODULE: &str = "temper_builtins";
+
+pub const GENERATED_BEGIN: &str = "// temper:generated begin";
+pub const GENERATED_END: &str = "// temper:generated end";
 
 pub fn builtin_tree() -> Result<Spec<'static>, Refusal> {
     Ok(parse(builtins::SIGNATURES)?)
@@ -53,9 +55,8 @@ fn index_with_library<'a>(
     library_spec: &'a Spec<'a>,
     file_spec: &'a Spec<'a>,
     text: &'a str,
+    is_builtin: &dyn Fn(&str) -> bool,
 ) -> Result<Program<'a>, Refusal> {
-    let names = builtin_names(builtin_spec);
-    let is_builtin = |name: &str| names.contains(name) || builtins::is_builtin_form(name);
     let sources = [
         Source {
             text: builtins::SIGNATURES,
@@ -73,15 +74,62 @@ fn index_with_library<'a>(
             is_library: false,
         },
     ];
-    Program::index(&sources, &is_builtin)
+    Program::index(&sources, is_builtin)
 }
 
-pub fn write_generated(text: &str) -> Result<String, Refusal> {
-    let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
-    let file_spec = parse(text)?;
-    let program = index_with_library(&builtin_spec, &library_spec, &file_spec, text)?;
-    must_have_a_record(&program)?;
-    with_generated_parts(text, &program)
+/// Blanks any legacy `// temper:generated begin ... // temper:generated end` blocks in `text`
+/// (replacing every non-`\n` byte inside each block with an ASCII space so all authored byte
+/// offsets, lines, and columns are preserved identically). Returns `Ok(None)` when `text`
+/// contains no markers at all, or `Err(MarkerMisplaced)` if markers are nested or unbalanced.
+pub fn strip_generated_blocks(text: &str) -> Result<Option<String>, Refusal> {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0_usize;
+    let mut begin: Option<usize> = None;
+    for line in text.split_inclusive('\n') {
+        let stripped = line.trim();
+        if stripped == GENERATED_BEGIN {
+            if begin.is_some() {
+                return Err(Refusal::plain(
+                    text,
+                    Span { start: at, end: at },
+                    Reason::MarkerMisplaced,
+                ));
+            }
+            begin = Some(at);
+        } else if stripped == GENERATED_END {
+            let Some(start) = begin.take() else {
+                return Err(Refusal::plain(
+                    text,
+                    Span { start: at, end: at },
+                    Reason::MarkerMisplaced,
+                ));
+            };
+            ranges.push((start, at.saturating_add(line.len())));
+        }
+        at = at.saturating_add(line.len());
+    }
+    if let Some(start) = begin {
+        return Err(Refusal::plain(
+            text,
+            Span { start, end: start },
+            Reason::MarkerMisplaced,
+        ));
+    }
+    if ranges.is_empty() {
+        return Ok(None);
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    for (start, end) in ranges {
+        if let Some(slice) = bytes.get_mut(start..end) {
+            for byte in slice {
+                if *byte != b'\n' {
+                    *byte = b' ';
+                }
+            }
+        }
+    }
+    let cleaned = String::from_utf8(bytes).unwrap_or_else(|_| String::from(text));
+    Ok(Some(cleaned))
 }
 
 fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
@@ -100,34 +148,23 @@ fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
 }
 
 pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
+    let stripped = strip_generated_blocks(text)?;
+    let source = stripped.as_deref().unwrap_or(text);
     let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
-    let file_spec = parse(text)?;
-    let program = index_with_library(&builtin_spec, &library_spec, &file_spec, text)?;
+    let file_spec = parse(source)?;
+    let names = builtin_names(&builtin_spec);
+    let is_builtin = |name: &str| names.contains(name) || builtins::is_builtin_form(name);
+    let mut program = index_with_library(&builtin_spec, &library_spec, &file_spec, source, &is_builtin)?;
     let builtins_at = program.module_named(BUILTIN_MODULE).unwrap_or_default();
 
-    let authored = |index: usize| program.module(index).is_some_and(|module| !module.is_library);
-    for (index, module) in program.modules.iter().enumerate().filter(|(index, _)| authored(*index)) {
-        let marked = marked_part(text, module.module.span)?;
-        shape::check_module(&program, index, marked)?;
-    }
-    for (index, module) in program.modules.iter().enumerate().filter(|(index, _)| authored(*index)) {
-        let Some(marked) = marked_part(text, module.module.span)? else {
-            return Err(Refusal::at(
-                text,
-                module.module.span,
-                Reason::GeneratedPartMissing,
-                module.name,
-            ));
-        };
-        let expected = generated_part(&program, index)?;
-        if text.get(marked.start..marked.end) != Some(expected.as_str()) {
-            return Err(Refusal {
-                location: first_difference(text, marked, &expected),
-                reason: Reason::GeneratedPartDiffers,
-                naming: temper_ir::values::Name::parse(module.name).ok(),
-            });
+    program.index_tables();
+    for index in 0..program.modules.len() {
+        if program.module(index).is_some_and(|module| !module.is_library) {
+            shape::check_module(&program, index)?;
         }
     }
+    program.synthesize_records(&is_builtin)?;
+    let authored = |index: usize| program.module(index).is_some_and(|module| !module.is_library);
     let typed = typecheck(&program, builtins_at, true);
     if let Some(refusal) = typed.first_refusal(authored) {
         return Err(refusal);

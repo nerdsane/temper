@@ -107,9 +107,9 @@ module thing_record {
     nondet id = oneOf(wrapper_ids)
     any {
       { nondet k_note = oneOf(Set("a", "b")) do_open(id, { note: k_note, }, c) },
-      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1)) do_set_one(id, { key: k_key, n: k_n, }, c) },
-      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1)) do_add_one(id, { key: k_key, n: k_n, }, c) },
-      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1)) do_either(id, { key: k_key, n: k_n, }, c) },
+      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1, 2)) do_set_one(id, { key: k_key, n: k_n, }, c) },
+      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1, 2)) do_add_one(id, { key: k_key, n: k_n, }, c) },
+      { nondet k_key = oneOf(Set("a", "b")) nondet k_n = oneOf(Set(0, 1, 2)) do_either(id, { key: k_key, n: k_n, }, c) },
     }
   }
   // temper:generated end

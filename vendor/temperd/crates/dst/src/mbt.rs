@@ -213,9 +213,13 @@ impl Cluster {
             "fenced" => equal("fenced replica", self.view(n, ACTOR), None),
             "handoff" => {
                 // The model's handoff requires a stored history. Real storage also
-                // stores a final snapshot, which adds nothing to it, before letting go.
+                // stores a final snapshot, which adds nothing to it, before letting go,
+                // unless its newest file already is one.
                 self.step(Step::Close(n, ACTOR.into()))?;
-                self.exchange(self.file_put(n)?)?;
+                let host = self.nodes.get(&n).ok_or("node not booted")?;
+                if !host.node.status(ACTOR).final_stored {
+                    self.exchange(self.file_put(n)?)?;
+                }
                 self.step(Step::Handoff(n, ACTOR.into()))?;
                 self.exchange(self.wire(n, &owner, true)?)
             }

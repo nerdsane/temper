@@ -4,7 +4,9 @@
 use crate::Entry;
 
 mod deliveries;
+mod middleware;
 mod optional;
+mod vault;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -22,5 +24,21 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_absent_optional_part_is_none",
         run: optional::an_absent_optional_part_is_none,
+    },
+    Entry {
+        name: "an_apps_description_names_its_vault_handles",
+        run: vault::an_apps_description_names_its_vault_handles,
+    },
+    Entry {
+        name: "a_stripe_delivery_verifies_and_moves",
+        run: middleware::a_stripe_delivery_verifies_and_moves,
+    },
+    Entry {
+        name: "a_svix_delivery_verifies_across_key_rotation",
+        run: middleware::a_svix_delivery_verifies_across_key_rotation,
+    },
+    Entry {
+        name: "a_verifying_middleware_keeps_secrets_and_fails_closed",
+        run: middleware::a_verifying_middleware_keeps_secrets_and_fails_closed,
     },
 ];

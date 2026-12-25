@@ -6,7 +6,7 @@
 # POST /tenants/{tenant}/apps/{app}/vault/{handle}, taking the person route's headers and raw body. The app's maker first
 # deploys a bundle whose policy permits a person to write its keys (S-POLICY-09). On that route the platform's write of an
 # app key takes its version by compare-and-set and its sealed value is on the store at that version; a write against an
-# old version is refused; a person's write of the same key on the person route then takes a version of its own, which
+# old version is refused naming the version the key holds, and written again at that version takes the next; a person's write of the same key on the person route then takes a version of its own, which
 # shows the bundle served and its policy permitting her, so that what refuses her on the platform's route next is that
 # route and not the policy; the platform is still kept out of the person's route; and the value is in no file the run
 # left and no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the
@@ -51,6 +51,7 @@ mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/n
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf"
     openssl rand -hex 32 >"$keys/root")
 read -r ox oy < <($token key "$keys/operator.pem")
@@ -169,6 +170,15 @@ listed | grep -q "/app/api_token/$version$" || wrong "the platform's write's sea
 call platform "$platform_route" "$work/out/value" "x-temper-vault-version: 0"
 expect 409 "the platform's write that compares against an old version"
 [ "$(said code)" = stale_version ] || wrong "a write against an old version is $(said code), and the route's stale_version"
+# The refusal names the version the key holds, so a writer that guessed wrong writes again at it and is done: a key's
+# every rewrite after its first (a rotation, a new sign-in) is such a guess for a writer that keeps no version.
+current=$(sed -n 's/.*"current":\([0-9]*\).*/\1/p' "$work/out/said")
+[ "$current" = "$version" ] || wrong "a write against an old version names the key's version as '$current', and it is $version: $(cut -c1-200 "$work/out/said")"
+call platform "$platform_route" "$work/out/value" "x-temper-vault-version: $current"
+expect 200 "the platform's write again at the version its refusal named"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+[ -n "$version" ] && [ "$version" -gt "$current" ] || wrong "the write again says version '$version', past $current: $(cut -c1-200 "$work/out/said")"
+listed | grep -q "/app/api_token/$version$" || wrong "the write again's sealed value is not on the store at its version"
 # Ann writes the same key on the person route at the platform's version. An app that serves no bundle refuses her there by
 # its policy, with the same 403 not_allowed the platform's route gives a person, so her 200 shows the bundle served and
 # its policy permitting her, and that the two routes write one key under one compare-and-set.

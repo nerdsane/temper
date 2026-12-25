@@ -1,4 +1,4 @@
-//! How a scenario's world asks a node, as a client does (Sesh, decision 164 (h)).
+//! How a scenario's world asks a node, as a client does (decision 164 (h)).
 //!
 //! [`Tries`] are one caller's tries of one request under its key at a node's front, taken a turn at a time by whoever
 //! drives the run, so several callers' tries go on at once and none of them owns the run while it waits. A first try

@@ -1,18 +1,19 @@
 check: 49-ir-vocabulary
-line: a whole, sound app was refused: LoaderRefusal { kind: Action, within: Name("kernel_commit"), problem: DeclaresKernelName
-why: S-IR-04: every app the loader reads comes to declare a move called kernel_commit, what the log says of a commit the kernel makes on its own, so an app's move could read as the kernel's. The loader must refuse it, and the whole fixture app stops loading. Sesh, 8 November: "yes to scope handles and kernel names". The agent who wrote this plant also wrote the list and the refusal it tests.
+line: a whole, sound app was refused: LoaderRefusal { kind: Record, within: Name("Order"), problem: FieldTakesKernelName
+why: S-IR-04: every app the loader reads comes to declare a record field called kernel_commit, which collides with FED_FROM on index copies, so the loader must refuse it and the whole fixture app stops loading.
 
-diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
-index d9f5a7312..b9d4b024c 100644
---- a/crates/temper-check/src/loader_checks.rs
-+++ b/crates/temper-check/src/loader_checks.rs
-@@ -123,6 +123,11 @@ impl Problem {
+diff --git a/crates/temper-load/src/loader_checks.rs b/crates/temper-load/src/loader_checks.rs
+--- a/crates/temper-load/src/loader_checks.rs
++++ b/crates/temper-load/src/loader_checks.rs
+@@ -171,6 +171,13 @@ impl Problem {
  }
  
  pub fn check_app(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
 +    let mut app = app.clone();
-+    if let (Some(first), Ok(name)) = (app.actions.first().cloned(), Name::parse("kernel_commit")) {
-+        app.actions.push(Action { name, ..first });
++    if let (Some(record), Ok(name)) = (app.records.first_mut(), Name::parse("kernel_commit"))
++        && let Some(first) = record.fields.first().cloned()
++    {
++        record.fields.push(Field { name, ..first });
 +    }
 +    let app = &app;
      for kind in KINDS {

@@ -22,7 +22,7 @@ role `owner` (position 1). Each node has adopted both, as the model's nodes star
 are the same.
 
 At each step the two must agree on whether a change was written or refused, and at what position. Then they must agree on
-who holds which role (`grants_in`) and which decisions wait (`pending_decisions`). On each node they must agree on:
+who holds which role (`grants_held`) and which decisions wait (`pending_decisions`). On each node they must agree on:
 - what each read on its way back saw;
 - what position it adopted;
 - who holds which role under the grants it decides under (`AdoptedGrants::authority_at`).
@@ -101,6 +101,6 @@ The rest of grants-held stands on code that isn't on `main`, or on more than one
 Two moves are left out where the model and the code differ and SPEC says neither:
 
 - **A giving of what its holder already holds**, by a caller the version permits. The model's authorizer refuses it as no change.
-  The code writes a second row, and `grants_in` reads the same holders from it. A take removes both rows.
+  The code writes a second row, and `grants_held` reads the same holders from it. A take removes both rows.
 - **A role given to a guest.** The model's guest holds a link and nothing else, and the kernel has no guest: one is a person
   (S-POLICY-11's default).

@@ -25,7 +25,8 @@ use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_step::Planned;
 
 use crate::MachineError;
-use crate::commit::CommitRecord;
+use crate::caller::CauseStanding;
+use crate::commit::{CheckpointForm, CommitRecord};
 use crate::effects::{effect_key_text, effect_step_key};
 use crate::log::{
     Reader, feed, malformed, put_bytes, put_count, put_list, put_option, put_text, read_follow_on, read_value, write,
@@ -745,13 +746,22 @@ pub(crate) struct WaitingCall {
     pub(crate) input: Value,
     pub(crate) paths: ModulePaths,
     pub(crate) principal: Principal,
+    /// Whether the asking commit's cause may change an app itself, which the move its outcome makes carries.
+    pub(crate) standing: CauseStanding,
     pub(crate) trace_context: Vec<u8>,
     /// The position of the commit that asks it.
     pub(crate) position: u64,
     /// The time of that commit, or of the outcome before it, from when its wake-up counts.
-    moved_at: u64,
+    pub(crate) moved_at: u64,
     /// For a calling module's run, each egress call its journal holds, by place.
     pub(crate) egress: Vec<EgressPlace>,
+}
+
+impl WaitingCall {
+    /// When this call's actor wakes behind it if nothing else moves it on.
+    pub(crate) fn wake_at(&self) -> u64 {
+        self.moved_at.saturating_add(EFFECT_WAKE_AFTER.value().0)
+    }
 }
 
 /// What a run's journal holds of one egress call: its request's digest, and its reply once it ended.
@@ -761,7 +771,8 @@ pub(crate) struct EgressPlace {
     pub(crate) reply: Option<EgressReply>,
 }
 
-/// The calls of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.
+/// The calls of a log with no outcome yet, in the order their commits ask them. Of each record, only the first
+/// (when no earlier effect of that record waits ahead of it) is in flight, so a record's held run delays only its own.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CallsSoFar {
     waiting: Vec<WaitingCall>,
@@ -788,12 +799,14 @@ impl CallsSoFar {
             put_list(&one.egress, out, |place, out| {
                 put_bytes(&place.digest, out)?;
                 put_option(place.reply.as_ref(), out, |reply, out| reply.put(out))
-            })
+            })?;
+            one.standing.put(out)
         })
     }
 
-    /// Reads the form [`Self::put`] writes.
-    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    /// Reads the form [`Self::put`] writes, or the one a checkpoint of the form before wrote, which ends each without
+    /// its cause's standing: that cause reads as one that may not change apps.
+    pub(crate) fn read(reader: &mut Reader<'_>, form: CheckpointForm) -> Result<Self, InputError> {
         let waiting = reader.many(|reader| {
             let asked = AskedModule {
                 key: reader.text()?,
@@ -822,6 +835,10 @@ impl CallsSoFar {
                         reply: reader.optional(EgressReply::read)?,
                     })
                 })?,
+                standing: match form {
+                    CheckpointForm::Ours => CauseStanding::read(reader)?,
+                    CheckpointForm::Before => CauseStanding::MayNot,
+                },
             })
         })?;
         Ok(Self { waiting })
@@ -829,27 +846,35 @@ impl CallsSoFar {
 }
 
 impl CallsSoFar {
-    /// The call in flight, or next to go.
-    pub(crate) fn first(&self) -> Option<&WaitingCall> {
-        self.waiting.first()
+    /// Some call waits.
+    pub(crate) fn waits(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
-    /// The call this key names, while it is the one in flight.
-    pub(crate) fn in_flight(&self, key: &str) -> Option<&WaitingCall> {
-        self.first().filter(|call| call.asked.key == key)
+    /// Each record's first waiting call, in log order.
+    pub(crate) fn firsts(&self) -> impl Iterator<Item = &WaitingCall> {
+        self.waiting.iter().enumerate().filter_map(|(place, call)| {
+            let before = self.waiting.get(..place).unwrap_or_default();
+            let ahead = before.iter().any(|one| one.asked.record == call.asked.record);
+            (!ahead).then_some(call)
+        })
     }
 
-    /// When the actor wakes behind these, if any waits, so a holder that stops leaves something for a takeover to see.
-    pub(crate) fn wake_at(&self) -> Option<u64> {
-        self.first()
-            .map(|call| call.moved_at.saturating_add(EFFECT_WAKE_AFTER.value().0))
+    /// The first waiting call of this record, if any.
+    pub(crate) fn first_of_mut(&mut self, record: &OpaqueId) -> Option<&mut WaitingCall> {
+        self.waiting.iter_mut().find(|one| one.asked.record == *record)
     }
 
-    /// Folds in what one commit, at this time, asks and journals.
-    pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
+    /// Folds in what one commit, at this time, asks and journals, and returns each record whose call ended.
+    pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) -> Vec<OpaqueId> {
         // A move writes its own record first, so what asks a call wrote one.
         if let Some(own) = commit.written.first() {
-            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            let asker = (
+                &commit.principal,
+                commit.standing,
+                commit.trace_context.as_slice(),
+                &own.record,
+            );
             self.asked_now(
                 &commit.asked_modules,
                 &commit.follow_ons,
@@ -857,8 +882,9 @@ impl CallsSoFar {
                 (commit.position, time),
             );
         }
-        self.journal(&commit.module_journal, time);
+        let ended = self.journal(&commit.module_journal);
         self.egress_calls(&commit.egress_journal, time);
+        ended
     }
 
     /// Folds in what a commit at this time journals of a run's egress calls. A start goes at the next place and an end at a
@@ -891,14 +917,15 @@ impl CallsSoFar {
         }
     }
 
-    /// Folds in these entries of a commit at this time. Each ends its call, and what comes next starts its wait now.
-    pub(crate) fn journal(&mut self, entries: &[ModuleEntry], time: u64) {
+    /// Folds in these entries of a commit. Each ends its call and returns its record so its next work starts its wait.
+    pub(crate) fn journal(&mut self, entries: &[ModuleEntry]) -> Vec<OpaqueId> {
+        let mut ended = Vec::new();
         for entry in entries {
-            self.waiting.retain(|one| one.asked.key != entry.key);
-            if let Some(next) = self.waiting.first_mut() {
-                next.moved_at = time;
+            if let Some(place) = self.waiting.iter().position(|one| one.asked.key == entry.key) {
+                ended.push(self.waiting.remove(place).asked.record);
             }
         }
+        ended
     }
 
     /// Folds in the calls a move at this position and time asks, each the module call at its turn among the follow-ons.
@@ -906,7 +933,7 @@ impl CallsSoFar {
         &mut self,
         asked: &[AskedModule],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context, set): (&Principal, &[u8], &Name),
+        (principal, standing, trace_context, set): (&Principal, CauseStanding, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -930,6 +957,7 @@ impl CallsSoFar {
                 input: input.clone(),
                 paths: paths.clone(),
                 principal: principal.clone(),
+                standing,
                 trace_context: trace_context.to_vec(),
                 position,
                 moved_at: time,

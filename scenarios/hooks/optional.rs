@@ -77,8 +77,8 @@ fn noted() -> Result<Loaded, String> {
              or_else(i.tag, \"{UNTAGGED}\") }},\n    follow: [],\n  }}\n  {POKE}"
         );
         let route = format!(
-            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
-             key: \"{HANDLE}\",\n      header: \"x-hook-token\",\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
+            "{INTEGRATIONS}\n    Route({{\n      name: \"noted\",\n      path: \"/noted\",\n      middleware: \"token_verify\",\n      \
+             params: [{{ name: \"header\", value: \"x-hook-token\" }}],\n      keys: [\"{HANDLE}\"],\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
              id: FromBody(\"/id\"), inputs: [{{ field: \"label\", part: FromBody(\"/label\") }}, {{ field: \"tag\", \
              part: FromBody(\"/tag\") }}] }}],\n    }}),"
         );

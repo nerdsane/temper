@@ -14,13 +14,14 @@ mod with_authorizer;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::limits::message_ends_unknown_after;
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -49,6 +50,10 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -105,8 +110,7 @@ fn name(text: &str) -> Result<Name, Stopped> {
 }
 
 fn loaded(text: &str) -> Result<App, Stopped> {
-    let written =
-        generate_marked_part(text).map_err(|why| Stopped(format!("the generator refused chain.qnt: {why:?}")))?;
+    let written = text.to_string();
     let files = [BundleFile {
         path: "chain.qnt".to_string(),
         text: written,
@@ -158,6 +162,9 @@ impl Actor {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let reply = MoveReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut self.seam)?)?;
         Ok((reply, self.commits_since(&before)?))

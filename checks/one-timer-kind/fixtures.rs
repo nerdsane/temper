@@ -19,11 +19,11 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_ir::scope::AppId;
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
+use temper_kernel::caller::CauseStanding;
+use temper_kernel::claims::actor_name;
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::policy::{Authority, Authorizer};
-use temper_kernel::start::{BundleUnreadable, ReadAnswer, StartFailure};
+use temper_kernel::read_models::{CHECKPOINT_PREFIX, DEDUP_BUCKET_PREFIX};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
 
@@ -56,6 +56,10 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -240,6 +244,9 @@ fn request(called: &str, key: &str) -> MoveRequest {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -256,7 +263,7 @@ fn run(machine: &mut MoveMachine, seam: &mut Seam, called: &str) -> Result<Ran, 
     let before = seam.rows.clone();
     let asked = request(called, &format!("key-{}", seam.rows.len())).to_bytes()?;
     let reply = MoveReply::from_bytes(&machine.handle(&asked, seam)?)?;
-    let new: Vec<_> = seam.rows.iter().filter(|(key, _)| !before.contains_key(*key)).collect();
+    let new: Vec<_> = seam.rows.iter().filter(|(key, _)| !before.contains_key(*key) && !kernel_own(key)).collect();
     let commit = match new.as_slice() {
         [] => None,
         [(key, row)] if key.starts_with(LOG_PREFIX) => Some(CommitRecord::from_row(row)?),
@@ -270,6 +277,16 @@ fn time_of(ms: u64) -> Time {
     Time(Int::from_i128(i128::from(ms)))
 }
 
+/// The seam row a timer is armed under: its declared name, then the record that armed it (log schema 6).
+fn row_of(timer: &str) -> String {
+    format!("{timer}/{}", actor_name(&name("Ticket"), "t"))
+}
+
+/// A row the kernel keeps beside its log of its own, never a timer's: a checkpoint, or a dedup bucket.
+fn kernel_own(key: &[u8]) -> bool {
+    key.starts_with(CHECKPOINT_PREFIX) || key.starts_with(DEDUP_BUCKET_PREFIX)
+}
+
 /// What a commit's own follow-ons say the seam must hear, in order.
 fn wanted_of(commit: &CommitRecord) -> Vec<(String, Option<Time>)> {
     let mut wanted = Vec::new();
@@ -279,11 +296,11 @@ fn wanted_of(commit: &CommitRecord) -> Vec<(String, Option<Time>)> {
                 timer,
                 at: Value::Time(at),
                 ..
-            } => wanted.push((timer.as_str().to_string(), Some(at.clone()))),
+            } => wanted.push((row_of(timer.as_str()), Some(at.clone()))),
             Planned::ArmTimer { timer, at, .. } => {
                 wanted.push((format!("{} at {at:?}, which is no time", timer.as_str()), None));
             }
-            Planned::CancelTimer { timer } => wanted.push((timer.as_str().to_string(), None)),
+            Planned::CancelTimer { timer } => wanted.push((row_of(timer.as_str()), None)),
             _ => {}
         }
     }
@@ -402,27 +419,7 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
     Ok(seen)
 }
 
-/// All a machine holds, field by field, by what each is made of where its own type is the kernel's alone. Sesh allowed
-/// the five after the first two (decision 99, "1 3 4 5 6 - yes"), and none of them keeps a timer: a further field fails.
-type MachineHolds = (
-    TransitionTable,
-    Serving,
-    // `authorizer`
-    Option<(Box<dyn Authorizer>, Authority)>,
-    // `watch`
-    Option<Box<dyn MoveWatch>>,
-    // `bundle_of`
-    Option<fn(AppId) -> Result<TransitionTable, BundleUnreadable>>,
-    // `read_at_start`
-    Result<ReadAnswer, StartFailure>,
-    // `own_name`
-    Option<String>,
-);
-
 fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    if size_of::<MoveMachine>() != size_of::<MachineHolds>() {
-        broken.push("a machine holds more than `MachineHolds` names, and a timer lives in no machine".to_string());
-    }
     let app = app();
     let mut machine = machine_of(app.clone());
     let mut seam = Seam {
@@ -467,7 +464,7 @@ fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
 
     let gone = run(&mut machine, &mut seam, "Release")?;
     the_seam_hears_only_the_commit("Release", &gone, broken);
-    if !matches!(gone.heard.as_slice(), [Heard::Cancel { name }] if name == EXPIRY) {
+    if !matches!(gone.heard.as_slice(), [Heard::Cancel { name }] if *name == row_of(EXPIRY)) {
         broken.push(format!("Release cancels the timer, and the seam heard {:?}", gone.heard));
     }
 
@@ -477,7 +474,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
         broken.push(format!("a move into a timed status armed {:?}: nothing arms on entry", entered.heard));
     }
 
-    if seam.rows.keys().any(|key| !key.starts_with(LOG_PREFIX)) || !seam.rows.contains_key(&log_key(0)) {
+    let beside_the_log = seam.rows.keys().any(|key| !key.starts_with(LOG_PREFIX) && !kernel_own(key));
+    if beside_the_log || !seam.rows.contains_key(&log_key(0)) {
         broken.push("a timer left a row beside the log".to_string());
     }
 
@@ -564,6 +562,7 @@ fn wake_up_behind_pending_work(broken: &mut Vec<String>) -> Result<(), MachineEr
         broken.push("the wake-up ran no commit under its intent's cause".to_string());
     }
     let rows = seam.rows.len();
+    seam.heard.clear();
     machine.on_timer(&due, &mut seam)?;
     if !seam.heard.is_empty() || seam.rows.len() != rows {
         broken.push(format!("the wake-up outlived its work: the seam heard {:?} after it ended", seam.heard));

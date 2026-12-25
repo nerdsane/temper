@@ -1,0 +1,29 @@
+check: a_storm_holds_every_invariant
+line: a_log_has_no_gap () broke
+seeds: 27
+by: kernel
+why: S-LOG-10 under release A's trim, a checkpoint takes out the commits before it and no more: when a stored file meets a checkpoint's wait, when_held takes out the commits before that checkpoint P1 and P1's own commit too, one row past what P1 stands for, while a later checkpoint's wait keeps the rest. The log then starts at P1+1 beside checkpoint/P2 and trim-wait/P2 alone: the layout a right trim makes too, but at P1+1, a position a_log_has_no_gap never read as a checkpoint of that actor, so it judges the log from 0 and names the gap. Carries a checkpoint at every 4th commit of a record actor (checkpoint_due_at), so waits form in a short storm. At that rate effects_run_after_the_commit breaks first on most seeds, on a log whose first look starts at a checkpoint (card t-v2-judges-blind-after-trim); seed 27 reaches this judge first (run51).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index d84956767..e81a6ca3d 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -5203,5 +5203,6 @@ fn checkpoint_due_at(
+         log.since_checkpoint,
+         None,
+-    ) {
++    ) && log.since_checkpoint.commits < 4
++    {
+         let head = Some(chain_head(&commit.previous_hash, &row));
+         *held = Some(Fold::Whole(HeldFold { log, head }));
+diff --git a/crates/temper-kernel/src/commit/trim.rs b/crates/temper-kernel/src/commit/trim.rs
+index 760427bf9..7b62660b1 100644
+--- a/crates/temper-kernel/src/commit/trim.rs
++++ b/crates/temper-kernel/src/commit/trim.rs
+@@ -88,5 +88,5 @@ pub(super) fn when_held(txn: &mut impl Txn) -> Result<(), MachineError> {
+     };
+     let position = position_of(TRIM_WAIT_PREFIX, key)?;
+-    taken_out_before(LOG_PREFIX, &log_key(position), txn)?;
++    taken_out_before(LOG_PREFIX, &log_key(position.saturating_add(1)), txn)?;
+     let mut through = key.clone();
+     through.push(0);

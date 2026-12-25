@@ -128,19 +128,7 @@ The file also writes `state_version = 1` in the attribute. It does nothing: see 
 
 ### Running it
 
-A node needs a number, a bucket, a port with certificates, and a directory. The application then calls actors through it.
-
-```rust
-let system = System::builder()
-    .node(1)
-    .bucket(bucket)
-    .messaging(MessagingOptions::new(listener, tls))
-    .data_dir("/var/lib/temperd")
-    .register::<Account>()
-    .start()?;
-system.ready().await?;
-system.actor::<Account>("1").send(Transfer { id: "t7".into(), to: "2".into(), amount: 10 }).await?;
-```
+This copy runs actors only on the simulator: register the type on a [`TestCluster`](#testcluster) and call it through a node there. `System`, which ran a node on real threads, was removed from temper-v2's vendored copy on 1 December 2026 (`VENDORED.md`); temper-v2 runs its own node.
 
 ### What happens to one transfer
 
@@ -278,95 +266,7 @@ pub struct Timer<P: Payload> {
 
 ## `System`
 
-`System` starts a node and calls actors from outside them. Clones share the node, and dropping the last one stops it.
-
-### Starting a node
-
-| Setting | Default | What it is |
-| --- | --- | --- |
-| `.node(u64)` | Required | This node's number, which the operator chooses and which stays with it across restarts. Each running node needs its own. |
-| `.bucket(store)` | Required | The store: `Bucket::new(aws_config, name, endpoint)` for S3, or any other `ObjectStore`, an `Arc<dyn ObjectStore>` among them. |
-| `.messaging(MessagingOptions::new(listener, tls))` | Required | The port other nodes reach this one on, and its certificates. There is no plain-text path. `Tls` holds PEM bytes for the authority, the certificate and the key, with the certificate's name set to `TLS_NAME`. |
-| `.data_dir(path)` | Required | Each actor's local files. They are a cache: the bucket is what counts. |
-| `.register::<A>()` | | An actor type this node runs. |
-| `.provide(value)` | | A value handlers read with `ctx.dep::<T>()`. |
-| `.idle_after(Duration)` | 5 minutes | How long an actor stays loaded with nothing to do. |
-| `.max_loaded_actors(usize)` | 10,000 | Past this an idle actor is put out, and with none idle the message goes to a node with room. |
-| `.mailbox_limit(usize)` | 1,000 | Messages waiting for one actor. Past this, a send ends as never-ran with `MailboxFull`. |
-| `.timer_scan(TimerScan)` | Production's | How this node finds timers due on unloaded actors. |
-| `.storage(Storage)` | Production's | An actor's database limit, 256 MiB, and how often it uploads a snapshot. |
-| `.threads(Threads)` | Production's | `handlers` is the one you usually change. |
-
-`start()` is synchronous, and blocks on the bucket: it raises a counter there that gives this run its **boot number**. A bucket out of reach gives `StartError::NoBootNumber`, after about 12 s. A setting a node can't run with gives `StartError::BadSetting`, and spends no number.
-
-### `ready()`
-
-`start` returns before the node holds its **lease**, the record in the bucket that says it is alive, which it renews and which lasts 10 s. Wait for that:
-
-```rust
-system.ready().await?;   // Err(Stopped) if the node stopped first
-```
-
-`ready` means this node holds its lease and takes messages. It says nothing about any other node, so a call to an actor on another node can still end as never-ran while that node starts. It has no time limit, so wrap it in your own if a start that hangs must not hang you.
-
-### Calling an actor
-
-```rust
-let reply = system.actor::<Account>("1").send(Deposit { amount: 1 }).retrying().timeout(Duration::from_secs(1)).await?;
-```
-
-Nothing leaves until the future is first polled. Once it has left, dropping the future drops the reply, and the message still runs. A reference from `ctx.actor` can't make this call: a handler uses `ctx.send` or `ctx.request`.
-
-| Added | What it does |
-| --- | --- |
-| Nothing | One attempt. A wait has no limit of its own, though a node that goes quiet is noticed after about 20 s. |
-| `.retrying()` | Keeps trying through never-ran reasons that can clear up, for the node's budget of 20 s. A call can't choose its own budget. |
-| `.timeout(d)` | Stops waiting after `d`. The message may still run. |
-
-How a call ends tells you whether you may send it again.
-
-| `CallError` | What it means | May you send it again? |
-| --- | --- | --- |
-| `NeverRan(reason)` | No handler ran. | Yes, always. |
-| `Handler(text)` | The handler failed, and the actor is as it was. | Yes, if the failure might clear. |
-| `Unknown(text)` | A handler may have run. | Only if the handler recognises a repeat. |
-| `TimedOut` | You stopped waiting, and a handler may still run. | Only if the handler recognises a repeat. |
-| `BadReply(text)` | The handler ran and its changes stand. | No: it worked. |
-| `NotRegistered(type)` | This node didn't register that actor type, so nothing retries. | Not from this node. |
-
-`NeverRan` holds one of `Refused(reason)`, `NoConnection`, `BudgetUsed`, `TooLarge` or `TooManyWaiting`. *(step 8)* Two reasons concern a rolling deploy. `Refused(WrongRelease)` means a node holds the actor and lacks this message, and the sender waits if it has a budget. `Refused(CannotRun)` means a node isn't the owner and won't become it, and the sender goes to another node. Both are refused before any claim or handler, which is what makes a retry safe.
-
-A dead node's actors can't be reached until its lease runs out. In the bank's SIGKILL runs a dead node's first account was served again 9.5 to 11.0 s after the kill, at `750dab2`, in `bank-actor-report.md` section 4. Healthy actors keep working in that time, but only if your client's workers don't all sit waiting on the dead ones, so use a `.timeout` and take other work.
-
-### `stopped()`
-
-A node stops by itself when it loses its lease. It logs why, closes its port and ends its calls. It won't run again.
-
-```rust
-let stopped = system.stopped().await;   // waits until the node stops by itself, or answers at once if it has
-eprintln!("{stopped}");                 // node 7 boot 3 stopped: could not establish the node lease
-std::process::exit(3);
-```
-
-**You need a supervisor.** A stopped node that exits has done its part, and something else must start it again. A stopped process that doesn't exit stays alive and idle. Waiting on `stopped` is the only way to hear this.
-
-| Reason | What it means |
-| --- | --- |
-| `could not establish the node lease` | Usually another process with this node number took over. A number whose boot number keeps climbing is what that looks like. |
-| `lease expired` | The node couldn't renew in time. |
-| `the lease record names another node` | The bucket holds a lease that isn't this node's. |
-| `S3 startup conditional-write probe failed` | This boot number has run before, usually because its counter was deleted. |
-| `expected ident at line 1 column 2` | The lease in the bucket didn't parse. This is all the reason says. |
-
-Two more are in `crates/ownership/src/lease.rs`, and no run in the reports shows them: `lease response arrived after expiry` and `lease revision exhausted`.
-
-### `shutdown()`
-
-`system.shutdown()` starts a planned handoff of every actor on this node and returns at once. Nothing tells you when it has finished, and `stopped` never answers for it. A `Response` leaving a node that is shutting down can be lost if no other node has claimed its actor yet, so a request with no timer can stay unanswered.
-
-### What you can read
-
-`system.boot()` is this run's boot number. `system.request_counts()` counts `Response`s sent, delivered and lost, and lost plain sends. `system.unknown_names()` counts frames this node had no handler for.
+Removed from temper-v2's vendored copy on 1 December 2026, with its real-thread tests and `apps/bank-actor` (`VENDORED.md`). What `Builder` keeps is its list of actor types and the checks on it (`register`, `provide`, `check`, `state_versions`), which [`TestCluster`](#testcluster) uses. Where this page still names `System` or `.retrying()`/`.timeout()` on a call, it describes upstream temperd.
 
 ## `TestCluster`
 

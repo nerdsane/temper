@@ -103,8 +103,9 @@ pub enum SeedStepError {
     },
     /// The seed program said a seed failed, and its answer names none.
     FailedUnnamed,
-    /// The seed set's runs of an app with modules ran no call of one, so they say nothing of its modules.
-    NoModuleCall,
+    /// The seed program's steady-input check, which it runs before the seeds, did not pass: what it said
+    /// (`temper_simulate::steady`, t-temper-v2-steady-input-dst).
+    Steady(String),
     /// The seed program's input has no bundle hash on its first line.
     InputNoHash,
     /// The seed program's input has no app after the hash.
@@ -138,6 +139,7 @@ impl fmt::Display for SeedStepError {
                 )
             }
             Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
+            Self::Steady(said) => out.write_str(said),
             Self::ModuleNotHeld(module) => write!(
                 out,
                 "admission holds nothing it compiled of module {module} under that hash, so no seed could run it"
@@ -173,9 +175,6 @@ impl fmt::Display for SeedStepError {
                 )
             }
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
-            Self::NoModuleCall => {
-                out.write_str("the seed set's runs ran no module call, so they say nothing of its modules")
-            }
             Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
             Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
             Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module line"),

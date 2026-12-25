@@ -29,8 +29,12 @@ No run on this text stopped early, and none hit the memory cap.
 | timers | default, 3 nodes | 361,450 | 35 | 48 s | 102 s |
 | timers | default, 2 crashes | 2,446,584 | 42 | 260 s | 643 s |
 | timers | default, 2 steals | 1,985,135 | 43 | 209 s | 516 s |
+| timers | default, held from time 1 and served at 2 (`HOLD_FROM=1 SERVE_AT=2`) | 109,890 | 35 | 8.6 s | 41 s |
+| timers | the same, with `every_timer_ends_under_a_fair_schedule` | 109,890 | 35 | 13.7 s | 62 s |
 
-In every one each property holds, and in each timers run the quiet check finds no deadlock.
+In every one each property holds, and in each timers run the quiet check finds no deadlock. The two runs held from time 1
+were measured on a warm box (job v2-k1-timers-held-1796138169-5987, at c60f07e51d), on 4 workers, with check 85's own
+runner; the hold's rule removed and its witness on one worker, so each trace is the shortest.
 
 An earlier version of the timers workload had two independent timers, a working one and a failing one, racing each other. Its complete search at the default faults passed at 5,181,148 states in 996 s. It is not kept, since one timer that a replace hands to a failing handler shows the same steps at under a thirtieth of the size.
 
@@ -62,6 +66,7 @@ Each run stops at TLC's first violation. "Steps" counts the states of the trace,
 | timers | G-RECHECK | `a_fire_applies_once` | 19 | 41,594 | 4.5 s |
 | timers | G-LOAD | `a_fire_applies_once` | 22 | 41,284 | 4.3 s |
 | timers | SNAP-FIRST | `a_fire_applies_once` | 18 | 31,646 | 3.7 s |
+| timers | HOLD-WAITS, held from time 1 and served at 2 | `no_fire_while_held` | 11 | 1,443 | 1.4 s |
 
 The model's author chose these rules, which the build's rule against grading one's own work does not allow as a final score: a separate agent should plant bugs too.
 
@@ -82,6 +87,7 @@ Each is reached (protocol 6), so no property above is vacuous at the default siz
 | timers | `witness_a_replace_races_a_fire` | 16 | 11,396 |
 | timers | `witness_a_second_fire_is_written_and_stays_hidden` | 17 | 15,632 |
 | timers | `witness_a_give_up_follows_a_takeover` | 21 | 48,197 |
+| timers | `witness_a_timer_due_while_held_fires_once_served`, held from time 1 and served at 2 | 12 | 2,115 |
 
 ## Finding: "never becomes visible" holds only for what 2.2 calls replaced
 

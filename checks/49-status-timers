@@ -15,7 +15,7 @@
 # covers = ["S-WORK-01"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/status-timers", "scenarios/suite/apps/waits.qnt", "checks/one-authorizer/with_authorizer.rs", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+# reads = ["checks/status-timers", "scenarios/suite/apps/waits.qnt", "scenarios/suite/apps/hmac_verify.rs", "scenarios/suite/apps/token_verify.rs", "checks/one-authorizer/with_authorizer.rs", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

@@ -56,14 +56,17 @@ pub async fn ended(call: EgressCalling<'_>, deadline: impl Future<Output = ()>) 
 }
 
 /// How an egress call ended, as its span and its node's log show it (S-OBSERVE-04): its status if anything answered, the
-/// size of the answer's body, and for any ending but a 2xx, a word the code writes for its kind. No byte of what came
-/// back is in it, as a view holds none (S-DOOR-09).
+/// size of the answer's body, and for any ending but a 2xx, a word the code writes for its kind. A call the egress adapter refused
+/// also shows why, as the refused path's `cause` input names it, and at which hop, so a trace says which rule stopped
+/// it without the module's say. No byte of what came back is in it, as a view holds none (S-DOOR-09).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EgressSeen {
     pub status: Option<u16>,
     pub body_bytes: Option<u64>,
     /// `None` for a 2xx answer.
     pub error: Option<&'static str>,
+    /// For a call the egress adapter refused, its cause's word (`RefusedFor::word`) and the hop it was refused at.
+    pub refused: Option<(&'static str, u32)>,
 }
 
 impl EgressSeen {
@@ -74,8 +77,12 @@ impl EgressSeen {
                 status: Some(reply.status),
                 body_bytes: u64::try_from(reply.body.len()).ok(),
                 error: (!(200..300).contains(&reply.status)).then_some("non_2xx"),
+                refused: None,
             },
-            Some(Outcome::Refused(_)) => Self::not_sent("node_refused"),
+            Some(Outcome::Refused(refused)) => Self {
+                refused: Some((refused.cause.word(), refused.hop)),
+                ..Self::not_sent("node_refused")
+            },
             Some(Outcome::Failed(failed) | Outcome::Unknown(failed)) => Self::not_sent(failed_kind(failed)),
             None => Self::not_sent("timeout"),
         }
@@ -87,6 +94,7 @@ impl EgressSeen {
             status: None,
             body_bytes: None,
             error: Some(why),
+            refused: None,
         }
     }
 }

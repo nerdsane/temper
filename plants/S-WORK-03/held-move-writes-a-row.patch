@@ -1,0 +1,18 @@
+check: a_held_app_originates_nothing_until_served
+line: commits of the pages after the hold's answer
+why: S-WORK-03 under S-EVOLVE-15: decide lets a held app's caller move through, so it commits and writes a row; the judge that counts only commits that write a row must still fail (v2-kernel a Forum post (b)).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 6575c9ac1..f85fd57c0 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2616,9 +2616,6 @@ impl MoveMachine {
+         // (t-v2-hold-checked-where-work-starts; v2-kernel, a Forum post (2)). A move of any other cause is
+         // no caller's: a timer's waits at its host (`waits_while_held`), and a module run's answer waits with the run
+         // (`run_effect_ask`).
+-        if self.held && cause == Cause::Request && declared.sources != Sources::Imported {
+-            return Err(RefusedFor::AppHeld);
+-        }
+         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
+         // (S-COMMIT-04).
+         if !self.may_hold(declared, request, log) {

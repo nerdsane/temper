@@ -53,7 +53,10 @@ mod checkpoints;
 mod converges;
 mod evolved_module;
 mod heavy;
+mod idle;
 mod in_parts;
+mod min_position;
+mod new_fields;
 mod passes;
 mod record_logs;
 mod restarts;
@@ -63,10 +66,20 @@ mod sources;
 mod started_with;
 mod starting;
 mod text_only;
+mod toast;
+mod totals;
 mod trims;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_list_shows_a_new_fields_start_on_an_untouched_record",
+        run: new_fields::a_list_shows_a_new_fields_start_on_an_untouched_record,
+    },
+    Entry {
+        name: "a_total_counts_what_single_reads_return",
+        run: totals::a_total_counts_what_single_reads_return,
+    },
     Entry {
         name: "an_evolved_apps_module_answers_on_a_running_node",
         run: evolved_module::an_evolved_apps_module_answers_on_a_running_node,
@@ -124,6 +137,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: restarts::a_pass_after_a_restart_asks_only_what_moved,
     },
     Entry {
+        name: "a_pass_leaves_an_idle_actor_it_caught_up",
+        run: idle::a_pass_leaves_an_idle_actor_it_caught_up,
+    },
+    Entry {
         name: "an_index_keeps_no_log_before_its_checkpoint",
         run: trims::an_index_keeps_no_log_before_its_checkpoint,
     },
@@ -154,6 +171,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_read_past_its_checkpoint_is_judged",
         run: checkpointed_reads::a_read_past_its_checkpoint_is_judged,
+    },
+    Entry {
+        name: "a_list_waits_for_its_min_positions",
+        run: min_position::a_list_waits_for_its_min_positions,
+    },
+    Entry {
+        name: "large_index_values_toast_and_hydrate_honestly",
+        run: toast::large_index_values_toast_and_hydrate_honestly,
     },
 ];
 

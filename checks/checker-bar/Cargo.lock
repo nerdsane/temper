@@ -16,13 +16,22 @@ name = "temper-check"
 version = "0.1.0"
 dependencies = [
  "temper-ir",
- "temper-quint",
+ "temper-load",
  "temper-step",
 ]
 
 [[package]]
 name = "temper-ir"
 version = "0.1.0"
+
+[[package]]
+name = "temper-load"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-quint",
+ "temper-step",
+]
 
 [[package]]
 name = "temper-quint"

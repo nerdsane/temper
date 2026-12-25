@@ -152,7 +152,7 @@ module note_record {
       { do_told(id, Nothing, c) },
       { do_tell_failed(id, Nothing, c) },
       { do_tell_unknown(id, Nothing, c) },
-      { nondet k_cause = oneOf(Set("a", "b")) nondet k_hop = oneOf(Set(0, 1)) do_tell_refused(id, { cause: k_cause, hop: k_hop, }, c) },
+      { nondet k_cause = oneOf(Set("a", "b")) nondet k_hop = oneOf(Set(0, 1, 2)) do_tell_refused(id, { cause: k_cause, hop: k_hop, }, c) },
     }
   }
   // temper:generated end

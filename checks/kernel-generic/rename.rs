@@ -34,13 +34,14 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, KINDS};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
 };
@@ -138,7 +139,6 @@ fn read_bundle(directory: &str) -> Result<Bundle, String> {
         }
     }
     let (spec_path, spec) = spec.ok_or_else(|| format!("{directory} holds no spec"))?;
-    let spec = generate_marked_part(&spec).map_err(|why| format!("{directory}: its marked part: {why:?}"))?;
     let name = Path::new(directory).file_name().unwrap_or_default().to_string_lossy().to_string();
     Ok(Bundle {
         name,
@@ -382,6 +382,7 @@ fn sample(ty: &Type, walker: &mut Walker) -> Option<Value> {
         Type::Text => Value::Text(format!("w{}", walker.below(3)).into()),
         Type::Time => Value::Time(Time(int(walker.below(1000)))),
         Type::Milliseconds => Value::Milliseconds(int(walker.below(1000))),
+        Type::Bytes => Value::Bytes(format!("b{}", walker.below(3)).into_bytes()),
         Type::Blob | Type::Principal => return None,
         Type::Record(fields) => {
             let mut sampled = BTreeMap::new();
@@ -484,6 +485,9 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
                 trace_context: Vec::new(),
                 platform_positions: Vec::new(),
                 stored_bytes: None,
+                only_roles: None,
+                standing: CauseStanding::MayChangeApps,
+                asked: None,
             },
         });
     }
@@ -510,6 +514,9 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
                 trace_context: step.request.trace_context.clone(),
                 platform_positions: step.request.platform_positions.clone(),
                 stored_bytes: None,
+                only_roles: None,
+                standing: CauseStanding::MayChangeApps,
+                asked: None,
             },
         });
     }
@@ -550,7 +557,7 @@ fn renamed_value(value: &Value, renaming: &Renaming) -> Result<Value, String> {
             alias: renaming.name(alias)?,
             id: id.clone(),
         },
-        Value::Bool(_) | Value::Int(_) | Value::Text(_) | Value::Time(_) | Value::Milliseconds(_) | Value::Blob(_) | Value::User(_) | Value::Principal(_) => {
+        Value::Bool(_) | Value::Int(_) | Value::Text(_) | Value::Time(_) | Value::Milliseconds(_) | Value::Blob(_) | Value::Bytes(_) | Value::User(_) | Value::Principal(_) => {
             value.clone()
         }
     })
@@ -569,6 +576,10 @@ struct Rows<'a> {
 }
 
 impl Txn for Rows<'_> {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now
     }
@@ -697,6 +708,7 @@ fn show_value(value: &Value, turn: &dyn Fn(&str) -> String) -> String {
         Value::Time(time) => format!("{time:?}"),
         Value::Milliseconds(number) => format!("ms {number:?}"),
         Value::Blob(blob) => format!("{blob:?}"),
+        Value::Bytes(bytes) => format!("{bytes:?}"),
         Value::Record(fields) => {
             let mut shown: Vec<String> = fields.iter().map(|(name, field)| format!("{}: {}", turn(name.as_str()), each(field))).collect();
             shown.sort();
@@ -746,6 +758,7 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::NoKey => "no key".to_string(),
         RefusedFor::KeyConflict => "key conflict".to_string(),
         RefusedFor::RecordMoved => "record moved".to_string(),
+        RefusedFor::AppHeld => "app held".to_string(),
         RefusedFor::NeedsClaims { position, claims, .. } => {
             let keys: Vec<String> = claims.iter().map(|one| turn(one.key.as_str())).collect();
             format!("needs claims at {position} on {keys:?}")
@@ -847,6 +860,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     // It stands in for the commit that armed it, so the next commit's reading its head is a read of what this log wrote.
@@ -972,8 +986,8 @@ fn own_option_refused(bundle: &Bundle) -> Vec<String> {
     if declaring == bundle.spec {
         return vec![format!("{}: nowhere to declare a type of the library's variants", bundle.name)];
     }
-    match generate_marked_part(&declaring) {
-        Err(refusal) if refusal.reason == Reason::RepeatedName => Vec::new(),
+    match load_with_spec(bundle, &declaring) {
+        Err(LoadRefusal::Spec(refusal)) if refusal.reason == Reason::RepeatedName => Vec::new(),
         Err(refusal) => vec![format!("{}: an app's own None and Some are refused as {refusal:?}", bundle.name)],
         Ok(_) => vec![format!(
             "{}: an app declared its own None and Some, and the IR would read them as the library's optional type",
@@ -986,7 +1000,7 @@ fn rename_one(bundle: &Bundle) -> Result<Vec<String>, String> {
     let name = &bundle.name;
     let first = load_with_spec(bundle, &bundle.spec).map_err(|why| format!("{name}: {why:?}"))?;
     let renaming = Renaming::of(&bundle.spec, &first.ir);
-    let renamed_spec = generate_marked_part(&renaming.spec(&bundle.spec)).map_err(|why| format!("{name}, renamed: {why:?}"))?;
+    let renamed_spec = renaming.spec(&bundle.spec);
     let second = load_with_spec(bundle, &renamed_spec).map_err(|why| format!("{name}, renamed: {why:?}"))?;
 
     let mut broken = Vec::new();

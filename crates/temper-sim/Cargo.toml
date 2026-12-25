@@ -22,8 +22,10 @@ temper-egress = { path = "../temper-egress" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-load = { path = "../temper-load" }
 temper-policy = { path = "../temper-policy" }
 temper-host = { path = "../temper-host" }
+temper-simulate = { path = "../temper-simulate" }
 temper-step = { path = "../temper-step" }
 temper-wasm = { path = "../temper-wasm" }
 temperd-dst = { path = "../../vendor/temperd/crates/dst" }

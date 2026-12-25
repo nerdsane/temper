@@ -90,7 +90,7 @@ it.
 
 At main c02f57aea5 (and at 875bf247af, the rule B fix of DST-FINDINGS 229 merged with it, the same trace 21f63f885e94f0d5
 twice at each) commits storm seed 116 is this class by another judge: a judge's read of Counter-n1's log on node 1 met
-a disk I/O error, that copy is never read again before the run's end, and `door_holds` says the writes it holds were
+a disk I/O error, that copy is never read again before the run's end, and `authz_holds` says the writes it holds were
 never asked of the door. Held for Sesh with seeds 30, 48 and 50 (v2-baseline's line, 22 Nov; the class's question is
 Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class. Rita's
 guarded rule (hub chat, 23 Nov 2026, Track A) clears a kept copy only when its node unloaded it because its storage
@@ -101,7 +101,7 @@ another node holds the actor at a later epoch; 116 stays under it too, as a cras
 while it was releasing Counter-n1 (epoch 1, boot 1), and node 2 holds it at epoch 2 (a probe of each ownership effect on
 box n72s5tzgs3xsumqot8qmy, 23 Nov). Whether a crash counts as a stop is Rita's question (focus, Forum a Forum post).
 
-scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: authz_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 At the simulator's due-timer fix (an ordinary clock move never passes a due timer: sim-due-timers 0b40e960ac), whose step draw moves every trace, storm seed 116 is this class again by another judge: the control actor's copy on node 2 does not read after the storm's disk faults (77 `DiskCorrupted` and 23 `LostWithDisk` among node 2's harms, all before step 68,064), it is never read again before the run's end, and `a_log_has_no_gap` says what it holds was never judged (v2-wake's trace on box j26j1ky2mohiesxqqep7a, 24 Nov).
 
@@ -440,7 +440,7 @@ A timed run of it on a scratch build whose setup took up to six tries (7294eed5a
 run/logs/dstp-B/seed-44-timed-7294eed5a.log in the records, stops at 34 minutes, when the workspace was needed) shows
 where that run's time went, and it is no loop: 34 minutes all in setup, one or two of five nodes up, 35,804 s simulated,
 587 asks heard, and each 40,000 looks of the judge slower than the last (114, 269, 424 and 584 s), since the invariants
-judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
+judge every heard ask at every look: authz_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
 
@@ -1003,8 +1003,8 @@ check: llvm-cov counted it 0 in the coverage of the combo's nine at cf08ce56e3 (
 `resolve` beside it counted 5. checks/44-serve-app-source, the one check that runs temper-source, names local
 directories only, so `remote` is never set. Its refusals (a ref that is not a whole commit id, no redirect, HTTPS only,
 each object checked) are unproven until a check serves a pinned ref from a remote over HTTPS. It is main's, as the
-code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, Forum
-a Forum post, 22 Nov).
+code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, a
+Forum post, 22 Nov).
 
 ## A start that fails on its bundle is claimed on every ask (DST-FINDINGS 281; v2-hotpath's)
 
@@ -1020,3 +1020,40 @@ scenario=a_failed_start_costs_nothing_per_ask seed=4 commit=cfeb92d18e3b030dbb85
 scenario=a_failed_start_costs_nothing_per_ask seed=5 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 16425: after ask 19 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 0 of its files, 0 of them snapshots, for a start that could only fail
 scenario=a_failed_start_costs_nothing_per_ask seed=6 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 10284: after ask 4 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
 scenario=a_failed_start_costs_nothing_per_ask seed=7 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 14224: after ask 1 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(3), and the bucket holds 0 of its files, 0 of them snapshots, for a start that could only fail
+
+## A request answered after its node's process ended (the front's, DST-FINDINGS 315; v2-status-stall's)
+
+The front polled a request's shell after the process it went to had ended, so its caller could be shown an answer. The
+judge is `a_request_is_answered_in_its_nodes_life` (inv_answered_in_life.rs), a suite invariant that names no SPEC ID.
+What `temper-v2 dst <scenario> --seed 0 --seeds 4` printed for seeds 0 to 2 at 909580b6d6, the judge with the front
+unfixed, on the warm pool, 1 December 2026. Each exited 1. At that commit the
+judge fails 196 of the 352 runs of every scenario on seeds 0 to 3:
+
+scenario=a_storm_holds_every_invariant seed=0 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 13930: a_request_is_answered_in_its_nodes_life () broke: try 150 at node 1's front, POST /apps/9cc59f2d4527bf5fc9a37d2ddbcaf51a/tdata/Runner('r0')/App.send_run, was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
+scenario=a_storm_holds_every_invariant seed=1 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 11494: a_request_is_answered_in_its_nodes_life () broke: try 110 at node 2's front, GET /apps/d4be8763d294d810ce2944d9aa2793d/tdata/Page('r2'), was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
+scenario=a_storm_holds_every_invariant seed=2 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 13528: a_request_is_answered_in_its_nodes_life () broke: try 153 at node 2's front, POST /apps/68e3256467b4d1874a35e0f8b5956b5/tdata/Counter('r1')/App.start, was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
+scenario=tenants_and_sign_in_hold_through_a_storm seed=0 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 9287: a_request_is_answered_in_its_nodes_life () broke: try 72 at node 2's front, POST /tenants/eaca29d548843eae4646f3be4859ff31/apps/6f975a03c365100fee98037f396bc42/grants/take, was answered 503 after its node's process ended: it went to process Some(24) of the node, and None was up when it was answered
+scenario=tenants_and_sign_in_hold_through_a_storm seed=1 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 3631: a_request_is_answered_in_its_nodes_life () broke: try 37 at node 1's front, POST /apps/6f975a03c365100fee98037f396bc42/tdata/Desk('r0')/App.open_desk, was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
+scenario=tenants_and_sign_in_hold_through_a_storm seed=2 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 10225: a_request_is_answered_in_its_nodes_life () broke: try 70 at node 3's front, POST /tenants/eaca29d548843eae4646f3be4859ff31/apps/ede208a4adf2cf6fe88350b08f783444/grants/take, was answered 503 after its node's process ended: it went to process Some(17) of the node, and None was up when it was answered
+scenario=installs_hold_through_a_storm seed=0 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=a_request_is_answered_in_its_nodes_life () broke: try 6 at node 3's front, POST /tenants/10421e25a0cd8f0ea5b592d9a8d7b508/issuers, was answered 503 after its node's process ended: it went to process Some(2) of the node, and Some(3) was up when it was answered
+scenario=installs_hold_through_a_storm seed=1 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=a_request_is_answered_in_its_nodes_life () broke: try 11 at node 2's front, POST /apps/6f975a03c365100fee98037f396bc42/bundles, was answered 503 after its node's process ended: it went to process Some(2) of the node, and None was up when it was answered
+scenario=installs_hold_through_a_storm seed=2 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=a_request_is_answered_in_its_nodes_life () broke: try 13 at node 1's front, POST /apps, was answered 503 after its node's process ended: it went to process Some(10) of the node, and None was up when it was answered
+
+## A lookup of a person by subject read as whom the caller was verified as (inv_who's, v2-roles-from-records's)
+
+`a_move_records_its_caller` (inv_who.rs) took every ask of a person's standing a try's shell made, until it asked
+anything else, for its caller's verifying. A route asks the same of the same log to find who a person the request names
+by subject is (`Authenticator::ask_of_subject`: a give's holder, a record's `User` input). Where the node decided the caller
+under a standing it kept (decision 200), the try asks no verifying, so its first ask of a standing was that lookup, and
+the judge held the move, rightly made for the caller, to the person the body named. The judge's false positive, ruled a
+judge red by focus-temper-v2 (a Forum post). What `temper-v2 dst a_bound_pass_gives_no_role_by_a_record
+--seed 0 --seeds 8` printed at 861d079797, main baea115b39 with only that scenario's file and its main.rs lines
+(byte for byte F1's red, a5e475b0ae), on the warm pool, 1 December
+2026. Seeds 0, 1, 2, 4, 5 and 6 broke it; seeds 3 and 7 failed first on the scenario's own S-POLICY-09 assertion, F1's:
+
+scenario=a_bound_pass_gives_no_role_by_a_record seed=0 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 21138: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: try 182's shell asked add of teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass as one whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(ef99b8f92b1a1864282a3a7d1b94a2e051620bd91b5309fbc21b8110a520ea68, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(306757c063f089496ab978659c6fc33b583cd27b5ce79bc2489e988ed274297f, 64), acting_for: Some(OpaqueId(a1ee79ea3232594e3884c999dabb668c1c0bb026654acbf09e6c80ab11fd57e1, 64)), agent_kind: Some(Name("fixer")) }
+scenario=a_bound_pass_gives_no_role_by_a_record seed=1 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 9844: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass on node 1: its commit at 0 is a request under add-1, whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(6781de2ebccdf53fdb153bf2f60e12b0ade9cf3ac3f4b51303349f868a4e5657, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(0da38e4448fa31bcad94c58f087f8f2b2747f8d74c732f4d48445306170008f1, 64), acting_for: Some(OpaqueId(afb083041bea3df6269c9b82b88a51590e911b73bde5462f89ae681c5a10fa46, 64)), agent_kind: Some(Name("fixer")) }
+scenario=a_bound_pass_gives_no_role_by_a_record seed=2 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 13613: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass on node 1: its commit at 0 is a request under add-2, whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(bb8f1d63eec538c4e972886ab1796b8c2dca44605b24ad0a5d2449a1fc46549f, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(7970e4f8ec6dd581b8585ac005803f48affcb2b9413e95d48a92cec53f5491a3, 64), acting_for: Some(OpaqueId(12b4c2e5609473e13e7d0f577e95bd54d96e9c2ab63ff2fe4cb647bda90f0473, 64)), agent_kind: Some(Name("fixer")) }
+scenario=a_bound_pass_gives_no_role_by_a_record seed=4 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 10059: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass on node 1: its commit at 0 is a request under add-4, whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(a5e96df6eb6af9893839f48571d5401ca5171f5809723862472cc67479b9d315, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(b704ec827557d0bbc6b9b45281742a155ac9e4c8a1062fd1f5abd0116bbba610, 64), acting_for: Some(OpaqueId(703dcb1e851075a23b107167ac6865c0ded3d62f10c4fb2cce7ef1fd205f6ad6, 64)), agent_kind: Some(Name("fixer")) }
+scenario=a_bound_pass_gives_no_role_by_a_record seed=5 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 18447: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass on node 1: its commit at 0 is a request under add-5, whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(24cf673fba9fd16fe371e446471141caafe520abe387127fd0d94d2ebb19ef95, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(b4e7102ba950bf454cf5cfc2c2e4d35637a48b57750aa9693a77c3db8522e00f, 64), acting_for: Some(OpaqueId(14431640b5640d6da10ba2fd4c8665857059655e59896cce336de020462b09ca, 64)), agent_kind: Some(Name("fixer")) }
+scenario=a_bound_pass_gives_no_role_by_a_record seed=6 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 14369: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass on node 1: its commit at 0 is a request under add-6, whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(36d50620f4318c1e70d7ab69ca3b6c09a8d95be2eb9c147cf161ccfe7ac1b945, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(da0ef9c0577fa8f4e708e2964272da2778c818a6f71e59d516ef9771550449d6, 64), acting_for: Some(OpaqueId(a762e69466b6ca8f77f231098b1abc0da7964a03d8dd4038583efcd3438b3ba9, 64)), agent_kind: Some(Name("fixer")) }

@@ -14,11 +14,9 @@
 //! after it, inside the log, so a fold still reads it and its dedup entry, and the lookup of its chain head finds no row.
 //! The same moves run on that log and on an undamaged one.
 //!
-//! - At a release that writes checkpoints (`WRITES_CHECKPOINTS`), the first commit the undamaged log takes its log out
-//!   at is due a checkpoint. On the damaged log that commit is still applied and written, nothing before it is taken out,
-//!   it stores no checkpoint, and the machine gives its node `CheckpointSkipped` at that position with the dedup entry at
-//!   1, and nothing before it.
-//! - At a release that writes none, no commit stores one or takes anything out, on either log, and nothing is missed.
+//! The first commit the undamaged log takes its log out at is due a checkpoint. On the damaged log that commit is still
+//! applied and written, nothing before it is taken out, it stores no checkpoint, and the machine gives its node
+//! `CheckpointSkipped` at that position with the dedup entry at 1, and nothing before it.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -34,8 +32,9 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
+use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::policy::Authority;
@@ -152,6 +151,10 @@ impl Store {
 }
 
 impl Txn for Store {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -209,6 +212,9 @@ fn a_move(at: u64) -> Result<Vec<u8>, MachineError> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
 }
@@ -333,16 +339,6 @@ fn run(broken: &mut Vec<String>) -> Says {
             return Ok(());
         }
         let took_out = kept.commits.1 < kept.commits.0;
-        if !WRITES_CHECKPOINTS {
-            if took_out || kept.checkpoints.1 != kept.checkpoints.0 || !moved.missed.is_empty() {
-                broken.push(format!(
-                    "at a release that writes no checkpoint, the move at {at} took out {:?} commits, stored {:?} \
-                     checkpoints and missed {:?}",
-                    kept.commits, kept.checkpoints, moved.missed
-                ));
-            }
-            continue;
-        }
         if !took_out {
             if !moved.missed.is_empty() {
                 broken.push(format!(
@@ -383,7 +379,7 @@ fn run(broken: &mut Vec<String>) -> Says {
         }
         break;
     }
-    if WRITES_CHECKPOINTS && due.is_none() {
+    if due.is_none() {
         broken.push(format!(
             "no commit in {MOVES} moves came due a checkpoint, so nothing here was missed or told"
         ));
@@ -398,18 +394,10 @@ fn main() -> ExitCode {
             println!("skipped-checkpoint: could not run: {why}");
             ExitCode::from(2)
         }
-        Ok(()) if broken.is_empty() && WRITES_CHECKPOINTS => {
-            println!(
-                "skipped-checkpoint: the commit due a checkpoint with no head for {MISFILED} committed, kept the log and \
-                 was told as skipped (release 2, which writes checkpoints)"
-            );
-            ExitCode::SUCCESS
-        }
         Ok(()) if broken.is_empty() => {
             println!(
-                "skipped-checkpoint: release 1 writes no checkpoint, so {MOVES} moves on the damaged log each committed, \
-                 kept every commit and missed nothing; release 2's skipped checkpoint is held where WRITES_CHECKPOINTS \
-                 is true (the stand-in, plant S-CLUSTER-07)"
+                "skipped-checkpoint: the commit due a checkpoint with no head for {MISFILED} committed, kept the log and \
+                 was told as skipped"
             );
             ExitCode::SUCCESS
         }

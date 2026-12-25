@@ -345,6 +345,7 @@ impl Node {
             limit_ms,
             may_wait_for_room: true,
             known_owner: None,
+            live: false,
         });
         self.next_id
     }
@@ -364,7 +365,7 @@ impl Node {
             }
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),
             Event::HandedOff(actor) => self.handed_off.push(actor),
-            Event::StartEnded { .. } | Event::Unloaded { .. } => {}
+            Event::StartEnded { .. } | Event::Unloaded { .. } | Event::Woke { .. } => {}
             Event::LeaseReady => {}
             other => panic!("this node has no Messaging: {other:?}"),
         }
@@ -1048,6 +1049,7 @@ fn killed_node_process() {
                 limit_ms: None,
                 may_wait_for_room: true,
                 known_owner: None,
+                live: false,
             });
         }
         while let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {

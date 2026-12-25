@@ -10,13 +10,13 @@
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::integration::VerifierKind;
+use temper_ir::hash::{Hash, Sha256, sha256};
 use temper_ir::limits::{MAX_EGRESS_REPLY, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes, open};
 
-use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
+use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, ReplyBody, Request, Target};
 use crate::secret::inbound::{self, Delivery, presented};
 use crate::secret::vault::{send_sealed, unsealed};
 use crate::{effects::EgressCall, secret::Secret};
@@ -41,6 +41,59 @@ pub enum VaultFailed {
     Store(ClientError),
 }
 
+/// What the store holds under a file's name, as [`Vault::open_file`] finds it before reading a byte of it.
+pub enum FileOnStore {
+    /// Nothing under that name.
+    Missing,
+    /// Bytes of another size than the record names, or a range of another object: not the record's file.
+    Differs,
+    /// The file's bytes, or the range asked, still on the store's connection.
+    Parts(Box<FileParts>),
+}
+
+/// A file's bytes as they come off the store, a part at a time, each held only until its caller takes it (S-READ-08).
+pub struct FileParts {
+    body: ReplyBody,
+    /// Bytes at the start of what the store sends that were not asked for, when it sent a whole object to a range.
+    skip: u64,
+    /// Bytes still to hand on.
+    left: u64,
+    /// For a whole file, the digest so far and the hash the record names. The last part is handed on only once every
+    /// byte is known to hash to it, so a caller never takes a whole file the record does not name.
+    hashing: Option<(Sha256, Vec<u8>)>,
+}
+
+impl FileParts {
+    /// The next part of the file, or none once all of it has been handed on. A store that ends early, or whose bytes
+    /// hash to another file, fails the read before its last part.
+    pub async fn part(&mut self) -> Result<Option<Vec<u8>>, VaultFailed> {
+        while self.left > 0 {
+            let Some(mut part) = self.body.part().await.map_err(VaultFailed::Store)? else {
+                return Err(misread("a store's file that ended early"));
+            };
+            let skipped = usize::try_from(self.skip).unwrap_or(usize::MAX).min(part.len());
+            part.drain(..skipped);
+            self.skip = self.skip.saturating_sub(u64::try_from(skipped).unwrap_or(u64::MAX));
+            part.truncate(usize::try_from(self.left).unwrap_or(usize::MAX));
+            if part.is_empty() {
+                continue;
+            }
+            self.left = self.left.saturating_sub(u64::try_from(part.len()).unwrap_or(u64::MAX));
+            if let Some((digest, _)) = self.hashing.as_mut() {
+                digest.update(&part);
+            }
+            if self.left == 0
+                && let Some((digest, named)) = self.hashing.take()
+                && digest.finish().0.as_slice() != named.as_slice()
+            {
+                return Err(misread("a store's file that hashes to another"));
+            }
+            return Ok(Some(part));
+        }
+        Ok(None)
+    }
+}
+
 /// The shell's randomness, as a vault draws its keys and nonces from it (section 0): a fresh number each time.
 pub trait Draws: Send + Sync {
     fn draw(&self) -> u64;
@@ -51,7 +104,7 @@ pub trait Draws: Send + Sync {
 /// (`temper_host::VaultDraws`, DST-FINDINGS 233).
 #[must_use]
 pub fn drawn_on_this_host() -> Option<u64> {
-    let (mut drawn, provider) = (0_u64.to_be_bytes(), rustls::crypto::ring::default_provider());
+    let (mut drawn, provider) = (0_u64.to_be_bytes(), rustls::crypto::aws_lc_rs::default_provider());
     provider.secure_random.fill(&mut drawn).ok()?;
     Some(u64::from_be_bytes(drawn))
 }
@@ -178,39 +231,160 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         }
     }
 
-    /// Whether a delivery to an inbound route carries what this key at this version signs, or the key itself for a
-    /// shared token (S-DOOR-05), over the value `read` reads: false when the store holds no value that opens for that
-    /// key, and nothing when the store could not be read now, so the delivery is told to come again.
+    /// Whether a delivery to an inbound route verifies under its sealed verifying module and the route's keys at
+    /// their tenant-log versions (S-DOOR-05, decision 224). Any store error returns `None` (`503 unavailable`).
+    /// Unwritten or unreadable keys are omitted from `secrets`; if `keys` is non-empty and zero keys open, this fails
+    /// closed (`Some(false)`) without running the module.
     pub async fn verifies(
         &self,
-        key: &VaultKey,
-        version: u64,
-        kind: &VerifierKind,
+        verifier: &temper_wasm::Verifier,
+        keys: &[(VaultKey, Option<u64>)],
         delivery: &Delivery<'_>,
     ) -> Option<bool> {
-        match self.read(key, version).await {
-            Ok(kept) => Some(inbound::verifies(&kept, kind, delivery)),
-            Err(VaultFailed::Store(_)) => None,
-            Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(false),
+        let mut opened = Vec::new();
+        for (key, version) in keys {
+            let Some(version) = version else {
+                continue;
+            };
+            match self.read(key, *version).await {
+                Ok(secret) => opened.push(secret),
+                Err(VaultFailed::Store(_)) => return None,
+                Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => {}
+            }
         }
+        if !keys.is_empty() && opened.is_empty() {
+            return Some(false);
+        }
+        let refs: Vec<&Secret> = opened.iter().collect();
+        Some(inbound::verifies(verifier, &refs, delivery))
     }
 
     /// Puts a file's bytes on the store under this name, unless it holds that name already: a file's name ends with
-    /// the hash of its bytes, so what it holds there is these bytes (S-READ-08).
+    /// the hash of its bytes, so what it holds there is these bytes (S-READ-08). Streams in `UPLOAD_STREAM_CHUNK` chunks
+    /// through [`Self::put_file_stream`] so both serving nodes and DST exercise one streaming upload path.
     pub async fn put_file(&self, object: &str, bytes: &[u8]) -> Result<(), VaultFailed> {
+        let hash = sha256(bytes);
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.put_file_stream(object, length, &hash, &mut std::io::Cursor::new(bytes))
+            .await
+    }
+
+    /// Streams a file's bytes from `reader` onto the store under `object` in `UPLOAD_STREAM_CHUNK` chunks without
+    /// buffering the whole file in memory, using the precomputed `hash` and exact `length` (S-READ-08).
+    pub async fn put_file_stream<R: std::io::Read>(
+        &self,
+        object: &str,
+        length: u64,
+        hash: &Hash,
+        reader: &mut R,
+    ) -> Result<(), VaultFailed> {
         let target = self.target(object)?;
         let reply = self
-            .send(Method::Put, &target, &[("if-none-match", "*")], bytes)
-            .await?;
+            .client
+            .send_stream(
+                Method::Put,
+                &target,
+                &[("if-none-match", "*")],
+                (length, &hash.hex()),
+                reader,
+                STORE_BOUNDS,
+            )
+            .await
+            .map_err(VaultFailed::Store)?;
         match store_said(reply.status) {
             StoreSaid::Did | StoreSaid::HoldsItAlready => Ok(()),
             StoreSaid::HoldsNothing | StoreSaid::Other => Err(misread("a store's answer")),
         }
     }
 
-    /// The bytes the store holds under this file's name, if any.
-    pub async fn file(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
-        self.get(object).await
+    /// The bytes the store holds under this file's name, if any, read whole: at most `size`, the size the record names,
+    /// and none at all of a file of another size, so what the store says can't make a node hold more (S-READ-08).
+    pub async fn file(&self, object: &str, size: u64) -> Result<Option<Vec<u8>>, VaultFailed> {
+        let mut parts = match self.open_file(object, None, (size, None)).await? {
+            FileOnStore::Missing => return Ok(None),
+            FileOnStore::Differs => return Err(misread("a store's file of another size")),
+            FileOnStore::Parts(parts) => parts,
+        };
+        let mut bytes = Vec::new();
+        while let Some(part) = parts.part().await? {
+            bytes.extend_from_slice(&part);
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Opens the bytes the store holds under this file's name, all of them or the inclusive byte range `[start, end]`
+    /// (an HTTP `Range`, RFC 9110), for [`FileParts::part`] to read a part at a time, so a file of any size passes
+    /// through a node in bounded memory (S-READ-08). `size` is what the record names, which the store's stated length
+    /// and range must agree with before any byte is read; a whole read with `hash` is checked against it as it goes.
+    pub async fn open_file(
+        &self,
+        object: &str,
+        range: Option<(u64, u64)>,
+        (size, hash): (u64, Option<&[u8]>),
+    ) -> Result<FileOnStore, VaultFailed> {
+        let target = self.target(object)?;
+        let asked = range.map(|(start, end)| format!("bytes={start}-{end}"));
+        let headers: Vec<(&str, &str)> = asked.iter().map(|value| ("range", value.as_str())).collect();
+        let request = Request {
+            method: Method::Get,
+            target: &target,
+            headers: &headers,
+            body: &[],
+        };
+        let opened = self
+            .client
+            .open(&request, STORE_BOUNDS)
+            .await
+            .map_err(VaultFailed::Store)?;
+        let length = opened.body.length();
+        let said = read_said(opened.status);
+        let (skip, wanted) = match (&said, range) {
+            (ReadSaid::Missing, _) => return Ok(FileOnStore::Missing),
+            (ReadSaid::Whole, None) => (0, size),
+            (ReadSaid::Whole | ReadSaid::Range, Some((start, end))) if start > end || end >= size => {
+                return Err(misread("a file range"));
+            }
+            // A store that sends the whole object to a ranged ask: its range is read out of it as it passes.
+            (ReadSaid::Whole, Some((start, end))) => (start, end.saturating_sub(start).saturating_add(1)),
+            (ReadSaid::Range, Some((start, end))) => {
+                let mut said = opened.headers.iter().filter(|(name, _)| name == "content-range");
+                let (Some((_, content_range)), None) = (said.next(), said.next()) else {
+                    return Err(misread("a store's content-range"));
+                };
+                let (from, to, total) =
+                    parse_content_range(content_range).ok_or_else(|| misread("a store's content-range"))?;
+                if from != start || to != end {
+                    return Err(misread("a store's range reply"));
+                }
+                if total.is_some_and(|total| total != size) {
+                    return Ok(FileOnStore::Differs);
+                }
+                (0, end.saturating_sub(start).saturating_add(1))
+            }
+            _ => return Err(misread("a store's answer")),
+        };
+        let sent = if matches!(said, ReadSaid::Whole) { size } else { wanted };
+        if length != Some(sent) {
+            return Ok(FileOnStore::Differs);
+        }
+        let hashing = match (range, hash) {
+            (None, Some(hash)) => Some((Sha256::new(), hash.to_vec())),
+            _ => None,
+        };
+        // An empty file has no part for `FileParts::part` to check the hash at, so it is checked here.
+        if wanted == 0
+            && hashing
+                .as_ref()
+                .is_some_and(|(_, named)| Sha256::new().finish().0.as_slice() != named.as_slice())
+        {
+            return Ok(FileOnStore::Differs);
+        }
+        Ok(FileOnStore::Parts(Box::new(FileParts {
+            body: opened.body,
+            skip,
+            left: wanted,
+            hashing,
+        })))
     }
 
     /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
@@ -228,8 +402,18 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
 
     /// What the store holds under this name, if anything.
     async fn get(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
+        self.get_with(object, STORE_BOUNDS).await
+    }
+
+    async fn get_with(&self, object: &str, bounds: Bounds) -> Result<Option<Vec<u8>>, VaultFailed> {
         let target = self.target(object)?;
-        let reply = self.send(Method::Get, &target, &[], &[]).await?;
+        let request = Request {
+            method: Method::Get,
+            target: &target,
+            headers: &[],
+            body: &[],
+        };
+        let reply = self.client.send(&request, bounds).await.map_err(VaultFailed::Store)?;
         match store_said(reply.status) {
             StoreSaid::Did => Ok(Some(reply.body)),
             StoreSaid::HoldsNothing => Ok(None),
@@ -325,6 +509,23 @@ enum StoreSaid {
     Other,
 }
 
+/// What a store's status says to a read: the whole object, the range asked, or nothing there.
+enum ReadSaid {
+    Whole,
+    Range,
+    Missing,
+    Other,
+}
+
+fn read_said(status: u16) -> ReadSaid {
+    match status {
+        200 => ReadSaid::Whole,
+        206 => ReadSaid::Range,
+        404 => ReadSaid::Missing,
+        _ => ReadSaid::Other,
+    }
+}
+
 fn store_said(status: u16) -> StoreSaid {
     match status {
         200 | 201 | 204 => StoreSaid::Did,
@@ -332,6 +533,41 @@ fn store_said(status: u16) -> StoreSaid {
         412 => StoreSaid::HoldsItAlready,
         _ => StoreSaid::Other,
     }
+}
+
+/// Parses a single RFC 9110 `Content-Range: bytes <start>-<end>/<total|*>` header value.
+fn parse_content_range(header: &str) -> Option<(u64, u64, Option<u64>)> {
+    let trimmed = header.trim();
+    let prefix = "bytes ";
+    let unit = trimmed.get(..prefix.len())?;
+    if !unit.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let rest = trimmed.get(prefix.len()..)?.trim();
+    let (span, total_str) = rest.split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
+    if !is_digits(start_str) || !is_digits(end_str) {
+        return None;
+    }
+    let start = start_str.parse::<u64>().ok()?;
+    let end = end_str.parse::<u64>().ok()?;
+    if start > end {
+        return None;
+    }
+    let total = if total_str == "*" {
+        None
+    } else {
+        if !is_digits(total_str) {
+            return None;
+        }
+        let total = total_str.parse::<u64>().ok()?;
+        if end >= total {
+            return None;
+        }
+        Some(total)
+    };
+    Some((start, end, total))
 }
 
 fn from_table(failed: KeyTableError) -> VaultFailed {

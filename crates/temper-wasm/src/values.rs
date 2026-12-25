@@ -32,22 +32,10 @@ impl From<LimitReached> for DidNotCross {
     }
 }
 
-/// A declared name as a label of the interface: `max_items` and `maxItems` are both `max-items`.
+/// A declared name as a label of the interface, by the one table admission's generated interface reads too
+/// (`temper_ir::kinds::module::label_of`).
 pub fn label_of(name: &Name) -> String {
-    let mut label = String::new();
-    let mut after_lower = false;
-    for letter in name.as_str().chars() {
-        if letter == '_' {
-            label.push('-');
-        } else {
-            if after_lower && letter.is_ascii_uppercase() {
-                label.push('-');
-            }
-            label.push(letter.to_ascii_lowercase());
-        }
-        after_lower = letter.is_ascii_lowercase() || letter.is_ascii_digit();
-    }
-    label
+    temper_ir::kinds::module::label_of(name.as_str())
 }
 
 /// The IR's integer as `s64`, if it fits.

@@ -13,6 +13,11 @@ impl Messaging {
         if self.stopped && !self.sends.is_empty() {
             return Err(format!("stopped with {} sends", self.sends.len()));
         }
+        if let Some(actor) = &self.tried_without_the_type {
+            return Err(format!(
+                "tried {actor} here, though this node can't run its type and nothing here named it"
+            ));
+        }
         if let Some(sequence) = self.sends.keys().find(|s| **s > self.next_sequence) {
             return Err(format!("send {sequence} is ahead of the send counter"));
         }

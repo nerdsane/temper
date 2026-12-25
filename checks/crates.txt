@@ -19,6 +19,7 @@
 
 crate temper-ir core
 crate temper-step core
+crate temper-load core
 crate temper-check core
 crate temper-kernel core
 crate temper-quint core
@@ -46,7 +47,15 @@ crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os
 crate temper-serve kernel runtime
+crate temper-solvers kernel
 crate temper-admission kernel
+# Offline proof-gate CLI and Lean 4 certificate exporter over temper-check's single canonical obligation translator.
+# Ships in no serving or admission binary (C-12, C-15).
+crate temper-lean kernel
+# A node's store of verdicts across an IR bump (t-v2-ir-bump-keeps-stores-readable): a program put.sh runs, which writes
+# each stored app again at its release's IR version in the same verdict file, and says which a release can't read. It
+# links no admission and no serving crate.
+crate temper-stores kernel
 crate temper-bundle kernel
 # An app source outside the node (decision 190): a program that resolves a ref in a local git directory to one commit and
 # its bundle's bytes, running git through the I/O crate. No node links it (C-06, SPEC section 17).
@@ -64,7 +73,9 @@ crate temper-sim harness runtime
 # the far side's TLS server and its certificates, made by rcgen. ring sits below both, and the simulator never calls
 # its randomness: its provider's secure_random and key exchange are the seed's, and rcgen signs with Ed25519.
 uses temper-sim rustls rcgen
-crate temper-scenarios harness entry
+# A scenario reads the Config the simulator's nodes run (temperd_execution::Config::of_a_node), so its bounds follow
+# the runtime's own limits and never a copy of them (v2-kernel's review condition, a Forum post).
+crate temper-scenarios harness entry runtime
 
 crate temper-v2 tool
 
@@ -76,5 +87,5 @@ crate temper-v2 tool
 # unless it sits below temper-egress. No solver or runtime rule stops anywhere.
 group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
 group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
-group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
+group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission temper-lean temper-solvers verus_builtin vstd wasmtime-cranelift z3 z3-sys
 group gate-only ethos logos stateright

@@ -212,7 +212,7 @@ fn a_request_in_activate_fails_and_nothing_leaves() {
 #[test]
 fn a_send_to_a_type_this_node_did_not_register_fails_at_the_send() {
     let bed = Bed::new("unregistered");
-    let shared = System::builder()
+    let shared = Builder::default()
         .register::<Account>()
         .into_shared()
         .unwrap();

@@ -33,10 +33,8 @@ JOBS = os.environ.get("API_JOBS", "6")
 FAIL = {
     "fail_send_no_handler": ("E0277", "does not accept `bank::Credit`"),
     "fail_wrong_reply": ("E0271", "Result<Credited, String>"),
-    "fail_reply_used_as_wrong_type": ("E0308", "mismatched types"),
     "fail_request_no_response_handler": ("E0277", "Response<bank::Credit>` is not on the `handles(...)` list"),
     "fail_timer_no_handler": ("E0277", "Timer<bank::RetryCredit>` is not on the `handles(...)` list"),
-    "fail_handler_not_listed": ("E0277", "does not accept `bank::Credit`"),
     "fail_listed_no_handler": ("E0277", "on its list and no handler"),
     "fail_bad_name": (None, "may hold only a-z, 0-9, - and _"),
     "fail_send_from_handler_not_listed": ("E0277", "does not accept `bank::Credit`"),

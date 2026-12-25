@@ -1,7 +1,7 @@
 //! Rule: single-record, cross-record, liveness, a record's liveness or step, each with its sentence and with any helper
 //! facts, proof steps or leads-to outline an agent adds (S-IR-04).
 //!
-//! Default until Sesh answers: a step rule is a pure value over one actor's records before and after one
+//! Default until decided: a step rule is a pure value over one actor's records before and after one
 //! move, which the corpus translation shows is missing. It is checked on every move, and a step rule
 //! that reads another actor is refused.
 

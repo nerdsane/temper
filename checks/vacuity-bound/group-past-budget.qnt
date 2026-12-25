@@ -1,6 +1,6 @@
 // One group with one over-budget action (bulk: 15 switches read in its guard -> 32,768 assignments, past the 15,000
-// budget) beside two small actions (open, close). Stopping per action must report bulk as vacuity not shown with its
-// 32,768 assignments while still showing open and close enabled. For checks/85-vacuity-bound.
+// budget) beside two small actions (open, close). The search stops on bulk while still showing open and close enabled,
+// and a run a solver plans, replayed through the step, shows bulk enabled too. For checks/85-vacuity-bound.
 module gate_record {
   import temper.* from "./temper"
 

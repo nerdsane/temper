@@ -5,20 +5,21 @@
 use std::fs;
 
 use temper_admission::explore_app::AppOnTheStep;
-use temper_admission::gate::{STEPS, verdict_with};
+use temper_admission::gate::verdict_with;
 use temper_admission::proof_budget::{ProofBudget, ProofStore, RuleQuestions, prove_app, prove_app_on};
 use temper_admission::rules::{RulesJudged, explore_rules, judge_rules, judge_rules_under, questions_of};
-use temper_admission::solvers::Tools;
+use temper_admission::solvers::{SecondOpinion, Tools, second_opinion_counted};
+use temper_admission::vacuity::{vacuity_of, vacuity_with};
 use temper_check::checker::text::read_question;
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::explorer::report::{BudgetKind, Ending};
 use temper_check::explorer::{Budget, explore_app};
-use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::obligation::{Asking, NoQuestion, obligations_of};
+use temper_check::obligation::{Asking, Gap, NoQuestion, obligations_of};
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
-use temper_ir::verdict_record::RuleOutcome;
+use temper_ir::verdict_record::{RuleOutcome, VerdictRecord};
 use temper_step::TransitionTable;
 use temper_step::terms::Terms;
 
@@ -34,6 +35,19 @@ const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
 const STATUS_LEFT: &str = "checks/explorer/gate_apps/status_left.qnt";
 const IF_ANY: &str = "checks/explorer/gate_apps/if_any.qnt";
+const WIDE_GUARD_BROKEN: &str = "checks/explorer/gate_apps/wide_guard_broken.qnt";
+const WIDE_GUARD_MENDED: &str = "checks/explorer/gate_apps/wide_guard_mended.qnt";
+const SMALL_BESIDE_WIDE_BROKEN: &str = "checks/explorer/gate_apps/small_beside_wide_broken.qnt";
+const SHELF_PUT_OVER: &str = "checks/explorer/gate_apps/shelf_put_over.qnt";
+const STRIPS: &str = "checks/explorer/gate_apps/strips_in_open_sectors.qnt";
+const QUOTIENTS: &str = "checks/explorer/gate_apps/quotients.qnt";
+const LISTS: &str = "checks/explorer/gate_apps/lists.qnt";
+const SIZES: &str = "checks/explorer/gate_apps/sizes.qnt";
+const TRANSFORMS: &str = "checks/explorer/gate_apps/transforms.qnt";
+const LIBRARY: &str = "checks/explorer/gate_apps/library.qnt";
+const DROPPED: &str = "checks/explorer/gate_apps/dropped.qnt";
+const BODIES: &str = "checks/explorer/gate_apps/bodies.qnt";
+const LAMP_PAST_BUDGET: &str = "checks/vacuity-and-seeds/read-inputs.qnt";
 
 fn ceilings() -> Ceilings {
     Ceilings {
@@ -42,8 +56,7 @@ fn ceilings() -> Ceilings {
 }
 
 fn spec_of(path: &str) -> Result<String, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    generate_marked_part(&text).map_err(|refusal| format!("{path}: {refusal:?}"))
+    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
 }
 
 fn loaded(path: &str) -> Result<Admitted, String> {
@@ -373,15 +386,10 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
             first.refused_at
         ),
     );
-    let not_landed: Vec<String> = STEPS
-        .iter()
-        .skip_while(|step| **step != "the vacuity and seed checks")
-        .map(ToString::to_string)
-        .collect();
     log.check(
-        first.basis.steps_not_run == not_landed && not_landed.len() == 1,
+        first.basis.steps_not_run.is_empty(),
         format!(
-            "its basis names the vacuity and seed checks as not run, and no other step: {:?}",
+            "its basis leaves no step not run: {:?}",
             first.basis.steps_not_run
         ),
     );
@@ -664,14 +672,132 @@ fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), Strin
     Ok(())
 }
 
-/// What the proof language has no form for loses a proof, and never makes one.
+/// A rule whose first search stops on an action past its budget is searched again (S-VERIFY-04): a run there, on inputs
+/// the solver proposes or by a small action beside the wide one, rejects it as false, replayed through the step, and
+/// the mended twin is never rejected as false.
+fn a_rule_past_its_budget_is_searched_again(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    for path in [WIDE_GUARD_BROKEN, SMALL_BESIDE_WIDE_BROKEN] {
+        let judged = judge(path, tools)?;
+        let rule = judged.rules.iter().find(|one| one.verdict.rule == "level_holds");
+        log.check(
+            rule.is_some_and(|rule| {
+                rule.verdict.outcome == RuleOutcome::RejectedFalse
+                    && rule.search_said.contains("false, on this run")
+                    && rule.search_said.contains("a second search")
+            }),
+            format!(
+                "{path}: level_holds is false on a run a second search replays: {:?}",
+                rule.map(|rule| (rule.verdict.outcome, &rule.search_said))
+            ),
+        );
+        log.check(
+            judged.defect.is_none(),
+            format!("{path}: no defect in the search: {:?}", judged.defect),
+        );
+    }
+    let judged = judge(WIDE_GUARD_MENDED, tools)?;
+    let rule = judged.rules.iter().find(|one| one.verdict.rule == "level_holds");
+    log.check(
+        rule.is_some_and(|rule| {
+            rule.verdict.outcome != RuleOutcome::RejectedFalse && rule.search_said.contains("past its states per rule")
+        }),
+        format!(
+            "{WIDE_GUARD_MENDED}: level_holds stops on tune past the budget and is not false, though searched again: \
+             {:?}",
+            rule.map(|rule| (rule.verdict.outcome, &rule.search_said))
+        ),
+    );
+    log.check(
+        judged.defect.is_none(),
+        format!("{WIDE_GUARD_MENDED}: no defect in the search: {:?}", judged.defect),
+    );
+    Ok(())
+}
+
+/// A move that can never commit is refused, never proven over: relabel's guard needs a book its put would make, its
+/// inputs are past what the bounded search tries, and the rule it would break comes back proven of no move at all, so
+/// the gate refuses relabel by a solver. With set in place of put, relabel commits, and a run that puts up a shelf,
+/// shelves a book and relabels it is found, so the rule is refused as false and never proven.
+fn a_move_that_never_commits_is_refused(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let spec = spec_of(SHELF_PUT_OVER)?;
+    let record = verdict_with(spec.as_bytes(), Vec::new(), tools);
+    let refused = record.refused_at.clone().unwrap_or_default();
+    log.check(
+        refused.contains("no move of relabel can ever commit") && refused.contains("set changes one that is there"),
+        format!("{SHELF_PUT_OVER}: relabel is refused as a move that never commits: {refused}"),
+    );
+    let put = "book_record_rows.put(child_id(v.id, i.part), { status: book_record::Lent })";
+    let set = "book_record_rows.set(child_id(v.id, i.part), { status: book_record::Lent })";
+    let mended = verdict_with(spec.replacen(put, set, 1).as_bytes(), Vec::new(), tools);
+    let refused = mended.refused_at.clone().unwrap_or_default();
+    let broken = mended
+        .rules
+        .iter()
+        .any(|rule| rule.rule == "label_never_changes" && rule.outcome == RuleOutcome::RejectedFalse);
+    log.check(
+        !refused.contains("can ever commit") && broken,
+        format!(
+            "{SHELF_PUT_OVER} with set: relabel commits and label_never_changes is refused as false: {refused} {:?}",
+            mended.rules
+        ),
+    );
+    Ok(())
+}
+
+/// A rule over every child with its parent, climbing to it by parent_of, is one actor's and proven: a parent's add_strip
+/// makes a held strip only while it is open, and the parent of child_id(sector, part) is that sector. With a close move
+/// as well, a strip is held in a closed sector and the rule is false.
+fn a_rule_over_each_child_and_its_parent_is_proven(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let spec = spec_of(STRIPS)?;
+    let outcome = |record: &VerdictRecord| {
+        record
+            .rules
+            .iter()
+            .find(|rule| rule.rule == "held_in_an_open_sector")
+            .map(|rule| rule.outcome)
+    };
+    let record = verdict_with(spec.as_bytes(), Vec::new(), tools);
+    log.check(
+        record.refused_at.is_none() && outcome(&record) == Some(RuleOutcome::Proven),
+        format!(
+            "{STRIPS}: held_in_an_open_sector is admitted proven: {:?} {:?}",
+            record.refused_at, record.rules
+        ),
+    );
+    let raw = fs::read_to_string(STRIPS).map_err(|e| format!("{STRIPS}: {e}"))?;
+    let closing = raw
+        .replacen(
+            r#"{ name: "add_strip", from: Statuses([Open]) },"#,
+            r#"{ name: "add_strip", from: Statuses([Open]) }, { name: "close", from: Statuses([Open]) },"#,
+            1,
+        )
+        .replacen(
+            "  pure def add_strip_guard(",
+            "  pure def close_guard(v: View, i: NoInput, c: Ctx): bool = true\n  pure def close_apply(v: View, i: NoInput, \
+             c: Ctx): Move[View, Do, Msg, Ask] = { next: { ...v, self: { ...v.self, status: Closed } }, follow: [] }\n  \
+             pure def add_strip_guard(",
+            1,
+        )
+        .replacen(r#"moves: ["open", "add_strip"]"#, r#"moves: ["open", "add_strip", "close"]"#, 1);
+    let record = verdict_with(closing.as_bytes(), Vec::new(), tools);
+    log.check(
+        outcome(&record) == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{STRIPS} with close: held_in_an_open_sector is false: {:?} {:?}",
+            record.refused_at, record.rules
+        ),
+    );
+    Ok(())
+}
+
+/// What the proof language has no form for loses a proof, and never makes one, and the verdict names it.
 fn what_has_no_form_is_never_proven(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let app = app_of(EVERY_OPERATOR)?;
     let obligations = obligations_of(&app, Asking::OnePerRule);
     let no_form = obligations.iter().find(|one| one.rule.as_str() == "note_is_read");
     log.check(
-        no_form.is_some_and(|one| one.questions == Err(NoQuestion::ReadsWhatHasNoForm)),
-        "a rule that reads a list's length has no question, since a list has no form here",
+        no_form.is_some_and(|one| one.questions == Err(NoQuestion::Untranslatable(Gap::Fold))),
+        "a rule that folds over a list has no question, since a fold over one has no form here, and says it is the fold",
     );
     let has_form = obligations.iter().find(|one| one.rule.as_str() == "level_is_kept");
     log.check(
@@ -684,6 +810,538 @@ fn what_has_no_form_is_never_proven(tools: &Tools, log: &mut Log) -> Result<(), 
         format!(
             "a rule with no question is not proven: {:?}",
             outcome_of(&judged, "note_is_read")
+        ),
+    );
+    // The verdict the gate writes names the construct, so no rule goes to run time in silence (a Forum post).
+    let record = verdict_with(spec_of(EVERY_OPERATOR)?.as_bytes(), Vec::new(), tools);
+    let said = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("note_is_read explored to depth"));
+    log.check(
+        said.is_some_and(|line| line.contains("; platform_gap: fold: ")),
+        format!("and the verdict's sheet names it as a platform gap: {said:?}"),
+    );
+    let kept = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("level_is_kept explored to depth"));
+    log.check(
+        kept.is_some_and(|line| !line.contains("platform_gap")),
+        format!("and names none for the rule beside it: {kept:?}"),
+    );
+    Ok(())
+}
+
+/// A quotient or remainder by a literal has a form, truncated toward zero as the step divides: what holds of it is
+/// proven, in a move or in a rule, what floored division would say instead is not, and a divisor that is not a literal
+/// is still named as a gap.
+fn quotients_by_a_literal_are_proven(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(QUOTIENTS, tools)?;
+    for rule in [
+        "half_is_kept",
+        "rest_is_small",
+        "neg_rounds_toward_none",
+        "level_halves",
+    ] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{QUOTIENTS}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    log.check(
+        outcome_of(&judged, "neg_rounds_down") == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{QUOTIENTS}: neg_rounds_down, what flooring would say, is shown false: {:?}",
+            outcome_of(&judged, "neg_rounds_down")
+        ),
+    );
+    log.check(
+        outcome_of(&judged, "ratio_is_kept") != Some(RuleOutcome::Proven),
+        format!(
+            "{QUOTIENTS}: ratio_is_kept, over a divisor that is not a literal, is not proven: {:?}",
+            outcome_of(&judged, "ratio_is_kept")
+        ),
+    );
+    let record = verdict_with(spec_of(QUOTIENTS)?.as_bytes(), Vec::new(), tools);
+    let said = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("ratio_is_kept explored to depth"));
+    log.check(
+        said.is_some_and(|line| line.contains("; platform_gap: divide: ")),
+        format!("{QUOTIENTS}: and the sheet names its divide as a platform gap: {said:?}"),
+    );
+    Ok(())
+}
+
+/// A list's length, appends, tails and joins have a form: what holds of them is proven, by induction over every move
+/// that changes one, what a search shows false is rejected, what is false only past the search is not proven, and a
+/// list's first item read in a rule is still named as a gap.
+fn lists_have_a_form(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(LISTS, tools)?;
+    for rule in ["marks_are_counted", "count_is_the_length"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{LISTS}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    log.check(
+        outcome_of(&judged, "marks_stay_single") == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{LISTS}: marks_stay_single is shown false: {:?}",
+            outcome_of(&judged, "marks_stay_single")
+        ),
+    );
+    log.check(
+        !matches!(
+            outcome_of(&judged, "marks_stay_short"),
+            Some(RuleOutcome::Proven) | None
+        ),
+        format!(
+            "{LISTS}: marks_stay_short, false past the search, is not proven: {:?}",
+            outcome_of(&judged, "marks_stay_short")
+        ),
+    );
+    let record = verdict_with(spec_of(LISTS)?.as_bytes(), Vec::new(), tools);
+    let said = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("head_is_named explored to depth"));
+    log.check(
+        said.is_some_and(|line| line.contains("; platform_gap: head: ")),
+        format!("{LISTS}: and a first item read in a rule is named as a platform gap: {said:?}"),
+    );
+    Ok(())
+}
+
+/// The facts a question says of a list sort hold together: with the empty list and ground terms of every list word
+/// over it and over some list, Z3 finds no contradiction, and the same with the length of all but the first left
+/// unguarded (which says the empty list's is below none) it does, so the query can see one.
+fn list_facts_hold_together(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = app_of(LISTS)?;
+    let obligations = obligations_of(&app, Asking::OnePerRule);
+    let asked = obligations
+        .iter()
+        .find(|one| one.rule.as_str() == "count_is_the_length")
+        .and_then(|one| one.questions.as_ref().ok())
+        .and_then(|questions| questions.first())
+        .ok_or_else(|| format!("{LISTS}: count_is_the_length has no question"))?;
+    let lines: Vec<&str> = asked.lines().collect();
+    let declared = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("(declare-fun l_len_"))
+        .and_then(|rest| rest.split_once(' '))
+        .map(|(list, _)| list.to_string())
+        .ok_or_else(|| format!("{LISTS}: count_is_the_length's question declares no list length"))?;
+    let item = lines
+        .iter()
+        .find_map(|line| line.strip_prefix(&format!("(declare-fun l_nth_{declared} ({declared} Int) ")))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .map(str::to_string)
+        .ok_or_else(|| format!("{LISTS}: count_is_the_length's question declares no list item"))?;
+    let word = |name: &str| format!("l_{name}_{declared}");
+    let mut query: Vec<String> = lines
+        .iter()
+        .filter(|line| {
+            line.starts_with("(declare-sort")
+                || (line.starts_with("(declare-") && line.contains(" l_"))
+                || (line.starts_with("(assert") && line.contains("l_of"))
+        })
+        .map(|line| line.to_string())
+        .collect();
+    let (len, nth, nil, app_word, tl, cat) = (word("len"), word("nth"), word("nil"), word("app"), word("tl"), word("cat"));
+    query.push(format!("(declare-const {nil} {declared})"));
+    query.push(format!("(assert (= ({len} {nil}) 0))"));
+    query.push(format!("(declare-const g_list {declared})"));
+    query.push(format!("(declare-const g_item {item})"));
+    let mut at = 0;
+    for base in [nil.clone(), String::from("g_list"), format!("({app_word} {nil} g_item)")] {
+        for (term, sort) in [
+            (format!("({len} ({tl} {base}))"), "Int"),
+            (format!("({nth} ({tl} {base}) 0)"), item.as_str()),
+            (format!("({len} ({cat} {base} {base}))"), "Int"),
+            (format!("({nth} ({cat} {base} g_list) 0)"), item.as_str()),
+            (format!("({len} ({app_word} {base} g_item))"), "Int"),
+            (format!("({nth} ({app_word} {base} g_item) 0)"), item.as_str()),
+        ] {
+            query.push(format!("(declare-const g_{at} {sort})"));
+            query.push(format!("(assert (= g_{at} {term}))"));
+            at += 1;
+        }
+    }
+    let held = query.join("\n");
+    let unguarded = format!("{held}\n(assert (forall ((l_of {declared})) (= ({len} ({tl} l_of)) (- ({len} l_of) 1))))");
+    let work = temper_ir::limits::Z3_WORK.value();
+    let together = second_opinion_counted(tools, &held, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        together.0 != SecondOpinion::Agrees,
+        format!("{LISTS}: the list facts with ground terms hold together: {:?}", together.0),
+    );
+    let apart = second_opinion_counted(tools, &unguarded, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        apart.0 == SecondOpinion::Agrees,
+        format!(
+            "{LISTS}: and with the unguarded length of all but the first, they don't: {:?}",
+            apart.0
+        ),
+    );
+    Ok(())
+}
+
+/// A set's size has a form: what holds of it is proven, by induction over every move that adds, takes out, joins,
+/// meets or takes away, a set written with one item twice is counted once, what a search shows false is rejected, what
+/// is false only past the search is not proven (one of them proven only if a written item were counted twice), and a
+/// filtered set's size read in a rule is still named as a gap.
+fn sizes_have_a_form(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(SIZES, tools)?;
+    for rule in [
+        "tags_are_counted",
+        "count_is_the_size",
+        "tags_never_empty",
+        "none_holds_nothing",
+        "picked_stays_single",
+        "twice_counts_once",
+    ] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{SIZES}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    log.check(
+        outcome_of(&judged, "tags_stay_single") == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{SIZES}: tags_stay_single is shown false: {:?}",
+            outcome_of(&judged, "tags_stay_single")
+        ),
+    );
+    for rule in ["tags_stay_few", "written_twice_is_two"] {
+        log.check(
+            !matches!(outcome_of(&judged, rule), Some(RuleOutcome::Proven) | None),
+            format!(
+                "{SIZES}: {rule}, false past the search, is not proven: {:?}",
+                outcome_of(&judged, rule)
+            ),
+        );
+    }
+    let record = verdict_with(spec_of(SIZES)?.as_bytes(), Vec::new(), tools);
+    let said = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("filtered_is_named explored to depth"));
+    log.check(
+        said.is_some_and(|line| line.contains("; platform_gap: size: ")),
+        format!("{SIZES}: and a filtered set's size read in a rule is named as a platform gap: {said:?}"),
+    );
+    Ok(())
+}
+
+/// A set with each item turned has a form: what holds of what it turns into is proven, by induction over every move,
+/// what a search shows false is rejected, what is false only past the search is not proven (one of them proven if a
+/// turned set held less than it does), and items turned into sets are still named as a gap.
+fn transforms_have_a_form(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(TRANSFORMS, tools)?;
+    for rule in ["shifted_are_above_one", "first_shift_stays"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{TRANSFORMS}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    log.check(
+        outcome_of(&judged, "shifted_stay_small") == Some(RuleOutcome::RejectedFalse),
+        format!(
+            "{TRANSFORMS}: shifted_stay_small is shown false: {:?}",
+            outcome_of(&judged, "shifted_stay_small")
+        ),
+    );
+    for rule in ["shifted_stay_few", "turned_stay_few"] {
+        log.check(
+            !matches!(outcome_of(&judged, rule), Some(RuleOutcome::Proven) | None),
+            format!(
+                "{TRANSFORMS}: {rule}, false past the search, is not proven: {:?}",
+                outcome_of(&judged, rule)
+            ),
+        );
+    }
+    let record = verdict_with(spec_of(TRANSFORMS)?.as_bytes(), Vec::new(), tools);
+    let said = record
+        .sheet
+        .iter()
+        .find(|line| line.contains("turned_sets_are_named explored to depth"));
+    log.check(
+        said.is_some_and(|line| line.contains("; platform_gap: transform: ")),
+        format!("{TRANSFORMS}: and items turned into sets are named as a platform gap: {said:?}"),
+    );
+    Ok(())
+}
+
+/// The library's digest, format and calendar parts have a form, read in guards (a rule can't read them): a guard none
+/// of them can make hold is proven never to, one that holds within the search's depth is shown false, one that holds
+/// only past it (an hour of 23, a year before 1970, a label's digest equal to a text) is not proven never to, and a
+/// template filled short stays a gap.
+fn library_parts_have_a_form(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(LIBRARY, tools)?;
+    for rule in ["dial_holds", "calendar_holds", "digests_agree", "formats_agree"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{LIBRARY}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    for rule in ["first_never_seen", "never_thursday"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::RejectedFalse),
+            format!("{LIBRARY}: {rule} is shown false: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    for rule in ["never_late", "never_old", "never_hit"] {
+        log.check(
+            !matches!(outcome_of(&judged, rule), Some(RuleOutcome::Proven) | None),
+            format!(
+                "{LIBRARY}: {rule}, false past the search, is not proven: {:?}",
+                outcome_of(&judged, rule)
+            ),
+        );
+    }
+    log.check(
+        !matches!(outcome_of(&judged, "never_misformatted"), Some(RuleOutcome::Proven) | None),
+        format!(
+            "{LIBRARY}: and a template filled short stays a gap, never proven: {:?}",
+            outcome_of(&judged, "never_misformatted")
+        ),
+    );
+    Ok(())
+}
+
+/// A rule asked over a move that left a condition out, with no run found and no proof, is not sent to run time in
+/// silence: its sheet line names the construct and the move. A proven rule over the same moves names nothing, and nor
+/// does an open rule on a record no such move writes.
+fn dropped_conditions_are_named(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let record = verdict_with(spec_of(DROPPED)?.as_bytes(), Vec::new(), tools);
+    let line_of = |rule: &str| {
+        record
+            .sheet
+            .iter()
+            .find(|line| line.contains(&format!("| {rule} explored to depth")))
+            .cloned()
+    };
+    for (rule, said) in [
+        (
+            "never_risky",
+            "; platform_gap: stops_in_a_body: move risk dropped a condition reading ",
+        ),
+        (
+            "never_odd",
+            "; platform_gap: transform: move odd_out dropped a condition reading ",
+        ),
+    ] {
+        let line = line_of(rule);
+        log.check(
+            line.as_deref().is_some_and(|line| line.contains(said)),
+            format!("{DROPPED}: {rule}, asked over a move that left a condition out, names it: {line:?}"),
+        );
+    }
+    for rule in ["n_stays_up", "tag_stays_small"] {
+        let line = line_of(rule);
+        log.check(
+            line.as_deref().is_some_and(|line| !line.contains("platform_gap")),
+            format!("{DROPPED}: and {rule}, proven or on a record no such move writes, names none: {line:?}"),
+        );
+    }
+    let judged = judge(DROPPED, tools)?;
+    log.check(
+        outcome_of(&judged, "n_stays_up") == Some(RuleOutcome::Proven),
+        format!("{DROPPED}: n_stays_up is proven: {:?}", outcome_of(&judged, "n_stays_up")),
+    );
+    Ok(())
+}
+
+/// A move's conditions said inside a body over a set's items are its conditions: rules true only because a filter, a
+/// mapBy and an exists stop on a key the map doesn't hold are proven, and no line names a gap. Rules false only past the
+/// search's depth are not: a copy that held of no shelf, or of every number rather than every key, or an exists said to
+/// read every key, would prove them.
+fn bodies_say_each_items_conditions(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(BODIES, tools)?;
+    for rule in ["kept_are_in_m", "copied_keys_are_in_m", "checked_has_a_key_in_m"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::Proven),
+            format!("{BODIES}: {rule} is proven: {:?}", outcome_of(&judged, rule)),
+        );
+    }
+    for rule in ["copies_hold_one_key", "copied_m_holds_seven", "checked_keys_are_in_m"] {
+        log.check(
+            outcome_of(&judged, rule) == Some(RuleOutcome::RuntimeEnforced),
+            format!(
+                "{BODIES}: {rule}, false past the search's depth, is not proven: {:?}",
+                outcome_of(&judged, rule)
+            ),
+        );
+    }
+    let record = verdict_with(spec_of(BODIES)?.as_bytes(), Vec::new(), tools);
+    let named: Vec<&String> = record
+        .sheet
+        .iter()
+        .filter(|line| line.contains("platform_gap"))
+        .collect();
+    log.check(named.is_empty(), format!("{BODIES}: no rule names a gap: {named:?}"));
+    Ok(())
+}
+
+/// The facts the questions say of calendar parts hold together: with ground terms of each part and quotient at the
+/// first time the calendar counts, the time none and the last time, Z3 finds no contradiction, and the same with a day
+/// of 32 it does, so the query can see one.
+fn calendar_facts_hold_together(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = app_of(LIBRARY)?;
+    let obligations = obligations_of(&app, Asking::OnePerRule);
+    let mut lines: Vec<String> = Vec::new();
+    for asked in obligations
+        .iter()
+        .filter_map(|one| one.questions.as_ref().ok())
+        .flatten()
+    {
+        for line in asked.lines() {
+            if !lines.iter().any(|seen| seen == line) {
+                lines.push(line.to_string());
+            }
+        }
+    }
+    let words: Vec<String> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("(declare-fun "))
+        .filter_map(|rest| rest.strip_suffix(" (Int) Int)"))
+        .filter(|name| ["g_year", "g_month", "g_day"].contains(name) || name.starts_with("q_by_"))
+        .map(String::from)
+        .collect();
+    for each in ["g_year", "g_month", "g_day", "q_by_3600000", "q_by_86400000", "q_by_7"] {
+        if !words.iter().any(|word| word == each) {
+            return Err(format!("{LIBRARY}: no question declares {each}"));
+        }
+    }
+    let mut query: Vec<String> = words
+        .iter()
+        .map(|word| format!("(declare-fun {word} (Int) Int)"))
+        .collect();
+    query.extend(
+        lines
+            .iter()
+            .filter(|line| line.starts_with("(assert (forall ((cal_of") || line.starts_with("(assert (forall ((q_of"))
+            .cloned(),
+    );
+    let mut at = 0;
+    for time in ["(- 103417491225600000)", "0", "9119954545629175807"] {
+        for word in &words {
+            query.push(format!("(declare-const g_{at} Int)"));
+            query.push(format!("(assert (= g_{at} ({word} {time})))"));
+            at += 1;
+        }
+    }
+    let holds = query.join("\n");
+    let off = format!("{holds}\n(assert (= (g_day 0) 32))");
+    let work = temper_ir::limits::Z3_WORK.value();
+    let together = second_opinion_counted(tools, &holds, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        together.0 != SecondOpinion::Agrees,
+        format!("{LIBRARY}: the calendar facts with ground terms hold together: {:?}", together.0),
+    );
+    let apart = second_opinion_counted(tools, &off, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        apart.0 == SecondOpinion::Agrees,
+        format!("{LIBRARY}: and with a day of 32, they don't: {:?}", apart.0),
+    );
+    Ok(())
+}
+
+/// The facts the questions say of a set sort hold together: with the empty set and ground terms of every set word over
+/// it and over some set, Z3 finds no contradiction, and the same with the size of a set with one taken out left
+/// unguarded (which says the empty set less one has a size below none) it does, so the query can see one.
+fn set_facts_hold_together(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = app_of(SIZES)?;
+    let obligations = obligations_of(&app, Asking::OnePerRule);
+    let mut lines: Vec<String> = Vec::new();
+    for asked in obligations
+        .iter()
+        .filter_map(|one| one.questions.as_ref().ok())
+        .flatten()
+    {
+        for line in asked.lines() {
+            if !lines.iter().any(|seen| seen == line) {
+                lines.push(line.to_string());
+            }
+        }
+    }
+    let declared = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("(declare-fun ss_n_"))
+        .and_then(|rest| rest.split_once(' '))
+        .map(|(set, _)| set.to_string())
+        .ok_or_else(|| format!("{SIZES}: no question declares a set size"))?;
+    let (held, item) = lines
+        .iter()
+        .find_map(|line| {
+            line.strip_prefix("(declare-fun ")
+                .and_then(|rest| rest.split_once(&format!(" ({declared} ")))
+                .filter(|(name, _)| name.starts_with("sm_"))
+                .and_then(|(name, rest)| rest.strip_suffix(") Bool)").map(|item| (name.to_string(), item.to_string())))
+        })
+        .ok_or_else(|| format!("{SIZES}: no question declares membership of {declared}"))?;
+    let word = |name: &str| format!("ss_{name}_{declared}");
+    let (n, empty, with, without, joined, met, less) = (
+        word("n"),
+        word("e"),
+        word("i"),
+        word("d"),
+        word("u"),
+        word("m"),
+        word("x"),
+    );
+    for each in [&n, &empty, &with, &without, &joined, &met, &less] {
+        if !lines.iter().any(|line| line.starts_with("(declare-") && line.contains(&format!(" {each} "))) {
+            return Err(format!("{SIZES}: no question declares {each}"));
+        }
+    }
+    let mut query: Vec<String> = lines
+        .iter()
+        .filter(|line| {
+            line.starts_with("(declare-sort")
+                || (line.starts_with("(declare-") && (line.contains(" ss_") || line.contains(" sm_")))
+                || line.starts_with("(assert (forall ((s_of")
+                || line.starts_with("(assert (forall ((s_at")
+                || line.starts_with(&format!("(assert (= ({n} {empty}) 0))"))
+        })
+        .cloned()
+        .collect();
+    query.push(format!("(declare-const g_set {declared})"));
+    query.push(format!("(declare-const g_item {item})"));
+    let mut at = 0;
+    for base in [empty.clone(), String::from("g_set"), format!("({with} {empty} g_item)")] {
+        for made in [
+            format!("({with} {base} g_item)"),
+            format!("({without} {base} g_item)"),
+            format!("({joined} {base} g_set)"),
+            format!("({met} {base} g_set)"),
+            format!("({less} {base} g_set)"),
+        ] {
+            query.push(format!("(declare-const g_{at} Int)"));
+            query.push(format!("(assert (= g_{at} ({n} {made})))"));
+            query.push(format!("(declare-const g_{at}_held Bool)"));
+            query.push(format!("(assert (= g_{at}_held ({held} {made} g_item)))"));
+            at += 1;
+        }
+    }
+    let holds = query.join("\n");
+    let unguarded =
+        format!("{holds}\n(assert (forall ((s_of {declared}) (s_item {item})) (= ({n} ({without} s_of s_item)) (- ({n} s_of) 1))))");
+    let work = temper_ir::limits::Z3_WORK.value();
+    let together = second_opinion_counted(tools, &holds, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        together.0 != SecondOpinion::Agrees,
+        format!("{SIZES}: the set facts with ground terms hold together: {:?}", together.0),
+    );
+    let apart = second_opinion_counted(tools, &unguarded, work).map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        apart.0 == SecondOpinion::Agrees,
+        format!(
+            "{SIZES}: and with the unguarded size of a set less one, they don't: {:?}",
+            apart.0
         ),
     );
     Ok(())
@@ -719,10 +1377,58 @@ fn proofs_side_by_side_are_proofs_in_turn(tools: &Tools, log: &mut Log) -> Resul
     Ok(())
 }
 
+/// An action past the budget is shown enabled by a run a solver plans: the lamp's fit has 16,384 assignments of its
+/// inputs, so the first search stops before any state, and with no solver fit and every move after it stay not shown,
+/// none called dead. With solvers, fit and every other move are shown, each by a run replayed through the step.
+fn an_action_past_the_budget_is_shown_by_a_planned_run(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = app_of(LAMP_PAST_BUDGET)?;
+    let not_shown = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.starts_with("vacuity: vacuity not shown for "))
+            .cloned()
+            .collect()
+    };
+    let alone = vacuity_of(&app).map_err(|failure| format!("{LAMP_PAST_BUDGET}: {failure:?}"))?;
+    let alone_not_shown = not_shown(&alone);
+    log.check(
+        ["fit", "switch_on"].iter().all(|action| {
+            alone_not_shown
+                .iter()
+                .any(|line| line.contains(&format!("for {action}: its search stopped at its budget")))
+        }),
+        format!("{LAMP_PAST_BUDGET} with no solver: fit and switch_on are not shown, and neither is dead: {alone:?}"),
+    );
+    let with = vacuity_with(&app, Some(tools)).map_err(|failure| format!("{LAMP_PAST_BUDGET}: {failure:?}"))?;
+    let shown = with.iter().any(|line| {
+        line.starts_with("vacuity: shown enabled by runs a solver planned, each replayed through the step")
+            && line.contains("fit (")
+    });
+    log.check(
+        shown && not_shown(&with).is_empty(),
+        format!("{LAMP_PAST_BUDGET} with solvers: fit is shown by a planned run, and every move after it: {with:?}"),
+    );
+    Ok(())
+}
+
 pub fn run(tools: &Tools, log: &mut Log) -> Result<(), String> {
     proofs_side_by_side_are_proofs_in_turn(tools, log)?;
     what_has_no_form_is_never_proven(tools, log)?;
+    quotients_by_a_literal_are_proven(tools, log)?;
+    lists_have_a_form(tools, log)?;
+    list_facts_hold_together(tools, log)?;
+    sizes_have_a_form(tools, log)?;
+    set_facts_hold_together(tools, log)?;
+    transforms_have_a_form(tools, log)?;
+    library_parts_have_a_form(tools, log)?;
+    calendar_facts_hold_together(tools, log)?;
+    dropped_conditions_are_named(tools, log)?;
+    bodies_say_each_items_conditions(tools, log)?;
     each_rule_ends_as_written(tools, log)?;
+    a_rule_past_its_budget_is_searched_again(tools, log)?;
+    a_move_that_never_commits_is_refused(tools, log)?;
+    a_rule_over_each_child_and_its_parent_is_proven(tools, log)?;
+    an_action_past_the_budget_is_shown_by_a_planned_run(tools, log)?;
     names_a_solver_keeps_are_renamed(log)?;
     a_search_past_its_budget_says_so(tools, log)?;
     a_rule_stopped_short_is_runtime_enforced(tools, log)?;

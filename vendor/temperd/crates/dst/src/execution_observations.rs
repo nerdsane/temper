@@ -702,8 +702,7 @@ impl ExecutionJournal {
             | Output::PointerWanted { .. }
             | Output::StartHook { .. }
             | Output::Confirmed { .. }
-            | Output::Woke { .. }
-            | Output::AtItsCap { .. } => {}
+            | Output::Woke { .. } => {}
             Output::Owner(effect) => self.owner(n, effect, answering_check)?,
             Output::Notice(notice) => {
                 if let Notice::Installed { activation, .. } = notice {
@@ -1029,6 +1028,7 @@ pub fn execution_tour(c: &mut Cluster, seed: u64) -> Result {
         scanner: false,
         wake_limit: None,
         scan_ms: None,
+        entry_limit_ms: None,
         seam: false,
         start_after_snapshot: false,
         waits_for_its_lease: false,

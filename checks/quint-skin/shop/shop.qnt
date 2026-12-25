@@ -63,7 +63,7 @@ module item_record {
   action item_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids.union(item_record_rows.keys()))
     any {
-      { nondet k_quantity = oneOf(Set(0, 1)) do_change_item(id, { quantity: k_quantity, }, c) },
+      { nondet k_quantity = oneOf(Set(0, 1, 2)) do_change_item(id, { quantity: k_quantity, }, c) },
       { nondet k_file = oneOf(wrapper_blobs) do_attach(id, { file: k_file, }, c) },
     }
   }
@@ -490,13 +490,13 @@ module order_record {
   action order_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids)
     any {
-      { nondet k_total = oneOf(Set(0, 1)) nondet k_code = oneOf(Set("a", "b")) nondet k_email = oneOf(Set("a", "b")) nondet k_customer = oneOf(wrapper_ids) nondet k_tags = oneOf(Set(Set(), Set("a", "b"))) nondet k_at = oneOf(wrapper_times) nondet k_who = oneOf(wrapper_people) nondet k_for_whom = oneOf(wrapper_users) nondet k_rate = oneOf(Set(0, 1)) do_open_order(id, { total: k_total, code: k_code, email: k_email, customer: k_customer, tags: k_tags, at: k_at, who: k_who, for_whom: k_for_whom, rate: k_rate, }, c) },
-      { nondet k_amount = oneOf(Set(0, 1)) do_pay(id, { amount: k_amount, }, c) },
+      { nondet k_total = oneOf(Set(0, 1, 2)) nondet k_code = oneOf(Set("a", "b")) nondet k_email = oneOf(Set("a", "b")) nondet k_customer = oneOf(wrapper_ids) nondet k_tags = oneOf(Set(Set(), Set("a", "b"))) nondet k_at = oneOf(wrapper_times) nondet k_who = oneOf(wrapper_people) nondet k_for_whom = oneOf(wrapper_users) nondet k_rate = oneOf(Set(0, 1, 2)) do_open_order(id, { total: k_total, code: k_code, email: k_email, customer: k_customer, tags: k_tags, at: k_at, who: k_who, for_whom: k_for_whom, rate: k_rate, }, c) },
+      { nondet k_amount = oneOf(Set(0, 1, 2)) do_pay(id, { amount: k_amount, }, c) },
       { do_close(id, Nothing, c) },
       { do_settled(id, Nothing, c) },
       { do_remind(id, Nothing, c) },
-      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) nondet k_file = oneOf(wrapper_blobs) do_add_item(id, { part: k_part, quantity: k_quantity, file: k_file, }, c) },
-      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1)) do_change_some_item(id, { part: k_part, quantity: k_quantity, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1, 2)) nondet k_file = oneOf(wrapper_blobs) do_add_item(id, { part: k_part, quantity: k_quantity, file: k_file, }, c) },
+      { nondet k_part = oneOf(Set("a", "b")) nondet k_quantity = oneOf(Set(0, 1, 2)) do_change_some_item(id, { part: k_part, quantity: k_quantity, }, c) },
     }
   }
   // temper:generated end
@@ -747,7 +747,7 @@ module shop {
   pure val integrations: List[IntegrationDecl] = [
     Secret({ name: "hook_key" }),
     Secret({ name: "query_key" }),
-    Route({ name: "paid_hook", path: "/hooks/paid", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "hook_key", header: "x-signature", event_id: None, moves: [{ when: [], move: "remind", id: FromBody("/id"), inputs: [] }] }),
+    Route({ name: "paid_hook", path: "/hooks/paid", middleware: "paid_verify", params: [{ name: "digest", value: "sha256" }, { name: "header", value: "x-signature" }, { name: "prefix", value: "sha256=" }], keys: ["hook_key"], event_id: None, moves: [{ when: [], move: "remind", id: FromBody("/id"), inputs: [] }] }),
     Destination({
       name: "payments", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
@@ -771,6 +771,10 @@ module shop {
     },
     {
       name: "charge", source_hash: "88d5e5b5f7de85c285e4da62c4ec4234d69497e91fd90f4d8119b91a135b0c0b", form: CallingModule(["payments"]), input: "ChargeIn", answer: "ChargeOut",
+      constraints: [],
+    },
+    {
+      name: "paid_verify", source_hash: "bb5e4855d944f40195a5eb2bdcc80a961049c9b8d9a2d06cb6990acf1445e31e", form: VerifyingModule, input: "", answer: "",
       constraints: [],
     },
   ]

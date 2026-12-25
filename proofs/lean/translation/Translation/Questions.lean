@@ -32,6 +32,21 @@ def Expr.toTerm {Slot : Type} (reads : Slot → RowTerms) : {t : ValueType} → 
   | _, .not a => .neg (a.toTerm reads)
   | _, .ifThenElse condition a b =>
     .ite (condition.toTerm reads) (a.toTerm reads) (b.toTerm reads)
+  | _, .times a b => .mul (a.toTerm reads) (b.toTerm reads)
+  | _, .bound name k => .bvar name k
+  | _, .emptySet k => .setEmpty k
+  | _, .setContains s x => .setMem (s.toTerm reads) (x.toTerm reads)
+  | _, .setInsert s x => .setAdd (s.toTerm reads) (x.toTerm reads)
+  | _, .setRemove s x => .setDel (s.toTerm reads) (x.toTerm reads)
+  | _, .setFilter s name pred =>
+    .setFilt (s.toTerm reads) name (pred.toTerm fun slot field => .closed (reads slot field))
+  | _, .emptyMap k v => .mapEmpty k v
+  | _, .mapGet m x => .mapSelect (m.toTerm reads) (x.toTerm reads)
+  | _, .mapPut m x val => .mapStore (m.toTerm reads) (x.toTerm reads) (val.toTerm reads)
+  | _, .forAll s name body =>
+    .forAll (s.toTerm reads) name (body.toTerm fun slot field => .closed (reads slot field))
+  | _, .exists_ s name body =>
+    .exists_ (s.toTerm reads) name (body.toTerm fun slot field => .closed (reads slot field))
 
 /-- The record a move changes, before the move: free variables. -/
 def movedRecord : RowTerms := Term.var .moved
@@ -67,29 +82,69 @@ def statusIsOneOf : List String → Question
   | status :: rest =>
     .disj (.eq (Term.var .moved statusField) (.const status)) (statusIsOneOf rest)
 
+/-- Disjoin two stop conditions, dropping a vacuous `false`. -/
+@[simp] def disjOpt : Question → Question → Question
+  | .const false, b => b
+  | a, .const false => a
+  | a, b => .disj a b
+
+/-- Conjoin a guard with a stop condition, dropping a vacuous `false`. -/
+@[simp] def conjOpt (a : Question) : Question → Question
+  | .const false => .const false
+  | b => .conj a b
+
+/-- Branch between two stop conditions, collapsing when neither branch stops. -/
+@[simp] def iteOpt (c : Question) : Question → Question → Question
+  | .const false, .const false => .const false
+  | a, b => .ite c a b
+
+/-- Disjoin a set's stop condition with whether any element's body stops, omitting a vacuous `false`. -/
+def disjExistsOpt {k : KeyType} (sStops : Question) (sTerm : Term (.set k))
+    (name : String) : Question → Question
+  | .const false => sStops
+  | p => disjOpt sStops (.exists_ sTerm name p)
+
 /-- Whether evaluating an expression stops (`Expr.stops`), as a term. -/
 def Expr.stopsTerm {Slot : Type} (reads : Slot → RowTerms) : {t : ValueType} → Expr Slot t → Question
   | _, .literal _ => .const false
   | _, .read _ _ => .const false
-  | _, .equal a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
-  | _, .lessThan a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
-  | _, .atMost a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
-  | _, .plus a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
-  | _, .minus a b => .disj (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .equal a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .lessThan a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .atMost a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .plus a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .minus a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
   | _, .minusCount a b =>
-    .disj (.disj (a.stopsTerm reads) (b.stopsTerm reads))
+    disjOpt (disjOpt (a.stopsTerm reads) (b.stopsTerm reads))
       (.lt (.sub (a.toTerm reads) (b.toTerm reads)) (.const (0 : Int)))
-  | _, .and a b => .disj (a.stopsTerm reads) (.conj (a.toTerm reads) (b.stopsTerm reads))
-  | _, .or a b => .disj (a.stopsTerm reads) (.conj (.neg (a.toTerm reads)) (b.stopsTerm reads))
+  | _, .and a b => disjOpt (a.stopsTerm reads) (conjOpt (a.toTerm reads) (b.stopsTerm reads))
+  | _, .or a b => disjOpt (a.stopsTerm reads) (conjOpt (.neg (a.toTerm reads)) (b.stopsTerm reads))
   | _, .not a => a.stopsTerm reads
   | _, .ifThenElse condition a b =>
-    .disj (condition.stopsTerm reads)
-      (.ite (condition.toTerm reads) (a.stopsTerm reads) (b.stopsTerm reads))
+    disjOpt (condition.stopsTerm reads)
+      (iteOpt (condition.toTerm reads) (a.stopsTerm reads) (b.stopsTerm reads))
+  | _, .times a b => disjOpt (a.stopsTerm reads) (b.stopsTerm reads)
+  | _, .bound _ _ => .const false
+  | _, .emptySet _ => .const false
+  | _, .setContains s x => disjOpt (s.stopsTerm reads) (x.stopsTerm reads)
+  | _, .setInsert s x => disjOpt (s.stopsTerm reads) (x.stopsTerm reads)
+  | _, .setRemove s x => disjOpt (s.stopsTerm reads) (x.stopsTerm reads)
+  | _, .setFilter s name pred =>
+    disjExistsOpt (s.stopsTerm reads) (s.toTerm reads) name
+      (pred.stopsTerm fun slot field => .closed (reads slot field))
+  | _, .emptyMap _ _ => .const false
+  | _, .mapGet m x => disjOpt (m.stopsTerm reads) (x.stopsTerm reads)
+  | _, .mapPut m x val => disjOpt (disjOpt (m.stopsTerm reads) (x.stopsTerm reads)) (val.stopsTerm reads)
+  | _, .forAll s name body =>
+    disjExistsOpt (s.stopsTerm reads) (s.toTerm reads) name
+      (body.stopsTerm fun slot field => .closed (reads slot field))
+  | _, .exists_ s name body =>
+    disjExistsOpt (s.stopsTerm reads) (s.toTerm reads) name
+      (body.stopsTerm fun slot field => .closed (reads slot field))
 
 /-- At least one of these holds. -/
 def anyHolds : List Question → Question
   | [] => .const false
-  | question :: rest => .disj question (anyHolds rest)
+  | question :: rest => disjOpt question (anyHolds rest)
 
 /-- Whether evaluating any of these effects stops, as a term. -/
 def effectsStopTerm (effects : List Effect) (reads : MoveSlot → RowTerms) : Question :=
@@ -97,7 +152,7 @@ def effectsStopTerm (effects : List Effect) (reads : MoveSlot → RowTerms) : Qu
 
 /-- Whether fixing a follow-on's values stops, as a term. `after` is what a timer's wait reads. -/
 def FollowOn.stopsTerm (followOn : FollowOn) (record after : RowTerms) : Question :=
-  .disj (effectsStopTerm followOn.input (moveReads record))
+  disjOpt (effectsStopTerm followOn.input (moveReads record))
     (match followOn.kind with
     | .timer _ wait => wait.stopsTerm (moveReads after)
     | .intent _ => .const false
@@ -107,8 +162,8 @@ def FollowOn.stopsTerm (followOn : FollowOn) (record after : RowTerms) : Questio
 /-- Whether anything the move evaluates stops, as a term. -/
 def moveStops (action : Action) : Question :=
   let record := recordBefore action
-  .disj
-    (.disj (action.guard.stopsTerm (moveReads record)) (effectsStopTerm action.effects (moveReads record)))
+  disjOpt
+    (disjOpt (action.guard.stopsTerm (moveReads record)) (effectsStopTerm action.effects (moveReads record)))
     (anyHolds (action.followOns.map fun followOn =>
       followOn.stopsTerm record (termsAfter action record)))
 

@@ -9,8 +9,8 @@
 //!
 //! A credential is a compact ES256 JWS. Its header names the key by `kid`, among the keys its binding holds, and
 //! its claims are `iss`, `aud`, `sub` and `exp`, in seconds, with `client_id` for a program acting for the
-//! subject and `agent_kind` for the agent type apps read. A caller's kind and its marks come from the binding it
-//! verified against, never from a claim.
+//! subject, `agent_kind` for the agent type apps read and `only_roles` for the roles an agent was hired for. A caller's
+//! kind and its marks come from the binding it verified against, never from a claim, and `only_roles` only takes away.
 //!
 //! A principal id is a keyed digest of issuer, subject and how many times that person has been erased, under the
 //! tenant's identity key, so a read needs no record (S-AUTH-01). The key table has no shell yet (see `keys.rs`),
@@ -20,29 +20,49 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
+use temper_ir::errors::InputError;
+use temper_ir::json::{BASE64_URL, base64_in};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 use crate::commit::{PlatformPosition, platform_principal};
 use crate::keys::hex_of;
-use crate::log::{put_bytes, put_text};
+use crate::log::{Reader, put_bytes, put_list, put_option, put_text, read_value, write_value};
 use crate::platform::{
-    CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
-    field, field_in, is_set, tenant_in,
+    CLUSTER_LOG, Fields, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position,
+    app_in, cause_standing, field, field_in, is_set, tenant_in,
 };
-use crate::presentation::{Presented, presented_in};
+use crate::presentation::{Presented, bytes_of_base64url, presented_in};
 use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
 use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
 
 const AUTHORIZATION: &str = "authorization";
 const TENANT_HEADER: &str = "x-tenant-id";
+/// Three-segment upload credential prefix (`tup1upload.<body_b64url>.<tag_b64url>`): reads as a credential
+/// to a redactor that looks for three segments (`[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`) while failing closed as `401 malformed` on
+/// older nodes (segment 1 does not decode to a JWS JSON header).
+const UPLOAD_GRANT_PREFIX: &str = "tup1upload.";
+/// Two-segment legacy upload credential prefix (`tup1.<sealed_b64url>`), accepted during rollout for outstanding
+/// short-lived credentials.
+const LEGACY_UPLOAD_GRANT_PREFIX: &str = "tup1.";
+const ORIGIN_GRANT_PREFIX: &str = "tog1.";
+const UPLOAD_GRANT_KEY_DOMAIN: &[u8] = b"temper-upload-grant-v1:";
+const UPLOAD_GRANT_NONCE_DOMAIN: &[u8] = b"temper-upload-grant-v1-nonce:";
+const UPLOAD_GRANT_AAD: &[u8] = b"temper-upload-grant-v1";
+const ORIGIN_GRANT_KEY_DOMAIN: &[u8] = b"temper-upload-origin-v1:";
+const ORIGIN_GRANT_NONCE_DOMAIN: &[u8] = b"temper-upload-origin-v1-nonce:";
+const ORIGIN_GRANT_AAD: &[u8] = b"temper-upload-origin-v1";
+const fn grant_version() -> u8 {
+    b'\x01'
+}
 /// The id every anonymous caller shares: being one tells no one from another.
-const ANONYMOUS: &str = "anonymous";
+pub(crate) const ANONYMOUS: &str = "anonymous";
 /// What each digest here is about, so no two kinds of thing can share one.
 const PERSON_DIGEST: &str = "person";
 const AGENT_DIGEST: &str = "agent";
@@ -56,7 +76,7 @@ pub struct Arrival {
     pub headers: Vec<(String, String)>,
     /// The tenants its path, body or a field names, as the route that read them says.
     pub named_tenants: Vec<TenantId>,
-    /// The tenant that owns the declared route or link grant it called under, if it called under one.
+    /// The tenant that owns the declared route it called under, if it called under one.
     pub route_owner: Option<TenantId>,
     /// The app its route names, if it names one.
     pub app: Option<AppId>,
@@ -81,15 +101,85 @@ pub enum ActsIn {
     Platform,
 }
 
+/*@ data { @*/
+
+/// Whether a move's cause may change an app itself, by the binding its credential verified against (S-AUTH-02,
+/// `platform::cause_standing`): what a grant its move's follow-on gives or takes is decided under, as that cause's
+/// direct change would be (S-POLICY-09). A commit keeps it beside its principal, and every move a commit's follow-on
+/// makes carries its commit's. A cause written before log schema 7 kept none, and is read as one that may not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CauseStanding {
+    MayChangeApps,
+    MayNot,
+}
+
+/*@ } @*/
+
+impl CauseStanding {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::MayChangeApps => "may_change_apps",
+            Self::MayNot => "may_not",
+        }
+    }
+
+    /// Its stored form: its word.
+    pub(crate) fn put(self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_text(self.word(), out)
+    }
+
+    /// The form [`Self::put`] writes, and nothing else.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Self::of_word(&reader.text()?)
+    }
+
+    /// Its form as a value, where a form ends in values of more than one kind.
+    pub(crate) fn as_value(self) -> Value {
+        Value::Text(String::from(self.word()).into())
+    }
+
+    /// The standing a word names, and no other word.
+    pub(crate) fn of_word(word: &str) -> Result<Self, InputError> {
+        match word {
+            "may_change_apps" => Ok(Self::MayChangeApps),
+            "may_not" => Ok(Self::MayNot),
+            _ => Err(InputError::Malformed {
+                reading: "a cause's standing",
+            }),
+        }
+    }
+}
+
+/// The single file upload a short-lived upload credential (`Bearer tup1.<...>`) is strictly scoped to (S-READ-08):
+/// one app, one record set, one record id, one upload action, and one pinned idempotency key. It only takes away and
+/// never grants authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadScope {
+    pub app: AppId,
+    pub set: Name,
+    pub record: String,
+    pub action: Name,
+    pub key: String,
+}
+
 /// Who is calling, as verification found. Only this file makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedCaller {
     pub principal: Principal,
     pub acts_in: ActsIn,
+    /// Whether it may change an app itself, by the binding it verified under (S-AUTH-02).
+    pub standing: CauseStanding,
     /// The pair it verified against. The platform issuer's caller and an anonymous one have none.
     pub verified_under: Option<IssuerAudience>,
     /// The agent type apps read, if a verified claim named one its binding's list holds (S-AUTH-08).
     pub agent_kind: Option<Name>,
+    /// The only roles this caller's moves may be permitted by through its person's grants, if its credential says them
+    /// on a binding that requires a cap (S-AUTH-08). None is no cap: a binding that requires none. Its reads are its
+    /// subject's whatever this says.
+    pub only_roles: Option<Vec<Name>>,
+    /// If present, this caller presented a short-lived single-file upload credential (`S-READ-08`) and may execute
+    /// ONLY `PUT /$value` matching this exact scope; every other route is refused (`403 not_allowed`).
+    pub only_upload: Option<UploadScope>,
     /// How far verifying read each platform log.
     pub read: Vec<PlatformPosition>,
     /// What an identity record for this caller's person is made from. A caller with no person has none.
@@ -141,8 +231,11 @@ pub enum CallerRefusal {
     TenantHeadersDisagree,
     /// Its pair is bound to one app and its route names another.
     BoundToAnotherApp,
-    /// It carries no credential and called under no declared route or link grant.
+    /// It carries no credential and called under no declared route.
     NoDeclaredRoute,
+    /// Its cap claim and its binding disagree: a credential that says no cap on a binding that requires one, or one that
+    /// claims a role the binding doesn't let it claim, or one that says a cap on a binding that requires none (S-AUTH-08).
+    CapClaim,
 }
 
 /// What verification answers: a store outage is neither a good credential nor a bad one (S-AUTH-02).
@@ -160,20 +253,51 @@ pub struct PendingAsk {
     pub body: Vec<u8>,
 }
 
+/// An opened single-file upload grant awaiting its live standing check on the tenant platform log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpenedGrant {
+    tenant: TenantId,
+    scope: UploadScope,
+    expires_at_ms: u64,
+    principal: Principal,
+    standing: CauseStanding,
+    verified_under: Option<IssuerAudience>,
+    agent_kind: Option<Name>,
+    only_roles: Option<Vec<Name>>,
+    person_id: OpaqueId,
+    person_first: OpaqueId,
+    person_generation: u64,
+    tenant_log: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VerifyingState {
+    Jws {
+        reading: Box<Reading>,
+        stage: Box<Stage>,
+    },
+    UploadGrant {
+        grant: Box<OpenedGrant>,
+        read: Vec<PlatformPosition>,
+    },
+}
+
 /// One thing to ask of one platform log on the way to an answer, with what [`Authenticator::heard`] goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyingAsk {
     pub log: String,
     pub body: Vec<u8>,
-    reading: Box<Reading>,
-    stage: Box<Stage>,
+    state: VerifyingState,
 }
 
 impl VerifyingAsk {
     /// Whether this is the authenticator's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
     /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
     pub fn asks_whose_issuer(&self) -> bool {
-        matches!(*self.stage, Stage::WhoseIssuer)
+        matches!(
+            &self.state,
+            VerifyingState::Jws { stage, .. } if matches!(**stage, Stage::WhoseIssuer)
+        )
     }
 }
 
@@ -230,11 +354,14 @@ struct HeardOfTheTenant {
     ended_at: u64,
 }
 
-/// A tenant's log's answer of a fact, and when on the node's monotonic clock the ask it answered was sent, which its
-/// window counts from (decision 210).
+/// A tenant's log's answer of a fact, when on the node's monotonic clock the ask it answered was sent, which its window
+/// counts from (decision 210), the position of that log it was read at, and whether the node has asked it again ahead
+/// of its window's end (`NodeClaims::ask_ahead`).
 struct HeardFact {
     reply: Vec<u8>,
     heard_ms: u64,
+    at: u64,
+    asked_ahead: bool,
 }
 
 impl Scoped for HeardOfTheTenant {
@@ -286,8 +413,26 @@ impl NodeClaims {
         let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
         match PlatformReply::from_bytes(reply) {
             Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
-                let reply = reply.to_vec();
-                kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
+                // An answer read earlier than the one kept, or read at the same position by an ask sent earlier, is
+                // older: an ask asked ahead can be answered after a newer one was heard, and is not kept over it.
+                let at = at(&read).unwrap_or_default();
+                let newer = kept
+                    .replies
+                    .get(body)
+                    .is_none_or(|kept| (at, heard_ms) >= (kept.at, kept.heard_ms));
+                if newer {
+                    let reply = reply.to_vec();
+                    let asked_ahead = false;
+                    kept.replies.insert(
+                        body.to_vec(),
+                        HeardFact {
+                            reply,
+                            heard_ms,
+                            at,
+                            asked_ahead,
+                        },
+                    );
+                }
             }
             Ok(PlatformReply::Applied { position, .. }) => {
                 kept.ended_at = kept.ended_at.max(position);
@@ -310,6 +455,29 @@ impl NodeClaims {
             Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => {}
         }
         self.tenants.insert(&tenant, kept);
+    }
+
+    /// Whether the node should ask this fact again now, ahead of its kept answer's window's end, so no request finds it
+    /// past the window and waits for the ask: only a fact `is_a_fact_ask` names, kept here, whose ask `due` says was
+    /// sent long enough ago, and only once for each answer heard, which this marks asked. The node sends that ask and
+    /// hands its answer to `heard`, with when it sent it, as any other. Its window is unchanged: `reply_to` answers
+    /// from the kept answer only within it, whether or not the ask ahead was answered.
+    pub fn ask_ahead(&mut self, actor: &str, body: &[u8], due: impl Fn(u64) -> bool) -> bool {
+        let Some(tenant) = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten() else {
+            return false;
+        };
+        let Some(fact) = self
+            .tenants
+            .get_mut(&tenant)
+            .and_then(|kept| kept.replies.get_mut(body))
+        else {
+            return false;
+        };
+        if fact.asked_ahead || !due(fact.heard_ms) {
+            return false;
+        }
+        fact.asked_ahead = true;
+        true
     }
 
     /// The tenant whose log this is, as a claim kept here names it, by the handle the kernel mints from that claim.
@@ -405,6 +573,36 @@ impl Reading {
     }
 }
 
+/// The roles a caller's moves are capped to, from what its credential claims and what its binding says of caps
+/// (S-AUTH-08), or a refusal where the two disagree: a cap fails closed, so a claim is never read as no cap. On a binding
+/// that requires a cap, every credential says one, whoever signed it, person or agent, and each role it claims is one
+/// the binding lets a credential claim; none is, if it lists none. A claim on a binding that requires none is refused.
+fn capped(bound: &Bound, claimed: Option<Vec<Name>>) -> Result<Option<Vec<Name>>, CallerRefusal> {
+    match (bound.cap_required, claimed) {
+        (true, Some(roles)) if roles.iter().all(|role| bound.claimable_roles.contains(role)) => Ok(Some(roles)),
+        (false, None) => Ok(None),
+        (true, _) | (false, Some(_)) => Err(CallerRefusal::CapClaim),
+    }
+}
+
+/// The names a binding's list field holds, such as its agent kinds or the roles a credential may claim: none if it
+/// holds no list, and an item that is no name counts for none.
+fn names_in(fact: &Fields, word: &str) -> Vec<Name> {
+    let Some(Value::List(items)) = field_in(fact, word) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            if let Value::Text(text) = item {
+                Name::parse(text).ok()
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The tenant a pair turned out to be bound in, and what its binding says of who this caller is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Bound {
@@ -412,6 +610,10 @@ struct Bound {
     log: String,
     signs_people_in: bool,
     agent_kinds: Vec<Name>,
+    cap_required: bool,
+    claimable_roles: Vec<Name>,
+    /// The binding as the tenant's log holds it, which says whether its callers may change an app (S-AUTH-02).
+    binding: Fields,
 }
 
 /// What the ask being waited on was.
@@ -447,9 +649,157 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
     Verifying::Ask(VerifyingAsk {
         log: String::from(log),
         body,
-        reading: Box::new(reading),
-        stage: Box::new(stage),
+        state: VerifyingState::Jws {
+            reading: Box::new(reading),
+            stage: Box::new(stage),
+        },
     })
+}
+
+fn read_u128_bytes(reader: &mut Reader<'_>) -> Result<u128, InputError> {
+    let bytes = reader.bytes()?;
+    let chunk: [u8; core::mem::size_of::<u128>()] = bytes.try_into().map_err(|_| InputError::Malformed {
+        reading: "a 128-bit id",
+    })?;
+    Ok(u128::from_be_bytes(chunk))
+}
+
+fn encode_upload_grant(
+    caller: &VerifiedCaller,
+    person: &PersonBehind,
+    scope: &UploadScope,
+    expires_at_ms: u64,
+    nonce: &Nonce,
+) -> Result<Vec<u8>, InputError> {
+    let mut out = Vec::new();
+    out.push(grant_version());
+    put_bytes(&nonce.0, &mut out)?;
+    put_bytes(&person.tenant.bits().to_be_bytes(), &mut out)?;
+    put_bytes(&scope.app.bits().to_be_bytes(), &mut out)?;
+    put_text(scope.set.as_str(), &mut out)?;
+    put_text(&scope.record, &mut out)?;
+    put_text(scope.action.as_str(), &mut out)?;
+    put_text(&scope.key, &mut out)?;
+    write_u64(expires_at_ms, &mut out);
+    write_value(&Value::Principal(caller.principal.clone()), &mut out)?;
+    caller.standing.put(&mut out)?;
+    put_option(caller.verified_under.as_ref(), &mut out, |pair, out| {
+        put_text(&pair.issuer, out)?;
+        put_text(&pair.audience, out)
+    })?;
+    put_option(caller.agent_kind.as_ref(), &mut out, |kind, out| {
+        put_text(kind.as_str(), out)
+    })?;
+    put_option(caller.only_roles.as_ref(), &mut out, |roles, out| {
+        put_list(roles, out, |role, out| put_text(role.as_str(), out))
+    })?;
+    put_text(person.id.as_str(), &mut out)?;
+    put_text(person.first.as_str(), &mut out)?;
+    write_u64(person.generation, &mut out);
+    put_text(&person.log, &mut out)?;
+    Ok(out)
+}
+
+fn decode_upload_grant(plain: &[u8]) -> Result<OpenedGrant, InputError> {
+    let malformed = || InputError::Malformed {
+        reading: "an upload grant",
+    };
+    let mut reader = Reader::over(plain);
+    if reader.byte()? != grant_version() {
+        return Err(malformed());
+    }
+    let _nonce = reader.bytes()?;
+    let tenant = TenantId::new(read_u128_bytes(&mut reader)?);
+    let app = AppId::new(read_u128_bytes(&mut reader)?);
+    let set = Name::parse(&reader.text()?).map_err(|_| malformed())?;
+    let record = reader.text()?;
+    let action = Name::parse(&reader.text()?).map_err(|_| malformed())?;
+    let key = reader.text()?;
+    let expires_at_ms = reader.number()?;
+    let Value::Principal(principal) = read_value(&mut reader)? else {
+        return Err(malformed());
+    };
+    let standing = CauseStanding::read(&mut reader)?;
+    let verified_under = reader.optional(|reader| {
+        Ok(IssuerAudience {
+            issuer: reader.text()?,
+            audience: reader.text()?,
+        })
+    })?;
+    let agent_kind = reader.optional(|reader| Name::parse(&reader.text()?).map_err(|_| malformed()))?;
+    let only_roles = reader.optional(|reader| {
+        let count = usize::try_from(reader.number()?).map_err(|_| malformed())?;
+        let mut roles = Vec::with_capacity(count);
+        for _ in 0..count {
+            roles.push(Name::parse(&reader.text()?).map_err(|_| malformed())?);
+        }
+        Ok(roles)
+    })?;
+    let person_id = OpaqueId::parse(&reader.text()?).map_err(|_| malformed())?;
+    let person_first = OpaqueId::parse(&reader.text()?).map_err(|_| malformed())?;
+    let person_generation = reader.number()?;
+    let tenant_log = reader.text()?;
+    reader.finished()?;
+    Ok(OpenedGrant {
+        tenant,
+        scope: UploadScope {
+            app,
+            set,
+            record,
+            action,
+            key,
+        },
+        expires_at_ms,
+        principal,
+        standing,
+        verified_under,
+        agent_kind,
+        only_roles,
+        person_id,
+        person_first,
+        person_generation,
+        tenant_log,
+    })
+}
+
+enum UploadGrantWire<'a> {
+    /// Current 3-segment format: `tup1upload.<body_b64url>.<tag_b64url>` (body = nonce || ciphertext, tag = 16B AEAD tag).
+    ThreePart(&'a str),
+    /// Legacy 2-segment format: `tup1.<sealed_b64url>`, accepted while outstanding grants live.
+    Legacy(&'a str),
+}
+
+fn upload_grant_token(authorization: &str) -> Option<UploadGrantWire<'_>> {
+    let (scheme, value) = authorization.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let trimmed = value.trim();
+    if let Some(rest) = trimmed.strip_prefix(UPLOAD_GRANT_PREFIX) {
+        return Some(UploadGrantWire::ThreePart(rest));
+    }
+    trimmed
+        .strip_prefix(LEGACY_UPLOAD_GRANT_PREFIX)
+        .map(UploadGrantWire::Legacy)
+}
+
+fn decode_upload_grant_wire(wire: UploadGrantWire<'_>) -> Option<Vec<u8>> {
+    match wire {
+        UploadGrantWire::ThreePart(rest) => {
+            let (body_b64, tag_b64) = rest.split_once('.')?;
+            if tag_b64.contains('.') {
+                return None;
+            }
+            let mut raw = bytes_of_base64url(body_b64.as_bytes())?;
+            let tag = bytes_of_base64url(tag_b64.as_bytes())?;
+            if tag.len() != core::mem::size_of::<u128>() {
+                return None;
+            }
+            raw.extend_from_slice(&tag);
+            Some(raw)
+        }
+        UploadGrantWire::Legacy(encoded) => bytes_of_base64url(encoded.as_bytes()),
+    }
 }
 
 /// The authenticator a request's caller comes through, on one node, under the cluster's root key from configuration.
@@ -460,6 +810,144 @@ pub struct Authenticator {
 impl Authenticator {
     pub const fn new(root: KeyMaterial) -> Self {
         Self { root }
+    }
+
+    /// AEAD-seals opaque list cursor bytes under a domain-separated subkey derived from the cluster root key, bound
+    /// to `aad` (e.g. `(actors, set)`), with a deterministic synthetic nonce so DST traces remain reproducible and
+    /// clients never observe plaintext record ids or withheld `$orderby` values (S-READ-02).
+    #[must_use]
+    pub fn seal_cursor(&self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
+        crate::seal::seal_deterministic(
+            &self.root,
+            b"temper-list-cursor:",
+            b"temper-list-cursor-nonce:",
+            aad,
+            plain,
+        )
+    }
+
+    /// Opens a list cursor sealed by [`Self::seal_cursor`] under the same cluster root key and `aad`.
+    #[must_use]
+    pub fn open_cursor(&self, aad: &[u8], token: &[u8]) -> Option<Vec<u8>> {
+        crate::seal::open_deterministic(&self.root, b"temper-list-cursor:", aad, token)
+    }
+
+    /// Mints a short-lived, single-file upload bearer credential (`tup1upload.<body_b64url>.<tag_b64url>`) for a
+    /// verified tenant caller (S-READ-08). AEAD-sealed under a domain-separated subkey derived from the cluster root
+    /// key so any node in the cluster verifies it with zero shared state; on use, `Authenticator` still checks live
+    /// identity standing on the tenant platform log, and the route still checks live Cedar policy before streaming any
+    /// bytes. The 3-segment shape matches Seed's credential redaction while failing closed on older nodes.
+    #[must_use]
+    pub fn seal_upload_grant(
+        &self,
+        caller: &VerifiedCaller,
+        scope: &UploadScope,
+        expires_at_ms: u64,
+        nonce: &Nonce,
+    ) -> Option<String> {
+        if caller.only_upload.is_some() {
+            return None;
+        }
+        let person = caller.identity.as_ref()?;
+        let plain = encode_upload_grant(caller, person, scope, expires_at_ms, nonce).ok()?;
+        let sealed = crate::seal::seal_deterministic(
+            &self.root,
+            UPLOAD_GRANT_KEY_DOMAIN,
+            UPLOAD_GRANT_NONCE_DOMAIN,
+            UPLOAD_GRANT_AAD,
+            &plain,
+        );
+        let split = sealed.len().checked_sub(core::mem::size_of::<u128>())?;
+        if split == 0 {
+            return None;
+        }
+        let (body, tag) = sealed.split_at(split);
+        Some(format!(
+            "{UPLOAD_GRANT_PREFIX}{}.{}",
+            base64_in(body, BASE64_URL),
+            base64_in(tag, BASE64_URL),
+        ))
+    }
+
+    /// Mints a short-lived CORS origin grant (`tog1.<base64url>`) bound to one `(app, set, record, origin, exp)` so a
+    /// browser's credential-less `OPTIONS` preflight (and `PUT`) from that exact origin passes without listing every
+    /// per-app subdomain or custom domain in static operator config (S-DOOR-06, S-READ-08). Grants zero authority.
+    #[must_use]
+    pub fn seal_origin_grant(
+        &self,
+        app: AppId,
+        set: &Name,
+        record: &str,
+        origin: &str,
+        expires_at_ms: u64,
+        nonce: &Nonce,
+    ) -> Option<String> {
+        let mut plain = Vec::new();
+        plain.push(grant_version());
+        put_bytes(&nonce.0, &mut plain).ok()?;
+        put_bytes(&app.bits().to_be_bytes(), &mut plain).ok()?;
+        put_text(set.as_str(), &mut plain).ok()?;
+        put_text(record, &mut plain).ok()?;
+        put_text(origin, &mut plain).ok()?;
+        write_u64(expires_at_ms, &mut plain);
+        let sealed = crate::seal::seal_deterministic(
+            &self.root,
+            ORIGIN_GRANT_KEY_DOMAIN,
+            ORIGIN_GRANT_NONCE_DOMAIN,
+            ORIGIN_GRANT_AAD,
+            &plain,
+        );
+        if sealed.is_empty() {
+            return None;
+        }
+        Some(format!("{ORIGIN_GRANT_PREFIX}{}", base64_in(&sealed, BASE64_URL)))
+    }
+
+    /// Verifies an origin grant minted by [`Self::seal_origin_grant`] against the exact upload target, canonical
+    /// `Origin`, and current clock (S-DOOR-06). Pure in-memory AEAD check with zero actor asks.
+    #[must_use]
+    pub fn open_origin_grant(
+        &self,
+        token: &str,
+        app: AppId,
+        set: &Name,
+        record: &str,
+        origin: &str,
+        now_ms: u64,
+    ) -> bool {
+        let Some(encoded) = token.strip_prefix(ORIGIN_GRANT_PREFIX) else {
+            return false;
+        };
+        let Some(raw) = bytes_of_base64url(encoded.as_bytes()) else {
+            return false;
+        };
+        let Some(plain) = crate::seal::open_deterministic(&self.root, ORIGIN_GRANT_KEY_DOMAIN, ORIGIN_GRANT_AAD, &raw)
+        else {
+            return false;
+        };
+        let mut reader = Reader::over(&plain);
+        let Ok(version) = reader.byte() else { return false };
+        if version != grant_version() {
+            return false;
+        }
+        let Ok(_nonce) = reader.bytes() else { return false };
+        let Ok(grant_app) = read_u128_bytes(&mut reader).map(AppId::new) else {
+            return false;
+        };
+        let Ok(grant_set) = reader.text() else { return false };
+        let Ok(grant_record) = reader.text() else { return false };
+        let Ok(grant_origin) = reader.text() else { return false };
+        let Ok(expires_at_ms) = reader.number() else {
+            return false;
+        };
+        if reader.finished().is_err() {
+            return false;
+        }
+        now_ms < expires_at_ms
+            && grant_app == app
+            && grant_set == set.as_str()
+            && grant_record == record
+            && grant_origin == origin
     }
 
     /// The first step of verifying what arrived, at this time on this node's clock.
@@ -475,6 +963,9 @@ impl Authenticator {
         let Some(authorization) = authorizations.first() else {
             return Self::anonymously(&named);
         };
+        if let Some(encoded) = upload_grant_token(authorization) {
+            return self.begin_upload_grant(encoded, &named, arrival.app, now_ms);
+        }
         let Some(shown) = presented_in(authorization) else {
             return refused(CallerRefusal::Malformed);
         };
@@ -498,6 +989,49 @@ impl Authenticator {
         asking(CLUSTER_LOG, body, reading, Stage::WhoseIssuer)
     }
 
+    fn begin_upload_grant(
+        &self,
+        wire: UploadGrantWire<'_>,
+        named: &TenantsNamed,
+        app: Option<AppId>,
+        now_ms: u64,
+    ) -> Verifying {
+        let Some(raw) = decode_upload_grant_wire(wire) else {
+            return refused(CallerRefusal::Malformed);
+        };
+        let Some(plain) = crate::seal::open_deterministic(&self.root, UPLOAD_GRANT_KEY_DOMAIN, UPLOAD_GRANT_AAD, &raw)
+        else {
+            return refused(CallerRefusal::BadSignature);
+        };
+        let Ok(grant) = decode_upload_grant(&plain) else {
+            return refused(CallerRefusal::Malformed);
+        };
+        if now_ms >= grant.expires_at_ms {
+            return refused(CallerRefusal::Expired);
+        }
+        if named.name_another_than(ActsIn::Tenant(grant.tenant)) {
+            return refused(CallerRefusal::NamesAnotherTenant);
+        }
+        if app != Some(grant.scope.app) {
+            return refused(CallerRefusal::BoundToAnotherApp);
+        }
+        let Some(body) = platform_read(
+            PlatformAction::ReadStanding,
+            alloc::vec![(String::from(field::USER), Value::User(grant.person_id.clone()))],
+        ) else {
+            return UNAVAILABLE;
+        };
+        let log = grant.tenant_log.clone();
+        Verifying::Ask(VerifyingAsk {
+            log,
+            body,
+            state: VerifyingState::UploadGrant {
+                grant: Box::new(grant),
+                read: Vec::new(),
+            },
+        })
+    }
+
     /// A caller with no credential acts in the tenant that owns the route it called under, and nowhere else. A
     /// node's certificate, if it came over one, adds nothing to that.
     fn anonymously(named: &TenantsNamed) -> Verifying {
@@ -510,11 +1044,15 @@ impl Authenticator {
         let Ok(id) = OpaqueId::parse(ANONYMOUS) else {
             return UNAVAILABLE;
         };
+        let principal = Principal::verified(CallerKind::Anonymous, id, None);
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
-            principal: Principal::verified(CallerKind::Anonymous, id, None),
+            standing: cause_standing(&principal, false, None, None),
+            principal,
             acts_in: ActsIn::Tenant(owner),
             verified_under: None,
             agent_kind: None,
+            only_roles: None,
+            only_upload: None,
             read: Vec::new(),
             identity: None,
         })))
@@ -525,13 +1063,67 @@ impl Authenticator {
         let Some(reply) = reply.and_then(|bytes| PlatformReply::from_bytes(bytes).ok()) else {
             return UNAVAILABLE;
         };
-        let mut reading = *asked.reading;
-        reading.note(&reply);
-        match *asked.stage {
-            Stage::WhoseIssuer => Self::heard_whose(reading, &reply),
-            Stage::Binding { tenant, log } => self.heard_binding(reading, tenant, log, &reply),
-            Stage::Standing { bound, generation } => self.heard_standing(reading, bound, generation, &reply),
+        match asked.state {
+            VerifyingState::Jws { reading, stage } => {
+                let mut reading = *reading;
+                reading.note(&reply);
+                match *stage {
+                    Stage::WhoseIssuer => Self::heard_whose(reading, &reply),
+                    Stage::Binding { tenant, log } => self.heard_binding(reading, tenant, log, &reply),
+                    Stage::Standing { bound, generation } => self.heard_standing(reading, bound, generation, &reply),
+                }
+            }
+            VerifyingState::UploadGrant { grant, mut read } => {
+                let (PlatformReply::Applied { read: seen, .. }
+                | PlatformReply::Found { read: seen, .. }
+                | PlatformReply::Refused { read: seen, .. }) = &reply;
+                for one in seen {
+                    match read.iter_mut().find(|held| held.log == one.log) {
+                        Some(held) => held.position = held.position.max(one.position),
+                        None => read.push(one.clone()),
+                    }
+                }
+                Self::heard_upload_grant(*grant, read, &reply)
+            }
         }
+    }
+
+    fn heard_upload_grant(grant: OpenedGrant, read: Vec<PlatformPosition>, reply: &PlatformReply) -> Verifying {
+        let fact = match reply {
+            PlatformReply::Found { fact, .. } => fact,
+            PlatformReply::Refused {
+                reason: PlatformRefusal::Gone,
+                ..
+            } => return refused(CallerRefusal::UnknownIssuer),
+            PlatformReply::Applied { .. } | PlatformReply::Refused { .. } => return UNAVAILABLE,
+        };
+        let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
+        if is_set(fact, field::REVOKED)
+            || is_set(fact, field::ERASED)
+            || (grant.person_generation == 0 && erasures.is_some_and(|count| count > 0))
+        {
+            return refused(CallerRefusal::Revoked);
+        }
+        Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            standing: grant.standing,
+            principal: grant.principal,
+            acts_in: ActsIn::Tenant(grant.tenant),
+            verified_under: grant.verified_under,
+            agent_kind: grant.agent_kind,
+            only_roles: grant.only_roles,
+            only_upload: Some(grant.scope),
+            read,
+            identity: Some(PersonBehind {
+                tenant: grant.tenant,
+                log: grant.tenant_log,
+                id: grant.person_id,
+                first: grant.person_first,
+                generation: grant.person_generation,
+                issuer: String::new(),
+                subject: Vec::new(),
+                recorded: true,
+            }),
+        })))
     }
 
     /// The cluster's log says the pair is a tenant's, or that its issuer is the platform's, or neither.
@@ -583,10 +1175,13 @@ impl Authenticator {
             return UNAVAILABLE;
         };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            standing: cause_standing(&principal, false, None, None),
             principal,
             acts_in: ActsIn::Platform,
             verified_under: None,
             agent_kind: None,
+            only_roles: None,
+            only_upload: None,
             read: reading.read,
             identity: None,
         })))
@@ -630,21 +1225,14 @@ impl Authenticator {
         {
             return refused(CallerRefusal::BoundToAnotherApp);
         }
-        let mut agent_kinds = Vec::new();
-        if let Some(Value::List(kinds)) = field_in(fact, field::AGENT_KINDS) {
-            for kind in kinds {
-                if let Value::Text(text) = kind
-                    && let Ok(name) = Name::parse(text)
-                {
-                    agent_kinds.push(name);
-                }
-            }
-        }
         let bound = Bound {
             tenant,
             log,
             signs_people_in: is_set(fact, field::SIGNS_PEOPLE_IN),
-            agent_kinds,
+            agent_kinds: names_in(fact, field::AGENT_KINDS),
+            cap_required: is_set(fact, field::CAP_REQUIRED),
+            claimable_roles: names_in(fact, field::CLAIMABLE_ROLES),
+            binding: fact.clone(),
         };
         self.ask_standing(reading, bound, 0)
     }
@@ -701,6 +1289,10 @@ impl Authenticator {
         } else {
             Some(&shown.audience)
         });
+        let only_roles = match capped(&bound, shown.only_roles.clone()) {
+            Ok(only_roles) => only_roles,
+            Err(refusal) => return refused(refusal),
+        };
         let agent_kind = agent.and(shown.agent_kind.as_ref()).and_then(|claimed| {
             bound
                 .agent_kinds
@@ -725,10 +1317,13 @@ impl Authenticator {
             audience: shown.audience,
         };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
+            standing: cause_standing(&principal, true, Some(&bound.binding), only_roles.as_deref()),
             principal,
             acts_in: ActsIn::Tenant(bound.tenant),
             verified_under: Some(pair),
             agent_kind,
+            only_roles,
+            only_upload: None,
             read: reading.read,
             identity: Some(PersonBehind {
                 tenant: bound.tenant,

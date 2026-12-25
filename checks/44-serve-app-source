@@ -42,6 +42,7 @@ mkdir -p "$work/data" "$work/secrets"
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
 read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
 [ -n "${listen:-}" ] || { echo "serve-app-source: no ports here are free, so this can't run"; exit 2; }

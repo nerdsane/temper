@@ -42,7 +42,7 @@ pub const THIS_RELEASE: Versions = Versions {
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
 /// changes can't keep the old key: move `proof_checker` with this.
-pub const PROOF_CHECKER_TABLE: &str = "7c2ba60acd52e35f33315badf2463079e9b8d7a07d781f858fe0cff45a11aee6";
+pub const PROOF_CHECKER_TABLE: &str = "f33762a5aa882d9f7ee9f7c12ad861b27615ecc388556cec0776d38ade5e4e96";
 
 /// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
 /// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
@@ -55,6 +55,9 @@ pub const STORED_RECORDS: &str = "the evolution check against stored records";
 /// How the comparison's line in a verdict's basis, or its refusal, opens, then the version's hash in hex and a colon: for
 /// a person to read. What a node reads of it is the record's own `compared_with`.
 pub const COMPARED_WITH: &str = "the evolution check against stored records: compared with the version of hash ";
+
+/// How the name of every verdict's file in the store ends.
+pub const VERDICT_FILE_ENDING: &str = ".verdict";
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +77,7 @@ impl VerdictKey {
             reviewer,
             calibration,
         } = self.versions;
-        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{calibration}.verdict")
+        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{calibration}{VERDICT_FILE_ENDING}")
     }
 }
 
@@ -443,7 +446,7 @@ impl VerdictRecord {
     /// tools, as a verdict on no rule asked no solver), and none of the seed program's lines, which no production
     /// crate reads by name (checks/85-suite-verdicts-are-admissions). A control actor decides the end of an admission
     /// on these alone ([`Self::is_admitting`] under its key, C-15), so this is what its request carries, and the
-    /// request stays within a few kilobytes however large the app or its refusal (one Axia port's whole verdict was 37
+    /// request stays within a few kilobytes however large the app or its refusal (one ported app's whole verdict was 37
     /// MB, past the 4 MB a message may hold, and an evolution step's refusal of many field changes can be as long).
     /// The whole record stays in the admission store, where every node that serves the bundle reads it, and the
     /// caller of the admission is told its whole refusal.
@@ -599,6 +602,91 @@ impl VerdictRecord {
         let names_its_tools = !basis.pinned_tools.is_empty() || record.rules.is_empty();
         let has_basis = names_its_tools && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
         (whole && has_basis).then_some(record)
+    }
+
+    /// Each action the vacuity search showed neither enabled nor dead, by its label, from the basis lines
+    /// [`not_shown_line`] wrote, or the first such line that does not read as one.
+    pub fn not_shown(&self) -> Result<Vec<String>, BadVacuityLine> {
+        let mut found = Vec::new();
+        for line in &self.basis.bounds {
+            if let Some(rest) = line.strip_prefix(NOT_SHOWN) {
+                if rest.is_empty() {
+                    return Err(BadVacuityLine { line: line.clone() });
+                }
+                found.push(rest.to_string());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Each action whose inputs had more assignments than its search's budget, from the basis lines [`skipped_line`]
+    /// wrote, or the first such line that does not read as one.
+    pub fn skipped(&self) -> Result<Vec<SkippedAction>, BadVacuityLine> {
+        let mut found = Vec::new();
+        for line in &self.basis.bounds {
+            if let Some(rest) = line.strip_prefix(SKIPPED) {
+                let Some((action, count)) = rest.rsplit_once(' ') else {
+                    return Err(BadVacuityLine { line: line.clone() });
+                };
+                if action.is_empty() {
+                    return Err(BadVacuityLine { line: line.clone() });
+                }
+                let assignments = if count == UNCOUNTABLE {
+                    None
+                } else {
+                    let Ok(parsed) = count.parse() else {
+                        return Err(BadVacuityLine { line: line.clone() });
+                    };
+                    Some(parsed)
+                };
+                found.push(SkippedAction {
+                    action: action.to_string(),
+                    assignments,
+                });
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// How a basis line naming an action the vacuity search showed neither enabled nor dead opens, then its label. Only
+/// [`not_shown_line`] writes one and only [`VerdictRecord::not_shown`] reads one.
+const NOT_SHOWN: &str = "vacuity: not-shown ";
+
+/// How a basis line naming an action whose inputs were past its search's budget opens, then its label and how many
+/// assignments its inputs have ([`UNCOUNTABLE`] past 64 bits). Only [`skipped_line`] writes one and only
+/// [`VerdictRecord::skipped`] reads one.
+const SKIPPED: &str = "vacuity: skipped ";
+
+/// A count of assignments past what 64 bits hold.
+const UNCOUNTABLE: &str = "uncountable";
+
+/// An action whose inputs had more assignments than its search's budget, so the search left them out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedAction {
+    pub action: String,
+    /// How many, or none past what 64 bits count.
+    pub assignments: Option<u64>,
+}
+
+/// A basis line that opens as a vacuity list's line but does not read as one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadVacuityLine {
+    pub line: String,
+}
+
+/// The basis line naming this action as not shown enabled or dead.
+#[must_use]
+pub fn not_shown_line(action: &str) -> String {
+    format!("{NOT_SHOWN}{action}")
+}
+
+/// The basis line naming this action as skipped over its search's budget.
+#[must_use]
+pub fn skipped_line(skipped: &SkippedAction) -> String {
+    match skipped.assignments {
+        Some(count) => format!("{SKIPPED}{} {count}", skipped.action),
+        None => format!("{SKIPPED}{} {UNCOUNTABLE}", skipped.action),
     }
 }
 

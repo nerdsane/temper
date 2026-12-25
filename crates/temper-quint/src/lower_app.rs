@@ -10,8 +10,8 @@ use temper_ir::kinds::action::{
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::integration::{
-    Destination, Digest, Endpoint, HookMove, Integration, KeyHandle, Part, PartIs, Reach, Route, Scheme, StatusQuery,
-    StreamDecoder, Verifier, VerifierKind, WireHint,
+    Destination, Endpoint, HookMove, Integration, KeyHandle, Part, PartIs, Reach, Route, Scheme, StatusQuery,
+    StreamDecoder, Verifier, WireHint,
 };
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
@@ -32,12 +32,13 @@ use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
 
-use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
-use crate::generate::{marked_part, move_value};
+use crate::forms::{
+    ResolvedInput, annotated, constructor_of, field_of, list_items, move_value, moves_of, record_of, resolve_input,
+    text_of, texts_of, value_of,
+};
 use crate::lower::{AGENT_KINDS, Env, Held, Lowered, Lowering, Shape};
 use crate::program::{Found, Indexed, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
-use crate::shape::in_marked_part;
 
 type Ir = temper_ir::kinds::expr::Expr;
 type IrType = temper_ir::values::Type;
@@ -430,9 +431,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|(_, module)| is_authored(module))
             .map(|(index, _)| index)
             .collect();
+        // Only a rule may climb from a child's id to its parent's (`parent_of`); a refusal here ends the lowering.
+        self.lowering.reading_rules = true;
         for index in authored.iter().copied() {
             rules.extend(self.read_rules(index)?);
         }
+        self.lowering.reading_rules = false;
         let mut integrations = self.read_integrations(last)?;
         let replies = self.read_short_lived_replies(last, &integrations, &module_contracts)?;
         integrations.extend(text_forms);
@@ -481,11 +485,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok(());
         };
-        let marked = marked_part(module.text, module.module.span)?;
         for declaration in &module.module.declarations {
-            if in_marked_part(declaration, marked) {
-                continue;
-            }
             if let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(
                 definition,
             )) = &declaration.kind
@@ -625,7 +625,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         match declared {
-            TypeDeclared::Abstract => self.refuse_named(at, span, Reason::TypeNotInTheIr, named),
+            TypeDeclared::Abstract | TypeDeclared::MoveSum | TypeDeclared::RecordView => {
+                self.refuse_named(at, span, Reason::TypeNotInTheIr, named)
+            }
             TypeDeclared::Alias { head, aliased } => {
                 let held: BTreeMap<&'a str, IrType> = head
                     .parameters
@@ -1198,16 +1200,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn ir_type_of_input(&self, index: usize, ty: &'a Type<'a>) -> Result<IrType, Refusal> {
-        if let TypeKind::Named(name) = &ty.kind
-            && name.last().text == "NoInput"
-        {
+        if matches!(resolve_input(self.program(), index, ty)?, ResolvedInput::Empty) {
             return Ok(IrType::Bool);
         }
         let lowered = self.ir_type(index, ty, &BTreeMap::new(), DepthLeft::of(RECURSION))?;
         if matches!(lowered, IrType::Record(_)) {
             Ok(lowered)
         } else {
-            self.refuse(index, ty.span, Reason::TypeNotInTheIr)
+            self.refuse(index, ty.span, Reason::MoveInputNotARecord)
         }
     }
 
@@ -2341,12 +2341,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok(Vec::new());
         };
-        let marked = marked_part(module.text, module.module.span)?;
         let mut rules = Vec::new();
         for declaration in &module.module.declarations {
-            if in_marked_part(declaration, marked) {
-                continue;
-            }
             let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(definition)) =
                 &declaration.kind
             else {
@@ -2863,9 +2859,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     name: self.literal_name(index, payload, "name")?,
                     path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: Verifier {
-                        kind: self.read_verifier_kind(index, payload)?,
-                        key: self.literal_name(index, payload, "key")?,
-                        header: (self.literal_text(index, payload, "header")?.to_string()).into(),
+                        middleware: if self.literal_text(index, payload, "middleware")?.is_empty() {
+                            None
+                        } else {
+                            Some(self.literal_name(index, payload, "middleware")?)
+                        },
+                        params: self.literal_params(index, payload)?,
+                        keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
                     },
                     event_id: self
                         .literal_option(index, payload, "event_id")?
@@ -2881,30 +2881,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
         }
         Ok(made)
-    }
-
-    fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
-        let said = self.literal_field(index, payload, "verifier")?;
-        match constructor_of(said) {
-            Some(("SignedBody", Some(inner))) => {
-                let digest = match constructor_of(self.literal_field(index, inner, "digest")?) {
-                    Some(("HmacSha256", None)) => Digest::Sha256,
-                    Some(("HmacSha1", None)) => Digest::Sha1,
-                    _ => return self.not_literal(index, inner.span, "digest"),
-                };
-                let signed_time = self
-                    .literal_option(index, inner, "signed_time")?
-                    .map(|part| self.read_hook_part(index, part))
-                    .transpose()?;
-                Ok(VerifierKind::RequestSignature {
-                    digest,
-                    prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
-                    signed_time,
-                })
-            }
-            Some(("SharedToken", None)) => Ok(VerifierKind::Token),
-            _ => self.not_literal(index, said.span, "verifier"),
-        }
     }
 
     fn read_hook_part(&self, index: usize, part: &'a Expr<'a>) -> Result<Part, Refusal> {
@@ -3107,6 +3083,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     destinations: self.literal_names(index, destinations)?,
                 },
                 Some(("SigningModule", None)) => ModuleForm::Signing,
+                Some(("VerifyingModule", None)) => ModuleForm::Verifying,
                 _ => return self.not_literal(index, form.span, "form"),
             };
             let input = self.literal_text(index, item, "input")?;

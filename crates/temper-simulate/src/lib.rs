@@ -9,21 +9,22 @@
 //! request did not carry answers which, and the route asks again with them.
 
 mod draws;
+pub mod steady;
 pub mod world;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use temper_api::json::{parse, written};
 use temper_api::refusal::Status;
-use temper_api::{Runs, runs_as};
+use temper_api::{Runs, runs_as, subject_named};
 use temper_ir::encoding::read_stored;
 use temper_ir::errors::NotSimulable;
 use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
 use temper_ir::json::{Json, bytes_of_base64};
 use temper_ir::kinds::App;
-use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{Count, DepthLeft, POLICY_WORK, RECURSION, STEPS_ONE_SIMULATION_RUNS};
-use temper_ir::values::{Name, OpaqueId};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::serving_verdict;
 use temper_kernel::claims::actor_name_of;
@@ -33,6 +34,7 @@ use temper_kernel::module_call::EgressReply;
 use temper_kernel::policy::Authority;
 use temper_kernel::read::UnderPolicy;
 use temper_kernel::snapshot::ActorSnapshot;
+use temper_load::loader::load_verified_source;
 use temper_policy::CedarAuthorizer;
 use temper_step::one_move::TransitionTable;
 use temper_wasm::{AppModules, LoadRefused, ModuleHost, NamedArtefact};
@@ -123,6 +125,9 @@ struct Read {
     now_ms: u64,
     actors: BTreeMap<String, Held>,
     bundle: String,
+    /// The id each person the moves name by subject goes by, as the route found it, and the issuer it found them under.
+    subjects: BTreeMap<String, OpaqueId>,
+    issuer: Option<String>,
 }
 
 /// The route's request, read; none when it is not as the route writes it.
@@ -130,7 +135,11 @@ fn read_request(request: &Json) -> Option<Read> {
     let bundle = text(request, "bundle")?.to_owned();
     let verdict = VerdictRecord::read(text(request, "verdict")?)?;
     let verdict = serving_verdict(&bundle, &THIS_RELEASE, vec![verdict])?;
-    let app = read_stored(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+    let app = match member(request, "source") {
+        Some(Json::Text(source)) => load_verified_source(&bundle, source.as_bytes()).ok()?,
+        Some(_) => return None,
+        None => read_stored(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?,
+    };
     // What admission compiled of each module, in the file its verdict line names, which holds the bytes in hex.
     let files = member(request, "artefacts");
     let mut artefacts = Vec::new();
@@ -163,6 +172,24 @@ fn read_request(request: &Json) -> Option<Read> {
             actors.insert(actor.clone(), held);
         }
     }
+    let mut subjects = BTreeMap::new();
+    match member(request, "subjects") {
+        Some(Json::Object(given)) => {
+            for (subject, id) in given {
+                let Json::Text(id) = id else {
+                    return None;
+                };
+                subjects.insert(subject.clone(), OpaqueId::new(id.clone()));
+            }
+        }
+        Some(_) => return None,
+        None => {}
+    }
+    let issuer = match member(request, "issuer") {
+        Some(Json::Text(issuer)) => Some(issuer.clone()),
+        Some(Json::Null) | None => None,
+        Some(_) => return None,
+    };
     Some(Read {
         app,
         artefacts,
@@ -171,6 +198,8 @@ fn read_request(request: &Json) -> Option<Read> {
         now_ms,
         actors,
         bundle,
+        subjects,
+        issuer,
     })
 }
 
@@ -491,7 +520,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             return unavailable();
         };
         let mut world = World::new(&shared, this_policy, per_run, Stated(body.replies.clone()));
-        let ran = match one_run(&mut world, body, *seed) {
+        let ran = match one_run(&mut world, read, body, *seed) {
             Ok(ran) => ran,
             Err(said) => return said,
         };
@@ -544,8 +573,9 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
 }
 
 /// One run's moves, drawn from its seed in the order the request names them and then made in the order of their times:
-/// the inputs it drew, or the 400 a drawn value is told.
-fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<Json>, Said> {
+/// the inputs it drew, or the 400 a drawn value is told. Each move is decided on its input with each person it names by
+/// subject put as the id the route found them by (`turned`), and its outcome shows the input as drawn.
+fn one_run(world: &mut World<'_, Stated>, read: &Read, body: &Body, seed: u64) -> Result<Vec<Json>, Said> {
     let mut draws = Draws::of(seed);
     let mut drawn = Vec::new();
     for (at, one) in body.moves.iter().enumerate() {
@@ -561,18 +591,49 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
             return Err(bad("a move's input is an object", Some(at)));
         };
         let values = input_values(fields).map_err(|why| bad(&why.0, Some(at)))?;
+        // A move the route refuses is never asked, so its request holds no input.
+        let (values, refused) = match turned(read, one, values) {
+            Ok(values) => (values, None),
+            Err(code) => (Vec::new(), Some(code)),
+        };
         let request = request_of(&one.set, &one.action, &one.id, values, one.runs.principal());
-        drawn.push((at_ms, at, request, input));
+        drawn.push((at_ms, at, request, input, refused));
     }
-    let inputs = drawn.iter().map(|(_, _, _, input)| input.clone()).collect();
-    drawn.sort_by_key(|(at_ms, at, _, _)| (*at_ms, *at));
+    let inputs = drawn.iter().map(|(_, _, _, input, _)| input.clone()).collect();
+    drawn.sort_by_key(|(at_ms, at, _, _, _)| (*at_ms, *at));
     let mut last_ms = 0;
-    for (at_ms, at, request, input) in drawn {
-        world.ask(at_ms, request, (input, at));
+    for (at_ms, at, request, input, refused) in drawn {
+        match refused {
+            Some(code) => world.refuse_intercepted(at_ms, &request, (input, at), code),
+            None => world.ask(at_ms, request, (input, at)),
+        }
         last_ms = last_ms.max(at_ms);
     }
     world.finish(last_ms.saturating_add(body.run_for_ms));
     Ok(inputs)
+}
+
+/// A move's input with each person it names by subject put as the id the route found them by, as the move route puts
+/// them (`subject_named`, under the issuer the route found them under), or the code the route refuses the move by. A
+/// subject the route did not find names no one (`subject_not_named`): only a draw or a literal held inside the subject's
+/// own record gives one, and the route does not look inside a value for them (`temper_api::drawn::may_be`).
+fn turned(read: &Read, one: &Asked, values: Vec<(String, Value)>) -> Result<Vec<(String, Value)>, &'static str> {
+    let Some(declared) = read.app.action(&one.set, &one.action) else {
+        return Ok(values);
+    };
+    values
+        .into_iter()
+        .map(
+            |(key, value)| match subject_named(declared, &key, &value, read.issuer.as_deref())? {
+                None => Ok((key, value)),
+                Some(subject) => read
+                    .subjects
+                    .get(&subject)
+                    .map(|id| (key, Value::User(id.clone())))
+                    .ok_or("subject_not_named"),
+            },
+        )
+        .collect()
 }
 
 /// A run's outcomes, records and what was left, as the read authorizer lets its caller see them at the run's end.
@@ -619,6 +680,27 @@ fn world_answer(world: &mut World<'_, Stated>, caller: &Principal, start_ms: u64
 
 /// A move as a forecast tells it, with whether it was asked and the record it moved; none for any other event.
 fn forecast_line(event: &Event, start_ms: u64) -> Option<(Json, bool, (Name, OpaqueId))> {
+    if let Event::Intercepted {
+        now_ms,
+        record,
+        action,
+        asked: (input, at),
+        code,
+    } = event
+    {
+        let status = number(u64::from(Status::Malformed.http_status()));
+        let line = texts(vec![
+            ("at_ms", number(now_ms.saturating_sub(start_ms))),
+            ("cause", said(label(Cause::Request))),
+            ("record", said(&record_name(&record.0, &record.1))),
+            ("action", said(action.as_str())),
+            ("asked", Json::Bool(true)),
+            ("move", place(*at)),
+            ("input", input.clone()),
+            ("refused", texts(vec![("status", status), ("code", said(code))])),
+        ]);
+        return Some((line, true, record.clone()));
+    }
     let Event::Moved {
         step,
         now_ms,

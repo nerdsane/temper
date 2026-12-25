@@ -1257,17 +1257,19 @@ fn a_life_begun_where_the_last_began(run: &mut Run, seed: u64, at: usize) -> Tri
         let said = "the storm's setup made no counter app through the front whose keys to write";
         return Err(life_missed(run, seed, BEGUN_AGAIN, said));
     };
-    // A node up to place it on, the seed's own steps taken until one is, as its faults bring nodes back.
+    // Two nodes up to place it on, the node that lives twice and another for the platform's life_N_before write
+    // (`two_lives_begun_at_one_ms`), the seed's own steps taken until two are, as its faults bring nodes back: a try
+    // that missed with one up would have taken no step, and the next would meet the same world.
     for _ in 0..DRIVE_STEPS {
-        if !nodes(run).is_empty() {
+        if nodes(run).len() >= 2 {
             break;
         }
         run.steps(1)?;
     }
     let up = nodes(run);
     let drawn = Schedule::stream(seed, &format!("which node lives twice, try {at}")).choose(up.len().max(1));
-    let Some(&node) = up.get(drawn) else {
-        let said = format!("no node was up after {DRIVE_STEPS} of the seed's steps");
+    let Some(&node) = up.get(drawn).filter(|_| up.len() >= 2) else {
+        let said = format!("fewer than two nodes were up after {DRIVE_STEPS} of the seed's steps");
         return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
     };
     two_lives_begun_at_one_ms(run, seed, at, (node, &app))

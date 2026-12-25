@@ -1,0 +1,15 @@
+[package]
+name = "temper-load"
+version = "0.1.0"
+description = "The one bundle loader and loader checks, turning a Quint skin into validated IR"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }
+temper-quint = { path = "../temper-quint" }
+temper-step = { path = "../temper-step" }
+
+[lints]
+workspace = true

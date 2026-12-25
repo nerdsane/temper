@@ -24,12 +24,22 @@ def rowFrom : List Given → Row
 /-- The time as a context. -/
 def atTime (now : Int) : Row := rowFrom [⟨nowField, now⟩]
 
+def showKeyValue : (k : KeyType) → k.Value → String
+  | .bool, value => toString value
+  | .int, value => toString value
+  | .text, value => value
+  | .status, value => value
+  | .recordId, value => toString value
+
 def showValue : (t : ValueType) → t.Value → String
   | .bool, value => toString value
   | .int, value => toString value
   | .text, value => value
   | .status, value => value
   | .recordId, value => toString value
+  | .set k, xs => "{" ++ ",".intercalate (xs.map (showKeyValue k)) ++ "}"
+  | .map k v, entries =>
+    "{" ++ ",".intercalate (entries.map fun p => showKeyValue k p.1 ++ "->" ++ showKeyValue v p.2) ++ "}"
 
 def showRow (fields : List Field) (row : Row) : String :=
   " ".intercalate (fields.map fun field => field.name ++ "=" ++ showValue field.type (row field))

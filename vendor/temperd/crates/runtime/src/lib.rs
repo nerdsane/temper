@@ -20,6 +20,7 @@
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
 pub mod node;
+pub mod old_epochs;
 pub mod said;
 pub mod spawn;
 pub mod store_choice;
@@ -44,7 +45,7 @@ use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router}
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
-use temperd_storage::db::LocalDisk;
+use temperd_storage::db::{LocalDisk, Pages};
 use temperd_storage::local::{LocalActors, Slot};
 use temperd_storage::node::{IoId, Notice};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
@@ -78,6 +79,11 @@ pub struct Threads {
     pub files: usize,
     pub handlers: usize,
     pub commit: usize,
+    /// Dedicated lane for `Work::Capture` (WAL frame copy on every write commit's critical path before upload and
+    /// `bucket.confirm`). Matches `commit` (4 threads) so captures keep pace with commits without multiplying disk
+    /// contention, while staying isolated from multi-second `restore` lane work (`Install`, `Reuse`, `Checkpoint`,
+    /// `Compact`, `CloseDb`) so slow restores/checkpoints cannot head-of-line block live commit confirmations.
+    pub capture: usize,
     pub restore: usize,
 }
 impl Default for Threads {
@@ -87,6 +93,7 @@ impl Default for Threads {
             files: 4,
             handlers: 16,
             commit: 4,
+            capture: 4,
             restore: 4,
         }
     }
@@ -155,6 +162,8 @@ pub enum Event {
         notes: Vec<Vec<u8>>,
         /// Where its time went, for telemetry.
         times: temperd_execution::core::CommitTimes,
+        /// Its database's pages and cap after its last commit here, for telemetry.
+        pages: Option<Pages>,
     },
     /// This actor's activation here, under this epoch, is ready to run, and its wake went so, for telemetry.
     Woke {
@@ -634,7 +643,21 @@ fn core_thread<A: Actor>(
         let took = Now::sample().mono_ms.saturating_sub(now.mono_ms);
         longest.fetch_max(took, Ordering::Relaxed);
     };
-    step(&mut brain, &mut executor, Routed::Engine(Input::Boot));
+    // Drawn through the determinism SDK, from the machine. The startup check tells a start's own write by it, so a
+    // seeded configuration, which would give every start of this process the same sequence, may not start a node.
+    if !temper_sdk::determinism::the_machine_may_draw() {
+        executor.carry_out(Output::Owner(temperd_ownership::Effect::Stopped(
+            "a start's nonce would come from a seeded determinism configuration, not the machine"
+                .into(),
+        )));
+        return;
+    }
+    let nonce = temper_sdk::determinism::rand::random::<u128>();
+    step(
+        &mut brain,
+        &mut executor,
+        Routed::Engine(Input::Boot { nonce }),
+    );
     // Finding the next timer looks at every actor, so it cannot happen after every message. A
     // steady stream of results must not starve the timers either, so while one lasts the timers
     // get a look at a fixed rate. A queue that keeps emptying resets that look, so an empty queue
@@ -721,6 +744,7 @@ struct Executor<A: Actor> {
     files: Option<Tokio>,
     handlers: Option<Tokio>,
     commit: Lane,
+    capture: Lane,
     restore: Lane,
     to_core: Sender<Msg<A>>,
     to_owner: Sender<Event>,
@@ -778,6 +802,7 @@ impl<A: Actor> Executor<A> {
                 options.threads.handlers,
             )?),
             commit: Lane::new(&format!("temperd-commit-{node}"), options.threads.commit)?,
+            capture: Lane::new(&format!("temperd-capture-{node}"), options.threads.capture)?,
             restore: Lane::new(&format!("temperd-restore-{node}"), options.threads.restore)?,
             to_core,
             to_owner,
@@ -997,6 +1022,11 @@ impl<A: Actor> Executor<A> {
                     ended,
                 });
             }
+            // What the bucket holds, told to the actor's slot, so its handlers take out only rows a stored file holds
+            // (S-LOG-10; v2's own patch, t-v2-delete-starts-a-file).
+            Output::Notice(Notice::Durable {
+                activation, seq, ..
+            }) => self.local.stored_through(&activation, seq),
             Output::Notice(Notice::Failed { activation, reason }) => {
                 let _ = self.to_owner.send(Event::StoreFailed {
                     actor: activation.actor,
@@ -1008,6 +1038,7 @@ impl<A: Actor> Executor<A> {
                 activation,
                 notes,
                 times,
+                pages,
                 ..
             } => {
                 let _ = self.to_owner.send(Event::Confirmed {
@@ -1015,6 +1046,7 @@ impl<A: Actor> Executor<A> {
                     epoch: activation.epoch,
                     notes,
                     times,
+                    pages,
                 });
             }
             Output::Woke { activation, times } => {
@@ -1024,14 +1056,11 @@ impl<A: Actor> Executor<A> {
                     times,
                 });
             }
-            // Said once for each run that failed there, never for each message it refuses or wait that starts again.
-            Output::AtItsCap {
-                activation,
-                wait_ms,
-            } => said::line(format_args!(
-                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms, and for longer after each thing it lets through, until a commit writes",
-                activation.actor, activation.epoch
-            )),
+            Output::Owner(temperd_ownership::Effect::CheckAskedAgain { step, failure }) => {
+                said::line(format_args!(
+                    "startup check: the {step} failed ({failure}), so it is asked again"
+                ))
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -1075,7 +1104,7 @@ impl<A: Actor> Executor<A> {
                     };
                     let said = on_the_lane(&done);
                     Self::report(&to_core, done);
-                    say_on_the_lane(said, "install", sent, began);
+                    say_on_the_lane(said, "restore", "install", sent, began);
                 });
             }
             Work::Reuse { work, activation } => {
@@ -1100,7 +1129,7 @@ impl<A: Actor> Executor<A> {
                     };
                     let said = on_the_lane(&done);
                     Self::report(&to_core, done);
-                    say_on_the_lane(said, "reuse", sent, began);
+                    say_on_the_lane(said, "restore", "reuse", sent, began);
                 });
             }
             Work::Build { work, activation } => self.build(work, activation),
@@ -1176,6 +1205,7 @@ impl<A: Actor> Executor<A> {
                             work,
                             seq: saved.seq,
                             log_frames: saved.log_frames,
+                            pages: saved.pages,
                         },
                         Err(error) => Done::CommitFailed { work, error },
                     };
@@ -1188,15 +1218,8 @@ impl<A: Actor> Executor<A> {
                 };
                 let to_core = self.to_core.clone();
                 self.commit.run(move || {
-                    let rolled_back = slot
-                        .rollback()
-                        .and_then(|seq| Ok((seq, slot.at_its_cap()?)));
-                    let done = match rolled_back {
-                        Ok((seq, at_its_cap)) => Done::RolledBack {
-                            work,
-                            seq,
-                            at_its_cap,
-                        },
+                    let done = match slot.rollback() {
+                        Ok(seq) => Done::RolledBack { work, seq },
                         Err(error) => Done::RollbackFailed {
                             work,
                             error: error.into(),
@@ -1215,13 +1238,13 @@ impl<A: Actor> Executor<A> {
                 let to_core = self.to_core.clone();
                 // A capture while its actor is taken up builds its first snapshot.
                 let sent = self.take_up.loading(&activation.actor).then(Now::sample);
-                self.restore.run(move || {
+                self.capture.run(move || {
                     let began = Now::sample();
                     let done = capture(work, activation, txid, snapshot, slot);
                     let said = sent.and_then(|_| on_the_lane(&done));
                     Self::report(&to_core, done);
                     if let Some(sent) = sent {
-                        say_on_the_lane(said, "snapshot", sent, began);
+                        say_on_the_lane(said, "capture", "snapshot", sent, began);
                     }
                 });
             }
@@ -1577,14 +1600,20 @@ fn on_the_lane(done: &Done) -> Option<(String, &'static str)> {
     }
 }
 
-/// Says how long that work waited for the restore lane and ran there, once its result is on its way to the core.
-fn say_on_the_lane(whose: Option<(String, &'static str)>, what: &str, sent: Now, began: Now) {
+/// Says how long that work waited for its lane and ran there, once its result is on its way to the core.
+fn say_on_the_lane(
+    whose: Option<(String, &'static str)>,
+    lane: &str,
+    what: &str,
+    sent: Now,
+    began: Now,
+) {
     let Some((actor, ended)) = whose else {
         return;
     };
     let ended_ms = Now::sample().mono_ms;
     said::line(format_args!(
-        "take-up {actor} {what} {}ms, {ended}: restore lane wait {}ms, run {}ms",
+        "take-up {actor} {what} {}ms, {ended}: {lane} lane wait {}ms, run {}ms",
         ended_ms.saturating_sub(sent.mono_ms),
         began.mono_ms.saturating_sub(sent.mono_ms),
         ended_ms.saturating_sub(began.mono_ms)

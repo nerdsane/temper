@@ -29,6 +29,7 @@ module storage {
   pure val LONGEST_EPOCH_WINS = 14 // restore picks the epoch with the most files, not the newest
   pure val FIRST_FILE_NOT_SNAPSHOT = 15 // a new owner stores TXID 1 as a plain change file
   pure val JOIN_RUNNING_CHECK = 16 // a reply handled after a check began is released by it
+  pure val CLOSE_ON_A_CHANGE_FILE = 17 // a close stores no snapshot after a plain change file
 
   pure val NODES = Set(1, 2, 3)
   pure val OPS = Set(1, 2, 3)
@@ -365,15 +366,21 @@ module storage {
   action finishCheck(n) = all { active(n), s.nodes.get(n).checkPhase == 3,
     s' = { ...s, nodes: s.nodes.setBy(n, x => { ...x, checkPhase: 0 }), event: "finishCheck" } }
 
-  // ---- Eviction and handoff: both store a final snapshot first ----
+  // ---- Eviction and handoff: both end on a stored snapshot of every commit ----
+  // A close stores one, unless the newest file already is one: another would hold
+  // nothing more, and whoever lists the files would take it for a commit.
   action finalSnapshot(n) = {
     val x = s.nodes.get(n)
     val file = { epoch: x.epoch, txid: x.nextTxid, snapshot: true, log: x.local }
-    all { active(n), x.sending == 0, x.checkPhase == 0, x.nextTxid <= MAX_TXID,
+    val newest = s.files.get(x.epoch).get(x.nextTxid - 1)
+    all { active(n), x.sending == 0, x.checkPhase == 0,
       s.ops.keys().forall(i => not(s.ops.get(i).node == n and s.ops.get(i).epoch == x.epoch and s.ops.get(i).status == 2)),
-      s' = { ...s, event: "finalSnapshot", puts: s.puts.union(Set(file)),
-        nodes: s.nodes.set(n, { ...x, phase: 5, nextTxid: x.nextTxid + 1, sending: x.nextTxid,
-          sendingFile: file, shipped: x.local.length() }) } }
+      if (newest.present and (newest.snapshot or s.mut == CLOSE_ON_A_CHANGE_FILE) and x.shipped == x.local.length())
+        s' = { ...s, event: "finalSnapshot", nodes: s.nodes.set(n, { ...x, phase: 5 }) }
+      else all { x.nextTxid <= MAX_TXID,
+        s' = { ...s, event: "finalSnapshot", puts: s.puts.union(Set(file)),
+          nodes: s.nodes.set(n, { ...x, phase: 5, nextTxid: x.nextTxid + 1, sending: x.nextTxid,
+            sendingFile: file, shipped: x.local.length() }) } } }
   }
   // Eviction finishes: the node stays the owner and remembers it may reuse its
   // local database at the next epoch.
@@ -426,15 +433,20 @@ module storage {
   action step = stepOver(NODES, OPS)
   // The smallest setup that still has a takeover, for unrestricted exhaustive runs.
   action smallStep = stepOver(Set(1, 2), Set(1, 2))
-  // Simulation-only bias: mostly forward progress, sometimes anything.
-  action simulationStepOver(ns, msgs) = {
+  // Simulation-only bias: mostly forward progress, sometimes anything. With
+  // claimAfterReply, a forward claim waits until the epoch it ends has a reply (or
+  // has no owner), so a takeover meets a reply; claims in an empty epoch come only
+  // from the 1-in-8 unrestricted pick.
+  action forwardStepOver(ns, msgs, claimAfterReply) = {
     nondet choice = 0.to(7).oneOf()
     nondet n = ns.oneOf()
     nondet i = msgs.oneOf()
     nondet w = Bool.oneOf()
     nondet asSnapshot = Bool.oneOf()
     if (choice == 0) stepOver(ns, msgs) else any {
-      readClaim(n), claimCAS(n), listStart(n),
+      readClaim(n),
+      all { not(claimAfterReply) or s.owner == 0 or replies.exists(j => s.ops.get(j).epoch == s.epoch), claimCAS(n) },
+      listStart(n),
       {
         nondet extra = presentIn(s.files).exclude(s.nodes.get(n).listed).powerset().oneOf()
         listFinish(n, extra, Set())
@@ -446,9 +458,13 @@ module storage {
     }
   }
 
-  action simulationStep = simulationStepOver(NODES, OPS)
+  action simulationStep = forwardStepOver(NODES, OPS, false)
+  // Since a close after a stored snapshot stores nothing, owners close and claim
+  // quickly, and simulationStep spends its MAX_EPOCH epochs before any reply. The
+  // controls whose bug needs a takeover after a reply search with this step.
+  action takeoverStep = forwardStepOver(NODES, OPS, true)
   // ownership.qnt has two nodes and two messages, so its replay check stays in that scope.
-  action refinementStep = simulationStepOver(Set(1, 2), Set(1, 2))
+  action refinementStep = forwardStepOver(Set(1, 2), Set(1, 2), false)
 
   // Negative-control starting points. Each MUST fail the check named in scripts/storage_controls.py.
   action init_SKIP_FIRST_SNAPSHOT = s' = initialState(SKIP_FIRST_SNAPSHOT)
@@ -467,6 +483,7 @@ module storage {
   action init_LONGEST_EPOCH_WINS = s' = initialState(LONGEST_EPOCH_WINS)
   action init_FIRST_FILE_NOT_SNAPSHOT = s' = initialState(FIRST_FILE_NOT_SNAPSHOT)
   action init_JOIN_RUNNING_CHECK = s' = initialState(JOIN_RUNNING_CHECK)
+  action init_CLOSE_ON_A_CHANGE_FILE = s' = initialState(CLOSE_ON_A_CHANGE_FILE)
 
   // ---- The six ownership invariants. Five keep ownership.qnt's meaning; ----
   // ---- acknowledgedHistorySurvives is restated by seesLowerEpochReplies. ----
@@ -534,8 +551,18 @@ module storage {
     EPOCHS.forall(e => s.files.get(e).get(1).present implies s.files.get(e).get(1).snapshot),
     newestWithFirst(presentIn(s.files)) == 0 implies replies.size() == 0,
   }
+  // B9 (eviction and handoff): a close with nothing left to send leaves a stored
+  // snapshot of every commit as its epoch's newest file, whether or not it stored it.
+  val closesEndOnASnapshot = NODES.forall(n => {
+    val x = s.nodes.get(n)
+    (x.phase == 5 and x.sending == 0) implies {
+      val newest = s.files.get(x.epoch).get(x.nextTxid - 1)
+      newest.present and newest.snapshot and newest.log == x.local
+    }
+  })
   val storageSafety = repliedChangesSurvive and restoredIsRealHistory and oldOwnersCannotChangeState and repliedEpochBlocksOlder and
-    emptyEpochIsHarmless and foldersAreWellFormed and restoresNeverSkip and reuseMatchesRestore and restoreAlwaysPossible
+    emptyEpochIsHarmless and foldersAreWellFormed and restoresNeverSkip and reuseMatchesRestore and restoreAlwaysPossible and
+    closesEndOnASnapshot
   val safety = ownershipSafety and storageSafety
 
   // Reachability witnesses: quint run reports how often each is found.

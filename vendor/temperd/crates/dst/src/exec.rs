@@ -422,6 +422,10 @@ pub struct ExecTuning {
     /// How often the elected scanner lists what is due. By default, what the release runtime has.
     #[serde(default)]
     pub scan_ms: Option<u64>,
+    /// An entry PUT unconfirmed after this long fails its run. By default, what the release runtime
+    /// has. Left out of a step's text when unset, so a run that never sets it keeps its trace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_limit_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
@@ -452,6 +456,7 @@ impl Default for ExecTuning {
             scanner: false,
             wake_limit: None,
             scan_ms: None,
+            entry_limit_ms: None,
             seam: false,
             start_after_snapshot: false,
             waits_for_its_lease: false,
@@ -479,6 +484,9 @@ impl ExecTuning {
                 scan_ms: self
                     .scan_ms
                     .unwrap_or(temperd_timers::Config::default().scan_ms),
+                entry_limit_ms: self
+                    .entry_limit_ms
+                    .unwrap_or(temperd_timers::Config::default().entry_limit_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
@@ -647,6 +655,9 @@ pub(super) struct Exec<A: SimActor> {
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
     library: BTreeMap<u64, LibraryRun>,
+    /// This process's ownership said `Stopped`, so no run starts here again (t-v2-at-cap-start-after-stop) and no
+    /// storage request leaves (t-v2-storage-sends-after-stopped). Set where every node's ownership effects arrive.
+    pub(super) stopped: bool,
 }
 impl<A: SimActor> Default for Exec<A> {
     fn default() -> Self {
@@ -669,6 +680,7 @@ impl<A: SimActor> Default for Exec<A> {
             nothing_due: BTreeSet::new(),
             library: BTreeMap::new(),
             names: BTreeMap::new(),
+            stopped: false,
         }
     }
 }
@@ -842,10 +854,18 @@ impl<A: SimActor> Cluster<A> {
                 limit_ms,
                 may_wait_for_room: true,
                 known_owner: None,
+                live: false,
             }),
         )
     }
     pub(super) fn engine_step(&mut self, node: u64, input: EngineInput) -> Result<(), String> {
+        if let EngineInput::Done(Done::Installed {
+            activation, file, ..
+        }) = &input
+        {
+            self.install_seq
+                .insert((node, activation.actor.clone(), activation.epoch), file.seq);
+        }
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -1175,10 +1195,17 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        // An observer's read, which marks nothing, so what the owner finds is its own reads' alone.
-                        let rows = slot.observe(|txn| txn.list(b""))?;
-                        let rows = replay::hash_rows(rows.iter());
-                        self.audit.owner_rows(&activation, saved.seq, rows);
+                        match self.rows_read_back(
+                            node,
+                            &slot,
+                            "a commit's rows read back changed on its disk",
+                        )? {
+                            Some(rows) => {
+                                let rows = replay::hash_rows(rows.iter());
+                                self.audit.owner_rows(&activation, saved.seq, rows);
+                            }
+                            None => self.audit.owner_rows_unread(&activation, saved.seq),
+                        }
                     }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");
@@ -1187,6 +1214,7 @@ impl<A: SimActor> Cluster<A> {
                         work,
                         seq: saved.seq,
                         log_frames: self.next_commit_frames.take().unwrap_or(saved.log_frames),
+                        pages: saved.pages,
                     }
                 }
                 Err(error) => Done::CommitFailed { work, error },
@@ -1195,19 +1223,12 @@ impl<A: SimActor> Cluster<A> {
                 activation,
                 message,
                 slot,
-            } => match slot
-                .rollback()
-                .and_then(|seq| Ok((seq, slot.at_its_cap()?)))
-            {
-                Ok((seq, at_its_cap)) => {
+            } => match slot.rollback() {
+                Ok(seq) => {
                     if let Some(message) = message {
                         self.audit.held_error(&activation, message)?;
                     }
-                    Done::RolledBack {
-                        work,
-                        seq,
-                        at_its_cap,
-                    }
+                    Done::RolledBack { work, seq }
                 }
                 Err(error) => Done::RollbackFailed {
                     work,
@@ -1562,7 +1583,20 @@ impl<A: SimActor> Cluster<A> {
                     self.process(node, vec![NodeOutput::Send(id, op)])?;
                     self.journal_sent(node, id);
                 }
-                Output::Work(work) => self.carry_out(node, work)?,
+                Output::Work(work) => {
+                    let h = self.nodes.get(&node).ok_or("node not booted")?;
+                    if h.exec.stopped
+                        && matches!(
+                            work,
+                            Work::Start { .. }
+                                | Work::StartTimer { .. }
+                                | Work::StartLibrary { .. }
+                        )
+                    {
+                        return Err(format!("node {node} started a run after it stopped"));
+                    }
+                    self.carry_out(node, work)?;
+                }
                 Output::Reply { message, outcome } => {
                     let h = self.nodes.get(&node).ok_or("node not booted")?;
                     if matches!(outcome, Outcome::Unknown(_))
@@ -1665,6 +1699,15 @@ impl<A: SimActor> Cluster<A> {
                         }
                         other => other,
                     };
+                    // What the bucket holds, told to the actor's slot as the runtime tells it (v2's own patch,
+                    // t-v2-delete-starts-a-file).
+                    if let Notice::Durable {
+                        activation, seq, ..
+                    } = &notice
+                    {
+                        let h = self.nodes.get(&node).ok_or("node not booted")?;
+                        h.local.stored_through(activation, *seq);
+                    }
                     self.storage_notice(node, notice)?;
                 }
                 Output::Held {
@@ -1682,9 +1725,6 @@ impl<A: SimActor> Cluster<A> {
                 }
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
-                }
-                Output::AtItsCap { .. } => {
-                    self.coverage.insert("an actor waited at its size cap");
                 }
                 Output::WakeMoved {
                     actor, node: to, ..
@@ -1721,7 +1761,6 @@ impl<A: SimActor> Cluster<A> {
             RefuseReason::OutOfFiles => "a message refused for lack of files",
             RefuseReason::WrongRelease => "a message refused for a release that lacks it",
             RefuseReason::CannotRun => "a message refused by a node that cannot run it",
-            RefuseReason::AtItsCap => "a message refused at its actor's size cap",
         };
         self.coverage.insert(path);
         if let Some(sent) = self.sends.sent.get_mut(&message) {

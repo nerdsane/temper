@@ -22,9 +22,9 @@
 //!   the asks of a record's actor do not grow with the moves asked of it. This is a guard of an authorize's cost, which no
 //!   SPEC entry holds yet (S-READ-11, with Rita), so S-READ-02 is all it claims.
 //!
-//! Each request is sent again while it is told 503 or nothing, or while any of its answers says its actor's decision is
-//! unknown, under the seed's faults, and, if none of those ended it, again once the faults stop, as
-//! a_pass_acts_only_in_its_app does. A request answered with an unknown decision is never counted: it is asked again.
+//! Each request is sent again while it is told 503 or nothing, under the seed's faults, and, if none of those ended it,
+//! again once the faults stop, as a_pass_acts_only_in_its_app does. An authorize told 200 with any answer's decision
+//! unknown breaks the run: one whose record's actor was never heard is unavailable (S-READ-02, `front::undecided`).
 //!
 //! check = "an_authorize_asks_a_record_once"
 //! covers = ["S-READ-02"]
@@ -45,10 +45,18 @@ use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "an_authorize_asks_a_record_once",
-    run: an_authorize_asks_a_record_once,
-}];
+mod undecided;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "an_authorize_asks_a_record_once",
+        run: an_authorize_asks_a_record_once,
+    },
+    Entry {
+        name: "an_authorize_that_decided_nothing_is_unavailable",
+        run: undecided::an_authorize_that_decided_nothing_is_unavailable,
+    },
+];
 
 /// The record type the asks are about.
 const RECORD: &str = "Counter";
@@ -372,8 +380,7 @@ enum Ends {
 
 impl Ends {
     fn by(self, answer: &ApiAnswer) -> bool {
-        !front::unavailable(answer)
-            && (self == Self::Answered || !String::from_utf8_lossy(&answer.body).contains(r#""unknown":true"#))
+        !front::unavailable(answer) && (self == Self::Answered || !front::undecided(answer))
     }
 }
 
@@ -425,6 +432,15 @@ fn told(
             request
         });
         last = run.at_a_front(To::Any, None, request)?;
+        if ends == Ends::Known && last.as_ref().is_some_and(front::undecided) {
+            return Err(failed(
+                run,
+                format!(
+                    "an authorize was told {}, a move of it decided at no position",
+                    said(last.as_ref())
+                ),
+            ));
+        }
         if last.as_ref().is_some_and(|answer| ends.by(answer)) {
             break;
         }

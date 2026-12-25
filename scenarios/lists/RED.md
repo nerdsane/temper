@@ -28,7 +28,7 @@ scenarios set up before the faults, judged on what must always hold under them, 
 (Sim::quiet; approved by Sesh and Rita, hub chat, 21 November 2026), on main's index (de2db938), before the index
 code. Seeds 0-7 of each. Not recorded, since each fails at green for a class of its own, not the index's:
 lists_match_single_reads seed 2 (green: DST-FINDINGS 229, the audit's rule B, as seed 7 here) and seed 7;
-a_list_catches_up_with_no_move_left seed 2 (green: door_holds at the run's end, an index log left unread by a disk I/O
+a_list_catches_up_with_no_move_left seed 2 (green: authz_holds at the run's end, an index log left unread by a disk I/O
 error, the class scenarios/suite/RED.md holds for commits_and_logs_hold_through_a_storm). a_wait_answers_the_move_it_waits_for
 passes seeds 0-7 here: main's code never takes a lapse for a poke, so the tightening has no red of its own; its red
 lines above stand.
@@ -149,7 +149,7 @@ round's reads stay within a wait's 30 s timer: at main a round after the faults 
 took 45-60 s of the run's clock, so every wait it kept waiting lapsed between its list and its read and no round could
 be caught up (seed 118: the index fed and folded each lapse; box c70p1zcu4irup1zeh9u44). There, on box
 m9suprsykx6adctdfdz4f, `lists_match_single_reads` passes 198 of the 200 seeds (main 8ac7f5c1a6: 191; seeds 54, 76, 97,
-100, 107, 118, 121, 126 and 186 now pass) and fails 38 and 154, each by `door_holds` at the run's end: a judge's read of a
+100, 107, 118, 121, 126 and 186 now pass) and fails 38 and 154, each by `authz_holds` at the run's end: a judge's read of a
 wait's log on node 2 met a disk I/O error and that copy was never read again, the class scenarios/suite/RED.md holds for
 Sesh (commits storm seeds 30, 48, 50 and 116), which this scenario's new schedule moved those seeds onto. With the unread guard (v2-host/dst-suite-unread-guard 74d02e4fa2) merged
 on 3b6ce42536, seed 38 passes and 154 still fails by the same line; the guard alone passes 154 (box jr2g9q92qp15wc8crqkb1,
@@ -166,9 +166,9 @@ come back to plants/ caught: S-READ-02/a-pass-feeds-nothing (seed 0, the list ne
 it failed 12 of seeds 0-29 where the clean tree passed all 30) and S-WORK-04/a-read-past-its-position-is-not-held
 (seed 0, a wait that polls).
 
-scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: authz_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
-scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: authz_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 At 0221c31d81 and 521eaa3bbd (v2-host/advance-clock-waits-3: the sim's Advance stops at a node's next clock wait and at
 a step on the wire; merged with main 8f465bee18; boxes zow2g5zbh2gu9otyoqzr6 and 3wp59rwotjiaawvpve2ef, 24 Nov) seed 76
@@ -223,7 +223,7 @@ scenario=an_evolved_apps_module_answers_on_a_running_node seed=5 commit=d7d0a3f0
 
 With the fix, the scenario is red on seed 30 of checks/dst-seeds' 200 (at 7e7f9530b3, then d725d13a2e and at the combined
 evolve-free and seed35-c head 3292075c37, trace b002d00a9e686f33), in a class of its own, not the evolved module's: it
-fails `door_holds` at the run's end on Page-evolved-1's log, which a disk I/O error (FailReads on node 3) left unread on
+fails `authz_holds` at the run's end on Page-evolved-1's log, which a disk I/O error (FailReads on node 3) left unread on
 node 3. A probe of `World::let_go_for_good` at 3292075c37 (warm job 81790, 28 Nov) puts it in the class
 scenarios/suite/RED.md holds for Sesh with commits storm seed 116, a crash and not a stop: node 3 held the page at
 epochs 2 to 8, was down (Crash(3), fault 44175) at epoch 8, and node 2 claimed it at epoch 9 and holds it at epoch 12 at
@@ -239,9 +239,9 @@ commits_and_logs_hold_through_a_storm seed 17 (transition 86952, Counter-n3's co
 damaged; node 3 owns it at epoch 2; restore_these asked twice, at 86857 and 86908, and the copy stayed unread) and
 tenants_and_sign_in_hold_through_a_storm seed 43 (transition 108961, Runner-r0's copy on node 4, up, no place, its disk
 damaged but let_go_damaged false; node 1 owns it at epoch 6; restore_these asked twice, at 108926 and 108945), each
-`door_holds () broke at the run's end: ... its log never read again before the run's end ...: disk I/O error (1 log(s)
-unread in all)` (Forum a Forum post).
-commits_and_logs_hold_through_a_storm seed 46 joins the row by another judge (focus, Forum a Forum post;
+`authz_holds () broke at the run's end: ... its log never read again before the run's end ...: disk I/O error (1 log(s)
+unread in all)`.
+commits_and_logs_hold_through_a_storm seed 46 joins the row by another judge (focus, a Forum post;
 v2-dst-real's lines, a Forum post): at 48d9128a63, transition 28763, trace 989e6a9c23cf519a, `a_log_has_no_gap ()
 broke at the run's end` on the control's log on node 3, kept unread since node 3 read back 5 rows of the 6 it was
 written. A print-only probe at the end look (warm job 61552) finds the control's bucket log rebuilt with 6 rows at
@@ -250,7 +250,7 @@ positions 0 to 5 and no gap, the 4 positions told committed (last 5) all there, 
 node that no longer has a place for it. It is red on the same line at 5c7836b02a and e49e156586 (warm job 6137), so it
 predates the harness change that exposed the read-back class.
 
-scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: authz_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 ## An actor's log bounded by its bytes too, index and record actor (S-READ-09, S-COMMIT-03, task t-v2-actor-db-cap, 27 November 2026)
 
@@ -316,3 +316,29 @@ checkpoint (same traces: eb69fe449a25d2dd, e38b6a9d507cd5df).
 scenario=a_read_past_its_checkpoint_is_judged seed=1 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 9733: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-1, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-1 at position 2: no node's log and not the bucket's held its actor's log up to that position
 
 scenario=a_read_past_its_checkpoint_is_judged seed=2 commit=2bdb09e05c59779441e675d309a9dd03beeb4f7f assertion=transition 13445: a_read_holds_its_log_at_its_position (S-LOG-03) broke at the run's end: reads not judged: 1, the first of them of Wait OpaqueId(rc-2, 4) on teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Wait-rc-2 at position 2: no node's log and not the bucket's held its actor's log up to that position
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=0 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 28013: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 4]), and 2 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(5)), (Some(5), Some(0)), (Some(5), Some(5))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=1 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 22124: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [3, 4, 4, 3, 4]), and 3 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(3)), (Some(5), Some(2)), (Some(5), Some(3))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=2 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 20367: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 5]), and 3 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(5)), (Some(5), Some(4)), (Some(5), Some(2))])
+
+scenario=a_pass_leaves_an_idle_actor_it_caught_up seed=3 commit=6886dd2c6cd67546c063b2a90e27e2b66b9c529e assertion=transition 23951: with no move and no restart, passes took up 5 of the 5 waits again after a pass had caught them up (newest epochs [2, 2, 2, 2, 2] to [4, 4, 4, 4, 4]), and 2 of 3 rounds found an actor behind (listed and behind: [(Some(5), Some(0)), (Some(5), Some(5)), (Some(5), Some(5))])
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=1 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 39949: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=2 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 34181: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+scenario=a_list_shows_a_new_fields_start_on_an_untouched_record seed=3 commit=a0735208c2661df09a09a25b66f20c48fa950838 assertion=transition 40703: under the second version (grade starts at 7), read 16 rounds under the faults and 16 once quiet, a list never matched the books' single reads (S-READ-02): the list shows kept with grade None, and its single read shows Some("7"): [("kept", None), ("later", Some("8")), ("left", None)]
+
+## A caller hears only an answer that passed its check (G-ACK): seed 100 on main, run on the warm pool, 1 December 2026
+
+scenario=lists_match_single_reads seed=100 commit=b5b8c5ccd8951ccc7b3f198591fb1c952ca5609b assertion=transition 57468: trace check: G-ACK is broken: node 1 told a caller Says { error: true, digest: 12948087146436527779 }, and no answer that passed a check says so
+
+## A list and its $count honor x-temper-min-position per actor (S-LOG-03, 2 December 2026)
+
+On `b323b397f9` (`warm-5` job `v2-list-min-pos-1796229753-52542`), before implementing list minimum positions, the API
+ignored `x-temper-min-position`, answering 200 immediately even on malformed headers and stale index state.
+
+scenario=a_list_waits_for_its_min_positions seed=0 commit=b323b397f99ce6df14145a3179c123e37e16af32 assertion=transition 16657: list with another app's actor in x-temper-min-position answered 200 code=None names=None, expected 400 malformed_min_position: {"rows":[],"count":0,"several_actors":true}
+scenario=a_list_waits_for_its_min_positions seed=1 commit=b323b397f99ce6df14145a3179c123e37e16af32 assertion=transition 8875: list with a bare integer in x-temper-min-position answered 200 code=None names=None, expected 400 malformed_min_position: {"rows":[],"count":0,"several_actors":true}

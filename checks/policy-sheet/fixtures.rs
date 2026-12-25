@@ -17,7 +17,7 @@ use temper_admission::solvers::Tools;
 use temper_admission::store::record_text;
 use temper_check::explorer::Budget;
 use temper_check::gate::{Judged, bundle_of_files, verdict_record_of};
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, Problem};
 use temper_check::sheet::{
     FromState, MoveCell, OffPathFindings, PolicySheet, ReadOf, SheetFacts, ToState, Transition, policy_sheet,
@@ -76,8 +76,7 @@ fn id(text: &str) -> OpaqueId {
 
 /// A spec's text, with its marked part written by the one generator, as an author's tool does.
 fn spec_of(path: &str) -> Result<String, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    generate_marked_part(&text).map_err(|refusal| format!("{path}: {refusal:?}"))
+    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
 }
 
 /// A bundle's files: a file that is a spec alone, or a directory holding one and its modules' sources.
@@ -208,7 +207,9 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
         // A move that can go two ways shows both.
         transition(status("Paused"), "resume", to("Active")),
         transition(status("Paused"), "resume", to("Paused")),
-        // A move that computes its status says so, and names no status it can't vouch for.
+        // A move that computes its status says so, names each status an arm of it names, and no status it can't
+        // vouch for.
+        transition(status("Paused"), "restore", to("Active")),
         transition(status("Paused"), "restore", ToState::Computed),
         transition(status("Active"), "retire", to("Retired")),
         // A move that writes no status stays where it is.
@@ -219,6 +220,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     for line in [
         "    [*] --> Draft: add",
         "    Draft --> Active: activate",
+        "    Paused --> Active: restore",
         "    Paused --> computed_by_the_move: restore",
         "    Retired --> [*]",
     ] {
@@ -262,7 +264,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
         ["retire", "role manager", "Paused", "permit"],
         ["retire", "role temp", "Active", "forbid"],
         ["share", "the app's owners", "Active", "permit"],
-        ["pause", "any app, this one included", "Active", "permit"],
+        ["pause", "this app itself, for work with no person behind it", "Active", "permit"],
         ["pause", "the app imported as partner", "Active", "permit"],
         ["tidy", "no one: no statement names it", "Active", "forbid"],
     ] {
@@ -369,10 +371,28 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     found.check(sheet.flows.len() == 2, format!("a read of no personal field shows as a flow: {:?}", sheet.flows));
 
     // Every secret handle, inbound route and power the app holds as the app principal.
-    found.check(has_row(&lines, &["crm_key", "route crm_hook from header x-crm-key"]), "the secret handle has no row");
     found.check(
-        has_row(&lines, &["crm_hook", "/hooks/crm", "hmac sha256 after \"sha256=\"", "crm_key", "pause of Contact"]),
-        "the inbound route has no row",
+        has_row(
+            &lines,
+            &[
+                "crm_key",
+                "route crm_hook through crm_verify (source bb5e4855d944f40195a5eb2bdcc80a961049c9b8d9a2d06cb6990acf1445e31e)",
+            ],
+        ),
+        format!("the secret handle has no row: {:?}", sheet.secrets),
+    );
+    found.check(
+        has_row(
+            &lines,
+            &[
+                "crm_hook",
+                "/hooks/crm",
+                "verified by crm_verify (source bb5e4855d944f40195a5eb2bdcc80a961049c9b8d9a2d06cb6990acf1445e31e) with digest = \"sha256\", header = \"x-crm-key\", prefix = \"sha256=\"",
+                "crm_key",
+                "pause of Contact",
+            ],
+        ),
+        format!("the inbound route has no row: {:?}", sheet.routes),
     );
     found.check(
         has_row(&lines, &["moves pause of Contact", "permit"]),
@@ -577,6 +597,7 @@ fn callers_of(app: &App) -> Vec<RequestPrincipal> {
         groups: Vec::new(),
         roles: Vec::new(),
         owner: false,
+        only_roles: None,
     };
     let mut callers = vec![
         principal(CallerKind::Person, "a-person"),
@@ -606,8 +627,11 @@ fn callers_of(app: &App) -> Vec<RequestPrincipal> {
 
 /// Does this row of the sheet speak of this caller? An imported app is one app, and these callers are none of them.
 /// No caller here is known to be of a kind of agent, and a forbid on one holds for an agent whose kind is unknown.
+/// A permit to the app itself lets in no app here: this authorizer serves no scope, so it knows no app as itself, and a
+/// forbid on the app itself holds for an app it cannot tell apart from it.
 fn speaks_of(who: &Who, decision: Decision, caller: &RequestPrincipal) -> bool {
     match who {
+        Who::Caller(CallerKind::App) => decision == Decision::Forbid && caller.kind == CallerKind::App,
         Who::Caller(kind) => *kind == caller.kind,
         Who::AgentOfKind(_) => decision == Decision::Forbid && caller.kind == CallerKind::AgentForPerson,
         Who::ImportedApp(_) => false,
@@ -951,10 +975,7 @@ fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), 
     if !text.contains(HEARS_ANY) {
         return Err(format!("{SENDER} no longer holds the move this check changes"));
     }
-    // Its marked part written again by the loader's own generator, generate_marked_part, as the moves it is written
-    // from changed.
-    let changed = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
-    let refusing = generate_marked_part(&changed).map_err(|refusal| format!("{SENDER}, changed: {refusal:?}"))?;
+    let refusing = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
     let refused = verdict_with(refusing.as_bytes(), Vec::new(), &tools);
     let says = refused.refused_at.as_deref().unwrap_or_default();
     found.check(
@@ -1048,13 +1069,13 @@ fn owners_and_the_approver_read_it(found: &mut Findings) -> Result<(), String> {
     let person = |called: &str| Principal::verified(CallerKind::Person, id(called), Some(id(called)));
     // An ownership grant gives nothing (decision 191 (l)): only the approver reads the whole sheet.
     for (who, whole) in [("dave", false), ("erin", true), ("frank", false), ("grace", false), ("henry", false)] {
-        let read = authority.sheet_for(&person(who), &record);
+        let read = authority.sheet_for(&person(who), None, &record);
         let wanted = if whole { &record.sheet } else { &record.published };
         found.check(read == wanted.as_slice(), format!("{who} read the wrong part of the sheet: whole should be {whole}"));
     }
     let nobody = Principal::verified(CallerKind::Anonymous, id("nobody"), None);
     found.check(
-        authority.sheet_for(&nobody, &record) == record.published.as_slice(),
+        authority.sheet_for(&nobody, None, &record) == record.published.as_slice(),
         "a caller with no credential does not read what anyone holding the id may",
     );
     Ok(())

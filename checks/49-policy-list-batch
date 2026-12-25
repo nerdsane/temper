@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Listing records whose read policy does not inspect the record reuses the policy decision across rows instead of
+# running Cedar per row, giving a substantial speedup over record-dependent read policies while keeping byte-for-byte
+# identical verdicts, field sets, totals, missing-field refusals, budget limits, and engine errors as single reads
+# (S-POLICY-02, S-READ-02). It holds this of the authorizer serving holds, temper-host's CachedAuthorizer, as well as of CedarAuthorizer.
+# covers = ["S-POLICY-02", "S-READ-02"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/policy-list-batch", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-host", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked \
+    -p temper-ir -p temper-step -p temper-kernel -p temper-policy -p temper-host --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_policy", "temper_host"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 10 ]; then
+    echo "policy-list-batch: cargo named ${#externs[@]} of the 10 words linking the five libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -O -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/policy-list-batch/check.rs || exit 2
+"$built/check"

@@ -1,0 +1,16 @@
+[package]
+name = "temper-solvers"
+version = "0.1.0"
+description = "Solver piping, proof translation, pinned tool lock, and pure Verus module proof-file generation"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+temper-check = { path = "../temper-check" }
+temper-ir = { path = "../temper-ir" }
+temper-io = { path = "../temper-io" }
+temper-step = { path = "../temper-step" }
+
+[lints]
+workspace = true

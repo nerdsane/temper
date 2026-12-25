@@ -1,6 +1,8 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -12,6 +14,7 @@ use temper_quint_parser::{
 };
 
 use crate::builtins::is_builtin_form;
+use crate::forms::{ResolvedInput, move_value, moves_of, resolve_input, status_timers_of};
 use crate::program::{At, Constructor, Found, Program, TypeDeclared, is_bound, parameter_names, walk};
 use crate::refusal::{Reason, Refusal};
 use crate::types::{Nominal, Row, Tail, Ty, Unifier, generalize, instantiate, show};
@@ -91,6 +94,7 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
                 checker.known.insert((module, name), verdict.clone());
                 definitions.push((module, name, verdict));
             }
+            checker.check_record_contracts(&mut definitions);
         }
         Err(cyclic) => {
             let (module, name, refusal) = *cyclic;
@@ -258,8 +262,8 @@ struct Checker<'p, 'a> {
     nominal: bool,
     unifier: Unifier,
     known: BTreeMap<(usize, &'a str), Verdict>,
-    aliases: BTreeMap<(usize, &'a str), Ty>,
-    expanding: Vec<(usize, &'a str)>,
+    aliases: BTreeMap<(usize, String), Ty>,
+    expanding: Vec<(usize, String)>,
     effects: Effects,
     /// Each ordering (`<`, `<=`, `>`, `>=`), sum or difference in the definition being checked whose operands' type was
     /// not yet known where it was met, with where it was and which it is: a lambda's parameter is typed by the call it is
@@ -361,22 +365,18 @@ impl<'p, 'a> Checker<'p, 'a> {
     fn declared_type(
         &mut self,
         module: usize,
-        name: &'a str,
+        name: &str,
         arguments: &[Ty],
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
         let below = self.below(module, span, depth.deeper())?;
         if arguments.is_empty()
-            && let Some(known) = self.aliases.get(&(module, name))
+            && let Some(known) = self.aliases.get(&(module, name.to_string()))
         {
             return Ok(known.clone());
         }
-        let Some(declared) = self
-            .program
-            .module(module)
-            .and_then(|found| found.types.get(name).copied())
-        else {
+        let Some((_, declared)) = self.program.own_type(module, name) else {
             return self.refuse_named(module, span, Reason::UnknownType, name);
         };
         if self.nominal
@@ -385,23 +385,35 @@ impl<'p, 'a> Checker<'p, 'a> {
         {
             return Ok(Ty::Nominal(*kind, None));
         }
-        if self.expanding.contains(&(module, name)) {
+        if self
+            .expanding
+            .iter()
+            .any(|(at, expanding)| *at == module && expanding == name)
+        {
             return self.refuse_named(module, span, Reason::Cyclic, name);
         }
-        self.expanding.push((module, name));
+        self.expanding.push((module, name.to_string()));
         let made = self.expand(module, name, declared, arguments, span, below.child());
         self.expanding.pop();
         let made = made?;
         if arguments.is_empty() {
-            self.aliases.insert((module, name), made.clone());
+            self.aliases.insert((module, name.to_string()), made.clone());
         }
         Ok(made)
+    }
+
+    fn plain_declared_type(&mut self, module: usize, name: &str, span: Span, depth: DepthLeft) -> Types<Ty> {
+        let below = self.below(module, span, depth.deeper())?;
+        let Some((behind, _)) = self.program.find_plain_type(module, name) else {
+            return self.refuse_named(module, span, Reason::UnknownType, name);
+        };
+        self.declared_type(behind, name, &[], span, below.child())
     }
 
     fn expand(
         &mut self,
         module: usize,
-        name: &'a str,
+        name: &str,
         declared: TypeDeclared<'a>,
         arguments: &[Ty],
         span: Span,
@@ -432,11 +444,60 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for variant in variants {
                     let payload = match &variant.payload {
                         Some(payload) => self.annotation(module, payload, &mut held, below.child())?,
-                        None => Ty::Tuple(Vec::new()),
+                        None => Ty::Tuple(Arc::new(Vec::new())),
                     };
                     fields.insert(variant.label.text.to_string(), payload);
                 }
-                Ok(Ty::Sum(Row::closed(fields)))
+                Ok(Ty::Sum(Arc::new(Row::closed(fields))))
+            }
+            TypeDeclared::MoveSum => {
+                if !arguments.is_empty() {
+                    return self.refuse(module, span, Reason::WrongArgumentCount);
+                }
+                let program = self.program;
+                let Some(synth) = program.module(module).and_then(|found| found.synthesized.as_ref()) else {
+                    return self.refuse_named(module, span, Reason::UnknownType, name);
+                };
+                let mut fields = BTreeMap::new();
+                if synth.moves.is_empty() {
+                    fields.insert("NoMoveDeclared".to_string(), Ty::Tuple(Arc::new(Vec::new())));
+                } else {
+                    for (label, input_ty) in &synth.moves {
+                        let payload = self.annotation(module, input_ty, &mut BTreeMap::new(), below.child())?;
+                        fields.insert(label.clone(), payload);
+                    }
+                }
+                Ok(Ty::Sum(Arc::new(Row::closed(fields))))
+            }
+            TypeDeclared::RecordView => {
+                if !arguments.is_empty() {
+                    return self.refuse(module, span, Reason::WrongArgumentCount);
+                }
+                let program = self.program;
+                let Some(synth) = program.module(module).and_then(|found| found.synthesized.as_ref()) else {
+                    return self.refuse_named(module, span, Reason::UnknownType, name);
+                };
+                let Some(viewed) = &synth.view else {
+                    return self.refuse_named(module, span, Reason::UnknownType, name);
+                };
+                let id_ty = self.plain_declared_type(module, &synth.id_type, span, below.child())?;
+                let row_ty = self.plain_declared_type(module, "Row", span, below.child())?;
+                let mut fields = BTreeMap::new();
+                fields.insert("id".to_string(), id_ty);
+                fields.insert("self".to_string(), row_ty);
+                for &(child_idx, child_wire) in viewed {
+                    let Some(child_mod) = program.module(child_idx) else {
+                        continue;
+                    };
+                    let child_id_name = format!("{child_wire}Id");
+                    let child_id = self.plain_declared_type(child_idx, &child_id_name, span, below.child())?;
+                    let child_row = self.plain_declared_type(child_idx, "Row", span, below.child())?;
+                    fields.insert(
+                        format!("{}_rows", child_mod.name),
+                        Ty::Map(Arc::new(child_id), Arc::new(child_row)),
+                    );
+                }
+                Ok(Ty::Record(Arc::new(Row::closed(fields))))
             }
         }
     }
@@ -480,26 +541,29 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
             },
             TypeKind::Named(name) => self.named_type(module, name, &[], ty.span, below.child())?,
-            TypeKind::Set(item) => Ty::Set(Box::new(self.annotation(module, item, held, below.child())?)),
-            TypeKind::List(item) => Ty::List(Box::new(self.annotation(module, item, held, below.child())?)),
+            TypeKind::Set(item) => Ty::Set(Arc::new(self.annotation(module, item, held, below.child())?)),
+            TypeKind::List(item) => Ty::List(Arc::new(self.annotation(module, item, held, below.child())?)),
             TypeKind::Function { argument, result } => Ty::Map(
-                Box::new(self.annotation(module, argument, held, below.child())?),
-                Box::new(self.annotation(module, result, held, below.child())?),
+                Arc::new(self.annotation(module, argument, held, below.child())?),
+                Arc::new(self.annotation(module, result, held, below.child())?),
             ),
             TypeKind::Operator { arguments, result } => {
                 let mut made = Vec::new();
                 for argument in arguments {
                     made.push(self.annotation(module, argument, held, below.child())?);
                 }
-                Ty::Oper(made, Box::new(self.annotation(module, result, held, below.child())?))
+                Ty::Oper(
+                    Arc::new(made),
+                    Arc::new(self.annotation(module, result, held, below.child())?),
+                )
             }
-            TypeKind::Unit => Ty::Tuple(Vec::new()),
+            TypeKind::Unit => Ty::Tuple(Arc::new(Vec::new())),
             TypeKind::Tuple(items) => {
                 let mut made = Vec::new();
                 for item in items {
                     made.push(self.annotation(module, item, held, below.child())?);
                 }
-                Ty::Tuple(made)
+                Ty::Tuple(Arc::new(made))
             }
             TypeKind::Record(row) => {
                 let mut fields = BTreeMap::new();
@@ -511,7 +575,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     Some(rest) => Tail::Named(rest.text.to_string()),
                     None => Tail::Closed,
                 };
-                Ty::Record(Row { fields, tail })
+                Ty::Record(Arc::new(Row::of(fields, tail)))
             }
             TypeKind::Application { constructor, arguments } => {
                 let mut made = Vec::new();
@@ -551,6 +615,7 @@ impl<'p, 'a> Checker<'p, 'a> {
     }
 
     fn check_definition(&mut self, module: usize, definition: &'a OperatorDefinition<'a>) -> Verdict {
+        self.unifier = Unifier::default();
         self.effects = Effects::default();
         self.unsettled_orders.clear();
         let span = definition.span;
@@ -628,7 +693,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 Ok(if types.is_empty() {
                     result
                 } else {
-                    Ty::Oper(types, Box::new(result))
+                    Ty::Oper(Arc::new(types), Arc::new(result))
                 })
             }
             Signature::Plain {
@@ -674,9 +739,9 @@ impl<'p, 'a> Checker<'p, 'a> {
                     .transpose()?;
                 let mut types = Vec::new();
                 let (given, result) = match (&annotated, parameters.is_empty()) {
-                    (Some(Ty::Oper(given, result)), false) => (given.clone(), (**result).clone()),
-                    (Some(whole), _) => (Vec::new(), whole.clone()),
-                    (None, _) => (Vec::new(), self.unifier.fresh()),
+                    (Some(Ty::Oper(given, result)), false) => (given.as_slice(), (**result).clone()),
+                    (Some(whole), _) => (&[][..], whole.clone()),
+                    (None, _) => (&[][..], self.unifier.fresh()),
                 };
                 for (at, parameter) in parameters.iter().enumerate() {
                     let ty = given.get(at).cloned().unwrap_or_else(|| self.unifier.fresh());
@@ -695,7 +760,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(if parameters.is_empty() {
             result
         } else {
-            Ty::Oper(parameters, Box::new(result))
+            Ty::Oper(Arc::new(parameters), Arc::new(result))
         })
     }
 
@@ -741,7 +806,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 let at = self.infer(module, index, env, below.child())?;
                 self.unify(module, index.span, &Ty::Int, &at, &below)?;
                 let item = self.unifier.fresh();
-                self.unify(module, list.span, &Ty::List(Box::new(item.clone())), &of, &below)?;
+                self.unify(module, list.span, &Ty::List(Arc::new(item.clone())), &of, &below)?;
                 Ok(item)
             }
             ExprKind::Negate(inner) => {
@@ -778,13 +843,13 @@ impl<'p, 'a> Checker<'p, 'a> {
                 Ok(Ty::Bool)
             }
             ExprKind::Match { scrutinee, arms } => self.infer_match(module, scrutinee, arms, span, env, below.child()),
-            ExprKind::Unit => Ok(Ty::Tuple(Vec::new())),
+            ExprKind::Unit => Ok(Ty::Tuple(Arc::new(Vec::new()))),
             ExprKind::Tuple(items) => {
                 let mut made = Vec::new();
                 for item in items {
                     made.push(self.infer(module, item, env, below.child())?);
                 }
-                Ok(Ty::Tuple(made))
+                Ok(Ty::Tuple(Arc::new(made)))
             }
             ExprKind::Record { spread, fields } => match spread {
                 None => {
@@ -793,7 +858,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                         let found = self.infer(module, &field.value, env, below.child())?;
                         made.insert(field.label.text.to_string(), found);
                     }
-                    Ok(Ty::Record(Row::closed(made)))
+                    Ok(Ty::Record(Arc::new(Row::closed(made))))
                 }
                 Some(spread) => {
                     let of = self.infer(module, spread, env, below.child())?;
@@ -811,7 +876,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     let found = self.infer(module, each, env, below.child())?;
                     self.unify(module, each.span, &item, &found, &below)?;
                 }
-                Ok(Ty::List(Box::new(item)))
+                Ok(Ty::List(Arc::new(item)))
             }
             ExprKind::If { branches, otherwise } => {
                 let result = self.infer(module, otherwise, env, below.child())?;
@@ -846,11 +911,11 @@ impl<'p, 'a> Checker<'p, 'a> {
                 env.truncate(bound);
                 // A tuple lambda takes its parameters as one tuple.
                 let takes = if matches!(expr.kind, ExprKind::TupleLambda { .. }) {
-                    vec![Ty::Tuple(types)]
+                    vec![Ty::Tuple(Arc::new(types))]
                 } else {
                     types
                 };
-                Ok(Ty::Oper(takes, Box::new(found?)))
+                Ok(Ty::Oper(Arc::new(takes), Arc::new(found?)))
             }
         }
     }
@@ -903,7 +968,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                             }
                             types.push(ty);
                         }
-                        self.unify(module, taken_apart.span, &Ty::Tuple(types), &of, &below)?;
+                        self.unify(module, taken_apart.span, &Ty::Tuple(Arc::new(types)), &of, &below)?;
                     }
                     Pattern::Record(names) => {
                         for name in names {
@@ -952,6 +1017,10 @@ impl<'p, 'a> Checker<'p, 'a> {
                 self.effects.reads.insert(name.last().text.to_string());
                 self.annotation(behind, annotation, &mut BTreeMap::new(), below.child())
             }
+            Some(Found::Table { module: behind }) => {
+                self.effects.reads.insert(name.last().text.to_string());
+                self.table_type(behind, span, below)
+            }
             Some(Found::Constant {
                 module: behind,
                 annotation,
@@ -960,11 +1029,35 @@ impl<'p, 'a> Checker<'p, 'a> {
                 module: behind,
                 constructor,
             }) => self.constructor_type(behind, constructor, span, below),
+            Some(Found::MoveConstructor {
+                module: behind,
+                payload,
+            }) => {
+                let sum = self.declared_type(behind, "Do", &[], span, below.child())?;
+                match payload {
+                    None => Ok(sum),
+                    Some(payload) => {
+                        let payload = self.annotation(behind, payload, &mut BTreeMap::new(), below.child())?;
+                        Ok(Ty::Oper(Arc::new(vec![payload]), Arc::new(sum)))
+                    }
+                }
+            }
             Some(Found::Definition {
                 module: behind,
                 definition,
             }) => self.definition_use(module, behind, definition, name.last().text, span, below),
         }
+    }
+
+    fn table_type(&mut self, behind: usize, span: Span, below: &Below) -> Types<Ty> {
+        let program = self.program;
+        let Some(synth) = program.module(behind).and_then(|found| found.synthesized.as_ref()) else {
+            return self.refuse(behind, span, Reason::UnknownName);
+        };
+        let owner_span = program.module(behind).map_or(span, |found| found.module.span);
+        let id_ty = self.plain_declared_type(behind, &synth.id_type, owner_span, below.child())?;
+        let row_ty = self.plain_declared_type(behind, "Row", owner_span, below.child())?;
+        Ok(Ty::Map(Arc::new(id_ty), Arc::new(row_ty)))
     }
 
     fn definition_use(
@@ -1028,7 +1121,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                     .map(|parameter| (parameter.text, Ty::Named(parameter.text.to_string())))
                     .collect();
                 let payload = self.annotation(behind, payload, &mut held, below.child())?;
-                Ty::Oper(vec![payload], Box::new(sum))
+                Ty::Oper(Arc::new(vec![payload]), Arc::new(sum))
             }
         };
         match instantiate(&mut self.unifier, &scheme, below.child()) {
@@ -1042,7 +1135,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         let mut fields = BTreeMap::new();
         fields.insert(field.to_string(), held.clone());
         let tail = self.unifier.fresh_tail();
-        self.unify(module, span, of, &Ty::Record(Row { fields, tail }), below)?;
+        self.unify(module, span, of, &Ty::Record(Arc::new(Row::of(fields, tail))), below)?;
         Ok(held)
     }
 
@@ -1112,7 +1205,7 @@ impl<'p, 'a> Checker<'p, 'a> {
             module,
             span,
             &callee,
-            &Ty::Oper(given, Box::new(result.clone())),
+            &Ty::Oper(Arc::new(given), Arc::new(result.clone())),
             &below,
         )?;
         Ok(result)
@@ -1135,15 +1228,21 @@ impl<'p, 'a> Checker<'p, 'a> {
                 for ty in &given {
                     self.unify(module, span, &item, ty, &below)?;
                 }
-                let item = Box::new(item);
+                let item = Arc::new(item);
                 Ok(if form == "Set" { Ty::Set(item) } else { Ty::List(item) })
             }
             "Map" => {
                 let (key, value) = (self.unifier.fresh(), self.unifier.fresh());
                 for ty in &given {
-                    self.unify(module, span, &Ty::Tuple(vec![key.clone(), value.clone()]), ty, &below)?;
+                    self.unify(
+                        module,
+                        span,
+                        &Ty::Tuple(Arc::new(vec![key.clone(), value.clone()])),
+                        ty,
+                        &below,
+                    )?;
                 }
-                Ok(Ty::Map(Box::new(key), Box::new(value)))
+                Ok(Ty::Map(Arc::new(key), Arc::new(value)))
             }
             "and" | "or" | "actionAll" | "actionAny" => {
                 for ty in &given {
@@ -1167,15 +1266,15 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
                 _ => self.refuse(module, span, Reason::WrongArgumentCount),
             },
-            "Tup" => Ok(Ty::Tuple(given)),
+            "Tup" => Ok(Ty::Tuple(Arc::new(given))),
             "tuples" => {
                 let mut items = Vec::new();
                 for ty in &given {
                     let item = self.unifier.fresh();
-                    self.unify(module, span, &Ty::Set(Box::new(item.clone())), ty, &below)?;
+                    self.unify(module, span, &Ty::Set(Arc::new(item.clone())), ty, &below)?;
                     items.push(item);
                 }
-                Ok(Ty::Set(Box::new(Ty::Tuple(items))))
+                Ok(Ty::Set(Arc::new(Ty::Tuple(Arc::new(items)))))
             }
             "with" | "field" => {
                 let Some(ExprKind::Text(label)) = arguments.get(1).map(|argument| &argument.kind) else {
@@ -1302,7 +1401,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 both(self, &Ty::Bool)?;
                 Ok(Ty::Bool)
             }
-            BinaryOperator::Pair => Ok(Ty::Tuple(vec![left.clone(), right.clone()])),
+            BinaryOperator::Pair => Ok(Ty::Tuple(Arc::new(vec![left.clone(), right.clone()]))),
         }
     }
 
@@ -1330,7 +1429,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                         env.push(Bound::plain(name.text, held.clone()));
                     }
                     if matches!(payload, ArmPayload::None) {
-                        self.unify(module, label.span, &Ty::Tuple(Vec::new()), &held, &below)?;
+                        self.unify(module, label.span, &Ty::Tuple(Arc::new(Vec::new())), &held, &below)?;
                     }
                     if fields.insert(label.text.to_string(), held).is_some() {
                         env.truncate(bound);
@@ -1348,7 +1447,249 @@ impl<'p, 'a> Checker<'p, 'a> {
         } else {
             Tail::Closed
         };
-        self.unify(module, span, &of, &Ty::Sum(Row { fields, tail }), &below)?;
+        self.unify(module, span, &of, &Ty::Sum(Arc::new(Row::of(fields, tail))), &below)?;
         Ok(result)
+    }
+
+    fn reset_state(&mut self) {
+        self.unifier = Unifier::default();
+        self.effects = Effects::default();
+        self.unsettled_orders.clear();
+    }
+
+    /// Checks each synthesized record module's type contracts directly (previously checked indirectly
+    /// through generated `do_<move>` actions): record types (`<Wire>Id`, `Row`, `Do`, `Msg`, `Ask`, `View`),
+    /// `from` status types, `<move>_guard` / `<move>_apply` signatures, `initial` on `Opening` moves,
+    /// and `status_timers` status / optional-input constraints.
+    fn check_record_contracts(&mut self, definitions: &mut Vec<(usize, &'a str, Verdict)>) {
+        for index in 0..self.program.modules.len() {
+            if self.program.module(index).is_some_and(|m| m.synthesized.is_some()) {
+                self.check_one_record_contract(index, definitions);
+            }
+        }
+    }
+
+    fn check_one_record_contract(&mut self, index: usize, definitions: &mut Vec<(usize, &'a str, Verdict)>) {
+        let program = self.program;
+        let Some(module) = program.module(index) else {
+            return;
+        };
+        let Some(synth) = module.synthesized.as_ref() else {
+            return;
+        };
+        if !matches!(self.known.get(&(index, "record")), Some(Verdict::Typed(_))) {
+            return;
+        }
+        let span = module.module.span;
+        self.reset_state();
+        let core_types = (|| -> Types<(Ty, Ty, Ty, Ty, Ty, Option<Ty>)> {
+            let _id = self.plain_declared_type(index, &synth.id_type, span, DepthLeft::of(RECURSION))?;
+            let row = self.plain_declared_type(index, "Row", span, DepthLeft::of(RECURSION))?;
+            let do_ty = self.declared_type(index, "Do", &[], span, DepthLeft::of(RECURSION))?;
+            let msg = self.plain_declared_type(index, "Msg", span, DepthLeft::of(RECURSION))?;
+            let ask = self.plain_declared_type(index, "Ask", span, DepthLeft::of(RECURSION))?;
+            let ctx = self.plain_declared_type(index, "Ctx", span, DepthLeft::of(RECURSION))?;
+            let view = if synth.view.is_some() {
+                Some(self.declared_type(index, "View", &[], span, DepthLeft::of(RECURSION))?)
+            } else {
+                None
+            };
+            Ok((row, do_ty, msg, ask, ctx, view))
+        })();
+        let (row_ty, do_ty, msg_ty, ask_ty, ctx_ty, view_ty) = match core_types {
+            Ok(types) => types,
+            Err(refusal) => {
+                definitions.push((index, "record", Verdict::Refused(refusal)));
+                return;
+            }
+        };
+        let Some((move_behind, _)) = program.find_plain_type(index, "Move") else {
+            return;
+        };
+        let moves = moves_of(module).unwrap_or_default();
+        let timers = status_timers_of(module).unwrap_or_default();
+        let status_ty = if moves.iter().any(|one| one.from.is_some()) || !timers.is_empty() {
+            self.reset_state();
+            let resolved = self
+                .below(index, span, DepthLeft::of(RECURSION).deeper())
+                .and_then(|below| self.field_type(index, &row_ty, synth.status_field, span, &below))
+                .and_then(|found| {
+                    self.unifier
+                        .resolve(&found, DepthLeft::of(RECURSION))
+                        .map_err(|reached| self.limit_at(index, span, reached))
+                });
+            match resolved {
+                Ok(ty) => Some(ty),
+                Err(refusal) => {
+                    definitions.push((index, "record", Verdict::Refused(refusal)));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let moves_typed = matches!(self.known.get(&(index, "moves")), Some(Verdict::Typed(_)));
+        for (one, (_, input_ast)) in moves.iter().zip(&synth.moves) {
+            let reads_a_record = one.from.is_some();
+            let has_view = reads_a_record && view_ty.is_some();
+            let writes_view = has_view && synth.has_children;
+            if moves_typed && let (Some(statuses), Some(status_ty)) = (one.from, &status_ty) {
+                for status_expr in statuses {
+                    self.reset_state();
+                    let checked = self
+                        .below(index, status_expr.span, DepthLeft::of(RECURSION).deeper())
+                        .and_then(|below| {
+                            let found = self.infer(index, status_expr, &mut Vec::new(), below.child())?;
+                            self.settle_orders()?;
+                            self.unify(index, status_expr.span, status_ty, &found, &below)
+                        });
+                    if let Err(refusal) = checked {
+                        definitions.push((index, "moves", Verdict::Refused(refusal)));
+                    }
+                }
+            }
+            let state_param = if has_view {
+                let Some(view_ty) = &view_ty else {
+                    continue;
+                };
+                view_ty
+            } else {
+                &row_ty
+            };
+            let guard_name = format!("{}_guard", one.name);
+            if let Some((guard_key, guard_def)) = module.definitions.get_key_value(guard_name.as_str())
+                && let Some(Verdict::Typed(known)) = self.known.get(&(index, *guard_key)).cloned()
+            {
+                self.reset_state();
+                let checked = self
+                    .below(index, guard_def.span, DepthLeft::of(RECURSION).deeper())
+                    .and_then(|below| {
+                        let input_ty = self.annotation(index, input_ast, &mut BTreeMap::new(), below.child())?;
+                        let params = if reads_a_record {
+                            vec![state_param.clone(), input_ty, ctx_ty.clone()]
+                        } else {
+                            vec![input_ty, ctx_ty.clone()]
+                        };
+                        let expected = Ty::Oper(Arc::new(params), Arc::new(Ty::Bool));
+                        let found = instantiate(&mut self.unifier, &known.ty, below.child())
+                            .map_err(|reached| self.limit_at(index, guard_def.span, reached))?;
+                        self.unify(index, guard_def.span, &expected, &found, &below)
+                    });
+                if let Err(refusal) = checked {
+                    definitions.push((index, *guard_key, Verdict::Refused(refusal)));
+                }
+            }
+            let apply_name = format!("{}_apply", one.name);
+            if let Some((apply_key, apply_def)) = module.definitions.get_key_value(apply_name.as_str())
+                && let Some(Verdict::Typed(known)) = self.known.get(&(index, *apply_key)).cloned()
+            {
+                self.reset_state();
+                let checked = self
+                    .below(index, apply_def.span, DepthLeft::of(RECURSION).deeper())
+                    .and_then(|below| {
+                        let input_ty = self.annotation(index, input_ast, &mut BTreeMap::new(), below.child())?;
+                        let next_ty = if writes_view {
+                            view_ty.as_ref().unwrap_or(&row_ty).clone()
+                        } else {
+                            row_ty.clone()
+                        };
+                        let move_ret = self.declared_type(
+                            move_behind,
+                            "Move",
+                            &[next_ty, do_ty.clone(), msg_ty.clone(), ask_ty.clone()],
+                            apply_def.span,
+                            below.child(),
+                        )?;
+                        let params = if reads_a_record {
+                            vec![state_param.clone(), input_ty, ctx_ty.clone()]
+                        } else {
+                            vec![input_ty, ctx_ty.clone()]
+                        };
+                        let expected = Ty::Oper(Arc::new(params), Arc::new(move_ret));
+                        let found = instantiate(&mut self.unifier, &known.ty, below.child())
+                            .map_err(|reached| self.limit_at(index, apply_def.span, reached))?;
+                        self.unify(index, apply_def.span, &expected, &found, &below)
+                    });
+                if let Err(refusal) = checked {
+                    definitions.push((index, *apply_key, Verdict::Refused(refusal)));
+                }
+            }
+            if one.opening
+                && let Some((_, initial_def)) = module.definitions.get_key_value("initial")
+                && let Some(Verdict::Typed(known)) = self.known.get(&(index, "initial")).cloned()
+            {
+                self.reset_state();
+                let checked = self
+                    .below(index, initial_def.span, DepthLeft::of(RECURSION).deeper())
+                    .and_then(|below| {
+                        let found = instantiate(&mut self.unifier, &known.ty, below.child())
+                            .map_err(|reached| self.limit_at(index, initial_def.span, reached))?;
+                        self.unify(index, initial_def.span, &row_ty, &found, &below)
+                    });
+                if let Err(refusal) = checked {
+                    definitions.push((index, "initial", Verdict::Refused(refusal)));
+                }
+            }
+        }
+        if matches!(self.known.get(&(index, "status_timers")), Some(Verdict::Typed(_))) {
+            for timer in &timers {
+                if let Some(status_ty) = &status_ty {
+                    self.reset_state();
+                    let checked = self
+                        .below(index, timer.while_in.span, DepthLeft::of(RECURSION).deeper())
+                        .and_then(|below| {
+                            let found = self.infer(index, timer.while_in, &mut Vec::new(), below.child())?;
+                            self.settle_orders()?;
+                            self.unify(index, timer.while_in.span, status_ty, &found, &below)
+                        });
+                    if let Err(refusal) = checked {
+                        definitions.push((index, "status_timers", Verdict::Refused(refusal)));
+                    }
+                }
+                let fire_label = move_value(timer.fires);
+                if let Some((_, input_ast)) = synth.moves.iter().find(|(label, _)| label == &fire_label) {
+                    if let Ok(ResolvedInput::Record { module: row_mod, row }) = resolve_input(program, index, input_ast)
+                        && let Some((opt_behind, _)) = program.find_plain_type(row_mod, "Opt")
+                    {
+                        for field in &row.fields {
+                            self.reset_state();
+                            let checked = self
+                                .below(row_mod, field.field_type.span, DepthLeft::of(RECURSION).deeper())
+                                .and_then(|below| {
+                                    let field_ty = self.annotation(
+                                        row_mod,
+                                        &field.field_type,
+                                        &mut BTreeMap::new(),
+                                        below.child(),
+                                    )?;
+                                    let fresh = self.unifier.fresh();
+                                    let opt_ty = self.declared_type(
+                                        opt_behind,
+                                        "Opt",
+                                        &[fresh],
+                                        field.field_type.span,
+                                        below.child(),
+                                    )?;
+                                    self.unify(row_mod, field.field_type.span, &opt_ty, &field_ty, &below)
+                                });
+                            if let Err(refusal) = checked {
+                                definitions.push((index, "status_timers", Verdict::Refused(refusal)));
+                            }
+                        }
+                    }
+                } else {
+                    definitions.push((
+                        index,
+                        "status_timers",
+                        Verdict::Refused(Refusal::at(
+                            self.text_of(index),
+                            timer.while_in.span,
+                            Reason::UnknownName,
+                            &fire_label,
+                        )),
+                    ));
+                }
+            }
+        }
     }
 }

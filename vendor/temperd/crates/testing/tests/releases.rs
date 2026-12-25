@@ -4,7 +4,7 @@
 use prost::Message as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use temperd::{Actor, CallError, Ctx, Handler, NeverRan, Result, System, Timer, actor};
+use temperd::{Actor, Builder, CallError, Ctx, Handler, NeverRan, Result, Timer, actor};
 use temperd_dst::exec::ExecTuning;
 use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::{Cluster, Step};
@@ -289,7 +289,7 @@ mod deploy {
 
 fn build(seed: u64, old_nodes: u64) -> (TestClusterBuilder, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
-    let new = System::builder()
+    let new = Builder::default()
         .register::<NewAccount>()
         .register::<Ledger>()
         .provide(seen.clone());
@@ -1031,7 +1031,7 @@ mod bad_reply {
 fn a_reply_that_does_not_decode_says_so_and_the_receivers_changes_stand() {
     use bad_reply::*;
     for seed in 0..SEEDS {
-        let new = System::builder().register::<NewAsked>();
+        let new = Builder::default().register::<NewAsked>();
         let mut c = TestCluster::builder()
             .nodes(1)
             .seed(seed)

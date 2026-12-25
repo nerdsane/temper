@@ -10,9 +10,10 @@
 //! - On each commit of an app's control actor the node confirms ([`NodeGrants::on_commit`]). An app the node finds in its
 //!   store as it runs has a place here from its control actor's first commit on this node, from the first ask of another
 //!   of its actors for a caller, or from the first machine of that app that needs its grants.
-//! - Before what a caller asks, each app it was started with whose time to ask again has come
-//!   ([`NodeGrants::before_a_request`]), and, for an actor of an app it found, that app, if it has heard nothing of it yet
-//!   or its time to ask again has come ([`NodeGrants::before_asking`]). Each app's grants are needed from a life's start
+//! - Before each ask of an actor for a caller, that actor's own app and no other ([`NodeGrants::before_asking`]): an app
+//!   it was started with once its time to ask again has come, or whatever the time once this life has confirmed a commit
+//!   of its control actor; an app it found, if it has heard nothing of it yet or its time to ask again has come. So no
+//!   app's slow control actor holds up another app's request (S-TENANT-05). Each app's grants are needed from a life's start
 //!   (decision 141), so a node that doesn't hold an app's control actor hears a change within `GRANTS_ASK_AGAIN` of what
 //!   it is next asked, which decision 178 names as S-POLICY-04's window until the barrier (S-CLUSTER-01).
 //! - When a machine of an app is asked something while this life has adopted none of that app's grants, as after a start's
@@ -29,6 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
+use crate::told::ToldStep;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, GRANTS_ASK_AHEAD};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::AdoptedGrants;
@@ -117,8 +119,8 @@ impl GrantsHere {
     /// found none adopted or what was adopted no longer fresh ([`GRANTS_ASK_AHEAD`] since its ask), so an ask goes for
     /// it now, before its window ends, and the requests the node decides from then on are under what it answers: what it
     /// looks at ends. A node asked nothing asks nothing (S-WORK-04, decision 177); one asked keeps its window from running
-    /// out (S-POLICY-04), which before only the ask at the request handler did, so a request through another node's request handler, or whose
-    /// handler ran after the window ended, was refused before its key though nothing was written (r2-benchmark,
+    /// out (S-POLICY-04), which before only the ask at the ingress did, so a request through another node's ingress, or whose
+    /// handler ran after the window ended, was refused before its key though nothing was written (found on
     /// 21 November). At most one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes
     /// once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it wanted.
     fn wanted_now(&self, mono_ms: u64) -> bool {
@@ -237,14 +239,16 @@ impl FollowedGrants {
         &self.control
     }
 
-    /// Whether this following's time to ask has come; if it has, the next one counts from now.
+    /// Whether this following's time to ask has come; if it has, the next one counts from now. Of threads that look at
+    /// once, one takes the ask.
     fn due(&self, now_ms: u64) -> bool {
-        if now_ms < self.next_ask_ms.load(Ordering::Relaxed) {
-            return false;
-        }
-        self.next_ask_ms
-            .store(now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0), Ordering::Relaxed);
-        true
+        let next_ms = self.next_ask_ms.load(Ordering::Relaxed);
+        let again_ms = now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0);
+        now_ms >= next_ms
+            && self
+                .next_ask_ms
+                .compare_exchange(next_ms, again_ms, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
     }
 
     /// What to ask that control actor, whatever the time, for a program that has heard its log has moved: the kernel's one
@@ -254,7 +258,8 @@ impl FollowedGrants {
     }
 
     /// This life of the node has heard the control actor's log confirm a commit, which only its holder hears. From now
-    /// on [`FollowedGrants::before_a_request`] asks it before every request.
+    /// on [`FollowedGrants::before_a_request`] asks it before each request to its app, at that request's first ask through
+    /// the ingress.
     pub fn confirmed_here(&self) {
         self.confirmed_here.store(true, Ordering::Release);
     }
@@ -341,7 +346,11 @@ pub struct NodeGrants {
     kept: Arc<Mutex<ScopedMap<Place>>>,
     /// The apps this life was started with whose policy reads a grant, each with its following.
     started: Vec<(ScopeHandle<AppScope>, FollowedGrants)>,
-    /// The apps it finds in its store as it runs, each with its following.
+    /// Every app this life was started with, whether or not its initial bundle read grants, so an upgrade that adds
+    /// roles or groups on an `--app` node without `--stores` still adopts its grants.
+    held: Vec<ScopeHandle<AppScope>>,
+    /// The apps it finds in its store as it runs (or started apps whose upgraded bundle began reading grants), each
+    /// with its following.
     found: Arc<Mutex<ScopedMap<Found>>>,
     finds: bool,
     /// Some machine here has wanted its app's grants since [`NodeGrants::wanted`] last looked.
@@ -353,6 +362,7 @@ impl Default for NodeGrants {
         Self {
             kept: Arc::new(Mutex::new(ScopedMap::new())),
             started: Vec::new(),
+            held: Vec::new(),
             found: Arc::new(Mutex::new(ScopedMap::new())),
             finds: false,
             wanting: Arc::new(AtomicBool::new(false)),
@@ -408,10 +418,19 @@ impl NodeGrants {
         self.started.iter().any(|(one, _)| one.app_key_prefix() == prefix)
     }
 
+    /// Whether this life was started with this app (whether or not its initial bundle read grants).
+    fn held_with(&self, app: &ScopeHandle<AppScope>) -> bool {
+        let prefix = app.app_key_prefix();
+        self.held.iter().any(|one| one.app_key_prefix() == prefix)
+    }
+
     /// This life starts with this bundle of this app. One whose policy reads a grant decides under what this life adopts
     /// of that app's control actor's log, and is followed from here on.
     #[must_use]
     pub fn hold(&mut self, app: &ScopeHandle<AppScope>, bundle: HeldBundle) -> HeldBundle {
+        if !self.held_with(app) {
+            self.held.push(app.clone());
+        }
         if !bundle.reads_grants() {
             return bundle;
         }
@@ -465,45 +484,55 @@ impl NodeGrants {
                 .map(|(_, body)| GrantsAsk::of(&app, body, false))
                 .collect();
         }
-        if !self.finds {
+        let known_found = locked(&self.found).get(&app).is_some();
+        if !self.finds && !known_found {
             return Vec::new();
         }
-        self.found_place(&app);
+        if self.finds {
+            self.found_place(&app);
+        }
         let body = locked(&self.found).get(&app).and_then(|one| one.followed.ask());
         body.map(|body| GrantsAsk::of(&app, body, false)).into_iter().collect()
     }
 
-    /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with
-    /// whose time to ask again has come.
+    /// What to ask before asking this actor anything for a caller, at this time on the node's clock: its own app's
+    /// control actor, if anything, and never another app's, so one app's slow or unreachable control actor holds up no
+    /// other app's request (S-POLICY-04: a node "asks that control actor again before deciding one", one of that app's;
+    /// S-TENANT-05; a node once asked every app it was started with before every request, and each request to every
+    /// app waited out an app of ~28k actors' 65 s list). Its app is asked at most once for a request,
+    /// at the first of its asks, `request` being that request's step, which keeps what it has asked
+    /// ([`ToldStep::first_grants_ask`]; none, for an ask with no request behind it, which is always a first): a move asks
+    /// its app's control actor for the pointer and then its record, and an authorize asks each actor it names, and the
+    /// node that holds the control actor asks it whatever the time. An app this life was
+    /// started with is asked whatever the time once this life has
+    /// confirmed a commit of its control actor, and otherwise once its time to ask again has come ([`FollowedGrants::before_a_request`]). An app this life found as it ran is asked if this life has
+    /// heard nothing of it yet, or its time to ask again has come. An actor of such an app, but its control actor, gives
+    /// the app its place here on the first ask of it in a life, so this node asks that control actor and the request
+    /// waits for its answer (S-POLICY-04, S-CLUSTER-03). That fills this node's place alone: a machine of the app that
+    /// another node holds decides under that node's.
     #[must_use]
-    pub fn before_a_request(&self, now_ms: u64) -> Vec<GrantsAsk> {
-        let followings = self.started.iter().map(|(_, followed)| followed);
-        let due = asks_before_a_request(followings, std::iter::empty(), now_ms);
-        due.into_iter()
-            .filter_map(|(one, body)| {
-                let (app, _) = self
-                    .started
-                    .iter()
-                    .find(|(_, followed)| followed.control() == one.control())?;
-                Some(GrantsAsk::of(app, body, false))
-            })
-            .collect()
-    }
-
-    /// What to ask before asking this actor anything for a caller, at this time on the node's clock, if its app is one
-    /// this life found as it ran: that app's control actor, if this life has heard nothing of it yet, or its time to ask
-    /// again has come. An actor of such an app, but its control actor, gives the app its place here on the first ask of it
-    /// in a life, so this node asks that control actor and the request waits for its answer (S-POLICY-04, S-CLUSTER-03).
-    /// That fills this node's place alone: a machine of the app that another node holds decides under that node's.
-    #[must_use]
-    pub fn before_asking(&self, actor: &RunningScope, now_ms: u64) -> Option<GrantsAsk> {
-        let app = app_of(actor).filter(|app| !self.started_with(app))?;
+    pub fn before_asking(&self, actor: &RunningScope, now_ms: u64, request: Option<&ToldStep>) -> Option<GrantsAsk> {
+        let app = app_of(actor)?;
+        let prefix = app.app_key_prefix();
+        let first = || request.is_none_or(|step| step.first_grants_ask(&prefix));
+        if let Some((app, followed)) = self.started.iter().find(|(one, _)| one.app_key_prefix() == prefix) {
+            if !first() {
+                return None;
+            }
+            let (_, body) = asks_before_a_request([followed], std::iter::empty(), now_ms)
+                .into_iter()
+                .next()?;
+            return Some(GrantsAsk::of(app, body, false));
+        }
         if self.finds && !is_control(actor) {
             self.found_place(&app);
         }
         let unheard = self.place(&app).adopted().is_none();
         let found = locked(&self.found);
         let one = &found.get(&app)?.followed;
+        if !first() {
+            return None;
+        }
         let (due, unheard): (Vec<&FollowedGrants>, Vec<&FollowedGrants>) = if unheard {
             (vec![], vec![one])
         } else {
@@ -518,7 +547,7 @@ impl NodeGrants {
     /// and each look while it does marks the app wanted, so the node program's next turn asks its control actor
     /// ([`NodeGrants::wanted`]), at most one such ask out at a time. S-POLICY-04: a node "asks that control actor again
     /// before deciding one once 10 s have passed since it last asked". A request at the request handler asks first
-    /// ([`NodeGrants::before_a_request`], [`NodeGrants::before_asking`]); the node's own asks, an index's passes and its
+    /// ([`NodeGrants::before_asking`]); the node's own asks, an index's passes and its
     /// outside work's, come with no caller at any request handler, so without this a pass's first ask after a quiet longer than
     /// the window found the grants past it and was refused before its key though the control actor was up
     /// (DST-FINDINGS 247). It goes by the window alone, never asking before every ask as a node that holds the control
@@ -534,6 +563,8 @@ impl NodeGrants {
             self.place(&app)
         } else if self.finds {
             self.found_place(&app)
+        } else if locked(&self.found).get(&app).is_some() {
+            self.place(&app)
         } else {
             return false;
         };
@@ -582,10 +613,25 @@ impl NodeGrants {
                 wanted.then(|| GrantsAsk::of(app, body, true))
             })
             .collect();
-        if !self.finds || !self.wanting.swap(false, Ordering::Acquire) {
+        let has_found = self.finds || !self.held.is_empty();
+        if !has_found || !self.wanting.swap(false, Ordering::Acquire) {
             return asks;
         }
         let mut looked = BTreeSet::new();
+        for app in &self.held {
+            if self.started_with(app) || !looked.insert(app.app_key_prefix()) {
+                continue;
+            }
+            let Some(body) = locked(&self.found).get(app).and_then(|one| one.followed.ask()) else {
+                continue;
+            };
+            if self.place(app).wanted_now(mono_ms) {
+                asks.push(GrantsAsk::of(app, body, true));
+            }
+        }
+        if !self.finds {
+            return asks;
+        }
         for actor in held().into_iter().chain(waiting()) {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
@@ -647,7 +693,7 @@ impl FollowsGrants for NodeGrants {
     /// An app this life was started with has its place from the start; one it finds as it runs has its place, and its
     /// following, from the first machine of it that decides by its grants, if this life finds any.
     fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
-        if self.finds && !self.started_with(app) {
+        if (self.finds || self.held_with(app)) && !self.started_with(app) {
             self.found_place(app);
         }
         let adopted = locked(&self.kept).get(app).map(|place| place.adopted.clone())?;

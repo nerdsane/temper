@@ -77,8 +77,8 @@
 //! conflict naming the record that holds the id); a spawn onto an id its log already holds (a held record a move writes
 //! that is not its own may be a child its action changes, which the log alone does not tell apart; no storm app
 //! declares an entity group); unique keys and their claims in a registry actor (no storm app declares one); a make's
-//! id, and a record of each of two types under one id each standing in its own actor; a log whose start compaction
-//! took, and a commit under a bundle the storm did not load.
+//! id, and a record of each of two types under one id each standing in its own actor; a log whose start a trim
+//! took before a look walked it from position 0, and a commit under a bundle the storm did not load.
 //!
 //! It names S-COMMIT-04 in `covers()` on v2-dst-claims's plant
 //! (plants/S-COMMIT-04/a-first-move-onto-a-held-id-updates-it), an initial action asked onto an id a record already
@@ -125,8 +125,12 @@
 //! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
 //! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
 //! `Unread::look_at`), not every log after every step. Each judges each such log from the first row no earlier look
-//! judged in it, when its rows begin with the rows judged before, with what judging those left; any other log is judged
-//! again from its first row. A log a look can't read, and every log of a node whose disk a fault changed where it lay,
+//! judged in it, with what judging those left, when its rows go on from the rows judged before (`walk_goes_on`): they
+//! overlap them, each byte for byte and none judged past their last, or start just past them, at a checkpoint at their
+//! first, as a node serves its log once it took out the rows before its checkpoint (S-LOG-10). So a log the walk read
+//! from position 0 is still read so past a trim, every key and record its commits before the trim held kept. Any other
+//! log is judged again from its first row.
+//! A log a look can't read, and every log of a node whose disk a fault changed where it lay,
 //! is kept and read again at every later look, never skipped (unread.rs). At the run's end, after the quiet phase, each
 //! judges every log a node serves, as a look after every step did before, and each still kept then breaks the judge
 //! that kept it. A row that does not decode breaks it. A log changed with no commit or restore heard, by a restore
@@ -147,7 +151,9 @@ use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, M
 use temper_sim::Event;
 use temper_step::interpret::reads_and_writes::ActionParts;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
+use super::invariant::{
+    Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId, checkpoints_of, log_position, walk_goes_on,
+};
 use super::unread::Unread;
 
 /// One commit, by its actor and position.
@@ -209,14 +215,25 @@ impl LogWalk {
             Some(new) => self.unread.look_at(new, seen, no_look)?,
         };
         for (node, actor, rows) in read {
-            let (start, mut so_far) = match logs.remove(&(node, actor.clone())) {
-                Some((judged, so_far)) if rows.starts_with(&judged) => (judged.len(), so_far),
-                Some(_) | None => (0, SoFar::default()),
+            // What judging the rows walked left goes on only where it is the same as judging them up to the rows now,
+            // none walked past them: a walk can't be taken back.
+            let (judged, so_far) = logs.remove(&(node, actor.clone())).unwrap_or_default();
+            let first = || rows.first().and_then(|(_, row)| CommitRecord::from_row(row).ok());
+            let at = |(key, _): &(Vec<u8>, Vec<u8>)| log_position(key);
+            let goes_on = walk_goes_on(
+                (&judged, &rows[..]),
+                (at, at),
+                |walked, now| walked == now,
+                || checkpoints_of(seen, (node, &actor), first().as_ref()),
+            );
+            let (start, mut so_far, again) = match goes_on {
+                Some((kept, from)) if kept == judged.len() => (from, so_far, false),
+                Some(_) | None => (0, SoFar::default(), true),
             };
             for (at, (_, row)) in rows.iter().enumerate().skip(start) {
                 let commit = CommitRecord::from_row(row)
                     .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?;
-                if at == 0 {
+                if at == 0 && again {
                     so_far.from_the_start = commit.position == 0;
                 }
                 judge(&InALog {
@@ -719,7 +736,8 @@ pub struct ARepeatGetsItsFirstReceipt {
 }
 
 /// A caller's write, as S-COMMIT-03 compares a repeat with it: its action, by its record type and name, the record it
-/// moves, its principal and its input.
+/// moves, its principal and its input as asked: the input the authorizer says it was asked (`MoveRequest::asked`), each
+/// person it names by subject in an input not typed `User` standing as their id, or the input where it says none.
 #[derive(Clone, Debug, PartialEq)]
 struct KeyedWrite {
     set: Name,
@@ -909,7 +927,7 @@ fn receipt_of(heard: &Heard) -> Option<(u64, KeyedWrite, String)> {
         action: asked.action,
         record: asked.record,
         principal: asked.principal,
-        input: asked.input,
+        input: asked.asked.unwrap_or(asked.input),
     };
     Some((position, write, asked.key))
 }
@@ -927,7 +945,7 @@ fn a_reuse_of(one: &Heard, first: &BTreeMap<(String, String), (u64, KeyedWrite)>
         action: asked.action,
         record: asked.record,
         principal: asked.principal,
-        input: asked.input,
+        input: asked.asked.unwrap_or(asked.input),
     };
     first
         .get(&(one.actor.clone(), asked.key))

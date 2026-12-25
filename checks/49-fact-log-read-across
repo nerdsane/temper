@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# A fact log one release wrote reads the same at another (S-LOG-10, S-LOG-11, S-COMMIT-03): a tenant's platform log,
+# an app's control actor's log, a held record actor's log and its app's index, filled past checkpoints of a release
+# that keeps them, restored from the snapshot files the store puts in the bucket, and read by the release before it as
+# well as after, answer every key asked
+# again, read and commit a node carries out as the release that wrote them answered. checks/fact-log-read-across writes
+# both logs with the build under check and reads them back with it, and reads every log another release wrote and left
+# there as a `.rows` file, with what that release answered: a log a release that keeps checkpoints wrote, with its
+# checkpoints, dedup buckets and commits taken out, which a release that keeps none reads wrong, and this check is red.
+# Where one of the two releases takes no key in a read of a commit, what a node carries out by position alone is what
+# the other carries out by the key.
+# covers = ["S-LOG-10", "S-LOG-11", "S-COMMIT-03"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/fact-log-read-across", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", "vendor/temperd/crates/ownership"]
+set -uo pipefail
+# temperd-storage is no member of the workspace, so cargo builds it as the simulator's, which runs the same store: each
+# log is put in an actor's database and its snapshot files as that store makes them, and restored from them.
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel \
+    -p temper-policy -p temper-step -p temper-sim --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_kernel", "temper_policy", "temper_step", "temperd_storage", "temperd_ownership"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted or "lib" not in said["target"].get("kind", []):
+        continue
+    for one in said["filenames"]:
+        if one.endswith(".rlib"):
+            print("--extern", name + "=" + one)
+')) || exit 2
+if [ "${#externs[@]}" -ne 12 ]; then
+    echo "fact-log-read-across: cargo named ${#externs[@]} of the 12 words linking the six libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 -C opt-level=2 --cap-lints allow -o "$built/across" -L "dependency=$shared/debug/deps" \
+    -L "dependency=$libs/debug/deps" "${externs[@]}" checks/fact-log-read-across/across.rs || exit 2
+# With no words it checks this build; `write <file>` and `read <file>...` carry a log from one build to another.
+[ "$#" -gt 0 ] || set -- check checks/fact-log-read-across
+"$built/across" "$@"
+said=$?
+# A program that ends any other way than its own 0 or 1, a panic or a signal, said nothing of the promise.
+case "$said" in
+    0 | 1) exit "$said" ;;
+    *) exit 2 ;;
+esac

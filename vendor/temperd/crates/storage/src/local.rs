@@ -14,7 +14,7 @@
 use crate::{
     Config,
     core::Built,
-    db::{ActorDb, Capture, Capturer, LocalDisk, Txn, Writer},
+    db::{ActorDb, Capture, Capturer, LocalDisk, Pages, Txn, Writer},
     failure::{Failure, FailureKind},
     ltx::{ChangeFile, PageSums, checksum},
     names::Plan,
@@ -65,6 +65,20 @@ pub struct Slot {
     last_checkpoint_ms: AtomicU64,
     /// This actor has left the node, and what is still running here may not touch it.
     closed: AtomicBool,
+    /// The epoch and the commit through which files this holder stored on the bucket hold the database
+    /// ([`Self::stored_through`]).
+    stored: Mutex<(u64, u64)>,
+}
+
+/// How far an actor's database is in files on the bucket, as a handler sees it (S-LOG-10; v2's own patch,
+/// t-v2-delete-starts-a-file): a row that every commit through `stored` could have written is in one of the files this
+/// holder stored, as it was before any later commit took it out, so a commit may take it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InFiles {
+    /// The last commit of the database before the handler's own.
+    pub last: u64,
+    /// The commit through which files this holder stored hold the database: 0 until its first file is stored.
+    pub stored: u64,
 }
 
 /// What a commit reports.
@@ -74,6 +88,8 @@ pub struct Saved {
     pub seq: u64,
     /// Frames in the log now.
     pub log_frames: u64,
+    /// The database's pages now, and its cap.
+    pub pages: Pages,
 }
 
 fn locked<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -89,7 +105,28 @@ impl Slot {
             capturer: Mutex::new(capturer),
             last_checkpoint_ms: AtomicU64::new(0),
             closed: AtomicBool::new(false),
+            stored: Mutex::new((0, 0)),
         }
+    }
+    /// The storage core said the files this holder stored, under this epoch, hold the database through commit `seq`
+    /// (`Effect::Durable`). Whoever carries out the core's effects tells the slot, as it tells the owner. A word for
+    /// another epoch than the last one told replaces it, so a holder never counts what an earlier holder stored.
+    pub fn stored_through(&self, epoch: u64, seq: u64) {
+        let mut stored = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        *stored = if stored.0 == epoch {
+            (epoch, stored.1.max(seq))
+        } else {
+            (epoch, seq)
+        };
+    }
+    /// How far this database is in files on the bucket for a handler of this epoch, as the files this epoch's holder
+    /// stored say: nothing an earlier holder or another epoch stored counts, since an earlier epoch's files are pruned once
+    /// later epochs' snapshots are stored. Not to be asked while a call holds the writer.
+    pub fn in_files(&self, epoch: u64) -> Result<InFiles> {
+        let last = self.writer()?.seq();
+        let (told, seq) = *self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        let stored = if told == epoch { seq } else { 0 };
+        Ok(InFiles { last, stored })
     }
     /// This database has read back what this process never wrote to it, so nothing more of it is served or stored.
     #[must_use]
@@ -157,6 +194,7 @@ impl Slot {
         Ok(Saved {
             seq,
             log_frames: writer.log_frames(),
+            pages: writer.pages(),
         })
     }
     /// The writer, for one call. A caller must not hold it across an await.
@@ -179,10 +217,6 @@ impl Slot {
         self.writer.clear_poison();
         writer.rollback()?;
         Ok(writer.seq())
-    }
-    /// The latest handler was rolled back at its database's size cap ([`Writer::at_its_cap`]).
-    pub fn at_its_cap(&self) -> Result<bool> {
-        Ok(self.writer()?.at_its_cap())
     }
     pub fn with_txn<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
         f(&mut self.writer()?.txn()?)
@@ -296,6 +330,13 @@ impl LocalActors {
             .get(actor)
             .cloned()
             .ok_or_else(|| "no database".into())
+    }
+    /// The storage core's `Durable` for this activation, told to its slot ([`Slot::stored_through`]). An actor whose
+    /// database is no longer open here has no handler to tell.
+    pub fn stored_through(&self, a: &Activation, seq: u64) {
+        if let Ok(slot) = self.slot(&a.actor) {
+            slot.stored_through(a.epoch, seq);
+        }
     }
     /// The database is open here.
     #[must_use]

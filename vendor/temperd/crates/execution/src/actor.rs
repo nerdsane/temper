@@ -13,7 +13,7 @@ use std::{
 use temperd_storage::{
     db::{Page, Txn},
     failure::{Failure, FailureKind},
-    local::Slot,
+    local::{InFiles, Slot},
 };
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -275,6 +275,14 @@ impl Ctx {
     #[must_use]
     pub const fn store_failure(&self) -> Option<FailureKind> {
         self.store_failure
+    }
+    /// How far this actor's database is in files on the bucket for this run (S-LOG-10; v2's own patch,
+    /// t-v2-delete-starts-a-file): what its slot was told of the files this epoch's holder stored. A run takes a row out
+    /// that a commit through `stored` wrote and need not wait for a file to hold it.
+    pub fn in_files(&self) -> Result<InFiles> {
+        self.slot
+            .in_files(self.epoch)
+            .map_err(|failure| failure.said)
     }
     /// Run one call against the database, with the lock held for the call alone.
     pub fn with<T>(

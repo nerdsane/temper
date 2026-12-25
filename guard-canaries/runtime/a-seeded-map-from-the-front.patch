@@ -5,10 +5,10 @@
 # The simulator links no SDK of its own, so the patch adds it to temper-sim's manifest and lock, as a sim author would.
 # expect-panic: entropy was drawn outside every node's scope under the simulator
 diff --git a/Cargo.lock b/Cargo.lock
-index d5a39b617f..0be07538cd 100644
+index f90410a248..af9ac55d88 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -3572,6 +3572,7 @@ dependencies = [
+@@ -3581,6 +3581,7 @@ dependencies = [
   "temper-ir",
   "temper-kernel",
   "temper-policy",
@@ -17,10 +17,10 @@ index d5a39b617f..0be07538cd 100644
   "temper-wasm",
   "temperd-dst",
 diff --git a/crates/temper-sim/Cargo.toml b/crates/temper-sim/Cargo.toml
-index ad5591c0a0..d3e73dfbfa 100644
+index e4fc675b26..ce6c4a66de 100644
 --- a/crates/temper-sim/Cargo.toml
 +++ b/crates/temper-sim/Cargo.toml
-@@ -25,6 +25,7 @@ temper-policy = { path = "../temper-policy" }
+@@ -26,6 +26,7 @@ temper-policy = { path = "../temper-policy" }
  temper-host = { path = "../temper-host" }
  temper-step = { path = "../temper-step" }
  temper-wasm = { path = "../temper-wasm" }
@@ -29,14 +29,14 @@ index ad5591c0a0..d3e73dfbfa 100644
  temperd-execution = { path = "../../vendor/temperd/crates/execution" }
  temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index a53c3960bf..3a1fad1b8e 100644
+index 6cc2698d1a..9af1c583de 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -3164,6 +3164,7 @@ impl<M: MakesMachine> Sim<M> {
+@@ -3603,6 +3603,7 @@ impl<M: MakesMachine> Sim<M> {
      /// here is a second look that passes at once within that life of the node.
      pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
          self.refuse_while_held("Sim::call", actor, body)?;
 +        let _keys: temper_sdk::determinism::collections::HashMap<u64, u64> = temper_sdk::determinism::collections::HashMap::default();
-         let up = self.up().first().copied();
-         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
-         let from = up.filter(|_| lost).unwrap_or(from);
+         self.call_in(from, (actor, body), None, scenario)
+     }
+ 

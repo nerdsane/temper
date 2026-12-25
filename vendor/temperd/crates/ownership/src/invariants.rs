@@ -17,6 +17,19 @@ impl Ownership {
     }
 
     fn validate_mode(&self) -> Result<(), String> {
+        // A retry of the startup check waits only while the node starts, with no request of the check out.
+        if self.check_again_at.is_some() {
+            let check_out = self
+                .pending
+                .values()
+                .any(|(_, p)| matches!(p, Pending::Probe(_) | Pending::LeaseRead));
+            if self.mode != Mode::Starting || check_out {
+                return Err(format!(
+                    "a startup check retry waits in mode {:?}, a check request out: {check_out}",
+                    self.mode
+                ));
+            }
+        }
         let live = self.mode == Mode::Live;
         if live != self.lease.is_some() {
             return Err(format!(

@@ -306,7 +306,7 @@ fn main() -> ExitCode {
 
     // An app of every form as the solver's questions: each rule gets them or a named reason it has none. How far each
     // rule reaches is checks/43-rule-reach's.
-    let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs"]
+    let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs", "paid_verify.rs"]
         .iter()
         .filter_map(|file| {
             let text = fs::read_to_string(format!("checks/quint-skin/shop/{file}")).ok()?;

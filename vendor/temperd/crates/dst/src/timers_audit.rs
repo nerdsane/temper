@@ -194,6 +194,13 @@ impl TimerAudit {
 }
 
 impl<A: SimActor> Cluster<A> {
+    /// A wake entry an earlier run of the cluster left in the bucket before any node boots is stored, as one this run
+    /// put is, so a restorable timer it covers is covered.
+    pub(super) fn timers_preloaded(&mut self, key: &str) {
+        if parse_wake_key(key).is_some() {
+            self.audit.timers.stored.insert(key.to_owned());
+        }
+    }
     /// Run every rule that one applied bucket request can break.
     pub(super) fn timers_applied(
         &mut self,

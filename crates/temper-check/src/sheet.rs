@@ -1,11 +1,12 @@
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::hash::hex_of;
-use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::integration::{Destination, HookMove, Integration, Part, Reach, Scheme, VerifierKind};
+use temper_ir::kinds::action::Action;
+use temper_ir::kinds::integration::{Destination, HookMove, Integration, Part, Reach, Route, Scheme};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -20,8 +21,10 @@ use temper_step::interpret::printed_form::printed;
 
 use crate::loader::TemplateUse;
 use crate::loader_checks::sheet_reads::{
-    StatusAfter, grant_changes, is_personal, personal_flows, personal_inputs, starting_status, status_writes,
+    AskedOutcome, StatusAfter, asked_outcomes, from_states, grant_changes, is_personal, personal_flows,
+    personal_inputs, starting_status, status_writes, transitions_of,
 };
+pub use crate::loader_checks::sheet_reads::{FromState, ToState, Transition};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OffPathFindings {
@@ -35,25 +38,6 @@ pub struct SheetFacts<'a> {
     pub templates: &'a [TemplateUse],
     pub record: &'a VerdictRecord,
     pub off_path: &'a OffPathFindings,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FromState {
-    Absent,
-    Status(Name),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ToState {
-    Status(Name),
-    Computed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Transition {
-    pub from: FromState,
-    pub action: Name,
-    pub to: ToState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,8 +164,8 @@ pub struct SecretShown {
 pub struct RouteShown {
     pub name: Name,
     pub path: String,
-    pub verifier: VerifierKind,
-    pub key: Name,
+    pub verifier: String,
+    pub keys: Vec<Name>,
     /// Each move it can run, in order, as `Record.action` with its conditions.
     pub moves: Vec<String>,
 }
@@ -206,6 +190,8 @@ pub struct PolicySheet {
     pub guards: Vec<GuardShown>,
     pub rules: Vec<RuleShown>,
     pub modules: Vec<ModuleShown>,
+    /// The rows of [`applied_paths_of`], which the sheet says to the app's author, and admission refuses nothing for.
+    pub applied_paths: Vec<Vec<String>>,
     pub destinations: Vec<DestinationShown>,
     pub flows: Vec<FlowShown>,
     pub secrets: Vec<SecretShown>,
@@ -261,83 +247,6 @@ fn type_shown(ty: &Type) -> String {
 
 fn sentence_text(sentence: &Sentence) -> String {
     sentence.0.to_string()
-}
-
-fn from_states(sources: &Sources) -> Vec<FromState> {
-    let statuses = |list: &[Name]| list.iter().cloned().map(FromState::Status).collect::<Vec<_>>();
-    match sources {
-        Sources::Absent | Sources::Imported => vec![FromState::Absent],
-        Sources::Statuses(list) => statuses(list),
-        Sources::Opening(list) => {
-            let mut all = vec![FromState::Absent];
-            all.extend(statuses(list));
-            all
-        }
-    }
-}
-
-fn edges(action: &Name, from: &[FromState], after: &StatusAfter, out: &mut Vec<Transition>) {
-    for start in from {
-        let targets: Vec<ToState> = match after {
-            StatusAfter::OneOf(statuses) => statuses.iter().cloned().map(ToState::Status).collect(),
-            StatusAfter::Computed => vec![ToState::Computed],
-        };
-        for to in targets {
-            out.push(Transition {
-                from: start.clone(),
-                action: action.clone(),
-                to,
-            });
-        }
-    }
-}
-
-fn transitions_of(app: &App, record: &Record) -> Vec<Transition> {
-    let mut out = Vec::new();
-    let every_status: Vec<FromState> = record
-        .statuses()
-        .into_iter()
-        .flat_map(|statuses| statuses.keys().cloned().map(FromState::Status))
-        .collect();
-    for action in &app.actions {
-        let writes = status_writes(app, action);
-        if action.record == record.name {
-            let own = writes.iter().find(|write| write.own_record);
-            let from = from_states(&action.sources);
-            match own {
-                Some(write) => edges(&action.name, &from, &write.after, &mut out),
-                None => {
-                    for start in from {
-                        let to = match &start {
-                            FromState::Status(status) => ToState::Status(status.clone()),
-                            FromState::Absent => match starting_status(record) {
-                                StatusAfter::OneOf(statuses) => {
-                                    statuses.into_iter().next().map_or(ToState::Computed, ToState::Status)
-                                }
-                                StatusAfter::Computed => ToState::Computed,
-                            },
-                        };
-                        out.push(Transition {
-                            from: start,
-                            action: action.name.clone(),
-                            to,
-                        });
-                    }
-                }
-            }
-        }
-        let of_a_child = writes
-            .iter()
-            .filter(|write| !write.own_record && write.record.name == record.name);
-        for write in of_a_child {
-            if write.spawned {
-                edges(&action.name, &[FromState::Absent], &write.after, &mut out);
-            } else {
-                edges(&action.name, &every_status, &write.after, &mut out);
-            }
-        }
-    }
-    out
 }
 
 fn diagram_of(app: &App, record: &Record) -> StateDiagram {
@@ -524,7 +433,7 @@ fn who_words(who: &Who) -> String {
     match who {
         Who::Caller(CallerKind::Person) => "any person, guests included".to_string(),
         Who::Caller(CallerKind::AgentForPerson) => "any agent acting for a person".to_string(),
-        Who::Caller(CallerKind::App) => "any app, this one included".to_string(),
+        Who::Caller(CallerKind::App) => "this app itself, for work with no person behind it".to_string(),
         Who::Caller(CallerKind::Platform) => "the platform".to_string(),
         Who::Caller(CallerKind::Anonymous) => "anyone with no credential".to_string(),
         Who::Caller(CallerKind::Hook) => "this app's inbound routes, for the moves each declares".to_string(),
@@ -589,6 +498,7 @@ fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShow
     let form = match &contract.form {
         ModuleForm::Pure => "pure".to_string(),
         ModuleForm::Signing => "signing middleware".to_string(),
+        ModuleForm::Verifying => "verifying middleware".to_string(),
         ModuleForm::Calling { destinations } => {
             leaves_unchecked.push(
                 "how many calls it makes, which is enforced at run time and not proved (S-MODULE-09)".to_string(),
@@ -605,6 +515,66 @@ fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShow
         checked_at_the_boundary,
         leaves_unchecked,
     }
+}
+
+/// The statuses a move of this action may leave its own record in, where a run it asks starts, or none where one is
+/// computed.
+fn left_by(app: &App, record: &Record, action: &Action) -> Option<BTreeSet<Name>> {
+    let own = status_writes(app, action).into_iter().find(|write| write.own_record);
+    let mut left = BTreeSet::new();
+    for start in from_states(&action.sources) {
+        let after = match (&own, start) {
+            (Some(write), _) => write.after.clone(),
+            (None, FromState::Status(status)) => StatusAfter::OneOf(BTreeSet::from([status])),
+            (None, FromState::Absent) => starting_status(record),
+        };
+        match after {
+            StatusAfter::OneOf(statuses) => left.extend(statuses),
+            StatusAfter::Computed(_) => return None,
+        }
+    }
+    Some(left)
+}
+
+/// A row for each applied path of each follow-on whose outcome comes back by its paths, a module's, an outside call's,
+/// a message's, a make's or a grant's, whose from holds none of the statuses its run starts from: what the move asking
+/// it leaves its record in, narrowed to those a `WhenLeft` before it names (S-MODULE-06's reading).
+fn applied_paths_of(app: &App) -> Vec<Vec<String>> {
+    let words = |states: &[FromState]| states.iter().map(from_word).collect::<Vec<_>>().join(", ");
+    let mut out = Vec::new();
+    for action in &app.actions {
+        let record = app.record(&action.record);
+        let Some(left) = record.and_then(|record| left_by(app, record, action)) else {
+            continue;
+        };
+        for AskedOutcome {
+            asks,
+            applied,
+            when_left,
+        } in asked_outcomes(action)
+        {
+            let kept = |status: &&Name| when_left.is_none_or(|only| only.contains(status));
+            let starts: Vec<FromState> = left.iter().filter(kept).cloned().map(FromState::Status).collect();
+            for path in applied {
+                // The loader refuses a path that names no action of the record, so the sheet never meets one.
+                let Some(taken) = app.action(&action.record, path) else {
+                    continue;
+                };
+                let from = from_states(&taken.sources);
+                if !starts.is_empty() && !from.iter().any(|state| starts.contains(state)) {
+                    out.push(vec![
+                        action.record.as_str().to_string(),
+                        action.name.as_str().to_string(),
+                        asks.clone(),
+                        path.as_str().to_string(),
+                        words(&from),
+                        words(&starts),
+                    ]);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn reach_words(reach: &Reach) -> String {
@@ -709,11 +679,14 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
             ))
         });
         let routes = app.integrations.iter().filter_map(|integration| match integration {
-            Integration::Route(route) if route.verifier.key == *key => Some(format!(
-                "route {} from header {}",
-                route.name.as_str(),
-                route.verifier.header
-            )),
+            Integration::Route(route) if route.verifier.keys.contains(key) => {
+                let through = route
+                    .verifier
+                    .middleware
+                    .as_ref()
+                    .map_or_else(|| "none".to_string(), |module| middleware_words(app, module));
+                Some(format!("route {} through {through}", route.name.as_str()))
+            }
             Integration::Route(_) | Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => {
                 None
             }
@@ -740,13 +713,30 @@ fn routes_shown(app: &App) -> Vec<RouteShown> {
         Integration::Route(route) => Some(RouteShown {
             name: route.name.clone(),
             path: route.path.to_string(),
-            verifier: route.verifier.kind.clone(),
-            key: route.verifier.key.clone(),
+            verifier: route_verifier_words(app, route),
+            keys: route.verifier.keys.clone(),
             moves: route.moves.iter().map(hook_move_words).collect(),
         }),
         Integration::KeyHandle(_) | Integration::Destination(_) | Integration::Mark(_) => None,
     };
     app.integrations.iter().filter_map(route).collect()
+}
+
+fn route_verifier_words(app: &App, route: &Route) -> String {
+    let Some(module) = &route.verifier.middleware else {
+        return "none (re-admit with verifying middleware)".to_string();
+    };
+    let mut words = format!("verified by {}", middleware_words(app, module));
+    let params: Vec<String> = route
+        .verifier
+        .params
+        .iter()
+        .map(|(name, value)| format!("{} = {:?}", name.as_str(), value.as_str()))
+        .collect();
+    if !params.is_empty() {
+        words.push_str(&format!(" with {}", params.join(", ")));
+    }
+    words
 }
 
 fn part_words(part: &Part) -> String {
@@ -767,23 +757,6 @@ fn hook_move_words(one: &HookMove) -> String {
         words.push_str(&format!(" when {}", when.join(" and ")));
     }
     words
-}
-
-fn verifier_words(kind: &VerifierKind) -> String {
-    match kind {
-        VerifierKind::RequestSignature {
-            digest,
-            prefix,
-            signed_time,
-        } => {
-            let mut words = format!("{} {} after {:?}", kind.word(), digest.word(), prefix.as_str());
-            if let Some(time) = signed_time {
-                words.push_str(&format!(", signed time in {}", part_words(time)));
-            }
-            words
-        }
-        VerifierKind::Token => kind.word().to_string(),
-    }
 }
 
 fn grantable_words(what: &Grantable) -> String {
@@ -879,6 +852,7 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
             .iter()
             .map(|contract| module_shown(contract, facts.record))
             .collect(),
+        applied_paths: applied_paths_of(app),
         destinations,
         flows: flows_shown(app),
         secrets: secrets_shown(app),
@@ -1198,6 +1172,28 @@ impl PolicySheet {
             ],
             modules.collect(),
         );
+        // Only an app with such a path has this part, so no other app's sheet changes for it.
+        if !self.applied_paths.is_empty() {
+            heading(out, "Applied paths no status their run starts from holds");
+            out.push(
+                "Each outcome here comes back while its record is still where its run started, where this applied \
+                 path does not hold: it is taken only if another move first takes the record into its from. \
+                 Admission refuses nothing for it (S-MODULE-06)."
+                    .to_string(),
+            );
+            table(
+                out,
+                &[
+                    "record",
+                    "move",
+                    "asks",
+                    "applied path",
+                    "its from",
+                    "its run starts from",
+                ],
+                self.applied_paths.clone(),
+            );
+        }
     }
 
     fn destination_lines(&self, out: &mut Vec<String>) {
@@ -1261,17 +1257,22 @@ impl PolicySheet {
         table(out, &["handle", "where it goes"], secrets.collect());
         heading(out, "Inbound routes");
         let routes = self.routes.iter().map(|route| {
+            let keys = if route.keys.is_empty() {
+                "none".to_string()
+            } else {
+                route.keys.iter().map(Name::as_str).collect::<Vec<_>>().join(", ")
+            };
             vec![
                 route.name.as_str().to_string(),
                 cell(&route.path),
-                cell(&verifier_words(&route.verifier)),
-                route.key.as_str().to_string(),
+                cell(&route.verifier),
+                cell(&keys),
                 cell(&route.moves.join("; then ")),
             ]
         });
         table(
             out,
-            &["route", "path", "verifier", "key handle", "moves, first that holds"],
+            &["route", "path", "verifier", "key handles", "moves, first that holds"],
             routes.collect(),
         );
         heading(out, "Powers the app holds as the app principal");

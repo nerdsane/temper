@@ -16,12 +16,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_api::{Route, route_of};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name_of;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -44,6 +45,10 @@ fn name(text: &str) -> Name {
 struct Rows(BTreeMap<Vec<u8>, Vec<u8>>);
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -148,6 +153,9 @@ impl Cluster {
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
             stored_bytes: None,
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let asked = move_request.to_bytes().map_err(|why| format!("{whole}: {why:?}"))?;
         let body = AskedOfASet { set: set.clone(), asked }
@@ -189,7 +197,7 @@ impl Cluster {
 }
 
 fn loaded(text: &str) -> Result<App, String> {
-    let written = generate_marked_part(text).map_err(|refusal| format!("{refusal:?}"))?;
+    let written = text.to_string();
     let files = [BundleFile {
         path: "three_types.qnt".to_string(),
         text: written,

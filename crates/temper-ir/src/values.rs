@@ -21,7 +21,7 @@ use core::fmt;
 use core::ops::Deref;
 
 //@ use crate::encoding::{counted, is_utf8};
-use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
+use crate::encoding::{Canonical, read_byte, read_byte_slice, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
 use crate::ids::{id_text, name_text};
 //@ use crate::ids::{is_id_text, is_name_text, starts_a_name};
@@ -411,20 +411,115 @@ impl Canonical for OpaqueId {
 
 /// An unbounded integer, as sign and magnitude. The magnitude's bytes run most significant first with
 /// no leading zero byte, and zero has no bytes and is not negative, so each number has one form.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Int {
-    negative: bool,
-    magnitude: Vec<u8>,
+    held: Held,
+}
+
+/// The most magnitude bytes an integer holds in place, an `i128`'s.
+const SMALL: usize = 16;
+
+/// Where an integer keeps its sign and magnitude: up to `SMALL` bytes in place, the bytes past them zero, and more on
+/// the heap. So reading a number allocates only for a long one, and each number is held one way.
+#[derive(Clone)]
+enum Held {
+    Small {
+        negative: bool,
+        len: u8,
+        bytes: [u8; SMALL],
+    },
+    Large {
+        negative: bool,
+        magnitude: Vec<u8>,
+    },
 }
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
 impl Int {
     //@ /// Is this below zero?
-    //@ pub closed spec fn is_below_zero(&self) -> bool { self.negative }
+    //@ pub closed spec fn is_below_zero(&self) -> bool {
+    //@     match self.held { Held::Small { negative, .. } => negative, Held::Large { negative, .. } => negative }
+    //@ }
     //@ /// The magnitude's bytes.
-    //@ pub closed spec fn magnitude_bytes(&self) -> Seq<u8> { self.magnitude@ }
+    //@ pub closed spec fn magnitude_bytes(&self) -> Seq<u8> {
+    //@     match self.held {
+    //@         Held::Small { len, bytes, .. } => if len as int <= SMALL as int { bytes@.take(len as int) } else { bytes@ },
+    //@         Held::Large { magnitude, .. } => magnitude@,
+    //@     }
+    //@ }
+
+    /// The number of this sign and these bytes, held the one way they are held.
+    fn of_bytes(negative: bool, magnitude: &[u8]) -> Self /*~ named made ~*/
+    //@ ensures result.is_below_zero() == negative, result.magnitude_bytes() == magnitude@,
+    /*~ ensures made.below_zero() == negative, made.magnitude_is() == magnitude@, made.held_one_way(), ~*/ {
+        if magnitude.len() > SMALL {
+            let mut long = Vec::new();
+            long.extend_from_slice(magnitude);
+            return Self {
+                held: Held::Large {
+                    negative,
+                    magnitude: long,
+                },
+            };
+        }
+        let len = u8::try_from(magnitude.len()).ok().unwrap_or(0);
+        let mut bytes = [0u8; SMALL];
+        let mut at: usize = 0;
+        while at < magnitude.len()
+        //@ invariant
+        //@     magnitude@.len() <= SMALL,
+        //@     at <= magnitude@.len(),
+        //@     bytes@.take(at as int) == magnitude@.take(at as int),
+        //@ decreases magnitude@.len() - at,
+        /*~
+            invariant
+                magnitude@.len() <= SMALL,
+                at <= magnitude@.len(),
+                bytes@.take(at as int) == magnitude@.take(at as int),
+                forall|past: int| at <= past < SMALL ==> bytes@[past] == 0,
+            decreases magnitude@.len() - at,
+        ~*/
+        {
+            bytes[at] = magnitude.get(at).copied().unwrap_or(0);
+            at = at.wrapping_add(1);
+            //@ assert(bytes@.take(at as int) =~= magnitude@.take(at as int));
+            /*~ proof { assert(bytes@.take(at as int) =~= magnitude@.take(at as int)); } ~*/
+        }
+        //@ assert(magnitude@.take(at as int) =~= magnitude@);
+        /*~ proof { assert(magnitude@.take(at as int) =~= magnitude@); } ~*/
+        Self {
+            held: Held::Small { negative, len, bytes },
+        }
+    }
+
+    pub fn is_negative(&self) -> bool /*~ named below ~*/
+    //@ ensures result == self.is_below_zero(),
+    /*~ ensures below == self.below_zero(), ~*/ {
+        match &self.held {
+            Held::Small { negative, .. } | Held::Large { negative, .. } => *negative,
+        }
+    }
+
+    pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
+    //@ ensures result@ == self.magnitude_bytes(),
+    /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
+        match &self.held {
+            Held::Small { len, bytes, .. } => {
+                let all = bytes.as_slice();
+                match all.split_at_checked(usize::from(*len)) {
+                    Some((held, _)) => held,
+                    None => all,
+                }
+            }
+            Held::Large { magnitude, .. } => magnitude.as_slice(),
+        }
+    }
 }
+
+/*~ } ~*/
 
 impl Canonical for Int {
     //@ open spec fn encoded(&self) -> Seq<u8> { self.is_below_zero().encoded() + counted(self.magnitude_bytes()) }
@@ -438,20 +533,21 @@ impl Canonical for Int {
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         let refused = InputError::Malformed { reading: "an integer" };
-        match self.magnitude.as_slice().first() {
+        let (negative, magnitude) = (self.is_negative(), self.magnitude());
+        match magnitude.first() {
             Some(first) => {
                 if *first == 0 {
                     return Err(refused);
                 }
             }
             None => {
-                if self.negative {
+                if negative {
                     return Err(refused);
                 }
             }
         }
-        out.push(if self.negative { 1 } else { 0 });
-        write_bytes(self.magnitude.as_slice(), out);
+        out.push(if negative { 1 } else { 0 });
+        write_bytes(magnitude, out);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -466,8 +562,8 @@ impl Canonical for Int {
             1 => true,
             _ => return Err(refused),
         };
-        let (magnitude, n1) = read_bytes(input, n0)?;
-        match magnitude.as_slice().first() {
+        let (magnitude, n1) = read_byte_slice(input, n0)?;
+        match magnitude.first() {
             Some(first) => {
                 if *first == 0 {
                     return Err(refused);
@@ -480,7 +576,7 @@ impl Canonical for Int {
             }
         }
         //@ proof { crate::encoding::lemma_subrange_join(input@, at as int, n0 as int, n1 as int); }
-        Ok((Self { negative, magnitude }, n1))
+        Ok((Self::of_bytes(negative, magnitude), n1))
     }
 }
 
@@ -1019,27 +1115,69 @@ proof fn lemma_magnitude_reads_one_more(bytes: Seq<u8>, at: int)
 }
 ~*/
 
+/*~
+/// One more byte in front of a magnitude: it is worth its place past the bytes after it.
+proof fn lemma_magnitude_one_more_in_front(digit: u8, bytes: Seq<u8>)
+    ensures
+        magnitude_of(seq![digit] + bytes) == digit * place(bytes.len()) + magnitude_of(bytes),
+    decreases bytes.len(),
+{
+    let whole = seq![digit] + bytes;
+    assert(place(0) == 1);
+    if bytes.len() == 0 {
+        assert(whole.drop_last() =~= Seq::<u8>::empty());
+        assert(whole.last() == digit);
+        assert(magnitude_of(Seq::<u8>::empty()) == 0);
+    } else {
+        let shorter = bytes.drop_last();
+        assert(whole.drop_last() =~= seq![digit] + shorter);
+        assert(whole.last() == bytes.last());
+        lemma_magnitude_one_more_in_front(digit, shorter);
+        let worth = place(shorter.len());
+        assert(place(bytes.len()) == 256 * worth);
+        assert((digit * worth + magnitude_of(shorter)) * 256 == digit * (256 * worth) + magnitude_of(shorter) * 256)
+            by (nonlinear_arith);
+    }
+}
+~*/
+
 impl Int {
     /*~
     /// Is this below zero?
     pub closed spec fn below_zero(&self) -> bool {
-        self.negative
+        match self.held {
+            Held::Small { negative, .. } => negative,
+            Held::Large { negative, .. } => negative,
+        }
     }
 
     /// Its magnitude's bytes.
     pub closed spec fn magnitude_is(&self) -> Seq<u8> {
-        self.magnitude@
+        match self.held {
+            Held::Small { len, bytes, .. } => if len as int <= SMALL as int { bytes@.take(len as int) } else { bytes@ },
+            Held::Large { magnitude, .. } => magnitude@,
+        }
     }
 
-    /// The one form each number has: no zero byte in front, and zero is not below zero.
+    /// Held the one way it is: up to `SMALL` bytes in place with the bytes past them zero, more on the heap.
+    pub closed spec fn held_one_way(&self) -> bool {
+        match self.held {
+            Held::Small { len, bytes, .. } => len as int <= SMALL as int
+                && forall|past: int| len as int <= past < SMALL as int ==> bytes@[past] == 0,
+            Held::Large { magnitude, .. } => magnitude@.len() > SMALL as int,
+        }
+    }
+
+    /// The one form each number has: no zero byte in front, and zero is not below zero. It is held one way too.
     pub closed spec fn is_well(&self) -> bool {
-        &&& has_no_leading_zero(self.magnitude@)
-        &&& self.negative ==> self.magnitude@.len() > 0
+        &&& has_no_leading_zero(self.magnitude_is())
+        &&& self.below_zero() ==> self.magnitude_is().len() > 0
+        &&& self.held_one_way()
     }
 
     /// The number this is.
     pub closed spec fn number(&self) -> int {
-        if self.negative { -(magnitude_of(self.magnitude@) as int) } else { magnitude_of(self.magnitude@) as int }
+        if self.below_zero() { -(magnitude_of(self.magnitude_is()) as int) } else { magnitude_of(self.magnitude_is()) as int }
     }
 
     pub proof fn sign_and_magnitude_say_the_number_of_any(&self)
@@ -1066,12 +1204,7 @@ impl Int {
             copy.number() == self.number(),
             self.is_well() ==> copy.is_well(),
     ~*/ {
-        let copy = Self {
-            negative: self.negative,
-            magnitude: self.magnitude.clone(),
-        };
-        /*~ proof { assert(copy.magnitude@ =~= self.magnitude@); } ~*/
-        copy
+        Self::of_bytes(self.is_negative(), self.magnitude())
     }
 
     /// The number this count is.
@@ -1081,17 +1214,36 @@ impl Int {
             made.is_well(),
             made.number() == value as int,
     ~*/ {
-        let mut digits = Vec::new();
+        // The count's bytes, filled in from the least significant: what is read so far is from `start` on.
+        let mut bytes = [0u8; 8];
+        let mut start: usize = 8;
         let mut rest = value;
-        /*~ proof { assert(place(0) == 1); assert(digits_say(digits@) == 0); assert(rest * 1 == rest) by (nonlinear_arith); } ~*/
+        /*~
+        proof {
+            assert(place(0) == 1);
+            assert(place(1) == 0x100);
+            assert(place(2) == 0x1_0000);
+            assert(place(3) == 0x100_0000);
+            assert(place(4) == 0x1_0000_0000);
+            assert(place(5) == 0x100_0000_0000);
+            assert(place(6) == 0x1_0000_0000_0000);
+            assert(place(7) == 0x100_0000_0000_0000);
+            assert(place(8) == 0x1_0000_0000_0000_0000);
+            assert(bytes@.subrange(8, 8) =~= Seq::<u8>::empty());
+            assert(rest * 1 == rest) by (nonlinear_arith);
+        }
+        ~*/
         while rest != 0
         /*~
             invariant
-                digits_say(digits@) + rest * place(digits@.len() as nat) == value as int,
+                start <= 8,
+                rest < place(start as nat),
+                magnitude_of(bytes@.subrange(start as int, 8)) + rest * place((8 - start) as nat) == value as int,
+                start < 8 && rest == 0 ==> bytes@[start as int] != 0,
             decreases rest,
         ~*/
         {
-            /*~ let ghost before = digits@; ~*/
+            /*~ let ghost before = bytes@.subrange(start as int, 8); ~*/
             /*~ let ghost was = rest; ~*/
             let above = rest >> u8::BITS;
             let low = rest.wrapping_sub(above << u8::BITS);
@@ -1105,23 +1257,41 @@ impl Int {
             }
             ~*/
             let digit = u8::try_from(low).ok().unwrap_or(0);
-            digits.push(digit);
+            /*~ proof { assert(start > 0) by { if start == 0 { assert(place(0) == 1); } } } ~*/
+            start = start.wrapping_sub(1);
+            bytes[start] = digit;
             rest = above;
             /*~
             proof {
-                lemma_digits_grow(before, digit);
-                let worth = place(before.len() as nat);
+                assert(bytes@.subrange(start as int, 8) =~= seq![digit] + before);
+                lemma_magnitude_one_more_in_front(digit, before);
+                let worth = place(before.len());
                 assert(digit as int == was as int % 256);
                 assert(was as int == rest as int * 256 + digit as int);
-                assert(place(digits@.len() as nat) == 256 * worth);
+                assert(place((8 - start) as nat) == 256 * worth);
                 assert(was as int * worth == digit as int * worth + rest as int * (256 * worth)) by (nonlinear_arith)
                     requires was as int == rest as int * 256 + digit as int;
+                let below = place(start as nat);
+                assert(place((start + 1) as nat) == 256 * below);
+                assert(rest < below) by (nonlinear_arith)
+                    requires was as int == rest as int * 256 + digit as int, was < 256 * below, 0 <= digit;
+                if rest == 0 {
+                    assert(digit as int == was as int);
+                }
             }
             ~*/
         }
-        /*~ proof { assert(0 * place(digits@.len() as nat) == 0) by (nonlinear_arith); } ~*/
-        let bytes = most_significant_first(digits.as_slice());
-        Self::of_sign_and_magnitude(false, without_leading_zeros(bytes.as_slice()))
+        let magnitude = match bytes.as_slice().split_at_checked(start) {
+            Some((_, kept)) => kept,
+            None => bytes.as_slice(),
+        };
+        /*~
+        proof {
+            assert(magnitude@ =~= bytes@.subrange(start as int, 8));
+            assert(0 * place((8 - start) as nat) == 0) by (nonlinear_arith);
+        }
+        ~*/
+        Self::of_bytes(false, magnitude)
     }
 
     /// Which of two numbers is the larger.
@@ -1137,21 +1307,21 @@ impl Int {
     ~*/ {
         /*~
         proof {
-            lemma_magnitude_bounds(self.magnitude@);
-            lemma_magnitude_bounds(other.magnitude@);
-            if self.negative {
-                lemma_a_number_of_bytes_is_not_zero(self.magnitude@);
+            lemma_magnitude_bounds(self.magnitude_is());
+            lemma_magnitude_bounds(other.magnitude_is());
+            if self.below_zero() {
+                lemma_a_number_of_bytes_is_not_zero(self.magnitude_is());
             }
-            if other.negative {
-                lemma_a_number_of_bytes_is_not_zero(other.magnitude@);
+            if other.below_zero() {
+                lemma_a_number_of_bytes_is_not_zero(other.magnitude_is());
             }
         }
         ~*/
-        match (self.negative, other.negative) {
+        match (self.is_negative(), other.is_negative()) {
             (false, true) => Ordering::Greater,
             (true, false) => Ordering::Less,
-            (false, false) => compare_magnitudes(self.magnitude.as_slice(), other.magnitude.as_slice()),
-            (true, true) => compare_magnitudes(other.magnitude.as_slice(), self.magnitude.as_slice()),
+            (false, false) => compare_magnitudes(self.magnitude(), other.magnitude()),
+            (true, true) => compare_magnitudes(other.magnitude(), self.magnitude()),
         }
     }
 
@@ -1165,52 +1335,80 @@ impl Int {
             made.number() == (if negative { -(magnitude_of(magnitude@) as int) } else { magnitude_of(magnitude@) as int }),
     ~*/ {
         let negative = negative && !magnitude.is_empty();
-        Self { negative, magnitude }
+        if magnitude.len() > SMALL {
+            return Self {
+                held: Held::Large { negative, magnitude },
+            };
+        }
+        Self::of_bytes(negative, magnitude.as_slice())
     }
 
     /// Whether it is in the one form each number has, which is how a number is made and read back.
     pub fn in_its_one_form(&self) -> bool /*~ named well ~*/
     /*~ ensures well == self.is_well(), ~*/ {
-        let leading = self.magnitude.first();
+        let magnitude = self.magnitude();
+        let leading = magnitude.first();
         let no_zero_in_front = match leading {
             Some(byte) => *byte != 0,
             None => true,
         };
-        no_zero_in_front && (!self.negative || !self.magnitude.is_empty())
+        no_zero_in_front && (!self.is_negative() || !magnitude.is_empty()) && self.is_held_one_way()
     }
 
-    pub fn is_negative(&self) -> bool /*~ named below ~*/
-    /*~ ensures below == self.below_zero(), ~*/ {
-        self.negative
-    }
-
-    pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
-    /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
-        self.magnitude.as_slice()
+    /// Whether it is held the one way it is, which is how a number is made.
+    fn is_held_one_way(&self) -> bool /*~ named one ~*/
+    /*~ ensures one == self.held_one_way(), ~*/ {
+        match &self.held {
+            Held::Small { len, bytes, .. } => {
+                let mut at = usize::from(*len);
+                if at > SMALL {
+                    return false;
+                }
+                while at < SMALL
+                /*~
+                    invariant
+                        self.held_one_way() <==> forall|past: int| *len as int <= past < SMALL as int ==> bytes@[past] == 0,
+                        *len as int <= at <= SMALL,
+                        forall|past: int| *len as int <= past < at ==> bytes@[past] == 0,
+                    decreases SMALL - at,
+                ~*/
+                {
+                    if bytes[at] != 0 {
+                        /*~ proof { assert(bytes@[at as int] != 0); } ~*/
+                        return false;
+                    }
+                    at = at.wrapping_add(1);
+                }
+                true
+            }
+            Held::Large { magnitude, .. } => magnitude.len() > SMALL,
+        }
     }
 
     /// The number, if an `i128` holds it and it isn't zero below zero: what a question writes as one word, or one
     /// under a minus.
     pub fn small(&self) -> Option<i128> /*~ named small ~*/
     /*~ ensures small matches Some(number) ==> number as int == self.number(), ~*/ {
+        let bytes = self.magnitude();
         let mut magnitude: i128 = 0;
         let mut at: usize = 0;
-        while at < self.magnitude.len()
+        while at < bytes.len()
         /*~
             invariant
-                at <= self.magnitude@.len(),
+                bytes@ == self.magnitude_is(),
+                at <= bytes@.len(),
                 0 <= magnitude,
-                magnitude as int == magnitude_of(self.magnitude@.subrange(0, at as int)) as int,
-            decreases self.magnitude@.len() - at,
+                magnitude as int == magnitude_of(bytes@.subrange(0, at as int)) as int,
+            decreases bytes@.len() - at,
         ~*/
         {
-            let byte = *self.magnitude.get(at)?;
-            /*~ proof { lemma_magnitude_reads_one_more(self.magnitude@, at as int); } ~*/
+            let byte = *bytes.get(at)?;
+            /*~ proof { lemma_magnitude_reads_one_more(bytes@, at as int); } ~*/
             magnitude = magnitude.checked_mul(256)?.checked_add(i128::from(byte))?;
             at = at.checked_add(1)?;
         }
-        /*~ proof { assert(self.magnitude@.subrange(0, at as int) =~= self.magnitude@); } ~*/
-        if !self.negative {
+        /*~ proof { assert(bytes@.subrange(0, at as int) =~= bytes@); } ~*/
+        if !self.is_negative() {
             return Some(magnitude);
         }
         if magnitude == 0 {
@@ -1225,18 +1423,15 @@ impl Int {
 impl Int {
     pub fn from_i128(value: i128) -> Self {
         let bytes = value.unsigned_abs().to_be_bytes();
-        let magnitude: Vec<u8> = bytes.iter().copied().skip_while(|byte| *byte == 0).collect();
-        Self {
-            negative: value < 0,
-            magnitude,
-        }
+        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+        Self::of_bytes(value < 0, bytes.get(zeros..).unwrap_or_default())
     }
 
     /// The one store encoding (S-IR-04): a sign byte, 0 for zero and above and 1 below zero, then the
     /// magnitude's bytes.
     pub fn to_store_bytes(&self) -> Vec<u8> {
-        let mut bytes = vec![u8::from(self.negative)];
-        bytes.extend_from_slice(&self.magnitude);
+        let mut bytes = vec![u8::from(self.is_negative())];
+        bytes.extend_from_slice(self.magnitude());
         bytes
     }
 
@@ -1244,7 +1439,7 @@ impl Int {
     pub fn to_decimal(&self) -> String {
         let base = decimal_base();
         let mut digits = Vec::new();
-        let mut left = self.magnitude.clone();
+        let mut left = self.magnitude().to_vec();
         while !left.is_empty() {
             let mut remainder = 0_u8;
             let mut quotient = Vec::new();
@@ -1261,7 +1456,7 @@ impl Int {
         if digits.is_empty() {
             digits.push('0');
         }
-        if self.negative {
+        if self.is_negative() {
             digits.push('-');
         }
         digits.into_iter().rev().collect()
@@ -1301,7 +1496,7 @@ impl Int {
                 magnitude.insert(0, low);
             }
         }
-        Ok(Self { negative, magnitude })
+        Ok(Self::of_sign_and_magnitude(negative, magnitude))
     }
 
     /// Reads the store encoding back. Bytes that are not the one form of the number they spell are
@@ -1321,16 +1516,32 @@ impl Int {
         if magnitude.first() == Some(&0) || (negative && magnitude.is_empty()) {
             return Err(refused);
         }
-        Ok(Self {
-            negative,
-            magnitude: magnitude.to_vec(),
-        })
+        Ok(Self::of_bytes(negative, magnitude))
     }
 }
 
 /// Ten, for decimal digits, said in what a digit is, since it is no limit.
 fn decimal_base() -> u16 {
     u16::from(b'9'.wrapping_sub(b'0').wrapping_add(1))
+}
+
+/// The same number: the same sign and the same bytes, however they are held.
+impl PartialEq for Int {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_negative() == other.is_negative() && self.magnitude() == other.magnitude()
+    }
+}
+
+impl Eq for Int {}
+
+/// Its sign and its bytes, as it printed when it held them in a list.
+impl fmt::Debug for Int {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Int")
+            .field("negative", &self.is_negative())
+            .field("magnitude", &self.magnitude())
+            .finish()
+    }
 }
 
 /// By the numbers' order, so that a set or a map of integers keeps it.
@@ -1417,6 +1628,157 @@ impl Type {
             variant: none.0.clone(),
             payload: None,
         })
+    }
+
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns `Some((none_variant, some_variant, &T))`.
+    fn optional_parts(&self) -> Option<(&Name, &Name, &Type)> {
+        self.left_out_value()?;
+        let variants = match self {
+            Type::Sum(variants) => variants,
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => return None,
+        };
+        let mut in_order = variants.iter();
+        let (none, some) = (in_order.next()?, in_order.next()?);
+        some.1.as_ref().map(|inner| (none.0, some.0, inner))
+    }
+
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns `Some(&T)`.
+    #[must_use]
+    pub fn optional_inner(&self) -> Option<&Type> {
+        self.optional_parts().map(|(_, _, inner)| inner)
+    }
+
+    /// If this type is `Opt[T]` (`Sum { None, Some(T) }`), returns the `Some` variant's [`Name`].
+    #[must_use]
+    pub fn optional_some_variant(&self) -> Option<Name> {
+        self.optional_parts().map(|(_, some, _)| some.clone())
+    }
+
+    /// Type-directed unwrapping of an `Opt[T]` value:
+    /// - Returns `None` when `self` is not `Opt[T]` (or `value` is not a valid `None`/`Some` variant of it),
+    /// - `Some(None)` when `self` is `Opt[T]` and `value` is `None`,
+    /// - `Some(Some(inner))` when `self` is `Opt[T]` and `value` is `Some(inner)`.
+    #[must_use]
+    pub fn unwrap_optional_value<'a>(&self, value: &'a Value) -> Option<Option<&'a Value>> {
+        let (none_name, some_name, _) = self.optional_parts()?;
+        match value {
+            Value::Sum { variant, payload: None } if variant == none_name => Some(None),
+            Value::Sum {
+                variant,
+                payload: Some(inner),
+            } if variant == some_name => Some(Some(inner.as_ref())),
+            Value::Bool(_)
+            | Value::Int(_)
+            | Value::Text(_)
+            | Value::Time(_)
+            | Value::Milliseconds(_)
+            | Value::Blob(_)
+            | Value::Record(_)
+            | Value::List(_)
+            | Value::Set(_)
+            | Value::Map(_)
+            | Value::Sum { .. }
+            | Value::Id { .. }
+            | Value::ForeignId { .. }
+            | Value::User(_)
+            | Value::Principal(_)
+            | Value::Bytes(_) => None,
+        }
+    }
+
+    /// Whether this type is a payload-free sum (enum with no variant payloads).
+    #[must_use]
+    pub fn is_unit_sum(&self) -> bool {
+        match self {
+            Type::Sum(variants) => !variants.is_empty() && variants.iter().all(|(_, payload)| payload.is_none()),
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a bare (non-optional) type is an automatically indexed scalar.
+    fn is_bare_scalar(&self) -> bool {
+        match self {
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User => true,
+            Type::Sum(_) => self.is_unit_sum(),
+            Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a field of this type is automatically scalar-indexed for `$filter` and `$orderby` (S-READ-04):
+    /// `Bool`, `Int`, `Time`, `Milliseconds`, `Text`, `Id`, `ForeignId`, `User`, payload-free `Sum` enums, and
+    /// `Opt[T]` wrapping any of those scalar types.
+    #[must_use]
+    pub fn is_indexable_scalar(&self) -> bool {
+        self.is_bare_scalar() || self.optional_inner().is_some_and(Self::is_bare_scalar)
+    }
+
+    /// Whether a bare (non-optional) type is `Text`.
+    fn is_bare_text(&self) -> bool {
+        match self {
+            Type::Text => true,
+            Type::Bool
+            | Type::Int
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Bytes
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Sum(_)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => false,
+        }
+    }
+
+    /// Whether a field of this type holds text searchable by `contains` / `startswith` (`Text` or `Opt[Text]`).
+    #[must_use]
+    pub fn is_text_searchable(&self) -> bool {
+        self.is_bare_text() || self.optional_inner().is_some_and(Self::is_bare_text)
     }
 
     /// Can a value of this type be the library's erased value, as a personal field's must (S-LOG-08)?

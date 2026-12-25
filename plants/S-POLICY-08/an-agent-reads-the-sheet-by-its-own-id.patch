@@ -1,0 +1,24 @@
+check: 49-sheet-acts-as
+line: an agent acting for erin read Some(Published) of the sheet, but holds the grants to read Whole
+by: v2-gack-seed100
+why: S-POLICY-08, 2da6b7423's change taken back (t-v2-sheet-view-follows-holds-the-grants-of; idea by v2-sheet-grants, a Forum post): sheet_for tests a grant's holder against the caller's own id, not against whom the policy step's rule says it acts as, so an agent acting for the approver reads only the published part, and an agent whose own id is the approver's reads the whole sheet.
+
+diff --git a/crates/temper-kernel/src/policy.rs b/crates/temper-kernel/src/policy.rs
+index ee972afed..21639412d 100644
+--- a/crates/temper-kernel/src/policy.rs
++++ b/crates/temper-kernel/src/policy.rs
+@@ -66,12 +66,12 @@ impl Authority {
+         record: &'a VerdictRecord,
+     ) -> &'a [String] {
+         let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Approver);
+-        let holder = holds_the_grants_of(who);
++        let _holder = holds_the_grants_of(who);
+         if only_roles.is_none()
+             && self
+                 .grants
+                 .iter()
+-                .any(|grant| Some(&grant.holder) == holder && gives_all(grant))
++                .any(|grant| grant.holder == *who.id() && gives_all(grant))
+         {
+             return &record.sheet;
+         }

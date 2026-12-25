@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use temper_admission::proof_budget::ProofStore;
 use temper_admission::rules::judge_rules;
 use temper_admission::solvers::Tools;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
@@ -22,7 +22,6 @@ const RULE: &str = "first_move_is_never_after_the_last";
 
 fn app_of(path: &Path) -> Result<App, String> {
     let text = fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))?;
-    let text = generate_marked_part(&text).map_err(|why| format!("{why:?}"))?;
     let files = [BundleFile { path: "stamped.qnt".to_owned(), text }];
     let ceilings = Ceilings {
         destination_deadline: Milliseconds(30_000),

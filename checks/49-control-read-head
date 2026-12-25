@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# A control actor's reads (`ControlRequest::Pointer`, `Grants`, `AnswerOf`, `Adopted`) decode a constant number of
+# commits (0 on a warm actor, independent of control-log length) while returning byte-for-byte the same reply as a
+# fresh fold of the log across deploys, rollbacks, holds, restarts, rolled-back transactions, and external writes;
+# every control run also emits a typed `control.run` span naming `asked`, `commits_decoded`, `log_commits`, `kept_hit`,
+# and `handler_ms` (S-EVOLVE-03, S-POLICY-04, S-OBSERVE-04).
+# covers = ["S-EVOLVE-03", "S-POLICY-04", "S-OBSERVE-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/control-read-head", "crate:temper-egress", "crate:temper-host", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-step", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked \
+    -p temper-egress -p temper-host -p temper-ir -p temper-kernel -p temper-policy -p temper-step \
+    --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_egress", "temper_host", "temper_ir", "temper_kernel", "temper_policy", "temper_step"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 12 ]; then
+    echo "control-read-head: cargo named ${#externs[@]} of the 12 words linking the six libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -O -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/control-read-head/check.rs || exit 2
+"$built/check"
+status=$?
+[ "$status" -le 1 ] || exit 2
+exit "$status"

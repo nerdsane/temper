@@ -22,4 +22,9 @@ temper-policy = { path = "../temper-policy" }
 temper-sim = { path = "../temper-sim" }
 temper-simulate = { path = "../temper-simulate" }
 temper-step = { path = "../temper-step" }
+temper-stores = { path = "../temper-stores" }
 temper-wasm = { path = "../temper-wasm" }
+temperd-dst = { path = "../../vendor/temperd/crates/dst" }
+# The Config the simulator's nodes run (scenarios/status/waking_apps.rs reads its loading_limit), so a scenario's bound
+# follows the runtime's own and never a copy of it.
+temperd-execution = { path = "../../vendor/temperd/crates/execution" }

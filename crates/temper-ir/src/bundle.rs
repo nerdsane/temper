@@ -11,6 +11,9 @@ pub struct BundleFile {
 /// Where a version's bundle holds the files of the version it replaces, which are admission's evidence and no part of it.
 pub const REPLACED: &str = "parent/";
 
+/// Name of the admitted bundle's source file written beside its verdict under `<store>/<bundle>/` (S-IR-01, S-EVOLVE-08).
+pub const SOURCE_BUNDLE_FILE: &str = "source.bundle";
+
 pub fn of_the_replaced(path: &str) -> Option<&str> {
     path.strip_prefix(REPLACED)
 }
@@ -72,7 +75,7 @@ pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
 
 /// Files in the one bundle form, in the order given: one file is its text, and more are each framed. A replaced
 /// version's files under `parent/` keep the order it was proposed in, since a node hashed that version as it was
-/// posted: sorted, a version proposed out of path order could never be replaced (27 Nov 2026: Arni Ops V2's 18b44d65,
+/// posted: sorted, a version proposed out of path order could never be replaced (27 Nov 2026: a version with
 /// its `parent` file first, as tools/first-run/evolve.sh writes). So a version of one file posted framed hashes as its
 /// text, and the path it was framed under is not kept (28 Nov 2026).
 fn in_the_order_given(files: &[BundleFile]) -> Vec<u8> {

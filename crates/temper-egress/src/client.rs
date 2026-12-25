@@ -38,7 +38,7 @@ use temper_io::net::{CertificateRefused, CountedNetwork, NetError, Network, Pend
 
 use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
-use temper_ir::limits::{Bytes, Limit, Milliseconds};
+use temper_ir::limits::{Bytes, Limit, Milliseconds, UPLOAD_STREAM_CHUNK};
 
 pub use target::{ParseRefused, Scheme, Target};
 
@@ -246,6 +246,57 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
+/// A reply whose status and headers are read and whose body is still on its connection ([`Client::open`]). It does
+/// not print, for the same reason as [`Reply`].
+pub struct Opened {
+    pub status: u16,
+    /// Each name in lower case, in the order they came.
+    pub headers: Vec<(String, String)>,
+    pub body: ReplyBody,
+}
+
+/// A reply's body, read off its connection a part at a time.
+pub struct ReplyBody {
+    incoming: Incoming,
+    /// What is left of a body that said its length up front, or none for one that did not, which this does not read.
+    left: Option<u64>,
+}
+
+impl ReplyBody {
+    /// How many bytes the body is, if the reply said it before the body: the one figure its caller can check against
+    /// what it asked for before it reads a byte.
+    #[must_use]
+    pub fn length(&self) -> Option<u64> {
+        self.left
+    }
+
+    /// The body's next part, as much of it as one receive brought, or none once all of it has come. Each part is held
+    /// only until its caller takes it. A body of no stated length is refused, since nothing would bound it.
+    pub async fn part(&mut self) -> Result<Option<Vec<u8>>, ClientError> {
+        let Some(left) = self.left else {
+            return Err(malformed("a body that did not say its length"));
+        };
+        if left == 0 {
+            return Ok(None);
+        }
+        if self.incoming.buffered.is_empty() {
+            let step = self.incoming.bounds.step.value();
+            let bytes = self.incoming.stream.receive(step).await.map_err(ClientError::Lost)?;
+            if bytes.is_empty() {
+                return Err(malformed("a reply that ended inside its body"));
+            }
+            self.incoming.buffered = bytes;
+        }
+        let take = usize::try_from(left)
+            .unwrap_or(usize::MAX)
+            .min(self.incoming.buffered.len());
+        let rest = self.incoming.buffered.split_off(take);
+        let part = mem::replace(&mut self.incoming.buffered, rest);
+        self.left = Some(left.saturating_sub(u64::try_from(part.len()).unwrap_or(u64::MAX)));
+        Ok(Some(part))
+    }
+}
+
 /// What one call may cost, each from its caller's own limit (C-04), and what it may reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
@@ -343,10 +394,10 @@ impl Client {
     /// rustls's standard provider, trusting exactly these authorities, which its operator names in one file. With none,
     /// no `https` target is reached.
     pub fn on_this_host(trusted: &Authorities, open: &OutsideConnections) -> Self {
-        let crypto = Arc::new(rustls::crypto::ring::default_provider());
+        let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         Self {
             network: Box::new(CountedNetwork::counted_in(open.0.clone())),
-            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
+            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), Arc::clone(&trusted.0)),
             signs: None,
         }
     }
@@ -372,6 +423,37 @@ impl Client {
 
     /// Sends one request and reads its whole reply.
     pub async fn send(&self, request: &Request<'_>, bounds: Bounds) -> Result<Reply, ClientError> {
+        let stream = self.sent(request, bounds).await?;
+        read_reply(stream, request.method, bounds).await
+    }
+
+    /// Sends one request and reads its reply's status and headers, under `bounds.reply`, and leaves its body on the
+    /// connection, for [`ReplyBody::part`] to read a part at a time: a body of any length passes through one
+    /// receive's memory (S-READ-08). What bounds the body is its stated length, which its caller checks.
+    pub async fn open(&self, request: &Request<'_>, bounds: Bounds) -> Result<Opened, ClientError> {
+        let stream = self.sent(request, bounds).await?;
+        let mut incoming = Incoming {
+            stream,
+            bounds,
+            buffered: Vec::new(),
+            received: 0,
+        };
+        let (status, headers, framing) = incoming.head(request.method).await?;
+        let left = match framing {
+            Framing::Empty => Some(0),
+            Framing::Length(length) => Some(length),
+            Framing::Chunked | Framing::UntilClosed => None,
+        };
+        Ok(Opened {
+            status,
+            headers,
+            body: ReplyBody { incoming, left },
+        })
+    }
+
+    /// One request, signed when this client signs, sent whole on a connection of its own, which is handed back for its
+    /// reply.
+    async fn sent(&self, request: &Request<'_>, bounds: Bounds) -> Result<Box<dyn Stream>, ClientError> {
         let head = match &self.signs {
             None => head_of(request)?,
             Some(keys) => {
@@ -394,7 +476,66 @@ impl Client {
         let mut stream = self.connect(request.target, bounds).await?;
         stream.send(&head, step).await.map_err(ClientError::Lost)?;
         stream.send(request.body, step).await.map_err(ClientError::Lost)?;
-        read_reply(stream, request.method, bounds).await
+        Ok(stream)
+    }
+
+    /// Sends one request whose body is read from `reader` in `UPLOAD_STREAM_CHUNK` chunks without buffering the whole
+    /// payload in memory (S-READ-08), using the precomputed `body_hash` hex for S3 SigV4 signing when configured.
+    pub async fn send_stream<R: std::io::Read>(
+        &self,
+        method: Method,
+        target: &Target,
+        headers: &[(&str, &str)],
+        (length, body_hash): (u64, &str),
+        reader: &mut R,
+        bounds: Bounds,
+    ) -> Result<Reply, ClientError> {
+        let head = match &self.signs {
+            None => head_with_length(method, target, headers, length)?,
+            Some(keys) => {
+                let now = (self.guard.as_ref().ok())
+                    .and_then(|guard| guard.time_provider.current_time())
+                    .ok_or(malformed("the clock a signed request is made at"))?;
+                let signed = keys
+                    .headers_for_hash(
+                        method,
+                        (&target.authority(), target.path_and_query()),
+                        body_hash,
+                        now.as_secs(),
+                    )
+                    .ok_or(malformed("the clock a signed request is made at"))?;
+                let mut all = headers.to_vec();
+                all.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
+                head_with_length(method, target, &all, length)?
+            }
+        };
+        // Each send below waits at most one step for the store to take its buffer, a progress rule on every chunk, so
+        // a store that stops taking bytes ends the upload within a step and a large file is never cut off by a clock.
+        let step = bounds.step.value();
+        let mut stream = self.connect(target, bounds).await?;
+        stream.send(&head, step).await.map_err(ClientError::Lost)?;
+        let chunk_size = usize::try_from(UPLOAD_STREAM_CHUNK.value().0.min(length)).unwrap_or(usize::MAX);
+        let mut buf = vec![0_u8; chunk_size];
+        let mut left = length;
+        while left > 0 {
+            let want = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
+            let read = loop {
+                match reader.read(buf.get_mut(..want).unwrap_or_default()) {
+                    Ok(count) => break count,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => return Err(ClientError::Lost(NetError::Closed)),
+                }
+            };
+            if read == 0 {
+                return Err(ClientError::Lost(NetError::Closed));
+            }
+            stream
+                .send(buf.get(..read).unwrap_or_default(), step)
+                .await
+                .map_err(ClientError::Lost)?;
+            left = left.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
+        }
+        read_reply(stream, method, bounds).await
     }
 
     /// The client's one connect check. Every address the name gives must pass before any is dialled,
@@ -469,7 +610,7 @@ impl Client {
 fn guard_of(
     crypto: Arc<CryptoProvider>,
     calendar: Arc<dyn TimeProvider>,
-    trusted: RootCertStore,
+    trusted: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, NetError> {
     let mut config = ClientConfig::builder_with_details(crypto, calendar)
         .with_safe_default_protocol_versions()
@@ -766,21 +907,31 @@ fn is_same_place(one: SocketAddr, other: SocketAddr) -> bool {
 }
 
 fn head_of(request: &Request<'_>) -> Result<Vec<u8>, ClientError> {
+    let length = u64::try_from(request.body.len()).unwrap_or(u64::MAX);
+    head_with_length(request.method, request.target, request.headers, length)
+}
+
+fn head_with_length(
+    method: Method,
+    target: &Target,
+    headers: &[(&str, &str)],
+    length: u64,
+) -> Result<Vec<u8>, ClientError> {
     let mut head = Vec::new();
-    head.extend_from_slice(request.method.word().as_bytes());
+    head.extend_from_slice(method.word().as_bytes());
     head.push(b' ');
-    head.extend_from_slice(request.target.path_and_query().as_bytes());
+    head.extend_from_slice(target.path_and_query().as_bytes());
     head.extend_from_slice(b" HTTP/1.1\r\n");
-    push_header(&mut head, "host", &request.target.authority());
-    for (name, value) in request.headers {
+    push_header(&mut head, "host", &target.authority());
+    for (name, value) in headers {
         if !may_carry(name, value) {
             return Err(ClientError::Header);
         }
         push_header(&mut head, name, value);
     }
-    let sends_a_body = matches!(request.method, Method::Post | Method::Put | Method::Patch);
-    if sends_a_body || !request.body.is_empty() {
-        push_header(&mut head, "content-length", &request.body.len().to_string());
+    let sends_a_body = matches!(method, Method::Post | Method::Put | Method::Patch);
+    if sends_a_body || length > 0 {
+        push_header(&mut head, "content-length", &length.to_string());
     }
     push_header(&mut head, "connection", "close");
     head.extend_from_slice(b"\r\n");
@@ -905,6 +1056,23 @@ impl Incoming {
         while !self.line().await?.is_empty() {}
         Ok(body)
     }
+
+    /// The reply's final status and headers, past any interim one, and how its body ends.
+    async fn head(&mut self, method: Method) -> Result<(u16, Vec<(String, String)>, Framing), ClientError> {
+        loop {
+            let status = status_in_line(&self.line().await?)?;
+            let headers = self.headers().await?;
+            match status {
+                101 => return Err(malformed("a switch of protocol no request asked for")),
+                interim if interim / 100 == 1 => {}
+                204 | 304 => return Ok((status, headers, Framing::Empty)),
+                _ => {
+                    let framing = framing_of(method, &headers)?;
+                    return Ok((status, headers, framing));
+                }
+            }
+        }
+    }
 }
 
 async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> Result<Reply, ClientError> {
@@ -914,30 +1082,14 @@ async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> 
         buffered: Vec::new(),
         received: 0,
     };
-    loop {
-        let status = status_in_line(&incoming.line().await?)?;
-        let headers = incoming.headers().await?;
-        match status {
-            101 => return Err(malformed("a switch of protocol no request asked for")),
-            interim if interim / 100 == 1 => {}
-            204 | 304 => {
-                return Ok(Reply {
-                    status,
-                    headers,
-                    body: Vec::new(),
-                });
-            }
-            _ => {
-                let body = match framing_of(method, &headers)? {
-                    Framing::Empty => Vec::new(),
-                    Framing::Length(length) => incoming.take(length).await?,
-                    Framing::Chunked => incoming.chunks().await?,
-                    Framing::UntilClosed => incoming.until_closed().await?,
-                };
-                return Ok(Reply { status, headers, body });
-            }
-        }
-    }
+    let (status, headers, framing) = incoming.head(method).await?;
+    let body = match framing {
+        Framing::Empty => Vec::new(),
+        Framing::Length(length) => incoming.take(length).await?,
+        Framing::Chunked => incoming.chunks().await?,
+        Framing::UntilClosed => incoming.until_closed().await?,
+    };
+    Ok(Reply { status, headers, body })
 }
 
 fn status_in_line(line: &[u8]) -> Result<u16, ClientError> {

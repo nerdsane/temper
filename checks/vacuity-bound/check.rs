@@ -5,19 +5,32 @@
 //! 2. An action past the per-rule assignment budget stops only that action (reporting it as vacuity not shown with its
 //!    assignment count) and still shows vacuity for the other actions in its group, while never falsely refusing
 //!    downstream unreached actions as dead.
+//! 3. The verdict's typed lists of the actions not shown and skipped read back from a journaled record as its search
+//!    lines name them, and a line that opens as theirs but does not read is refused.
+//! 4. For a set its first search did not finish, runs a solver plans, each replayed through the step, show enabled an
+//!    action that search skipped, and never refuse one: an action no state enables stays not shown, and a dead action
+//!    is refused by the first search alone, with or without solvers. With none, an action past the budget stays not
+//!    shown and is never called dead.
 use std::fs;
 use std::process::ExitCode;
 
 use temper_admission::explore_app::AppOnTheStep;
-use temper_admission::vacuity::vacuity_of;
+use temper_admission::solvers::Tools;
+use temper_admission::tool_lock::compare_at;
+use temper_admission::vacuity::{vacuity_of, vacuity_with};
 use temper_check::explorer::bounds::instance_for;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::vacuity::inputs_nothing_reads;
+use temper_ir::errors::SeedStepError;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, ManyOp, UnaryOp};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Name, Value};
+use temper_ir::verdict_record::{
+    BadVacuityLine, Basis, ModuleReviews, SkippedAction, THIS_RELEASE, VerdictKey, VerdictRecord, not_shown_line,
+    skipped_line,
+};
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
 use temper_step::interpret::reads_and_writes::Reads;
 
@@ -26,8 +39,7 @@ fn name(text: &str) -> Name {
 }
 
 fn load_qnt(path: &str) -> Result<App, String> {
-    let raw = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
-    let whole = generate_marked_part(&raw).map_err(|err| format!("{path}: generate_marked_part: {err:?}"))?;
+    let whole = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
     let files = [BundleFile {
         path: "spec.qnt".to_string(),
         text: whole,
@@ -40,7 +52,34 @@ fn load_qnt(path: &str) -> Result<App, String> {
         .map_err(|err| format!("{path}: load: {err:?}"))
 }
 
+/// The solvers in this directory, each compared with the lock's row for it, as admission runs them.
+fn tools_at(solvers: &str) -> Result<Tools, String> {
+    let tools = Tools {
+        cvc5: format!("{solvers}/cvc5"),
+        z3: format!("{solvers}/z3"),
+        ethos: String::new(),
+        logos: String::new(),
+        calculus: String::new(),
+        scratch: String::new(),
+    };
+    for (tool, path) in [("cvc5", &tools.cvc5), ("z3", &tools.z3)] {
+        compare_at(tool, path).map_err(|refusal| format!("{path}: {refusal}"))?;
+    }
+    Ok(tools)
+}
+
 fn main() -> ExitCode {
+    let tools = match std::env::args().nth(1).map(|solvers| tools_at(&solvers)) {
+        Some(Ok(tools)) => tools,
+        Some(Err(err)) => {
+            eprintln!("vacuity-bound: {err}");
+            return ExitCode::from(2);
+        }
+        None => {
+            eprintln!("vacuity-bound: usage: check <the solvers' directory>");
+            return ExitCode::from(2);
+        }
+    };
     let mut broken = false;
     let mut check = |what: &str, holds: bool, detail: String| {
         if holds {
@@ -250,20 +289,38 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    match vacuity_with(&group_app, Some(&tools)) {
+        Ok(lines) => {
+            let joined = lines.join("\n");
+            // The search stops on bulk's 32,768 assignments; a run a solver plans, replayed through the step, shows it
+            // enabled.
+            let all_shown = lines
+                .iter()
+                .any(|line| line.contains("and each of 3 actions is enabled"));
+            let planned = lines.iter().any(|line| {
+                line.starts_with("vacuity: shown enabled by runs a solver planned, each replayed through the step")
+                    && line.contains("bulk (")
+            });
+            check(
+                "group-past-budget shows open, close and bulk enabled, bulk by a run a solver planned",
+                all_shown && planned,
+                joined,
+            );
+        }
+        Err(err) => check("group-past-budget vacuity_with succeeds", false, format!("{err:?}")),
+    }
+    // With no solver, bulk stays not shown, with its assignments, and open and close are shown by the search.
     match vacuity_of(&group_app) {
         Ok(lines) => {
             let joined = lines.join("\n");
-            let only_one_not_shown = lines
+            let not_shown: Vec<&String> = lines
                 .iter()
-                .any(|line| line.contains("of 3 actions, 1 were not shown enabled or dead"));
-            let bulk_reported = lines
-                .iter()
-                .any(|line| line.contains("vacuity not shown for bulk") && line.contains("32768 assignments"));
-            let open_shown = !lines.iter().any(|line| line.contains("vacuity not shown for open"));
-            let close_shown = !lines.iter().any(|line| line.contains("vacuity not shown for close"));
+                .filter(|line| line.starts_with("vacuity: vacuity not shown for "))
+                .collect();
             check(
-                "group-past-budget shows open and close enabled and reports bulk with 32768 assignments",
-                only_one_not_shown && bulk_reported && open_shown && close_shown,
+                "group-past-budget with no solver keeps bulk alone not shown, never dead",
+                matches!(not_shown.as_slice(), [line] if line.starts_with("vacuity: vacuity not shown for bulk: ")
+                    && line.contains("32768 assignments")),
                 joined,
             );
         }
@@ -282,16 +339,209 @@ fn main() -> ExitCode {
     match vacuity_of(&read_inputs_app) {
         Ok(lines) => {
             let joined = lines.join("\n");
-            let fit_not_shown = lines
-                .iter()
-                .any(|line| line.contains("vacuity not shown for fit: its search stopped at its budget:"));
+            // With no solver, fit, past the budget, and the moves after it stay not shown, each with its line, and none
+            // is called dead.
+            let all_not_shown = ["fit", "switch_on", "dim", "switch_off"].iter().all(|action| {
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("vacuity: vacuity not shown for {action}: ")))
+            });
             check(
                 "read-inputs still admits without falsely refusing downstream actions as dead",
-                fit_not_shown,
+                all_not_shown,
                 joined,
             );
         }
         Err(err) => check("read-inputs vacuity_of succeeds", false, format!("{err:?}")),
+    }
+    // With solvers, a run each planned shows fit and every move after it enabled.
+    match vacuity_with(&read_inputs_app, Some(&tools)) {
+        Ok(lines) => {
+            let joined = lines.join("\n");
+            check(
+                "read-inputs with solvers shows fit and every move after it enabled",
+                lines.iter().any(|line| line.contains("and each of 4 actions is enabled")),
+                joined,
+            );
+        }
+        Err(err) => check("read-inputs vacuity_with succeeds", false, format!("{err:?}")),
+    }
+
+    // 3. The verdict's two vacuity lists, by kind: what vacuity_of writes reads back from a journaled record's text as
+    // the actions its search lines name, no other line reads as one of them, and a line that opens as one but does not
+    // read as one is refused, never dropped or read as an empty label.
+    let record_of = |bounds: Vec<String>| VerdictRecord {
+        key: VerdictKey {
+            bundle: "00".repeat(32),
+            versions: THIS_RELEASE,
+        },
+        refused_at: None,
+        rules: Vec::new(),
+        log_positions: Vec::new(),
+        compared_with: None,
+        basis: Basis {
+            trusted_base: vec!["checks/85-vacuity-bound".to_string()],
+            not_yet_proven: vec!["checks/85-vacuity-bound".to_string()],
+            bounds,
+            ..Basis::default()
+        },
+        sheet: Vec::new(),
+        published: Vec::new(),
+        stored: None,
+        review: ModuleReviews::default(),
+        modules: Vec::new(),
+    };
+    let journaled = |bounds: Vec<String>| {
+        record_of(bounds)
+            .text()
+            .ok()
+            .and_then(|text| VerdictRecord::read(&text))
+    };
+    let fixtures: [(&str, &App, Option<(Vec<String>, Vec<SkippedAction>)>); 4] = [
+        ("fold-unread", &fold_app, Some((Vec::new(), Vec::new()))),
+        ("split-unread", &split_app, Some((Vec::new(), Vec::new()))),
+        ("group-past-budget", &group_app, Some((Vec::new(), Vec::new()))),
+        ("read-inputs", &read_inputs_app, None),
+    ];
+    for (fixture, app, expected) in fixtures {
+        let lines = match vacuity_with(app, Some(&tools)) {
+            Ok(lines) => lines,
+            Err(err) => {
+                check(
+                    &format!("{fixture} vacuity_with succeeds for its lists"),
+                    false,
+                    format!("{err:?}"),
+                );
+                continue;
+            }
+        };
+        let joined = lines.join("\n");
+        // The actions the search lines name, as they said it before the lists were written.
+        let searched: Vec<String> = lines
+            .iter()
+            .filter_map(|line| line.strip_prefix("vacuity: vacuity not shown for "))
+            .filter_map(|rest| rest.split_once(": its search stopped at its budget"))
+            .map(|(action, _)| action.to_string())
+            .collect();
+        let Some(record) = journaled(lines.clone()) else {
+            check(&format!("{fixture} record reads back from its text"), false, joined);
+            continue;
+        };
+        let (not_shown, skipped) = (record.not_shown(), record.skipped());
+        check(
+            &format!("{fixture} not-shown list reads back as the actions its search lines name"),
+            not_shown.as_ref() == Ok(&searched),
+            format!("read {not_shown:?}, the search lines name {searched:?}\n{joined}"),
+        );
+        let skipped_are_not_shown = skipped
+            .as_ref()
+            .is_ok_and(|skipped| skipped.iter().all(|one| searched.contains(&one.action)));
+        check(
+            &format!("{fixture} each skipped action is one not shown"),
+            skipped_are_not_shown,
+            format!("read {skipped:?}, the search lines name {searched:?}\n{joined}"),
+        );
+        if let Some((want_not_shown, want_skipped)) = expected {
+            check(
+                &format!("{fixture} lists are {want_not_shown:?} and {want_skipped:?}"),
+                not_shown.as_ref() == Ok(&want_not_shown) && skipped.as_ref() == Ok(&want_skipped),
+                format!("read {not_shown:?} and {skipped:?}\n{joined}"),
+            );
+        }
+        // Only the two lists' writers write a line opening as theirs: as many such lines as the lists hold.
+        let list_lines = lines
+            .iter()
+            .filter(|line| line.starts_with("vacuity: not-shown ") || line.starts_with("vacuity: skipped "))
+            .count();
+        let held = not_shown.as_ref().map_or(0, Vec::len) + skipped.as_ref().map_or(0, Vec::len);
+        check(
+            &format!("{fixture} no other line opens as a list's line"),
+            list_lines == held,
+            format!("{list_lines} lines open as a list's, the lists hold {held}\n{joined}"),
+        );
+    }
+    let uncountable = SkippedAction {
+        action: "add of Task".to_string(),
+        assignments: None,
+    };
+    let read_uncountable = journaled(vec![skipped_line(&uncountable), not_shown_line("add of Task")]);
+    check(
+        "a skipped action past 64 bits and a label of words read back",
+        read_uncountable.as_ref().map(VerdictRecord::skipped) == Some(Ok(vec![uncountable.clone()]))
+            && read_uncountable.as_ref().map(VerdictRecord::not_shown) == Some(Ok(vec!["add of Task".to_string()])),
+        format!("{read_uncountable:?}"),
+    );
+    let empty_label = "vacuity: not-shown ";
+    let read_empty = record_of(vec![empty_label.to_string()]).not_shown();
+    check(
+        &format!("not-shown line {empty_label:?} is refused"),
+        read_empty
+            == Err(BadVacuityLine {
+                line: empty_label.to_string(),
+            }),
+        format!("{read_empty:?}"),
+    );
+    for bad in [
+        "vacuity: skipped bulk",
+        "vacuity: skipped bulk many",
+        "vacuity: skipped  32768",
+        "vacuity: skipped bulk -1",
+    ] {
+        let read = record_of(vec![bad.to_string()]).skipped();
+        check(
+            &format!("skipped line {bad:?} is refused"),
+            read == Err(BadVacuityLine { line: bad.to_string() }),
+            format!("{read:?}"),
+        );
+    }
+
+    // 4. Planned runs (item 1 of t-v2-admission-search-drops-over-budget): for a set the search did not finish, a run a
+    // solver plans, replayed through the step, shows enabled an action the search skipped, while an action no state
+    // enables stays not shown and admitted, never refused; a set the search finished refuses as it did.
+    let tray_app = match load_qnt("checks/vacuity-bound/sum-past-budget.qnt") {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("vacuity-bound: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    match vacuity_with(&tray_app, Some(&tools)) {
+        Ok(lines) => {
+            let record = journaled(lines.clone());
+            let lists = record.as_ref().map(|record| (record.not_shown(), record.skipped()));
+            check(
+                "sum-past-budget shows pick enabled and keeps stuck not shown, admitted",
+                lists == Some((Ok(vec!["stuck".to_string()]), Ok(Vec::new()))),
+                format!("read {lists:?}\n{}", lines.join("\n")),
+            );
+        }
+        Err(err) => check(
+            "sum-past-budget shows pick enabled and keeps stuck not shown, admitted",
+            false,
+            format!("refused: {err:?}"),
+        ),
+    }
+    let lamp_app = match load_qnt("checks/vacuity-and-seeds/dead-action.qnt") {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("vacuity-bound: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    for (with, refused) in [
+        ("no solver", vacuity_of(&lamp_app)),
+        ("solvers", vacuity_with(&lamp_app, Some(&tools))),
+    ] {
+        let dim_refused = matches!(
+            &refused,
+            Err(SeedStepError::NeverEnabled { action: Some(action), search, .. })
+                if action.as_str() == "dim" && search.iter().any(|line| line.contains("the actions of Lamp"))
+        );
+        check(
+            &format!("dead-action is refused for dim by the search alone, with {with}"),
+            dim_refused,
+            format!("{refused:?}"),
+        );
     }
 
     if broken { ExitCode::FAILURE } else { ExitCode::SUCCESS }

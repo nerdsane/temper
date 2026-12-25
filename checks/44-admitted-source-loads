@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# A bundle carrying a legacy `// temper:generated` block (t-temper-v2-serve-load-generated-part):
+# checks/quint-skin/apps/shelves.qnt with an appended legacy `// temper:generated` block (`Set(0, 1)`) loads through
+# both admission (`load_bundle_text`) and `load_verified_source` (which temper-serve, temper-api, temper-simulate and
+# temper-seeds read a stored bundle through) to the exact same app as the authored spec, while the same bytes under
+# another hash fail closed.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-IR-01"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-check", "checks/admitted-source-loads", "checks/quint-skin/apps/shelves.qnt", ".cargo"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-check || exit 2
+target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+rustc --edition 2024 --cap-lints allow -o "$work/drift" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_check=$target/libtemper_check.rlib" checks/admitted-source-loads/drift.rs || exit 2
+said=$("$work/drift" checks/quint-skin/apps/shelves.qnt)
+code=$?
+echo "admitted-source-loads: $said"
+exit "$code"

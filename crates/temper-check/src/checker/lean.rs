@@ -883,6 +883,52 @@ pub open spec fn quant_miniscope_and(args: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `binderOf`.
+pub open spec fn binder_of(f: Tm, g: Tm) -> Option<Seq<V>> {
+    if g == f {
+        Some(Seq::empty())
+    } else if is_forall(g) && *g->Quant_2 == f {
+        Some(g->Quant_1)
+    } else {
+        None
+    }
+}
+
+/// Lean's `bindersOf`.
+pub open spec fn binders_of(fs: Seq<Tm>, gs: Seq<Tm>) -> Option<Seq<V>>
+    decreases fs.len(),
+{
+    if fs.len() == 0 && gs.len() == 0 {
+        Some(Seq::empty())
+    } else if fs.len() == 0 || gs.len() == 0 {
+        None
+    } else {
+        match (binder_of(fs[0], gs[0]), binders_of(fs.drop_first(), gs.drop_first())) {
+            (Some(xs), Some(ys)) => Some(xs + ys),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `quantMiniscopeOr`.
+pub open spec fn quant_miniscope_or(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_forall(eq_left(args[0])) && is_op(*eq_left(args[0])->Quant_2, Op::Or)
+        && is_op(eq_right(args[0]), Op::Or)
+    {
+        let q = eq_left(args[0]);
+        let r = eq_right(args[0]);
+        if binders_of((*q->Quant_2)->App_1, r->App_1) == Some(q->Quant_1)
+            && forall|i: int| 0 <= i < q->Quant_1.len() ==> !has_free(#[trigger] q->Quant_1[i], r)
+        {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `firstLiteral`.
 pub open spec fn first_literal(body: Tm) -> (Tm, Tm) {
     if is_op(body, Op::Or) && body->App_1.len() >= 1 {
@@ -2005,6 +2051,7 @@ pub open spec fn computed_conclude(
         Computed::ExistsElim => exists_elim(args),
         Computed::QuantVarElimEq => quant_var_elim_eq(sig, args),
         Computed::QuantMiniscopeAnd => quant_miniscope_and(args),
+        Computed::QuantMiniscopeOr => quant_miniscope_or(args),
         Computed::QuantUnusedVars => quant_unused_vars(args),
         Computed::QuantMergePrenex => quant_merge_prenex(args),
         Computed::DtSplit => dt_split(sig, args),

@@ -266,6 +266,168 @@ pub fn read_during_check(c: &mut Cluster) -> Result<(), String> {
     c.drain(&mut r)
 }
 
+/// A checkpoint copies the whole log, and a handler then spills onto it, so SQLite resets it under the open
+/// transaction. The capturer reads twice under that handler: each read sees the new log, none of whose frames are
+/// committed, while the writer's count is still the old log's from the last commit. Neither read is damage. Storm
+/// seed 1499 called the second one damage (t-v2-capture-check-false-alarm-after-log-reset).
+pub fn spill_onto_a_reset_log(c: &mut Cluster) -> Result<(), String> {
+    const A: &str = TOUR_ACTOR;
+    let mut r = Schedule::seeded(1);
+    tour_start(c, &mut r)?;
+    call(c, 1, A, 1, true)?;
+    c.drain(&mut r)?;
+    c.step(Step::Capture(1, A.into(), false))?;
+    c.drain(&mut r)?;
+    c.step(Step::Checkpoint(1, A.into()))?;
+    if !c.coverage.contains("checkpoint ran") {
+        return Err("the checkpoint did not run, so nothing resets the log".into());
+    }
+    // The capture's read ends, or SQLite cannot reset the log under it.
+    c.step(Step::CaptureRelease(1, A.into()))?;
+    c.step(invoke_step(2, true))?;
+    c.step(Step::Begin(2))?;
+    for _ in 0..2 {
+        c.step(Step::Spill(2))?;
+        c.step(Step::CaptureAcquire(1, A.into()))?;
+        c.step(Step::CaptureRelease(1, A.into()))?;
+    }
+    c.step(Step::Handle(2))?;
+    c.drain(&mut r)?;
+    c.step(Step::Capture(1, A.into(), false))?;
+    c.drain(&mut r)
+}
+
+/// Node `n` boots, and its start's requests are applied and answered in order until one that `this` picks is sent and
+/// not yet applied, which is returned for the schedule to answer.
+fn start_until(c: &mut Cluster, n: u64, this: impl Fn(&Operation) -> bool) -> Result<IoId, String> {
+    c.step(Step::Boot(n))?;
+    loop {
+        let (id, applied, picked) =
+            c.io.iter()
+                .find(|(id, _)| matches!(id, IoId::Core(_)) && id.process().node == n)
+                .map(|(id, f)| (*id, f.result.is_some(), this(&f.op)))
+                .ok_or(format!("node {n}'s start sent nothing more"))?;
+        if picked && !applied {
+            return Ok(id);
+        }
+        c.step(if applied {
+            Step::Deliver(id)
+        } else {
+            Step::Apply(id)
+        })?;
+    }
+}
+
+/// Node `n` stopped, saying `said` if given, the run took `probe`, and the node asks the store nothing more.
+fn start_stopped(c: &Cluster, n: u64, said: Option<&str>, probe: &str) -> Result<(), String> {
+    let stopped = c.notices.iter().any(|(node, e)| {
+        *node == n
+            && matches!(e, temperd_ownership::Effect::Stopped(r) if said.is_none_or(|s| r.contains(s)))
+    });
+    if !stopped {
+        return Err(format!(
+            "node {n} did not stop saying {said:?}: {:?}",
+            c.notices
+        ));
+    }
+    if !c.coverage.contains(probe) {
+        return Err(format!("node {n} stopped, but not on {probe:?}"));
+    }
+    if c.io.keys().any(|id| id.process().node == n) {
+        return Err(format!("node {n} stopped and still asks the store"));
+    }
+    Ok(())
+}
+
+/// A store that refuses a request of the startup check for good stops the start with what it said, and nothing is
+/// asked again: node 1's first probe write and node 2's lease read (t-v2-startup-check-stops-on-one-store-failure).
+pub fn startup_refused(c: &mut Cluster) -> Result<(), String> {
+    const REFUSED: &str = "ownership: the store refused the startup check for good";
+    let id = start_until(c, 1, |op| op.key().starts_with("probes/"))?;
+    c.step(Step::Refuse(id))?;
+    start_stopped(c, 1, Some("AccessDenied"), REFUSED)?;
+    let lease = lease_key(2);
+    let id = start_until(
+        c,
+        2,
+        |op| matches!(op, Operation::Get { key } if *key == lease),
+    )?;
+    c.step(Step::Refuse(id))?;
+    start_stopped(c, 2, Some("AccessDenied"), REFUSED)
+}
+
+/// A start whose store answers wrongly stops: an object outside the cluster already at node 1's probe key, so its
+/// first conditional write is refused without a lost answer to explain it, and bytes that are no lease at node 2's
+/// lease key. A failed request is asked again, so these are the startup check's stops.
+pub fn startup_foreign(c: &mut Cluster) -> Result<(), String> {
+    c.step(Step::Plant(
+        "probes/1/1".into(),
+        b"another deployment's".to_vec(),
+    ))?;
+    c.step(Step::Plant(lease_key(2), b"not a lease".to_vec()))?;
+    let mut r = Schedule::seeded(1);
+    for n in [1, 2] {
+        c.step(Step::Boot(n))?;
+    }
+    c.drain(&mut r)?;
+    start_stopped(
+        c,
+        1,
+        Some("probe failed"),
+        "ownership: startup probe failed",
+    )?;
+    start_stopped(c, 2, None, "ownership: lease read failed at startup")
+}
+
+/// Node `n`'s start runs on, its due retries fired, until it is live.
+fn start_goes_live(c: &mut Cluster, n: u64) -> Result<(), String> {
+    for _ in 0..20 {
+        run_node(c, n)?;
+        if c.live(n) {
+            return Ok(());
+        }
+        let wait = c
+            .next_wakeup_ms(n)
+            .ok_or(format!("node {n} is not live and waits for nothing"))?;
+        c.step(Step::Advance(wait.max(1)))?;
+        c.step(Step::Timer(n))?;
+    }
+    Err(format!("node {n} did not go live: {:?}", c.notices))
+}
+
+/// A start whose store fails a request of its check, then works again, goes live: node 1's first probe write lands
+/// and its answer is lost, so it reads back its own write; node 2's lease write is never sent, so it reads the lease
+/// again and writes from what it finds. Neither stops (t-v2-startup-check-stops-on-one-store-failure).
+pub fn startup_recovers(c: &mut Cluster) -> Result<(), String> {
+    let id = start_until(c, 1, |op| op.key().starts_with("probes/"))?;
+    c.step(Step::Apply(id))?;
+    c.step(Step::Lose(id))?;
+    start_goes_live(c, 1)?;
+    let lease = lease_key(2);
+    let id = start_until(
+        c,
+        2,
+        |op| matches!(op, Operation::Put { key, .. } if *key == lease),
+    )?;
+    c.step(Step::Drop(id))?;
+    start_goes_live(c, 2)?;
+    for probe in [
+        "ownership: a store request of the startup check asked again",
+        "ownership: the startup check read back its own lost write",
+    ] {
+        if !c.coverage.contains(probe) {
+            return Err(format!("the starts went live without {probe:?}"));
+        }
+    }
+    if c.notices
+        .iter()
+        .any(|(_, e)| matches!(e, temperd_ownership::Effect::Stopped(_)))
+    {
+        return Err(format!("a start stopped: {:?}", c.notices));
+    }
+    Ok(())
+}
+
 /// A seeded schedule for `models/storage_pipeline_observations.qnt`: one owner, its
 /// capturer's three parts, spills, rollbacks, checkpoints and every upload failure.
 pub fn pipeline_tour(c: &mut Cluster, seed: u64) -> Result<(), String> {

@@ -66,6 +66,8 @@ struct Row {
     deadline: u64,
     retries: u64,
     attempt: u64,
+    #[serde(rename = "gaveUp")]
+    gave_up: bool,
 }
 #[derive(Deserialize, Debug)]
 struct Running {
@@ -333,7 +335,7 @@ impl Cluster {
     }
 }
 
-type Comparable = BTreeMap<String, (u64, u64, u64, u64)>;
+type Comparable = BTreeMap<String, (u64, u64, u64, u64, bool)>;
 fn rows_of(rows: &[TimerRow]) -> Result<Comparable> {
     rows.iter()
         .map(|row| {
@@ -346,6 +348,7 @@ fn rows_of(rows: &[TimerRow]) -> Result<Comparable> {
                     row.deadline_ms,
                     u64::from(row.retries_left),
                     u64::from(row.attempt),
+                    row.gave_up,
                 ),
             ))
         })
@@ -364,6 +367,7 @@ fn model_rows(table: &Table) -> Comparable {
                     row.deadline * TICK_MS,
                     row.retries,
                     row.attempt,
+                    row.gave_up,
                 ),
             )
         })

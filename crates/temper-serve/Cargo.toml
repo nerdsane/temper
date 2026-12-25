@@ -17,6 +17,7 @@ temper-host = { path = "../temper-host" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-load = { path = "../temper-load" }
 temper-wasm = { path = "../temper-wasm" }
 temperd-runtime = { path = "../../vendor/temperd/crates/runtime" }
 temperd-s3 = { path = "../../vendor/temperd/crates/s3" }

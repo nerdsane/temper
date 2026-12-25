@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     };
 
     // The app of every form that checks/49-paths-nothing-else-runs reads as the solver's questions.
-    let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs"]
+    let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs", "paid_verify.rs"]
         .iter()
         .filter_map(|file| {
             let text = fs::read_to_string(format!("checks/quint-skin/shop/{file}")).ok()?;

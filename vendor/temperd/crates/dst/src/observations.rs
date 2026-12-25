@@ -6,7 +6,7 @@ use super::{Call, Cluster, Effect, IoId, Operation, Response, Step, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_ownership::{LEASE_MS, Owner, OwnerLookup, actor_prefix, owner_key};
-use temperd_storage::names::{Name, parse_key, plan_restore};
+use temperd_storage::names::{Name, Plan, object_key, parse_key, plan_restore};
 
 #[derive(Debug, Serialize)]
 pub struct Journal {
@@ -29,9 +29,11 @@ pub struct Journal {
 #[derive(Debug, Default)]
 struct Restoring {
     listed: Vec<Name>,
-    /// How many GETs the plan still needs, once the listing has finished.
-    remaining: usize,
-    fetched: Vec<Vec<u8>>,
+    /// The plan, once the listing has finished.
+    plan: Option<Plan>,
+    /// Each of the plan's objects that has come, by its place in the plan: a restore asks for several at once, and
+    /// they may come in any order (v2's own patch, t-v2-large-actor-read).
+    fetched: BTreeMap<usize, Vec<u8>>,
 }
 #[derive(Debug, Serialize)]
 struct Record {
@@ -349,6 +351,7 @@ impl Journal {
                 | Effect::Evicted(_)
                 | Effect::GaveUp { .. }
                 | Effect::Rechecked { .. }
+                | Effect::CheckAskedAgain { .. }
                 | Effect::Lost(_) => {}
                 Effect::Send(_) => return Err("I/O is recorded at submission".into()),
             }
@@ -471,29 +474,38 @@ impl Journal {
             return Ok(());
         };
         let epoch = a.epoch;
-        let finished = match r {
-            Response::Listed { keys, next } => {
+        let finished = match (r, &c.io[&id].op) {
+            (Response::Listed { keys, next }, Operation::List { prefix, .. }) => {
                 let restoring = self.restores.entry(n).or_default();
                 let names = keys.iter().filter_map(|k| parse_key(&a.actor, k));
                 restoring.listed.extend(names);
                 if next.is_some() {
                     false
+                } else if !prefix.ends_with("/e") && !restoring.listed.iter().any(|n| n.txid == 1) {
+                    // One epoch's folder with no TXID 1: the restore goes on to list every epoch.
+                    restoring.listed.clear();
+                    false
                 } else {
-                    let plan = plan_restore(&restoring.listed);
-                    restoring.remaining = plan.map_or(0, |p| p.objects.len());
-                    restoring.remaining == 0
+                    restoring.plan = plan_restore(&restoring.listed);
+                    restoring.plan.is_none()
                 }
             }
-            Response::Found { bytes, .. } => {
+            (Response::Found { bytes, .. }, Operation::Get { key }) => {
                 let Some(restoring) = self.restores.get_mut(&n) else {
                     return Ok(());
                 };
-                if restoring.remaining == 0 {
+                let Some(plan) = &restoring.plan else {
                     return Ok(());
-                }
-                restoring.fetched.push(bytes.clone());
-                restoring.remaining -= 1;
-                restoring.remaining == 0
+                };
+                let Some(place) = plan
+                    .objects
+                    .iter()
+                    .position(|name| object_key(&a.actor, *name) == *key)
+                else {
+                    return Ok(());
+                };
+                restoring.fetched.insert(place, bytes.clone());
+                restoring.fetched.len() == plan.objects.len()
             }
             _ => false,
         };
@@ -502,7 +514,7 @@ impl Journal {
             let view = if done.fetched.is_empty() {
                 vec![]
             } else {
-                let image = apply(done.fetched.iter().map(Vec::as_slice))?;
+                let image = apply(done.fetched.values().map(Vec::as_slice))?;
                 read_image(image)?.log
             };
             self.add(n, Fact::Restore { epoch, view });

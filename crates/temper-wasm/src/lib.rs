@@ -333,7 +333,7 @@ impl ModuleHost {
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
         let (engine, linker, destinations) = match &contract.form {
-            ModuleForm::Pure | ModuleForm::Signing => (&self.engine, &self.linker, None),
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => (&self.engine, &self.linker, None),
             ModuleForm::Calling { destinations } => (&self.calling, &self.calling_linker, Some(destinations.clone())),
         };
         let read = load_what_was_named(engine, named, artefact).map_err(|not_loaded| match not_loaded {
@@ -582,6 +582,18 @@ impl AppModules {
         })
     }
 
+    /// The verifying module of this name, if the app declares one and it loaded.
+    pub fn verifier(&self, module: &Name) -> Option<Verifier> {
+        let contract = self
+            .contracts
+            .iter()
+            .find(|contract| contract.name == *module && contract.form == ModuleForm::Verifying)?;
+        Some(Verifier {
+            contract: contract.clone(),
+            loaded: self.loaded.get(module)?.clone(),
+        })
+    }
+
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
     /// that can't start from them is refused by name and nothing runs (S-MODULE-04). A calling module's run calls the egress adapter
     /// through `egress`, and a pure module's call never does.
@@ -595,6 +607,9 @@ impl AppModules {
         let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
             return Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)));
         };
+        if matches!(contract.form, ModuleForm::Signing | ModuleForm::Verifying) {
+            return Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)));
+        }
         let inputs = match DeclaredInputs::of_stored(contract, stored) {
             Ok(inputs) => inputs,
             Err(refused) => return Ok((ModuleEnded::Refused(refused), Count(0))),
@@ -637,6 +652,35 @@ impl Signer {
     /// comes to none and nothing else: what it said and what it ran go nowhere, so a failure tells no one anything of
     /// the keys it was handed.
     pub fn sign(&self, input: &Value) -> Option<Value> {
+        let inputs = DeclaredInputs::of_stored(&self.contract, input).ok()?;
+        self.loaded.call(&inputs).ended.ok().flatten()
+    }
+}
+
+/// A verifying module of one app, loaded from what its verdict named, ready to verify deliveries to an inbound route
+/// (S-DOOR-05, decision 224). The inbound check alone calls it and hands it the route's keys; nothing else here can.
+#[derive(Clone)]
+pub struct Verifier {
+    contract: ModuleContract,
+    loaded: LoadedModule,
+}
+
+impl Verifier {
+    /// Its name, as its app's bundle declares it.
+    pub fn module(&self) -> &Name {
+        &self.contract.name
+    }
+
+    /// The hash of its source, as its contract names it.
+    pub fn source_hash(&self) -> &[u8] {
+        &self.contract.source_hash
+    }
+
+    /// The verification answer it makes of this input, from a new store and a new instance with memory no call had
+    /// before, both dropped when it ends (S-DOOR-05, decision 224). However it fails — trap, limit, bad input or no
+    /// answer — it comes to `None` and nothing else: debug messages and fuel count go nowhere, so a failure tells no
+    /// one anything of the keys it was handed.
+    pub fn verify(&self, input: &Value) -> Option<Value> {
         let inputs = DeclaredInputs::of_stored(&self.contract, input).ok()?;
         self.loaded.call(&inputs).ended.ok().flatten()
     }

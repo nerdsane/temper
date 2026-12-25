@@ -27,7 +27,7 @@ use temperd::frame::{self, ResponseBody, ResponseKind};
 use temperd::requests::{self, Counts, Effect, Requests};
 use temperd::{
     AcceptedBy, ActorRef, Builder, CallError, Delivery, MAX_ADDRESS_BYTES, Message, NeverRan,
-    Registered, StartError, System, Timestamp,
+    Registered, StartError, Timestamp,
 };
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::{End, Ending, MessagingTuning};
@@ -331,7 +331,7 @@ impl TestCluster {
         TestClusterBuilder {
             nodes: vec![1, 2],
             seed: 0,
-            builder: System::builder(),
+            builder: Builder::default(),
             execution: ExecTuning {
                 scanner: true,
                 ..ExecTuning::default()
@@ -498,6 +498,7 @@ impl TestCluster {
                     wait_ms: None,
                     has_caller: true,
                     retry_ms: Some(budget_ms),
+                    live: false,
                 };
                 if self.park_responses {
                     let label = read_response(body_of(&step))?.label;
@@ -775,6 +776,7 @@ impl TestCluster {
             wait_ms: waits.timeout.map(millis),
             has_caller: true,
             retry_ms: waits.retrying.then_some(self.budget_ms),
+            live: false,
         };
         Ok((
             step,

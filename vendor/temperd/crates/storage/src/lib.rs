@@ -16,6 +16,7 @@ pub mod ltx;
 mod lz4_block;
 pub mod names;
 pub mod node;
+pub mod old_epochs;
 /// Public so that an observer of a node's disk reads which frames of a log count by these rules (v2's own patch,
 /// decision 217).
 pub mod wal;

@@ -11,7 +11,12 @@
 # commits out behind a checkpoint the release before doesn't read kept the record, and lost the key, so a repeat ran
 # again over a newer write and every answer was a 200 (28 Nov 2026). With all of it kept, the release before makes one
 # more move and this release, rolled forward again, must serve it and still answer the key, which it says in its line
-# "this release, rolled forward, served the move made after the rollback and kept K". A run without that line is no pass:
+# "this release, rolled forward, served the move made after the rollback and kept K". What this release keeps itself is
+# carried across too: on a record of its own (kept.qnt's Sent), one move under a key, with a person named by subject in
+# an input not typed User, makes that record's first checkpoint, a timer not yet due, a message's pending work and a call
+# outside with no end yet, each in this release's own forms; the release before, back, must answer that key with its
+# first receipt, fire that timer, end the message once and end the call. A new kind of state a node keeps joins as one
+# more follow-on of that move (focus, temper-v2 thread, 2 Dec 2026). A run without that line is no pass:
 # with nothing broken and no roll forward it exits 2. An app this release admits
 # is in this release's IR. When the release before writes the same one, it must also serve an app this release
 # installed, its first version posted as one framed file, and admit and deploy a next version over it; when it
@@ -98,6 +103,35 @@ build_at "$before" "$work/before" || exit 2
 before_target=$builds$before
 old=$before_target/debug/temper-serve
 
+# How long a release's node gives no deploy's answer after it starts (S-EVOLVE-03): its own
+# `older_life_uploads_land_within_ms` (crates/temper-ir/src/limits.rs), UPLOAD_VALID and UPLOAD_LANDS_WITHIN and twice
+# ALLOWED_CLOCK_SKEW, read from that release's tree; 0 for a release that has no such wait. A release whose limit is
+# made some other way can't be read here, so this can't run, never a guess.
+fence_of() { # <its limits.rs>
+    python3 -I - "$1" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+body = re.search(r"pub const fn older_life_uploads_land_within_ms\(\) -> u64 \{(.*?)\n\}", text, re.S)
+if body is None:
+    print(0)
+    sys.exit(0)
+made = "letskew=ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2);UPLOAD_VALID.value().0" \
+    ".saturating_add(UPLOAD_LANDS_WITHIN.value().0).saturating_add(skew)"
+if re.sub(r"\s", "", body.group(1)) != made:
+    sys.exit(3)
+def ms(name):
+    found = re.search(r"pub const " + name + r": Limit<Milliseconds> = Limit::new\(\s*\"[^\"]*\",\s*Milliseconds\(([\d_]+)\)", text)
+    if found is None:
+        sys.exit(3)
+    return int(found.group(1).replace("_", ""))
+print(ms("UPLOAD_VALID") + ms("UPLOAD_LANDS_WITHIN") + 2 * ms("ALLOWED_CLOCK_SKEW"))
+EOF
+}
+now_fence=$(fence_of "${from:+$work/from/}crates/temper-ir/src/limits.rs") &&
+    old_fence=$(fence_of "$work/before/crates/temper-ir/src/limits.rs") ||
+    { echo "serve-rolls-back: a release's wait after its start can't be read from its limits.rs, so this can't run"; exit 2; }
+echo "serve-rolls-back: after a start, this release answers no deploy for $now_fence ms and the release before for $old_fence ms"
+
 # What an app of this release's own lost and what a log lost are each said whatever became of the other: `part` is
 # whether the part being run is broken, and `broken` whether any is.
 broken=0 part=0
@@ -110,6 +144,7 @@ mkdir -p "$work/data" "$work/secrets"
     { read -r access; read -r secret; } <"$work/secrets/keys"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
+    chmod 644 "$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
 # The bucket's port, the node's listener with its messaging port the next one up, and the vault store's port: below the
 # ephemeral range, where no outgoing connection can be holding them, free, and none shared, as one call of
@@ -163,7 +198,9 @@ grep -q 'amended by a later life' "$work/printed" ||
 # A node keeps as many actors loaded as its file table holds, so each has the whole table, as run.sh gives its own.
 ulimit -n "$(ulimit -Hn)"
 keys=$run/keys
+now_ms() { date +%s%3N; }
 # One node over the run's bucket and disk, finding its apps in its store, as a node upgraded or rolled back in place does.
+# It notes when it started and how long that release answers no deploy after a start.
 serve() { # <temper-serve> <log>
     "$1" --listen ":$listen" --bucket-endpoint "$endpoint" --bucket run \
         --bucket-keys "$work/secrets/keys" --node 1 --data "$run/data" --root-key "$keys/root" \
@@ -171,6 +208,8 @@ serve() { # <temper-serve> <log>
         --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$run/stores" \
         --vault-store "http://127.0.0.1:$vault_port/store" >"$2" 2>&1 &
     pid=$!
+    started=$(now_ms) fence=$now_fence
+    [ "$1" = "$old" ] && fence=$old_fence
     for _ in $(seq 1 900); do
         grep -q 'listening on' "$2" && return 0
         kill -0 "$pid" 2>/dev/null || return 1
@@ -183,6 +222,8 @@ ask() { # <who> <method> <path> [body] [key]
     printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$1.token")" >"$keys/curl.conf"
     local args=()
     [ "$2" = POST ] && args=(-X POST -H "Idempotency-Key: ${5:-rolls-back-$RANDOM}" --data-binary "${4:-}")
+    # An upload's bytes, with its move's input beside them in their own header (`$taken`), as the release after asks it.
+    [ "$2" = PUT ] && args=(-X PUT -H "Idempotency-Key: ${5:-rolls-back-$RANDOM}" -H "x-temper-input: $taken" --data-binary "${4:-}")
     curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/said" -w '%{http_code}' "${args[@]}" \
         "http://127.0.0.1:$listen$3"
     rm -f "$keys/curl.conf"
@@ -247,17 +288,29 @@ admit() { # <directory of the release's programs> <app> <file> [--stand-in-passe
     admission "$1" --bundle "$3" --store "$run/stores/${prefix}a$(printf '%32s' "$2" | tr ' ' 0)-" "${@:4}"
     grep -q '^admission: admitted ' "$work/admission" || { tail -n 20 "$work/admission" | cut -c1-300; return 1; }
 }
-# Proposes these bytes under this key, sent again under it until every node has the deploy.
+# Proposes these bytes under this key, sent again under it until every node has the deploy. A node gives no deploy's
+# answer until its wait after its start (`fence`, from its own limit) is over, as a client finds, so the asks go on
+# until then and one ask's pause (POLL_MS, the sleep between asks) after; a deploy not confirmed by that bound, nor
+# within the 120 asks a deploy had before, is not confirmed. Each says how long it took after the node's start.
+POLL_MS=500
 deploy() { # <app> <file> <key>
-    for _ in $(seq 1 120); do
+    local asks=0 at fenced=$((started + fence + POLL_MS))
+    while :; do
         printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/ann.token")" >"$keys/curl.conf"
         code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/said" -w '%{http_code}' -X POST \
             -H "Idempotency-Key: $3" --data-binary "@$2" "http://127.0.0.1:$listen/apps/$1/bundles")
         rm -f "$keys/curl.conf"
-        grep -q '"nodes_confirmed":true' "$work/said" && return 0
+        at=$(now_ms) asks=$((asks + 1))
+        if grep -q '"nodes_confirmed":true' "$work/said"; then
+            echo "serve-rolls-back: $3 confirmed $((at - started)) ms after its node started (its wait: $fence ms), at ask $asks"
+            return 0
+        fi
+        [ "$at" -ge "$fenced" ] && [ "$asks" -ge 120 ] && {
+            echo "serve-rolls-back: $3 not confirmed $((at - started)) ms after its node started (its wait: $fence ms), at ask $asks"
+            return 1
+        }
         sleep 0.5
     done
-    return 1
 }
 # Files as a bundle of files holds them: each after a line with its length in bytes and its path.
 framed() { # <path> <file> for each file
@@ -352,7 +405,12 @@ grep -q "$failed_start" "$work/before.log" &&
     wrong "the release before did not read what this release stored: $(grep -m 3 "$failed_start" "$work/before.log" | cut -c1-300 | tr '\n' ' ')"
 
 # ---- the state a log holds beside its record: the release before makes it, this one moves on it, and it must be kept ----
-part=0 kept='' forward=0
+part=0 kept='' forward=0 sent_ok='' filed_ok=''
+# An upload's move input, `{"taken":"before the rollback"}`, as a move request's JSON body in unpadded base64url.
+taken=$(printf '%s' '{"taken":"before the rollback"}' | base64 | tr '+/' '-_' | tr -d '=\n')
+# The move this release keeps each kind of state with, on a record of its own (kept.qnt's sent_record): its first
+# commit, and so its first checkpoint, under a key with a person named by subject in an input not typed User.
+dispatch='{"says":"sent by this release","to":"ear","who":{"subject":"subject-ann"}}'
 if [ "$rolled" = 1 ]; then
     # The app, admitted by the release before and deployed on its own node.
     until_done ann POST /apps '{"readable_name":"kept"}' rolls-back-kept-app || cant "the release before made no app"
@@ -426,6 +484,32 @@ if [ "$rolled" = 1 ]; then
         # Where the log starts once this release has moved on it: its moves still held, and what its history says of them.
         code=$(ask ann GET "$at/\$history")
         echo "$code, moved at $moved, held: $(grep -o '"position":[0-9]*,"action":"[a-z_]*"' "$work/said" | tr '\n' ' ')$(grep -o '"from_position":[0-9]*,"earlier":[a-z"]*' "$work/said")" >"$work/one.log"
+        # What this release keeps for a record of its own, all made by one move: a checkpoint, a key, a timer not yet
+        # due, a message's pending work and a call outside with no end yet, whose key read the store holds.
+        ear_at="/apps/$app/tdata/Heard('ear')" sent_at="/apps/$app/tdata/Sent('two')"
+        if ! until_done ann POST "$ear_at/App.listen" '{}' two-ear; then
+            wrong "this release did not make the record its own will message: $code $(head -c 300 "$work/said")"
+        elif ! until_done ann POST "$sent_at/App.dispatch" "$dispatch" two-k; then
+            wrong "this release did not take the move that keeps each kind of state: $code $(head -c 300 "$work/said")"
+        else
+            cp "$work/said" "$work/two.first"
+            [ "$(said mark "$work/two.first")" = recorded ] ||
+                wrong "this release's first answer under its own key was no first receipt: $(head -c 300 "$work/two.first")"
+            code=$(ask ann GET "$sent_at")
+            echo "serve-rolls-back: this release, at its stop, holds its own record's message $(said message) and call $(said call)"
+            sent_ok=1
+        fi
+        # And an upload carrying its move's input beside its bytes, under a key of its own.
+        filed_at="/apps/$app/tdata/Filed('f')"
+        if ! until_done ann PUT "$filed_at/\$value" 'filed bytes' fil-k; then
+            wrong "this release did not file an upload carrying its move's input: $code $(head -c 300 "$work/said")"
+        else
+            cp "$work/said" "$work/filed.first"
+            code=$(ask ann GET "$filed_at")
+            [ "$code" = 200 ] && [ "$(said taken)" = "before the rollback" ] ||
+                wrong "this release did not file the upload with its input: $code $(head -c 300 "$work/said")"
+            filed_ok=1
+        fi
         stop
         if ! serve "$old" "$work/back.log"; then
             wrong "the release before did not start again over what this release moved"
@@ -436,6 +520,13 @@ if [ "$rolled" = 1 ]; then
                 wrong "the call ended while its key read was held: $code $(head -c 300 "$work/said")"
             [ "$(said rang)" = false ] || cant "the timer rang before the release before was back"
             kept=one
+            if [ -n "$sent_ok" ]; then
+                until_done ann GET "$sent_at" ||
+                    wrong "the release before did not serve the record this release kept each kind of state on: $code $(head -c 300 "$work/said")"
+                [ "$(said rang)" = false ] || cant "the timer this release armed rang before the release before was back"
+                until_done ann GET "$at" ||
+                    wrong "the release before did not serve the record this release moved: $code $(head -c 300 "$work/said")"
+            fi
         fi
     fi
 fi
@@ -452,6 +543,46 @@ if [ -n "$kept" ]; then
         wrong "the release before did not end the call asked before the rollback: $code $(head -c 300 "$work/said")"
     [ "$(said cause)" = private_address ] ||
         wrong "the call asked before the rollback was not refused for its private address: $(head -c 300 "$work/said")"
+    # What this release kept on a record of its own, carried on by the release before: the key, its person named by
+    # subject, answered with its first receipt; the timer fired; the message ended once; and the call ended.
+    if [ -n "$sent_ok" ]; then
+        was_part=$part part=0
+        until_done ann POST "$sent_at/App.dispatch" "$dispatch" two-k
+        heard_back="$code $(head -c 300 "$work/said")"
+        [ "$code" = 200 ] && is_first_receipt "$work/two.first" "$work/said" ||
+            wrong "the release before did not answer this release's key, its person named by subject, with its first receipt: first $(head -c 300 "$work/two.first"), then $heard_back"
+        until_says "$sent_at" rang true ||
+            wrong "the release before did not fire the timer this release armed: $code $(head -c 300 "$work/said")"
+        until_says "$sent_at" message arrived ||
+            wrong "the message this release sent did not end as arrived: $code $(head -c 300 "$work/said")"
+        until_says "$sent_at" call refused ||
+            wrong "the release before did not end the call this release asked: $code $(head -c 300 "$work/said")"
+        [ "$(said cause)" = private_address ] ||
+            wrong "the call this release asked was not refused for its private address: $(head -c 300 "$work/said")"
+        code=$(ask ann GET "$ear_at")
+        [ "$code" = 200 ] && [ "$(said heard)" = 1 ] ||
+            wrong "the record this release messaged did not take its message once: $code $(head -c 300 "$work/said")"
+        [ "$part" = 1 ] ||
+            echo "serve-rolls-back: the release before carried on what this release kept: its key, timer, message and call"
+        [ "$was_part" = 0 ] || part=1
+    fi
+    # The upload this release filed with its move's input, asked again under its key: the release before answers it with
+    # its first receipt, or refuses it with a typed reason, and never takes it as another write or files it without
+    # its input.
+    if [ -n "$filed_ok" ]; then
+        code=$(ask ann PUT "$filed_at/\$value" 'filed bytes' fil-k)
+        heard_back="$code $(head -c 300 "$work/said")"
+        if [ "$code" = 200 ] && is_first_receipt "$work/filed.first" "$work/said"; then
+            echo "serve-rolls-back: the release before answered this release's upload, its input beside its bytes, with its first receipt"
+        elif [ "$code" = 422 ] && [ "$(said code)" = upload_asks_unread ]; then
+            echo "serve-rolls-back: the release before refused this release's upload, its input beside its bytes, as one it can't read: $heard_back"
+        else
+            wrong "the release before neither answered this release's upload, its input beside its bytes, with its first receipt nor refused it as one it can't read: first $(head -c 300 "$work/filed.first"), then $heard_back"
+        fi
+        code=$(ask ann GET "$filed_at")
+        [ "$code" = 200 ] && [ "$(said taken)" = "before the rollback" ] ||
+            wrong "the upload this release filed does not hold its input after the rollback: $code $(head -c 300 "$work/said")"
+    fi
     if [ "$part" = 0 ]; then
         until_done ann POST "$at/App.amend" '{"says":"moved after the rollback"}' "$kept-after" ||
             wrong "the release before did not move the record again: $code $(head -c 300 "$work/said")"

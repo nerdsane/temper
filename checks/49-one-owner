@@ -4,7 +4,7 @@
 # crate, each program and the IR's own code included; what holds next records is private to the step, as
 # the compiler's own refusals show; no two blocks of kernel code are one syntax tree; among the kernel
 # crates only the checking crate calls a skin or its parser; and the journal schema has its one store write,
-# in temper-kernel's commit and log modules, with no other call of the transaction's put or delete, as the
+# in temper-kernel's commit and log modules, and its one trim, with no other call of the transaction's put or delete, as the
 # compiler resolves each call in each kernel crate's bodies. A run that does not see each path and name these
 # rules go by, where it must be, fails.
 # covers = ["C-01"]

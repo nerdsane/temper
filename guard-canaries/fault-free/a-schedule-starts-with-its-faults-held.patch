@@ -2,7 +2,9 @@
 # start, with a fault-free.txt row for it, so its setup and everything after run with no faults ever begun. The guard
 # must still fail it: only the storm's start and the written schedules' start set up before the faults may hold a run's
 # faults (HELD_AT).
-# expect: only scenarios/suite/storm.rs start_for_the_storm, scenarios/suite/storm.rs start_set_up_before_the_faults, scenarios/suite/storm.rs start_upgraded may hold a run's faults until it begins them (decision 207): scenarios/suite/storm.rs start_held faults-held
+# The expected words leave out the guard's list of starts that may hold a run's faults (HELD_AT), which grows as a
+# review lets a start take the hold, so the canary names the rule and the start it plants, not the list.
+# expect: may hold a run's faults until it begins them (decision 207): scenarios/suite/storm.rs start_held faults-held
 diff --git a/checks/dst-guards/fault-free.txt b/checks/dst-guards/fault-free.txt
 index 965022c592..2a1d79fa2d 100644
 --- a/checks/dst-guards/fault-free.txt

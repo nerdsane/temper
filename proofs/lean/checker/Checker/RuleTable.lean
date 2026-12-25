@@ -167,6 +167,7 @@ inductive Rule where
   | existsElim
   | quantVarElimEq
   | quantMiniscopeAnd
+  | quantMiniscopeOr
   | quantUnusedVars
   | quantMergePrenex
   | dtSplit
@@ -326,6 +327,7 @@ def conclude : Rule → RuleFn
   | .existsElim => Checker.existsElim
   | .quantVarElimEq => Checker.quantVarElimEq
   | .quantMiniscopeAnd => Checker.quantMiniscopeAnd
+  | .quantMiniscopeOr => Checker.quantMiniscopeOr
   | .quantUnusedVars => Checker.quantUnusedVars
   | .quantMergePrenex => Checker.quantMergePrenex
   | .dtSplit => Checker.dtSplit
@@ -482,6 +484,7 @@ def name : Rule → String
   | .existsElim => "exists-elim"
   | .quantVarElimEq => "quant-var-elim-eq"
   | .quantMiniscopeAnd => "quant-miniscope-and"
+  | .quantMiniscopeOr => "quant-miniscope-or"
   | .quantUnusedVars => "quant-unused-vars"
   | .quantMergePrenex => "quant-merge-prenex"
   | .dtSplit => "dt_split"
@@ -640,6 +643,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .existsElim => existsElim_is_sound
   | .quantVarElimEq => quantVarElimEq_is_sound
   | .quantMiniscopeAnd => quantMiniscopeAnd_is_sound
+  | .quantMiniscopeOr => quantMiniscopeOr_is_sound
   | .quantUnusedVars => quantUnusedVars_is_sound
   | .quantMergePrenex => quantMergePrenex_is_sound
   | .dtSplit => dtSplit_is_sound

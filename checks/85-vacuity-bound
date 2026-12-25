@@ -4,12 +4,16 @@
 #   decision 153 (2)'s copy-only-input treatment for the whole app, while a bound row read whole stays unsure.
 # - An action past the assignment budget stops only that action, reporting it as vacuity not shown with its
 #   assignment count, and still shows vacuity for the other actions in its group.
+# - For a group its first search did not finish, runs a solver plans may show an action enabled, each replayed through
+#   the step, and never refuse one; with no solver, an action past the budget stays not shown and is never called dead.
 # Exit 1 means one of those did not hold, and exit 2 means this could not run.
 # covers = ["S-VERIFY-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/vacuity-bound", "checks/vacuity-and-seeds/read-inputs.qnt", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-quint", "crate:temper-step", ".cargo"]
+# reads = ["checks/vacuity-bound", "checks/vacuity-and-seeds/read-inputs.qnt", "checks/vacuity-and-seeds/dead-action.qnt", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-quint", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
+# Where the solvers are, as checks/85-vacuity-and-seeds finds them; the check compares each with the lock's row.
+solvers="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}"
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
@@ -25,4 +29,4 @@ done
 CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
 rustc --edition 2024 -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
     checks/vacuity-bound/check.rs || exit 2
-"$built/check"
+"$built/check" "$solvers"

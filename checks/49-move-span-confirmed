@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# A confirmed move's telemetry span ends at the runtime's `confirmed_ms`, not at a late `node-work` dequeue time
+# (`now_ms`), falling back to `now_ms` only when `confirmed_ms` is absent and never ending before `commit_ms`
+# (S-OBSERVE-03, S-OBSERVE-04).
+# covers = ["S-OBSERVE-03", "S-OBSERVE-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/move-span-confirmed", "crate:temper-host", "crate:temper-ir", "crate:temper-kernel", "vendor/temperd/crates/execution", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked \
+    -p temper-host -p temper-ir -p temper-kernel --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_host", "temper_ir", "temper_kernel", "temperd_execution"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "move-span-confirmed: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/move-span-confirmed/check.rs || exit 2
+"$built/check"

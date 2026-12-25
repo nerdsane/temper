@@ -1,6 +1,6 @@
 //! What holds after every step. [`Execution::validate`] checks it, so a simulator can stop
 //! a run at the first state that breaks a rule, before any audit sees the damage.
-use super::{Execution, Slot, Stage};
+use super::{Execution, Line, Slot, Stage};
 use std::collections::BTreeSet;
 
 impl Execution {
@@ -24,19 +24,29 @@ impl Execution {
             ));
         }
         let mut queued = BTreeSet::new();
-        for actor in &self.queue {
-            if !queued.insert(actor.as_str()) {
-                return Err(format!("{actor} is queued twice"));
-            }
-            if !self.actors.get(actor).is_some_and(|s| s.queued) {
-                return Err(format!("{actor} is in the queue but not marked queued"));
+        for (line, actors) in Line::ALL.into_iter().zip(&self.lines) {
+            for actor in actors {
+                if !queued.insert(actor.as_str()) {
+                    return Err(format!("{actor} is queued twice"));
+                }
+                let Some(s) = self.actors.get(actor).filter(|s| s.queued == Some(line)) else {
+                    return Err(format!("{actor} is in the {line:?} line but not marked so"));
+                };
+                // A refused message can leave a load in an earlier line than its mailbox asks for, until the line
+                // reaches it; a message never leaves its load waiting in a later one.
+                let asks = Line::of(&s.mailbox);
+                if asks < line {
+                    return Err(format!(
+                        "{actor} waits in the {line:?} line, and its mailbox asks for {asks:?}"
+                    ));
+                }
             }
         }
         if let Some(work) = self.owners.keys().find(|w| **w >= self.next_work) {
             return Err(format!("work {work} is ahead of the work counter"));
         }
         for (actor, s) in &self.actors {
-            if s.queued && !queued.contains(actor.as_str()) {
+            if s.queued.is_some() && !queued.contains(actor.as_str()) {
                 return Err(format!("{actor} is marked queued but not in the queue"));
             }
             self.validate_slot(actor, s)
@@ -46,10 +56,10 @@ impl Execution {
     }
 
     fn validate_slot(&self, actor: &str, s: &Slot) -> Result<(), String> {
-        if s.room_since_ms.is_some() && !s.queued {
+        if s.room_since_ms.is_some() && s.queued.is_none() {
             return Err("waits for room without being queued".into());
         }
-        if s.queued && s.stage != Stage::Waiting {
+        if s.queued.is_some() && s.stage != Stage::Waiting {
             return Err("queued after its load began".into());
         }
         let unloaded = matches!(s.stage, Stage::Waiting | Stage::Claiming);
@@ -61,11 +71,6 @@ impl Execution {
         }
         if s.run.is_some() && s.stage != Stage::Ready {
             return Err("a handler runs outside Ready".into());
-        }
-        if s.cap_wait_until_ms.is_some()
-            && (s.run.is_some() || self.caps.own_from(actor) != s.cap_wait_until_ms)
-        {
-            return Err("a wait at the size cap with a run or without its mark".into());
         }
         if s.building.is_some() && !matches!(s.stage, Stage::Building | Stage::Rebuilding) {
             return Err("a hook runs outside a build".into());

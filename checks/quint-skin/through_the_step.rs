@@ -86,11 +86,23 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures).join("shop");
     let read = |name: &str| fs::read_to_string(dir.join(name));
-    let (Ok(spec), Ok(score), Ok(charge)) = (read("shop.qnt"), read("score.rs"), read("charge.rs")) else {
+    let (Ok(spec), Ok(score), Ok(charge), Ok(paid_verify)) =
+        (read("shop.qnt"), read("score.rs"), read("charge.rs"), read("paid_verify.rs"))
+    else {
         eprintln!("quint-skin: the whole-form fixture is not there");
         return ExitCode::from(2);
     };
-    let loaded = |text: &str| load(&[file("shop.qnt", text), file("score.rs", &score), file("charge.rs", &charge)], &CEILINGS);
+    let loaded = |text: &str| {
+        load(
+            &[
+                file("shop.qnt", text),
+                file("score.rs", &score),
+                file("charge.rs", &charge),
+                file("paid_verify.rs", &paid_verify),
+            ],
+            &CEILINGS,
+        )
+    };
     let table = match loaded(&spec) {
         Ok(admitted) => TransitionTable::new(admitted.ir),
         Err(refusal) => {

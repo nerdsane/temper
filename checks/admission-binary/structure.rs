@@ -37,20 +37,16 @@ use reading::json::Json;
 use reading::{Result, finish, toml, workspace};
 
 const ADMISSION: &str = "temper-admission";
+const SOLVERS: &str = "temper-solvers";
 const SERVE: &str = "temper-serve";
 const IO: &str = "temper-io";
 const IR: &str = "temper-ir";
-/// The seed program, which the lock pins by admission's own source tree and not by a sha256 (decision 122).
-const SEEDS: &str = "temper-seeds";
-/// The mark a release's stamp opens with, and the room after it, as `checks/release-integrity/release.rs` writes it.
-const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
-const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
 /// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
 /// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
 /// which gives the same answer whatever the threads do (Sesh, decision 143, item 3), and the telemetry sink, which takes
 /// values in and gives nothing back (Rita via hub 26 Nov 9:31 PM ET: full observability; see `TELEMETRY_MAY_NAME`).
-const ADMISSION_MAY_NAME: [&str; 14] = [
+const ADMISSION_MAY_NAME: [&str; 15] = [
     "arguments",
     "at_once",
     "find_on_path",
@@ -66,14 +62,28 @@ const ADMISSION_MAY_NAME: [&str; 14] = [
     "write_text",
     "Finished",
     "IoFailure",
+    // Per-invocation isolated scratch directory under `--store` so concurrent admissions cannot poison `Kept`.
+    "ScratchDir",
 ];
-/// How admission reads a whole file, and what alone may call it: the program's `run`, for the bundle it was told of and
-/// the stand-in reviewer's list if its command line names one (decision 143, item 10), and the library's
-/// `tool_lock::compare`, once, for a tool the lock pins. Any other read is a settings file, whatever path it was handed,
-/// and a setting is what admission must not have.
+/// How admission and its shared solver crate read a whole file, and what alone may call it: the program's `run`, for
+/// the bundle it was told of and the stand-in reviewer's list if its command line names one (decision 143, item 10),
+/// `temper-solvers`'s `tool_lock::compare` (pinned tool), and `temper-admission`'s six exact call sites:
+/// `store::journaled`, `store::artefact_whole`, and `store::source_whole` (reusing a verdict, artefact, and
+/// `source.bundle` already journaled under `--store`), `modules::read_kept` (reusing kept Verus/rustc answers under
+/// `--store`), and `modules::build_given` (reading back the private wasm `rustc` just built to cache it), and
+/// `store::read_kept_proof` (reusing a proof kept under `--store`, which the small checker checks again). Any other
+/// read is a settings file, whatever path it was handed, and a setting is what admission must not have.
 const READS_A_FILE: &str = "temper_io::read_bytes";
-const PROGRAM_READS_IN: &str = "run";
-const LIBRARY_READS_IN: &str = "tool_lock::compare";
+const PROGRAM_READS_IN: [(&str, usize); 1] = [("run", 2)];
+const SOLVERS_READS_IN: [(&str, usize); 1] = [("tool_lock::compare", 1)];
+const LIBRARY_READS_IN: [(&str, usize); 6] = [
+    ("store::journaled", 1),
+    ("store::artefact_whole", 1),
+    ("store::source_whole", 1),
+    ("modules::read_kept", 1),
+    ("modules::build_given", 1),
+    ("store::read_kept_proof", 1),
+];
 /// How admission runs a program, and the lock, whose literals name each tool it may be. A run hands it the field
 /// of `tools` named for its tool, so what runs is a path the lock can be compared with. Anything else, a name
 /// the search path finds or a path from elsewhere, is a tool nothing compared, and a verdict would rest on it.
@@ -113,7 +123,7 @@ const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::
 /// are and a scope for threads on them. Sesh's yes was to let admission use more than one core, and these two are how
 /// `at_once` does it; its answer is the same whatever their number (decision 143, item 3).
 const AT_ONCE_MAY_NAME: [&str; 2] = ["std::thread::functions::available_parallelism", "std::thread::scoped::scope"];
-const MACHINE_ALLOWED: [&str; 14] = [
+const MACHINE_ALLOWED: [&str; 18] = [
     "std::env",
     "std::env::Args",
     "std::env::args",
@@ -121,11 +131,16 @@ const MACHINE_ALLOWED: [&str; 14] = [
     "std::env::var_os",
     "std::fs",
     "std::fs::File",
+    // Exclusive temp files in `write_durably` (`create_new(true)` + unlink on error) and per-invocation `ScratchDir`.
+    "std::fs::OpenOptions",
     // Following a link on the search path to the file it names, so what sits beside a tool is what sits beside that
     // build (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
     "std::fs::canonicalize",
+    "std::fs::create_dir",
     "std::fs::create_dir_all",
     "std::fs::read",
+    "std::fs::remove_dir_all",
+    "std::fs::remove_file",
     "std::fs::rename",
     "std::fs::write",
     "std::thread",
@@ -177,8 +192,10 @@ const THE_PATH: &str = "\"PATH\"";
 /// sources the stand-in reviewer passes, by their hashes (Sesh, decision 143, item 10: "all yes"), with no default.
 const FLAGS: [&str; 3] = ["--bundle", "--store", "--stand-in-passes"];
 /// Crates the serving binary must not link, beside the `no-serve` group in `checks/crates.txt`: admission
-/// itself, the verifier, and the skin only the verifier's loader calls.
-const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "temper-quint-parser"];
+/// itself and the verifier/explorer/proof checker (`temper-check`). Serving loads admitted `source.bundle` files
+/// through the pure `no_std` loader (`temper-load` -> `temper-quint` -> `temper-quint-parser`) with zero solvers,
+/// Verus, or module compiler (C-15, S-IR-01).
+const NOT_IN_SERVE: [&str; 2] = [ADMISSION, "temper-check"];
 /// What the serving binary will be built from, which it does not yet exist to be read for itself.
 const SERVE_BUILT_FROM: [&str; 2] = ["temper-kernel", "temper-host"];
 /// The crate that decides what a serving node loads.
@@ -412,21 +429,25 @@ fn runs_beside_the_one(who: &str, dump: &Dump) -> Vec<String> {
         .collect()
 }
 
-/// What in this code reads a file, past the reads the one function that may makes. An import reads nothing.
-fn reads_elsewhere(who: &str, dump: &Dump, (only_in, may_read): (&str, usize)) -> Vec<String> {
+/// What in this code reads a file, past the exact reads the allowed functions may make. An import reads nothing.
+fn reads_elsewhere(who: &str, dump: &Dump, allowed: &[(&str, usize)]) -> Vec<String> {
     let reading = dump.names.iter().filter(|(_, names)| names.contains(READS_A_FILE));
+    let allowed_names: Vec<&str> = allowed.iter().map(|(name, _)| *name).collect();
     let elsewhere = reading.map(|(owner, _)| owner).filter(|owner| {
         let last = owner.rsplit("::").next().unwrap_or(owner);
-        owner.as_str() != only_in && !last.starts_with("{use#")
+        !allowed_names.contains(&owner.as_str()) && !last.starts_with("{use#")
     });
+    let names_list = allowed_names.join(", ");
     let mut broken: Vec<String> = elsewhere
-        .map(|owner| format!("{who} reads a file in {owner}, and only {only_in} may, for what it was told of"))
+        .map(|owner| format!("{who} reads a file in {owner}, and only {names_list} may, for what it was told of"))
         .collect();
-    let reads = dump.mentions_of(only_in, READS_A_FILE);
-    if reads != may_read {
-        broken.push(format!(
-            "{who} names the file read {reads} times in {only_in}, which may read {may_read}"
-        ));
+    for &(only_in, may_read) in allowed {
+        let reads = dump.mentions_of(only_in, READS_A_FILE);
+        if reads != may_read {
+            broken.push(format!(
+                "{who} names the file read {reads} times in {only_in}, which may read {may_read}"
+            ));
+        }
     }
     broken
 }
@@ -625,21 +646,30 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     let core = core_crates(&root)?;
     let mut broken = Vec::new();
 
-    // A crate past the core and the I/O crate is code this reads none of.
+    // A crate past the core, the shared solver crate, and the I/O crate is code this reads none of.
     for linked in graph.links(ADMISSION) {
+        if !core.contains(&linked) && linked != IO && linked != SOLVERS {
+            broken.push(format!(
+                "admission links {linked}, past the core, the solver crate and the I/O crate, whose reach this can't read"
+            ));
+        }
+    }
+    for linked in graph.links(SOLVERS) {
         if !core.contains(&linked) && linked != IO {
             broken.push(format!(
-                "admission links {linked}, past the core and the I/O crate, whose reach this can't read"
+                "temper-solvers links {linked}, past the core and the I/O crate, whose reach this can't read"
             ));
         }
     }
     let library = dump(&root, built, ADMISSION, &["--lib"])?;
+    let solvers_lib = dump(&root, built, SOLVERS, &["--lib"])?;
     let program = dump(&root, built, ADMISSION, &["--bin", ADMISSION])?;
-    let locked = library.literals.get(THE_LOCK).cloned().unwrap_or_default();
-    let targets = [
-        ("admission's library", &library, (LIBRARY_READS_IN, 1)),
+    let locked = solvers_lib.literals.get(THE_LOCK).cloned().unwrap_or_default();
+    let targets: [(&str, &Dump, &[(&str, usize)]); 3] = [
+        ("admission's library", &library, &LIBRARY_READS_IN),
+        ("solvers' library", &solvers_lib, &SOLVERS_READS_IN),
         // The bundle, and the stand-in's list when one is named (decision 143, item 10).
-        ("admission's program", &program, (PROGRAM_READS_IN, 2)),
+        ("admission's program", &program, &PROGRAM_READS_IN),
     ];
     for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
@@ -654,14 +684,17 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     if io_names(&library).contains("arguments") {
         broken.push("admission's library reads the arguments, so a run could be told more than its program says".to_string());
     }
+    if io_names(&solvers_lib).contains("arguments") {
+        broken.push("solvers' library reads the arguments, so a run could be told more than its program says".to_string());
+    }
     // A solver's work limit is a piece of a format string, so finding none means this read no such pieces.
-    if !library.all_literals().any(|literal| literal.contains("rlimit")) {
-        let why = "admission's library holds no solver work limit, so this read the wrong thing".to_string();
+    if !solvers_lib.all_literals().any(|literal| literal.contains("rlimit")) {
+        let why = "solvers' library holds no solver work limit, so this read the wrong thing".to_string();
         return could_not_finish("admission-no-modes", broken, why);
     }
     // The solvers are run from this library, and the lock pins them, so finding neither means this read neither.
-    if library.tool_runs.is_empty() || !locked.contains("\"cvc5\"") {
-        let why = "admission's library runs no tool, or its lock pins no cvc5, so this read the wrong thing".to_string();
+    if solvers_lib.tool_runs.is_empty() || !locked.contains("\"cvc5\"") {
+        let why = "solvers' library runs no tool, or its lock pins no cvc5, so this read the wrong thing".to_string();
         return could_not_finish("admission-no-modes", broken, why);
     }
     let flags: BTreeSet<&str> = program
@@ -802,7 +835,7 @@ fn linter_findings(root: &Path, built: &Path) -> Result<Vec<String>> {
     let library_path = format!("{sysroot}/lib:{}", env::var("LD_LIBRARY_PATH").unwrap_or_default());
     let out = Command::new("cargo")
         .args(["check", "--quiet", "--locked", "--all-targets", "--all-features"])
-        .args(["--message-format=json", "--config", FORCED, "-p", ADMISSION])
+        .args(["--message-format=json", "--config", FORCED, "-p", ADMISSION, "-p", SOLVERS])
         .env("RUSTUP_TOOLCHAIN", &channel)
         .env("RUSTC", &rustc)
         .env("RUSTC_WORKSPACE_WRAPPER", built.join("driver/debug").join(DRIVER))
@@ -815,16 +848,21 @@ fn linter_findings(root: &Path, built: &Path) -> Result<Vec<String>> {
         .map_err(|e| format!("cargo check: {e}"))?;
     let mut broken = BTreeSet::new();
     let mut read_admission = false;
+    let mut read_solvers = false;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(message) = Json::parse(line) else { continue };
-        if message.get("target").get("name").str() == Some("temper_admission") {
-            read_admission = true;
+        match message.get("target").get("name").str() {
+            Some("temper_admission") => read_admission = true,
+            Some("temper_solvers") => read_solvers = true,
+            _ => {}
         }
         let message = message.get("message");
         let lint = message.get("code").get("code").str().unwrap_or_default();
         let span = message.get("spans").arr().first();
         let file = span.and_then(|span| span.get("file_name").str()).unwrap_or_default();
-        if lint.starts_with("nondeterministic_") && file.starts_with("crates/temper-admission/") {
+        if lint.starts_with("nondeterministic_")
+            && (file.starts_with("crates/temper-admission/") || file.starts_with("crates/temper-solvers/"))
+        {
             let text = message.get("message").str().unwrap_or_default();
             broken.insert(format!("{file}: {lint}: {text}"));
         }
@@ -835,6 +873,9 @@ fn linter_findings(root: &Path, built: &Path) -> Result<Vec<String>> {
     }
     if !read_admission {
         return Err("the linter did not read the admission crate".to_string());
+    }
+    if !read_solvers {
+        return Err("the linter did not read the solvers crate".to_string());
     }
     Ok(broken.into_iter().collect())
 }
@@ -858,14 +899,6 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
         "building the programs",
-    )?;
-    // The seed program admission runs as one of its tools, built from this tree with it (S-VERIFY-10).
-    succeed(
-        Command::new("cargo")
-            .args(["build", "-q", "--locked", "-p", "temper-sim", "--bin", SEEDS])
-            .env("CARGO_TARGET_DIR", &target)
-            .current_dir(root),
-        "building the seed program",
     )?;
     let mut fixtures = Command::new("rustc");
     fixtures
@@ -986,23 +1019,6 @@ fn another_build(from: Option<&Path>, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The seed program as a release from another source tree would stamp it: built from this tree, and no build admission
-/// may run, since admission here was built from this tree and stamped by nothing.
-fn another_source(from: &Path, to: &Path) -> Result<()> {
-    let mut bytes = fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
-    let blank = [STAMP_MARK, &[b' '; STAMP_ROOM]].concat();
-    let at = bytes
-        .windows(blank.len())
-        .position(|window| window == blank.as_slice())
-        .ok_or(format!("{} holds no blank stamp", from.display()))?;
-    let words = format!("{} {} {}", "1".repeat(40), "2".repeat(40), "3".repeat(64));
-    let start = at + STAMP_MARK.len();
-    bytes[start..start + STAMP_ROOM].copy_from_slice(words.as_bytes());
-    fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
-    succeed(Command::new("chmod").arg("755").arg(to), "chmod")?;
-    Ok(())
-}
-
 /// Links each tool into a directory, and gives the search path that finds them: that directory, and then the one the
 /// pinned Verus is in, since admission runs Verus's driver and its solver from beside the Verus it finds (decision 120),
 /// and Verus's z3 is pinned apart from the solver's, so the two can't share one directory.
@@ -1080,24 +1096,19 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("admission journaled something from a run its tools should have stopped".to_string());
     }
 
-    let Some(mut tools) = pinned_tools() else {
+    let Some(tools) = pinned_tools() else {
         if broken.is_empty() {
             return Err("the pinned tools are not on this machine, so the runs that need them could not run".to_string());
         }
         return Ok(broken);
     };
-    tools.push((SEEDS, debug.join(SEEDS)));
 
     // The pinned tools, with one replaced by another build of itself.
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();
         let search = link_tools(&others, &swapped)?;
-        if *replaced == SEEDS {
-            another_source(real, &swapped.join(replaced))?;
-        } else {
-            another_build(Some(real), &swapped.join(replaced))?;
-        }
+        another_build(Some(real), &swapped.join(replaced))?;
         let run = admission(&program, &told_right, &search, &[], &work)?;
         if !run.stopped_naming(replaced) {
             broken.push(format!(
@@ -1118,10 +1129,28 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         return Err(format!("admission would not run with what this machine holds: {}", run.said.trim()));
     }
     let written = files_under(Path::new(&store))?;
-    let [(key, first)] = written.as_slice() else {
-        broken.push(format!("one run journaled {} records", written.len()));
+    let verdicts: Vec<&(String, Vec<u8>)> = written.iter().filter(|(path, _)| path.ends_with(".verdict")).collect();
+    let [(key, first)] = verdicts.as_slice() else {
+        broken.push(format!("one run journaled {} verdict records", verdicts.len()));
         return Ok(broken);
     };
+    let expected_source = format!("{}/source.bundle", key.split('/').next().unwrap_or_default());
+    let non_verdicts: Vec<&str> = written
+        .iter()
+        .filter(|(path, _)| !path.ends_with(".verdict"))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    if run.succeeded {
+        if non_verdicts != [expected_source.as_str()] {
+            broken.push(format!(
+                "admitting run wrote unexpected non-verdict files {non_verdicts:?}, expected [{expected_source}]"
+            ));
+        }
+    } else if !non_verdicts.is_empty() {
+        broken.push(format!(
+            "refusing run wrote non-verdict files {non_verdicts:?}"
+        ));
+    }
 
     // It journals under the bundle's hash and this release's versions, the key a serving node looks under.
     let told = succeed(
@@ -1174,8 +1203,8 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     let told = ["--bundle", moved.as_str(), "--store", other_store.as_str()];
     let again = admission(&program, &told, &pinned_elsewhere, &variables, &elsewhere)?;
     let same_as_first = |again: &Run, store: &str| -> Result<bool> {
-        let written = files_under(Path::new(store))?;
-        Ok(again.succeeded == run.succeeded && written.as_slice() == [(key.clone(), first.clone())])
+        let again_written = files_under(Path::new(store))?;
+        Ok(again.succeeded == run.succeeded && again_written == written)
     };
     if !same_as_first(&again, &other_store)? {
         broken.push(format!(
@@ -1534,10 +1563,9 @@ fn one_trace(built: &Path) -> Result<Vec<String>> {
     let root = workspace()?.root;
     let debug = build_programs(&root, built)?;
     let program = debug.join(ADMISSION);
-    let Some(mut tools) = pinned_tools() else {
+    let Some(tools) = pinned_tools() else {
         return Err("the pinned tools are not on this machine, so admission could not run".to_string());
     };
-    tools.push((SEEDS, debug.join(SEEDS)));
     let work = new_dir(built.join("one-trace"))?;
     let bundle = work.join("bundle.qnt");
     succeed(

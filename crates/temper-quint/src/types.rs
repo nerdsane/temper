@@ -1,10 +1,10 @@
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Below, DepthLeft};
+use temper_ir::limits::{Below, DepthLeft, RECURSION};
 
 use crate::refusal::{Reason, TypeWord};
 
@@ -47,13 +47,13 @@ pub enum Ty {
     Var(usize),
     Named(String),
     Constant(String),
-    Set(Box<Ty>),
-    List(Box<Ty>),
-    Map(Box<Ty>, Box<Ty>),
-    Tuple(Vec<Ty>),
-    Record(Row),
-    Sum(Row),
-    Oper(Vec<Ty>, Box<Ty>),
+    Set(Arc<Ty>),
+    List(Arc<Ty>),
+    Map(Arc<Ty>, Arc<Ty>),
+    Tuple(Arc<Vec<Ty>>),
+    Record(Arc<Row>),
+    Sum(Arc<Row>),
+    Oper(Arc<Vec<Ty>>, Arc<Ty>),
     Nominal(Nominal, Option<String>),
 }
 
@@ -68,6 +68,8 @@ pub enum Tail {
 pub struct Row {
     pub fields: BTreeMap<String, Ty>,
     pub tail: Tail,
+    pub has_var: bool,
+    pub has_named: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +87,24 @@ pub struct Unifier {
 /*@ } @*/
 
 impl Row {
-    pub fn closed(fields: BTreeMap<String, Ty>) -> Self {
+    pub fn of(fields: BTreeMap<String, Ty>, tail: Tail) -> Self {
+        let mut has_var = matches!(tail, Tail::Var(_));
+        let mut has_named = matches!(tail, Tail::Named(_));
+        for ty in fields.values() {
+            let (v, n) = ty_flags(ty, DepthLeft::of(RECURSION));
+            has_var = has_var || v;
+            has_named = has_named || n;
+        }
         Self {
             fields,
-            tail: Tail::Closed,
+            tail,
+            has_var,
+            has_named,
         }
+    }
+
+    pub fn closed(fields: BTreeMap<String, Ty>) -> Self {
+        Self::of(fields, Tail::Closed)
     }
 }
 
@@ -145,6 +160,49 @@ fn word_of(ty: &Ty) -> TypeWord {
 
 fn copied<T: Clone>(one: &T) -> T {
     one.clone()
+}
+
+fn ty_flags(ty: &Ty, depth: DepthLeft) -> (bool, bool)
+/*@ decreases depth.levels(), @*/ {
+    /*@ let ghost levels = depth.levels(); @*/
+    let Ok(below) = depth.deeper() else {
+        return (true, true);
+    };
+    match ty {
+        Ty::Var(_) => (true, false),
+        Ty::Named(_) => (false, true),
+        Ty::Int | Ty::Bool | Ty::Str | Ty::Constant(_) | Ty::Nominal(..) => (false, false),
+        Ty::Set(item) | Ty::List(item) => ty_flags(item, below.child()),
+        Ty::Map(key, value) => {
+            let (kv, kn) = ty_flags(key, below.child());
+            let (vv, vn) = ty_flags(value, below.child());
+            (kv || vv, kn || vn)
+        }
+        Ty::Tuple(items) => {
+            let mut has_var = false;
+            let mut has_named = false;
+            for item in items.iter()
+            /*@ invariant below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
+                let (v, n) = ty_flags(item, below.child());
+                has_var = has_var || v;
+                has_named = has_named || n;
+            }
+            (has_var, has_named)
+        }
+        Ty::Record(row) | Ty::Sum(row) => (row.has_var, row.has_named),
+        Ty::Oper(arguments, result) => {
+            let (mut has_var, mut has_named) = ty_flags(result, below.child());
+            for argument in arguments.iter()
+            /*@ invariant below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
+                let (v, n) = ty_flags(argument, below.child());
+                has_var = has_var || v;
+                has_named = has_named || n;
+            }
+            (has_var, has_named)
+        }
+    }
 }
 
 fn no_variable_joins(one_tail: &Tail, two_tail: &Tail, nothing_only_one: bool) -> Result<(), Clash> {
@@ -345,6 +403,17 @@ impl Unifier {
             }
             flat.tail = copied(&bound.tail);
         }
+        let mut has_var = matches!(flat.tail, Tail::Var(_));
+        let mut has_named = matches!(flat.tail, Tail::Named(_));
+        for ty in flat.fields.values()
+        /*@ invariant labels_are_lawful(), @*/
+        {
+            let (v, n) = ty_flags(ty, DepthLeft::of(RECURSION));
+            has_var = has_var || v;
+            has_named = has_named || n;
+        }
+        flat.has_var = has_var;
+        flat.has_named = has_named;
         flat
     }
 
@@ -362,8 +431,25 @@ impl Unifier {
             Ok(below) => below,
             Err(reached) => return Err(Clash::Limit(reached)),
         };
-        let ty = self.shallow(ty);
-        Ok(match &ty {
+        /*@ let ghost rank = choose|rank: Seq<nat>| ranked(self.types@, rank); @*/
+        let mut current = ty;
+        while let Ty::Var(other) = current
+        /*@
+            invariant
+                ranked(self.types@, rank),
+            decreases
+                height(self.types@, rank, *current),
+        @*/
+        {
+            match self.types.get(*other) {
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *other as int)); } @*/
+                    current = bound;
+                }
+                Some(None) | None => break,
+            }
+        }
+        Ok(match current {
             Ty::Var(other) => *other == variable,
             Ty::Int | Ty::Bool | Ty::Str | Ty::Named(_) | Ty::Constant(_) | Ty::Nominal(..) => false,
             Ty::Set(item) | Ty::List(item) => self.occurs(variable, item, below.child())?,
@@ -401,7 +487,22 @@ impl Unifier {
     decreases
         below.levels(), 2nat,
     @*/ {
-        let flat = self.flat_row(row);
+        if !row.has_var {
+            return Ok(false);
+        }
+        let tail_bound = if let Tail::Var(tail) = row.tail {
+            match self.tails.get(tail) {
+                Some(Some(_)) => true,
+                Some(None) | None => false,
+            }
+        } else {
+            false
+        };
+        let owned = if tail_bound { Some(self.flat_row(row)) } else { None };
+        let flat = match &owned {
+            Some(flat) => flat,
+            None => row,
+        };
         for field in flat.fields.values()
         /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), @*/
         {
@@ -428,23 +529,97 @@ impl Unifier {
             Ok(below) => below,
             Err(reached) => return Err(Clash::Limit(reached)),
         };
-        let (one, two) = (self.shallow(one), self.shallow(two));
-        match (&one, &two) {
-            (Ty::Var(first), Ty::Var(second)) if first == second => Ok(()),
+        /*@ let ghost rank = choose|rank: Seq<nat>| ranked(self.types@, rank); @*/
+        let mut one_ref = one;
+        let mut one_from_self = false;
+        while let Ty::Var(variable) = one_ref
+        /*@
+            invariant
+                ranked(self.types@, rank),
+            ensures
+                !(*one_ref matches Ty::Var(at) && self.binds(at)),
+            decreases
+                height(self.types@, rank, *one_ref),
+        @*/
+        {
+            match self.types.get(*variable) {
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
+                    one_ref = bound;
+                    one_from_self = true;
+                }
+                Some(None) | None => break,
+            }
+        }
+        let mut two_ref = two;
+        let mut two_from_self = false;
+        while let Ty::Var(variable) = two_ref
+        /*@
+            invariant
+                ranked(self.types@, rank),
+            ensures
+                !(*two_ref matches Ty::Var(at) && self.binds(at)),
+            decreases
+                height(self.types@, rank, *two_ref),
+        @*/
+        {
+            match self.types.get(*variable) {
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
+                    two_ref = bound;
+                    two_from_self = true;
+                }
+                Some(None) | None => break,
+            }
+        }
+        match (one_ref, two_ref) {
+            (Ty::Var(first), Ty::Var(second)) if first == second => return Ok(()),
             (Ty::Var(variable), other) | (other, Ty::Var(variable)) => {
-                if self.occurs(*variable, other, below.child())? {
+                let variable = *variable;
+                if self.occurs(variable, other, below.child())? {
                     return Err(Clash::Reason(Reason::InfiniteType));
                 }
+                let bound_ty = same_type(other);
                 /*@ let ghost before = self.types@; @*/
-                if let Some(bound) = self.types.get_mut(*variable) {
-                    *bound = Some(same_type(other));
-                    /*@ proof { binding_keeps_a_rank(before, *variable as int, *other); } @*/
+                if let Some(bound) = self.types.get_mut(variable) {
+                    *bound = Some(same_type(&bound_ty));
+                    /*@
+                    proof {
+                        binding_keeps_a_rank(before, variable as int, bound_ty);
+                        assert(self.types@ =~= before.update(variable as int, Some(bound_ty)));
+                        assert(self.well());
+                    }
+                    @*/
+                } else {
+                    /*@ proof { assert(ranked(self.types@, rank)); } @*/
                 }
-                Ok(())
+                return Ok(());
             }
-            (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Str, Ty::Str) => Ok(()),
-            (Ty::Named(first), Ty::Named(second)) if first == second => Ok(()),
-            (Ty::Constant(first), Ty::Constant(second)) if first == second => Ok(()),
+            (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Str, Ty::Str) => return Ok(()),
+            (Ty::Named(first), Ty::Named(second)) if first == second => return Ok(()),
+            (Ty::Constant(first), Ty::Constant(second)) if first == second => return Ok(()),
+            (Ty::Nominal(first, said_one), Ty::Nominal(second, said_two))
+                if first == second && (said_one.is_none() || said_two.is_none() || said_one == said_two) =>
+            {
+                return Ok(());
+            }
+            (Ty::Nominal(Nominal::Id, _), Ty::Int) | (Ty::Int, Ty::Nominal(Nominal::Id, _)) => {
+                return Err(Clash::Reason(Reason::OrderingOrArithmeticOnAnId));
+            }
+            (Ty::Named(_), _) | (_, Ty::Named(_)) => return Err(Clash::Reason(Reason::AnnotationTooGeneral)),
+            _ => {}
+        }
+        let one_owned = if one_from_self { Some(same_type(one_ref)) } else { None };
+        let two_owned = if two_from_self { Some(same_type(two_ref)) } else { None };
+        let one = match &one_owned {
+            Some(ty) => ty,
+            None => one,
+        };
+        let two = match &two_owned {
+            Some(ty) => ty,
+            None => two,
+        };
+        match (one, two) {
             (Ty::Set(first), Ty::Set(second)) | (Ty::List(first), Ty::List(second)) => {
                 self.unify(first, second, below.child())
             }
@@ -484,18 +659,9 @@ impl Unifier {
             (Ty::Record(first), Ty::Record(second)) | (Ty::Sum(first), Ty::Sum(second)) => {
                 self.unify_rows(first, second, below.child())
             }
-            (Ty::Nominal(first, said_one), Ty::Nominal(second, said_two))
-                if first == second && (said_one.is_none() || said_two.is_none() || said_one == said_two) =>
-            {
-                Ok(())
-            }
-            (Ty::Nominal(Nominal::Id, _), Ty::Int) | (Ty::Int, Ty::Nominal(Nominal::Id, _)) => {
-                Err(Clash::Reason(Reason::OrderingOrArithmeticOnAnId))
-            }
-            (Ty::Named(_), _) | (_, Ty::Named(_)) => Err(Clash::Reason(Reason::AnnotationTooGeneral)),
             _ => Err(Clash::Reason(Reason::TypeMismatch {
-                expected: word_of(&one),
-                found: word_of(&two),
+                expected: word_of(one),
+                found: word_of(two),
             })),
         }
     }
@@ -516,7 +682,32 @@ impl Unifier {
             Ok(below) => below,
             Err(reached) => return Err(Clash::Limit(reached)),
         };
-        let (one, two) = (self.flat_row(one), self.flat_row(two));
+        let one_bound = if let Tail::Var(tail) = one.tail {
+            match self.tails.get(tail) {
+                Some(Some(_)) => true,
+                Some(None) | None => false,
+            }
+        } else {
+            false
+        };
+        let two_bound = if let Tail::Var(tail) = two.tail {
+            match self.tails.get(tail) {
+                Some(Some(_)) => true,
+                Some(None) | None => false,
+            }
+        } else {
+            false
+        };
+        let one_owned = if one_bound { Some(self.flat_row(one)) } else { None };
+        let two_owned = if two_bound { Some(self.flat_row(two)) } else { None };
+        let one = match &one_owned {
+            Some(flat) => flat,
+            None => one,
+        };
+        let two = match &two_owned {
+            Some(flat) => flat,
+            None => two,
+        };
         let mut shared_labels = Vec::new();
         let mut only_one = BTreeMap::new();
         for (label, ty) in one.fields.iter()
@@ -538,16 +729,17 @@ impl Unifier {
             self.unify(ty, other, below.child())?;
         }
         let mut only_two = BTreeMap::new();
-        for (label, ty) in two.fields.iter()
-        /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
-        {
-            if !one.fields.contains_key(label) {
-                only_two.insert(label.clone(), copied(ty));
+        if !only_one.is_empty() || one.fields.len() != two.fields.len() {
+            for (label, ty) in two.fields.iter()
+            /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
+                if !one.fields.contains_key(label) {
+                    only_two.insert(label.clone(), copied(ty));
+                }
             }
         }
-        let (one_tail, two_tail) = (one.tail, two.tail);
         /*@ let ghost before = self.types@; @*/
-        let joined = self.join_tails(&one_tail, &two_tail, only_one, only_two);
+        let joined = self.join_tails(&one.tail, &two.tail, only_one, only_two);
         /*@
         proof {
             let rank = choose|rank: Seq<nat>| ranked(before, rank);
@@ -602,6 +794,8 @@ impl Unifier {
             Row {
                 fields: only_two,
                 tail: copied(&shared),
+                has_var: true,
+                has_named: true,
             },
         );
         self.bind_tail(
@@ -609,6 +803,8 @@ impl Unifier {
             Row {
                 fields: only_one,
                 tail: shared,
+                has_var: true,
+                has_named: true,
             },
         );
         Ok(())
@@ -633,6 +829,8 @@ impl Unifier {
             Row {
                 fields: only_other,
                 tail: copied(other),
+                has_var: true,
+                has_named: true,
             },
         );
         Ok(())
@@ -660,14 +858,33 @@ impl Unifier {
     @*/ {
         /*@ let ghost levels = depth.levels(); @*/
         let below = depth.deeper()?;
-        let ty = self.shallow(ty);
-        Ok(match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Named(_) | Ty::Constant(_) | Ty::Nominal(..) => ty,
-            Ty::Set(item) => Ty::Set(Box::new(self.resolve(&item, below.child())?)),
-            Ty::List(item) => Ty::List(Box::new(self.resolve(&item, below.child())?)),
+        /*@ let ghost rank = choose|rank: Seq<nat>| ranked(self.types@, rank); @*/
+        let mut current = ty;
+        while let Ty::Var(variable) = current
+        /*@
+            invariant
+                ranked(self.types@, rank),
+            decreases
+                height(self.types@, rank, *current),
+        @*/
+        {
+            match self.types.get(*variable) {
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
+                    current = bound;
+                }
+                Some(None) | None => break,
+            }
+        }
+        Ok(match current {
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Named(_) | Ty::Constant(_) | Ty::Nominal(..) => {
+                same_type(current)
+            }
+            Ty::Set(item) => Ty::Set(Arc::new(self.resolve(item, below.child())?)),
+            Ty::List(item) => Ty::List(Arc::new(self.resolve(item, below.child())?)),
             Ty::Map(key, value) => Ty::Map(
-                Box::new(self.resolve(&key, below.child())?),
-                Box::new(self.resolve(&value, below.child())?),
+                Arc::new(self.resolve(key, below.child())?),
+                Arc::new(self.resolve(value, below.child())?),
             ),
             Ty::Tuple(items) => {
                 let mut resolved = Vec::new();
@@ -676,10 +893,10 @@ impl Unifier {
                 {
                     resolved.push(self.resolve(item, below.child())?);
                 }
-                Ty::Tuple(resolved)
+                Ty::Tuple(Arc::new(resolved))
             }
-            Ty::Record(row) => Ty::Record(self.resolve_row(&row, below.child())?),
-            Ty::Sum(row) => Ty::Sum(self.resolve_row(&row, below.child())?),
+            Ty::Record(row) => Ty::Record(self.resolve_row(row, below.child())?),
+            Ty::Sum(row) => Ty::Sum(self.resolve_row(row, below.child())?),
             Ty::Oper(arguments, result) => {
                 let mut resolved = Vec::new();
                 for argument in arguments.iter()
@@ -687,12 +904,12 @@ impl Unifier {
                 {
                     resolved.push(self.resolve(argument, below.child())?);
                 }
-                Ty::Oper(resolved, Box::new(self.resolve(&result, below.child())?))
+                Ty::Oper(Arc::new(resolved), Arc::new(self.resolve(result, below.child())?))
             }
         })
     }
 
-    fn resolve_row(&self, row: &Row, depth: DepthLeft) -> Result<Row, LimitReached>
+    fn resolve_row(&self, row: &Arc<Row>, depth: DepthLeft) -> Result<Arc<Row>, LimitReached>
 /*@
     requires
         labels_are_lawful(),
@@ -703,17 +920,40 @@ impl Unifier {
     @*/ {
         /*@ let ghost levels = depth.levels(); @*/
         let below = depth.deeper()?;
-        let flat = self.flat_row(row);
+        if !row.has_var {
+            return Ok(Arc::clone(row));
+        }
+        let tail_bound = if let Tail::Var(tail) = row.tail {
+            match self.tails.get(tail) {
+                Some(Some(_)) => true,
+                Some(None) | None => false,
+            }
+        } else {
+            false
+        };
+        let owned = if tail_bound { Some(self.flat_row(row)) } else { None };
+        let flat: &Row = match &owned {
+            Some(flat) => flat,
+            None => row,
+        };
         let mut fields = BTreeMap::new();
+        let mut has_var = matches!(flat.tail, Tail::Var(_));
+        let mut has_named = matches!(flat.tail, Tail::Named(_));
         for (label, ty) in flat.fields.iter()
         /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
         {
-            fields.insert(label.clone(), self.resolve(ty, below.child())?);
+            let resolved = self.resolve(ty, below.child())?;
+            let (v, n) = ty_flags(&resolved, below.child());
+            has_var = has_var || v;
+            has_named = has_named || n;
+            fields.insert(label.clone(), resolved);
         }
-        Ok(Row {
+        Ok(Arc::new(Row {
             fields,
-            tail: flat.tail,
-        })
+            tail: copied(&flat.tail),
+            has_var,
+            has_named,
+        }))
     }
 }
 
@@ -724,33 +964,36 @@ pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
     Ok(match ty {
         Ty::Var(variable) => Ty::Named(variable_name(*variable)),
         Ty::Int | Ty::Bool | Ty::Str | Ty::Named(_) | Ty::Constant(_) | Ty::Nominal(..) => ty.clone(),
-        Ty::Set(item) => Ty::Set(Box::new(generalize(item, below.child())?)),
-        Ty::List(item) => Ty::List(Box::new(generalize(item, below.child())?)),
+        Ty::Set(item) => Ty::Set(Arc::new(generalize(item, below.child())?)),
+        Ty::List(item) => Ty::List(Arc::new(generalize(item, below.child())?)),
         Ty::Map(key, value) => Ty::Map(
-            Box::new(generalize(key, below.child())?),
-            Box::new(generalize(value, below.child())?),
+            Arc::new(generalize(key, below.child())?),
+            Arc::new(generalize(value, below.child())?),
         ),
         Ty::Tuple(items) => {
             let mut general = Vec::new();
-            for item in items {
+            for item in items.iter() {
                 general.push(generalize(item, below.child())?);
             }
-            Ty::Tuple(general)
+            Ty::Tuple(Arc::new(general))
         }
         Ty::Record(row) => Ty::Record(generalize_row(row, below.child())?),
         Ty::Sum(row) => Ty::Sum(generalize_row(row, below.child())?),
         Ty::Oper(arguments, result) => {
             let mut general = Vec::new();
-            for argument in arguments {
+            for argument in arguments.iter() {
                 general.push(generalize(argument, below.child())?);
             }
-            Ty::Oper(general, Box::new(generalize(result, below.child())?))
+            Ty::Oper(Arc::new(general), Arc::new(generalize(result, below.child())?))
         }
     })
 }
 
-fn generalize_row(row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
+fn generalize_row(row: &Arc<Row>, depth: DepthLeft) -> Result<Arc<Row>, LimitReached> {
     let below = depth.deeper()?;
+    if !row.has_var {
+        return Ok(Arc::clone(row));
+    }
     let mut fields = BTreeMap::new();
     for (label, field) in &row.fields {
         fields.insert(label.clone(), generalize(field, below.child())?);
@@ -759,7 +1002,7 @@ fn generalize_row(row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
         Tail::Var(variable) => Tail::Named(variable_name(*variable)),
         Tail::Closed | Tail::Named(_) => row.tail.clone(),
     };
-    Ok(Row { fields, tail })
+    Ok(Arc::new(Row::of(fields, tail)))
 }
 
 fn variable_name(variable: usize) -> String {
@@ -815,14 +1058,14 @@ decreases
             }
         },
         Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Constant(_) | Ty::Nominal(..) => copied(ty),
-        Ty::Set(item) => Ty::Set(Box::new(instantiate_with(
+        Ty::Set(item) => Ty::Set(Arc::new(instantiate_with(
             unifier,
             item,
             below.child(),
             seen,
             seen_tails,
         )?)),
-        Ty::List(item) => Ty::List(Box::new(instantiate_with(
+        Ty::List(item) => Ty::List(Arc::new(instantiate_with(
             unifier,
             item,
             below.child(),
@@ -830,8 +1073,8 @@ decreases
             seen_tails,
         )?)),
         Ty::Map(key, value) => Ty::Map(
-            Box::new(instantiate_with(unifier, key, below.child(), seen, seen_tails)?),
-            Box::new(instantiate_with(unifier, value, below.child(), seen, seen_tails)?),
+            Arc::new(instantiate_with(unifier, key, below.child(), seen, seen_tails)?),
+            Arc::new(instantiate_with(unifier, value, below.child(), seen, seen_tails)?),
         ),
         Ty::Tuple(items) => {
             let mut made = Vec::new();
@@ -840,17 +1083,23 @@ decreases
             {
                 made.push(instantiate_with(unifier, item, below.child(), seen, seen_tails)?);
             }
-            Ty::Tuple(made)
+            Ty::Tuple(Arc::new(made))
         }
         Ty::Record(row) | Ty::Sum(row) => {
+            if !row.has_named {
+                return Ok(copied(ty));
+            }
             let mut fields = BTreeMap::new();
+            let mut has_var = false;
+            let mut has_named = false;
             for (label, field) in row.fields.iter()
             /*@ invariant labels_are_lawful(), types_copy_as_they_are(), unifier.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
             {
-                fields.insert(
-                    label.clone(),
-                    instantiate_with(unifier, field, below.child(), seen, seen_tails)?,
-                );
+                let inst = instantiate_with(unifier, field, below.child(), seen, seen_tails)?;
+                let (v, n) = ty_flags(&inst, below.child());
+                has_var = has_var || v;
+                has_named = has_named || n;
+                fields.insert(label.clone(), inst);
             }
             let tail = match &row.tail {
                 Tail::Named(name) => match seen_tails.get(name) {
@@ -863,7 +1112,14 @@ decreases
                 },
                 Tail::Closed | Tail::Var(_) => copied(&row.tail),
             };
-            let made = Row { fields, tail };
+            has_var = has_var || matches!(tail, Tail::Var(_));
+            has_named = has_named || matches!(tail, Tail::Named(_));
+            let made = Arc::new(Row {
+                fields,
+                tail,
+                has_var,
+                has_named,
+            });
             if matches!(ty, Ty::Record(_)) {
                 Ty::Record(made)
             } else {
@@ -878,8 +1134,8 @@ decreases
                 made.push(instantiate_with(unifier, argument, below.child(), seen, seen_tails)?);
             }
             Ty::Oper(
-                made,
-                Box::new(instantiate_with(unifier, result, below.child(), seen, seen_tails)?),
+                Arc::new(made),
+                Arc::new(instantiate_with(unifier, result, below.child(), seen, seen_tails)?),
             )
         }
     })

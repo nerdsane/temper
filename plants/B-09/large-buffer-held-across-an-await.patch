@@ -5,23 +5,17 @@ why: the kernel request handler holds a 32 KiB buffer across an await without bo
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -697,6 +697,10 @@
-         moves.chain(missed).collect()
-     }
-     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+@@ -714,11 +714,15 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
+             txn.now = Now::sample();
+             following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
+         }
 +        let mut held = [0u8; 32 * 1024];
 +        let len = message.len().min(held.len());
 +        held[..len].copy_from_slice(&message[..len]);
 +        std::future::ready(()).await;
-         let mut txn = HandlerTxn::new(ctx);
-         let at_first = &AtItsTime(given, txn.now.mono_ms);
-         following_the_pointer(&mut self.0, at_first, &txn).map_err(|e| e.0)?;
-@@ -720,10 +724,10 @@
          let given = &AtItsTime(given, txn.now.mono_ms);
-         let on_node = self
-             .0
--            .handle_on_node(&message, given, &CachedAuthorizers(given.0), &mut txn);
-+            .handle_on_node(&held[..len], given, &CachedAuthorizers(given.0), &mut txn);
+-        let on_node = self.0.handle_on_node(&message, given, &CachedAuthorizers(given.0), &mut txn);
++        let on_node = self.0.handle_on_node(&held[..len], given, &CachedAuthorizers(given.0), &mut txn);
          let replied = match on_node {
              Some(replied) => replied,
 -            None => self.0.handle(&message, &mut txn),

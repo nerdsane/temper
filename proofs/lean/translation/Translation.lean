@@ -184,7 +184,9 @@ value, even where it would stop on a count below zero: the Rust rule check would
     the whole row it starts from, so two first moves on one type could differ, which only widens the model.
 - Claims and unique keys, policy and principals, authorizers and module contracts as anything but any
   input, messages to other apps, timer cancel, deletes, deploys and converters. An app that cancels a timer
-  can't be written here, so nothing here is about one.
+  can't be written here as it is. `proof-gate export-lean` writes one with the cancel left out, as it leaves out
+  any follow-on with no kind here: that keeps every arming and evaluates less, so it lets more moves through,
+  and a single-record, step or cross-record rule that holds of it holds of the app. It exports no liveness rule.
 - S-VERIFY-03's new default, a cross-record rule that holds only when no message between its records
   is in flight: this model has no in-flight state a rule can name.
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,

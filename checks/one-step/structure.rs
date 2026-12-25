@@ -18,21 +18,25 @@
 //! - What holds next records and generated checks has no public way in: each program under
 //!   `must-not-compile/` must be refused by the compiler for privacy, and for nothing else.
 //! - No two blocks of kernel code are one syntax tree once names and literals are set aside, `self` and
-//!   `Self` being names, since moving a method to another type or crate changes exactly those.
+//!   `Self` being names, since moving a method to another type or crate changes exactly those. The arms
+//!   of a match whose every arm sends a variant to one literal or name are left out of every block they sit
+//!   in: all they say is in what is set aside, and naming each variant they keep no order of anyone's.
 //! - Only the checking crate depends on a skin among the kernel crates: one loader calls it.
 //! - The journal's one store write: among the kernel crates, only `temper-kernel`'s `commit` and `log` modules
 //!   name a commit row's key, its prefix or what makes its value. The harness reads the log by them, and
 //!   ships in no node. The compiler's dump of each kernel crate's bodies says what every call and every
 //!   function taken as a value reaches, whatever it is called and however it is imported:
 //!   `MoveMachine::append_commit` holds the one `Txn::put` of a commit's row and `JournalWriter::put` the
-//!   one of a typed view's, which sits under a prefix of its own and can't be a commit's. No other kernel
+//!   one of a typed view's, which sits under a prefix of its own and can't be a commit's; `taken_out_before`
+//!   in `commit::index` holds the one `Txn::delete`, the trim of an actor's log and checkpoints before its
+//!   latest checkpoint, in the transaction of the commit that checkpoints it (S-LOG-10). No other kernel
 //!   code reaches `Txn::put` or `Txn::delete`, but the read models' file may `put`, whose rows S-LOG-04 holds
 //!   to what folding the log gives.
 //! - Among the kernel crates only `temper-kernel`, which declares it, names `MoveWatch`: a serving node has no
 //!   watch on its moves, so a watch that waited on something could only be the simulator's (S-WORK-08).
 //! - All of those go by fixed paths and names, and moving one would turn its rule off with nothing found,
 //!   even with the old path kept as an alias, which the compiler resolves past. So a run that does not see
-//!   `interpret` name each kind, the step's two functions, the journal's names and its two writes fails.
+//!   `interpret` name each kind, the step's two functions, the journal's names, its two writes and its trim fails.
 //!
 //! `no-waits`:
 //! - `temper-step` depends only on the IR.
@@ -50,7 +54,8 @@
 //!   as it stands, and any host can answer it from outside.
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
-//! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
+//! through their `Debug` text, a block copied with its shape changed, two matches by variant that say the
+//! same literals, a macro in the IR that writes a
 //! function called what a derive writes, a write that goes round the transaction to the runtime's own,
 //! which `checks/49-one-log-schema` refuses, and what a host does behind one of `Txn`'s methods. The script's
 //! fixtures and S-VERIFY-05's
@@ -70,8 +75,8 @@ use std::process::{Command, ExitCode, Stdio};
 mod reading;
 
 use reading::json::Json;
-use reading::source::is_plain_name;
-use reading::{Crate, Result, Workspace, closer, finish, scans, workspace};
+use reading::source::{Scan, is_plain_name};
+use reading::{Crate, Result, Workspace, closer, finish, scan, scans, workspace};
 
 /// The kinds that say what a move does, as they sit in the IR, each followed by its variants.
 const OPERATORS: [&str; 5] = [
@@ -90,8 +95,9 @@ const MEANINGS: [&str; 4] = [
 /// What the compiler's derives write in an impl of the IR's kinds.
 const DERIVED: [&str; 7] = ["clone", "fmt", "eq", "assert_receiver_is_total_eq", "hash", "cmp", "partial_cmp"];
 const SKIN: &str = "temper-quint";
-/// The code that parses a skin, which only the checking crate may call, as it may the skin.
+/// The code that parses a skin, which only the skin calls, and the one loader crate calls the skin.
 const SKIN_PARSER: &str = "temper-quint-parser";
+const LOADER: &str = "temper-load";
 const CHECKING: &str = "temper-check";
 const STEP: &str = "temper-step";
 const IR: &str = "temper-ir";
@@ -113,10 +119,14 @@ const BUNDLE_OF_FILE: &str = "crates/temper-kernel/src/commit.rs:";
 const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
 /// Where the transaction declares what writes to the store, as it sits in `temper-kernel`.
 const PUT: &str = "Txn::put";
-const SEAM_WRITES: [&str; 2] = [PUT, "Txn::delete"];
+const DELETE: &str = "Txn::delete";
+const SEAM_WRITES: [&str; 2] = [PUT, DELETE];
 /// The kernel's two calls of `put`, each by how its function's path starts and ends: a commit's row, and a
 /// typed view's.
 const THE_WRITES: [(&str, &str); 2] = [("commit::{impl#", "}::append_commit"), ("journal::{impl#", "}::put")];
+/// The kernel's one call of `delete`: the trim, which takes out an actor's log and checkpoints before its latest
+/// checkpoint in the transaction of the commit that checkpoints it (S-LOG-10).
+const THE_TRIM: &str = "commit::index::taken_out_before";
 /// The module whose rows are what folding the log gives, which S-LOG-04's check holds them to.
 const READ_MODELS: &str = "read_models";
 /// The compiler's two dumps: each crate's items once names resolve, and each body once types do, which is
@@ -351,6 +361,7 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
     broken.extend(seen.missing());
     broken.extend(what_compiled(&ws, built)?);
     broken.extend(copies(&ws));
+    broken.extend(the_copy_rule_holds());
     broken.extend(who_calls_the_skin(&ws)?);
     Ok(broken)
 }
@@ -369,8 +380,10 @@ fn refused_here(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'static
         STEP if in_module(place, "rule_checks") && path.starts_with("kinds::expr::Expr::") => None,
         STEP => Some("the one step's meaning is in its interpret module and nowhere else in its crate"),
         CHECKING if in_module(place, "obligation") => None,
-        CHECKING if in_module(place, "loader_checks") && !is_operator => None,
         CHECKING => Some("in the checking crate, only the obligation builder reads what an operator means"),
+        LOADER if in_module(place, "expr_walk") => None,
+        LOADER if in_module(place, "loader_checks") && !is_operator => None,
+        LOADER => Some("in the loader crate, only loader_checks and expr_walk inspect IR kinds"),
         SKIN if !place.in_pattern => None,
         SKIN => Some("a skin writes the IR's kinds and reads none of them"),
         _ if !krate.is_kernel() && !place.in_pattern => None,
@@ -440,7 +453,8 @@ fn the_write_in(owner: &str) -> Option<&'static str> {
 /// make.
 fn second_store_write(place: &Place<'_>, path: &str) -> Option<&'static str> {
     let may = !SEAM_WRITES.contains(&path)
-        || (path == PUT && (the_write_in(place.owner).is_some() || in_module(place, READ_MODELS)));
+        || (path == PUT && (the_write_in(place.owner).is_some() || in_module(place, READ_MODELS)))
+        || (path == DELETE && place.owner == THE_TRIM);
     (!may).then_some("the journal schema has one store write, and this is another call of the transaction's put or delete")
 }
 
@@ -450,6 +464,8 @@ struct Seen {
     names: BTreeSet<&'static str>,
     /// Where each of the kernel's two writes calls `put`.
     puts: BTreeMap<&'static str, BTreeSet<String>>,
+    /// Where the trim calls `delete`.
+    deletes: BTreeSet<String>,
 }
 
 impl Seen {
@@ -488,6 +504,9 @@ impl Seen {
         {
             self.puts.entry(write).or_default().insert(place.span.to_string());
         }
+        if path == DELETE && place.owner == THE_TRIM {
+            self.deletes.insert(place.span.to_string());
+        }
     }
 
     /// Each thing a rule goes by that this run did not see where it must be. A rule can't say a thing is
@@ -509,6 +528,9 @@ impl Seen {
             if puts != 1 {
                 missing.push(format!("{module}...{function} calls put {puts} times, and the journal schema's write is one"));
             }
+        }
+        if self.deletes.len() != 1 {
+            missing.push(format!("{THE_TRIM} calls delete {} times, and the journal's trim is one", self.deletes.len()));
         }
         missing
     }
@@ -574,23 +596,41 @@ fn what_compiled(ws: &Workspace, built: &Path) -> Result<Vec<String>> {
 /// that was only renamed looks like. Each pair is said once, at the outermost block that is a copy.
 /// `is_keyword` leaves `self` and `Self` out, so a method moved to another type is the same tree.
 fn copies(ws: &Workspace) -> Vec<String> {
-    let mut seen: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
+    let mut files = Vec::new();
     for krate in ws.crates.iter().filter(|krate| krate.is_kernel()) {
-        for (file, scanned) in scans(&ws.root, &krate.dir) {
-            let shapes: Vec<&str> = scanned
-                .tokens
-                .iter()
-                .map(|token| if is_plain_name(token) && !is_keyword(token) { "_" } else { token.as_str() })
-                .collect();
-            for (open, token) in scanned.tokens.iter().enumerate() {
-                if token != "{" {
-                    continue;
-                }
-                let Some(close) = closer(&scanned.tokens, open) else { continue };
-                if close - open >= SHORTEST_COPY {
-                    let shape = shapes[open..=close].join(" ");
-                    seen.entry(shape).or_default().push((file.clone(), open, close));
-                }
+        files.extend(scans(&ws.root, &krate.dir));
+    }
+    copies_among(&files)
+}
+
+fn copies_among(files: &[(String, Scan)]) -> Vec<String> {
+    let mut seen: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
+    for (file, scanned) in files {
+        let shapes: Vec<&str> = scanned
+            .tokens
+            .iter()
+            .map(|token| if is_plain_name(token) && !is_keyword(token) { "_" } else { token.as_str() })
+            .collect();
+        // A table by variant's arms say all they say in their names and literals, which are set aside here, so
+        // they are the same tree as any other table's of their length: they are left out, of their own match and
+        // of every block around it, and what is left of each block is compared and counted.
+        let mut kept = vec![true; shapes.len()];
+        for (open, token) in scanned.tokens.iter().enumerate() {
+            if token == "{"
+                && let Some(close) = closer(&scanned.tokens, open)
+                && is_a_table_by_variant(&shapes[open + 1..close])
+            {
+                kept[open + 1..close].fill(false);
+            }
+        }
+        for (open, token) in scanned.tokens.iter().enumerate() {
+            if token != "{" {
+                continue;
+            }
+            let Some(close) = closer(&scanned.tokens, open) else { continue };
+            let left: Vec<&str> = (open..=close).filter(|at| kept[*at]).map(|at| shapes[at]).collect();
+            if left.len() > SHORTEST_COPY {
+                seen.entry(left.join(" ")).or_default().push((file.clone(), open, close));
             }
         }
     }
@@ -614,6 +654,58 @@ fn copies(ws: &Workspace) -> Vec<String> {
                 shown.join(", ")
             ));
         }
+    }
+    broken
+}
+
+/// A match's arms, each a variant's path, or several joined by `|`, sent to one literal, a constant or nothing:
+/// `Kind::One => "one",`. Its order is nobody's, since each arm names its variant.
+fn is_a_table_by_variant(inside: &[&str]) -> bool {
+    let arms: Vec<&[&str]> = inside.split(|token| *token == ",").collect();
+    let Some((last, all_but_last)) = arms.split_last() else { return false };
+    let is_arm = |arm: &&[&str]| {
+        let Some(at) = arm.windows(2).position(|pair| pair == ["=", ">"]) else { return false };
+        let (path, said) = (&arm[..at], &arm[at + 2..]);
+        path.first() == Some(&"_")
+            && path.iter().all(|token| matches!(*token, "_" | "::" | "|"))
+            && said.len() <= 1
+            && said.iter().all(|token| *token == "_")
+    };
+    !all_but_last.is_empty() && all_but_last.iter().all(is_arm) && (last.is_empty() || is_arm(last))
+}
+
+/// The rule above on files of its own: two functions whose only likeness is a match by variant each, giving
+/// other words, are no copy; two lists of one enum's variants in one order are; and two functions alike but
+/// for the words their matches by variant give are still one.
+fn the_copy_rule_holds() -> Vec<String> {
+    // 25 variants, as BinaryOp has: one's tag a byte and its word a string, both literals.
+    let variants = 'a'..='y';
+    let arms = |said: fn(char) -> String| variants.clone().map(|at| format!("Op::{at} => {},", said(at))).collect::<String>();
+    let tag = format!("fn tag(op: Op) -> u8 {{ match op {{ {} }} }}", arms(|at| format!("b'{at}'")));
+    let word = format!("fn word(op: Op) -> &'static str {{ match op {{ {} }} }}", arms(|at| format!("\"{at}{at}\"")));
+    let list = variants.clone().map(|at| format!("Op::{at},")).collect::<String>();
+    let of_tag = |name: &str| {
+        format!("fn {name}(tag: u8) -> Option<Op> {{ let all = [{list}]; all.as_slice().get(usize::from(tag)).copied() }}")
+    };
+    let mut broken = Vec::new();
+    let found = copies_among(&[("tag.rs".to_string(), scan(&tag)), ("word.rs".to_string(), scan(&word))]);
+    if !found.is_empty() {
+        broken.push(format!("the copy rule's own fixture: two matches by variant are taken for a copy: {found:?}"));
+    }
+    let found = copies_among(&[("one.rs".to_string(), scan(&of_tag("one"))), ("two.rs".to_string(), scan(&of_tag("two")))]);
+    if found.is_empty() {
+        broken.push("the copy rule's own fixture: a second list of the variants in order is no copy to it".to_string());
+    }
+    let with_a_match = |name: &str, said: fn(char) -> String| {
+        format!(
+            "fn {name}(op: Op) -> Option<Op> {{ let all = [{list}]; let at = match op {{ {} }}; all.as_slice().get(at).copied() }}",
+            arms(said)
+        )
+    };
+    let alike = [("one.rs", with_a_match("one", |at| format!("b'{at}'"))), ("two.rs", with_a_match("two", |at| format!("\"{at}\"")))];
+    let found = copies_among(&alike.map(|(file, text)| (file.to_string(), scan(&text))));
+    if found.is_empty() {
+        broken.push("the copy rule's own fixture: two functions alike but for their matches' words are no copy to it".to_string());
     }
     broken
 }
@@ -650,11 +742,11 @@ fn who_calls_the_skin(ws: &Workspace) -> Result<Vec<String>> {
             .find(|dep| *dep == SKIN || *dep == SKIN_PARSER);
         if let Some(skin) = skin_used
             && is_kernel
-            && name != CHECKING
+            && name != LOADER
             && name != SKIN
             && name != SKIN_PARSER
         {
-            broken.push(format!("{name} depends on {skin}: only the checking crate's one loader calls a skin"));
+            broken.push(format!("{name} depends on {skin}: only {LOADER} calls a skin"));
         }
     }
     Ok(broken)

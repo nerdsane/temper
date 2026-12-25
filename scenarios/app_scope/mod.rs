@@ -39,6 +39,8 @@
 //! covers = ["S-AUTH-02"]
 //! route = "dst"
 
+mod this_app;
+
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use temper_api::ApiAnswer;
@@ -52,10 +54,16 @@ use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_pass_acts_only_in_its_app",
-    run: a_pass_acts_only_in_its_app,
-}];
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_pass_acts_only_in_its_app",
+        run: a_pass_acts_only_in_its_app,
+    },
+    Entry {
+        name: "an_app_permits_only_itself_as_the_app",
+        run: this_app::an_app_permits_only_itself_as_the_app,
+    },
+];
 
 /// The audience the runs' pair is bound for: its issuer is the tenant's own.
 const RUNS_AUDIENCE: &str = "app-scoped-runs";
@@ -355,6 +363,15 @@ fn told(
             }
         });
         last = run.at_a_front(To::Any, None, request)?;
+        if ends == Ends::Known && last.as_ref().is_some_and(front::undecided) {
+            return Err(failed(
+                run,
+                format!(
+                    "an authorize was told {}, a move of it decided at no position",
+                    said(last.as_ref())
+                ),
+            ));
+        }
         if last.as_ref().is_some_and(|answer| ends.by(answer)) {
             break;
         }
@@ -432,8 +449,7 @@ enum Ends {
 
 impl Ends {
     fn by(self, answer: &ApiAnswer) -> bool {
-        !front::unavailable(answer)
-            && (self == Self::Answered || !String::from_utf8_lossy(&answer.body).contains(r#""unknown":true"#))
+        !front::unavailable(answer) && (self == Self::Answered || !front::undecided(answer))
     }
 }
 

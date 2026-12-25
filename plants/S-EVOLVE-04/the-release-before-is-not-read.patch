@@ -1,5 +1,5 @@
 check: a_cluster_upgraded_from_the_release_before_serves_its_apps
-line: stored at IR 17, does not read
+line: stored at IR 18, does not read
 why: S-EVOLVE-04's planted defect, the version list without the release before: READS holds this release's version alone, so what a cluster the release before ran stored is refused by its number, and a cluster upgraded in place serves none of its apps.
 
 diff --git a/crates/temper-ir/src/encoding.rs b/crates/temper-ir/src/encoding.rs

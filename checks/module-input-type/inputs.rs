@@ -13,12 +13,13 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::log_key;
 use temper_kernel::module_call::DeclaredInputs;
@@ -41,6 +42,10 @@ fn name(text: &str) -> Name {
 struct Rows(BTreeMap<Vec<u8>, Vec<u8>>);
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -94,6 +99,9 @@ fn asked_input(app: &App, set: &str) -> Result<Value, String> {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let asked = request.to_bytes().map_err(|why| format!("{set}: {why:?}"))?;
     let body = AskedOfASet { set: name(set), asked }
@@ -121,7 +129,7 @@ fn asked_input(app: &App, set: &str) -> Result<Value, String> {
 }
 
 fn loaded(text: &str, worker: &str) -> Result<App, String> {
-    let written = generate_marked_part(text).map_err(|refusal| format!("{refusal:?}"))?;
+    let written = text.to_string();
     let files = [
         BundleFile {
             path: "inputs.qnt".to_string(),

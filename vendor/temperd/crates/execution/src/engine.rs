@@ -17,6 +17,7 @@ use temperd_ownership::{
 };
 use temperd_storage::{
     core::Built,
+    db::Pages,
     failure::Failure,
     names::Plan,
     node::{Input as NodeInput, IoId, Node, Notice, Output as NodeOutput},
@@ -25,8 +26,10 @@ use temperd_timers::{Effect as TimerEffect, Event as TimerEvent, Timers};
 
 #[derive(Clone, Debug)]
 pub enum Input {
-    /// Start the node: ownership begins taking its lease.
-    Boot,
+    /// Start the node: ownership begins taking its lease. `nonce` is drawn at random for this start alone.
+    Boot {
+        nonce: u128,
+    },
     Receive(Message),
     /// Write this record to name no owner, if Execution has no slot for the actor.
     GiveUp {
@@ -199,6 +202,8 @@ pub enum Done {
         work: u64,
         seq: u64,
         log_frames: u64,
+        /// The actor's database's pages after the commit, and its cap.
+        pages: Pages,
     },
     CommitFailed {
         work: u64,
@@ -207,8 +212,6 @@ pub enum Done {
     RolledBack {
         work: u64,
         seq: u64,
-        /// Storage had rolled it back at the database's size cap.
-        at_its_cap: bool,
     },
     RollbackFailed {
         work: u64,
@@ -323,6 +326,8 @@ pub enum Output {
     PointerWanted {
         activation: Activation,
         control: String,
+        /// The load this hook runs in is live, so the read is too (v2's own patch, P0-C).
+        live: bool,
     },
     /// The start hook ran for this holder. It stored the first snapshot, in that the first file of
     /// the epoch is first in line for the bucket and no reply can leave before it lands, or did not.
@@ -341,17 +346,13 @@ pub enum Output {
         notes: Vec<Vec<u8>>,
         /// Where its time went, for telemetry.
         times: crate::core::CommitTimes,
+        /// The actor's database's pages and cap as of its last commit here, for telemetry: none if no commit here said.
+        pages: Option<Pages>,
     },
     /// For observers: this activation is ready to run, and its wake went so, for telemetry.
     Woke {
         activation: Activation,
         times: crate::core::WakeTimes,
-    },
-    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long, and each
-    /// message for it is refused.
-    AtItsCap {
-        activation: Activation,
-        wait_ms: u64,
     },
 }
 
@@ -366,6 +367,8 @@ enum Todo {
 #[derive(Clone, Copy, Debug, Default)]
 struct Log {
     frames: u64,
+    /// The database's pages and cap as of the last commit.
+    pages: Pages,
     /// Frames, and the time, at the last checkpoint this engine asked for.
     tried_frames: u64,
     tried_ms: u64,
@@ -479,7 +482,7 @@ impl Engine {
     pub fn step(&mut self, now: Now, input: Input) -> Vec<Output> {
         let a_look = matches!(input, Input::Timer);
         match input {
-            Input::Boot => self.tell_node(NodeInput::Owner(OwnerEvent::Start)),
+            Input::Boot { nonce } => self.tell_node(NodeInput::Owner(OwnerEvent::Start { nonce })),
             Input::Receive(m) => self.tell_core(Event::Receive(m)),
             Input::GiveUp { actor, etag, epoch } => {
                 if self.core.holds(&actor) {
@@ -492,7 +495,11 @@ impl Engine {
                 }
             }
             Input::Timer => {
-                self.tell_node(NodeInput::Timer);
+                // Ownership looks first, and what it decides (a stop, an actor lost) reaches the core and the timers
+                // before their own looks, so neither starts or sends anything for a node or actor it has just lost.
+                for output in self.node.step(now, NodeInput::Timer) {
+                    self.node_output(output);
+                }
                 self.tell_core(Event::Timer);
                 self.tell_timers(TimerEvent::Timer);
             }
@@ -556,7 +563,6 @@ impl Engine {
         self.out.push(Output::Work(work));
     }
     fn storage_failed(&mut self, activation: Activation) {
-        self.tell_core(Event::StorageFailed(activation.clone()));
         self.tell_node(NodeInput::Owner(OwnerEvent::StorageFailed(activation)));
     }
     fn current(&self, a: &Activation) -> bool {
@@ -639,11 +645,13 @@ impl Engine {
                 let last = self.confirmed.entry(activation.actor.clone()).or_default();
                 if seq > *last {
                     *last = seq;
+                    let pages = self.logs.get(&activation.actor).map(|log| log.pages);
                     self.out.push(Output::Confirmed {
                         activation,
                         seq,
                         notes,
                         times,
+                        pages,
                     });
                 }
             }
@@ -693,13 +701,6 @@ impl Engine {
             Effect::Deliver { from, message } => self.out.push(Output::Deliver { from, message }),
             Effect::Refuse { message, reason } => self.out.push(Output::Refuse { message, reason }),
             Effect::Woke { activation, times } => self.out.push(Output::Woke { activation, times }),
-            Effect::AtItsCap {
-                activation,
-                wait_ms,
-            } => self.out.push(Output::AtItsCap {
-                activation,
-                wait_ms,
-            }),
             Effect::Loaded { activation, change } => {
                 self.tell_timers(TimerEvent::Loaded { activation, change });
             }
@@ -854,9 +855,6 @@ impl Engine {
                     Notice::FinalStored(activation) => {
                         self.tell_core(Event::FinalStored(activation.clone()));
                     }
-                    Notice::Failed { activation, .. } => {
-                        self.tell_core(Event::StorageFailed(activation.clone()));
-                    }
                     _ => {}
                 }
                 self.out.push(Output::Notice(notice));
@@ -931,16 +929,24 @@ impl Engine {
                 actor: actor.clone(),
                 reason: reason.clone(),
             }),
-            OwnerEffect::Stopped(reason) => Some(Event::Stopped(reason.clone())),
             OwnerEffect::Evicted(a) | OwnerEffect::HandedOff(a) => Some(Event::Gone(a.clone())),
             OwnerEffect::Send(_)
             | OwnerEffect::GaveUp { .. }
             | OwnerEffect::Rechecked { .. }
-            | OwnerEffect::Lost(_) => None,
+            | OwnerEffect::CheckAskedAgain { .. }
+            | OwnerEffect::Lost(_)
+            | OwnerEffect::Stopped(_) => None,
         };
         match &effect {
             OwnerEffect::LeaseReady => self.tell_timers(TimerEvent::LeaseReady),
-            OwnerEffect::Stopped(_) => self.tell_timers(TimerEvent::Stopped),
+            // A stop takes the whole node at once, as `leaseStop` does in models/execution.qnt, so it goes ahead of
+            // the work this step has already queued. That work then meets a stopped core and stopped timers, as work
+            // from a later step would, and starts nothing.
+            OwnerEffect::Stopped(reason) => {
+                self.todo
+                    .push_front(Todo::Core(Event::Stopped(reason.clone())));
+                self.todo.push_front(Todo::Timers(TimerEvent::Stopped));
+            }
             _ => {}
         }
         // Observers hear of a decision before anything that follows from it.
@@ -972,9 +978,11 @@ impl Engine {
                 }
             }
             Some((activation, true, Some(control))) => {
+                let live = self.core.waits_live(&activation.actor);
                 self.out.push(Output::PointerWanted {
                     activation,
                     control,
+                    live,
                 });
             }
             Some((activation, still_owner, _)) => {
@@ -1085,10 +1093,12 @@ impl Engine {
                 work,
                 seq,
                 log_frames,
+                pages,
             } => {
                 if let Some(actor) = self.core.work_owner(work).map(ToOwned::to_owned) {
                     let log = self.logs.entry(actor.clone()).or_default();
                     log.frames = log_frames;
+                    log.pages = pages;
                     log.tried_frames = log.tried_frames.min(log_frames);
                     self.full.insert(actor);
                 }
@@ -1101,15 +1111,7 @@ impl Engine {
             Done::CommitFailed { work, error } => {
                 self.tell_core(Event::CommitFailed { work, error })
             }
-            Done::RolledBack {
-                work,
-                seq,
-                at_its_cap,
-            } => self.tell_core(Event::RolledBack {
-                work,
-                seq,
-                at_its_cap,
-            }),
+            Done::RolledBack { work, seq } => self.tell_core(Event::RolledBack { work, seq }),
             Done::RollbackFailed { work, error } => {
                 // The transaction may still be open, so this actor can do nothing more here.
                 if let Some(a) = self

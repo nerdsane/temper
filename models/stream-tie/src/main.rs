@@ -24,6 +24,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
@@ -81,6 +82,10 @@ impl OnNode for Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -396,6 +401,10 @@ impl Real {
             trace_context: vec![],
             platform_positions: vec![],
             stored_bytes: None,
+            // A plain move by a verified person: no role cap, nothing asked beyond its input.
+            only_roles: None,
+            standing: CauseStanding::MayChangeApps,
+            asked: None,
         };
         let mut after = self.holder.clone();
         let reply = MoveReply::from_bytes(&answer(&mut self.order, &self.given, &request.to_bytes()?, &mut after)?)?;
@@ -425,6 +434,7 @@ impl Real {
             principal: person(READER),
             after: self.cursor.map(|after| HistoryCursor { after }),
             most: 1,
+            under: 0,
         };
         let mut seen = self.landed.clone();
         let reply = answer(&mut self.order, &self.given, &request.to_bytes()?, &mut seen)?;

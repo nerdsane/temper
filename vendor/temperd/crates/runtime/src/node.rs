@@ -10,26 +10,26 @@ use std::future::{Future, poll_fn};
 use std::io;
 use std::net::TcpListener;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
-use temperd_execution::facts::{self, NodeReads, WithFiles, Woken};
+use temperd_execution::facts::{self, Looked, NodeReads, WithFiles, Woken};
+use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
-use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::boot::{Next, Raise};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Lease, Now, Process, REQUEST_MS, RETRY_MS, lease_key};
+use temperd_ownership::{Now, Process, REQUEST_MS, RETRY_MS};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
 use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, said, spawn};
-use temperd_execution::{FailureKind, RefuseReason};
+use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -107,15 +107,14 @@ pub enum Asked {
     HandlerFailed,
     /// It never reached a handler, for as long as it was tried.
     NeverRan,
-    /// It never reached a handler: the actor is at its database's size cap, and waits before it runs another.
-    AtItsCap,
     /// The node lost sight of it, so a handler may have run.
     MayHaveRun,
 }
 
 /// What is open on one actor of a node, and how an actor stands in the store: the node's facts, whose rules are
 /// `temperd_execution::facts`'s (v2's own patch, decision 188).
-pub use temperd_execution::facts::{OpenWork, Standing};
+pub use temperd_execution::facts::OpenWork;
+pub use temperd_storage::db::Pages;
 
 /// The path of this under that directory, for what a program keeps beside its node.
 #[must_use]
@@ -182,6 +181,8 @@ pub struct Confirmed {
     pub notes: Vec<Vec<u8>>,
     /// When its run started, returned, asked to commit, committed and was confirmed (wall-clock ms).
     pub times: temperd_execution::core::CommitTimes,
+    /// Its actor's database's pages and the most it may hold, after its last commit here: none if none said.
+    pub pages: Option<Pages>,
 }
 
 /// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
@@ -258,12 +259,21 @@ enum Told {
 
 type Telling = Arc<Mutex<Option<Sender<Told>>>>;
 
-/// Wakes a node's work off any handler.
-struct Turns(Sender<Told>);
+/// Wakes a node's work off any handler. At most one turn waits to be told at a time: a wake while one waits says
+/// nothing the turn it asked for won't see, so thousands of wakes never queue thousands of sweeps ahead of a commit.
+struct Turns {
+    tell: Sender<Told>,
+    queued: AtomicBool,
+}
 
 impl Wake for Turns {
     fn wake(self: Arc<Self>) {
-        let _ = self.0.send(Told::Turn);
+        self.wake_by_ref();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        if !self.queued.swap(true, Ordering::AcqRel) {
+            let _ = self.tell.send(Told::Turn);
+        }
     }
 }
 
@@ -306,7 +316,12 @@ struct Running<A: Actor> {
     woken: Arc<Mutex<Woken>>,
     /// This start of the node, as its owner records name it.
     life: Process,
+    /// The number the last look at every actor was asked under, and that look while it is unanswered.
+    looking: Mutex<Looking>,
 }
+
+/// The number the last look at every actor was asked under, and that look while it is unanswered.
+type Looking = (u64, Option<Receiver<BTreeMap<String, View>>>);
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
@@ -329,6 +344,7 @@ fn hear_events(
                 epoch,
                 notes,
                 times,
+                pages,
             } => {
                 held(with_files).confirmed(&actor);
                 if let Some(tell) = &*held(telling) {
@@ -337,6 +353,7 @@ fn hear_events(
                         epoch,
                         notes,
                         times,
+                        pages,
                     }));
                 }
             }
@@ -436,25 +453,7 @@ fn serve_boot(store: Arc<dyn ObjectStore>, node: u64) -> io::Result<u64> {
             .build()
             .and_then(|rt| {
                 rt.block_on(async {
-                    let key = lease_key(node);
-                    let read = Operation::get(&key);
-                    let reply = tokio::time::timeout(
-                        Duration::from_millis(REQUEST_MS),
-                        store.execute(&read),
-                    )
-                    .await
-                    .map_err(|e| io::Error::other(format!("{key}: {e}")))?;
-                    let floor = match reply
-                        .object::<Lease>()
-                        .map_err(|why| io::Error::other(format!("{key}: {why}")))?
-                    {
-                        None => 0,
-                        Some((lease, _)) if lease.holder.node == node => lease.holder.boot,
-                        Some(_) => {
-                            return Err(io::Error::other("the lease record names another node"));
-                        }
-                    };
-                    raise_counter(store.as_ref(), Raise::above(node, floor))
+                    raise_counter(store.as_ref(), Raise::above_lease(node))
                         .await
                         .map_err(io::Error::other)
                 })
@@ -619,6 +618,7 @@ impl<A: Actor> Node<A> {
             with_files,
             woken,
             life,
+            looking: Mutex::new((0, None)),
         })))
     }
 
@@ -691,32 +691,55 @@ impl<A: Actor> Node<A> {
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: once with none as it begins, so work that
-    /// waits on no commit still starts on a node none come to; with each commit this node confirms from now on; and with
-    /// none when something it waits on has come. Its context wakes it for that, so nothing looks again on a clock.
+    /// waits on no commit still starts on a node none come to; then with every commit this node confirmed since the last
+    /// call, in order, or none when only something it waits on has come. Its context wakes it for that, so nothing looks
+    /// again on a clock. Each call takes all that is told by then, so no commit waits behind wakes or other commits for
+    /// more than one call (a production node, 9 December: one call per commit and per wake left this thread 6.5 hours behind).
     pub fn run_off_handlers(
         &self,
-        mut work: impl FnMut(Option<Confirmed>, &mut Context<'_>) + Send + 'static,
+        mut work: impl FnMut(Vec<Confirmed>, &mut Context<'_>) + Send + 'static,
     ) -> io::Result<()> {
         let (tell, told) = mpsc::channel();
         *held(&self.0.telling) = Some(tell.clone());
-        let waker = Waker::from(Arc::new(Turns(tell)));
+        let turns = Arc::new(Turns {
+            tell,
+            queued: AtomicBool::new(false),
+        });
+        let waker = Waker::from(turns.clone());
         waker.wake_by_ref();
         spawn::thread("node-work".to_owned(), move || {
             let mut turn = Context::from_waker(&waker);
-            while let Ok(next) = told.recv() {
-                let commit = match next {
-                    Told::Commit(commit) => Some(commit),
-                    Told::Turn => None,
-                };
-                work(commit, &mut turn);
+            while let Ok(first) = told.recv() {
+                let commits: Vec<Confirmed> = core::iter::once(first)
+                    .chain(told.try_iter())
+                    .filter_map(|next| match next {
+                        Told::Commit(commit) => Some(commit),
+                        Told::Turn => None,
+                    })
+                    .collect();
+                // Cleared after all that was told is taken and before the work polls: a wake from here on tells a turn
+                // again, and one before it is seen by this call. A swap, not a store: as a read of the flag it orders
+                // this call's polls after any wake whose swap it follows, so none is lost in a store buffer.
+                turns.queued.swap(false, Ordering::AcqRel);
+                work(commits, &mut turn);
             }
         })?;
         Ok(())
     }
 
-    /// Sends this to this actor, wherever it is, and the core goes on sending it while what stops it can clear up,
-    /// until it ends or its time is up.
+    /// Sends this to this actor, wherever it is, for the node's own work, and the core goes on sending it while what
+    /// stops it can clear up, until it ends or its time is up.
     pub fn ask(&self, actor: &str, body: &[u8]) -> Asked {
+        self.asked(actor, body, false)
+    }
+
+    /// [`Self::ask`] for a request at the node's edge, which waits on it: its load goes before the loads of the
+    /// nodes' own work (v2's own patch, P0-C).
+    pub fn ask_for_a_request(&self, actor: &str, body: &[u8]) -> Asked {
+        self.asked(actor, body, true)
+    }
+
+    fn asked(&self, actor: &str, body: &[u8], live: bool) -> Asked {
         let call = self.0.next.fetch_add(1, Ordering::Relaxed);
         let (asker, ended) = mpsc::channel();
         held(&self.0.waiting).insert(call, asker);
@@ -726,6 +749,7 @@ impl<A: Actor> Node<A> {
             body.to_vec(),
             None,
             ASK_WITHIN_MS,
+            live,
         ));
         let within = ASK_WITHIN_MS.saturating_add(HEAR_ITS_END_MS);
         match ended.recv_timeout(Duration::from_millis(within)) {
@@ -733,10 +757,6 @@ impl<A: Actor> Node<A> {
             Ok(Err(SendError::Handler(why))) => {
                 said::line(format_args!("a handler of {actor} failed: {why}"));
                 Asked::HandlerFailed
-            }
-            // The actor's node says this once for each wait, so a refused ask adds no line.
-            Ok(Err(SendError::NeverRan(NeverRan::Refused(RefuseReason::AtItsCap)))) => {
-                Asked::AtItsCap
             }
             Ok(Err(SendError::NeverRan(why))) => {
                 said::line(format_args!("an ask of {actor} never ran: {why:?}"));
@@ -824,12 +844,6 @@ impl<A: Actor> Node<A> {
         facts::stored_under(self, start)
     }
 
-    /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
-    #[must_use]
-    pub fn standing(&self, actor: &str) -> Standing {
-        facts::standing(self, actor)
-    }
-
     /// This node's wall clock, in milliseconds.
     #[must_use]
     pub fn now_ms() -> u64 {
@@ -857,11 +871,44 @@ impl<A: Actor> NodeReads for Node<A> {
             .flatten()
     }
 
-    fn views(&self) -> BTreeMap<String, View> {
+    fn views(&self) -> Option<BTreeMap<String, View>> {
         let hears = held(&self.0.runtime).look();
         hears
             .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .unwrap_or_default()
+            .ok()
+    }
+
+    fn views_answered(&self, issued_after: u64) -> Looked {
+        let mut looking = self
+            .0
+            .looking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let hears = match looking.1.take() {
+            Some(hears) if looking.0 > issued_after => hears,
+            _ => {
+                looking.0 = looking.0.max(issued_after).saturating_add(1);
+                held(&self.0.runtime).look()
+            }
+        };
+        let issued = looking.0;
+        match hears.try_recv() {
+            Ok(views) => Looked {
+                issued,
+                views: Some(views),
+            },
+            Err(TryRecvError::Empty) => {
+                looking.1 = Some(hears);
+                Looked {
+                    issued,
+                    views: None,
+                }
+            }
+            Err(TryRecvError::Disconnected) => Looked {
+                issued,
+                views: None,
+            },
+        }
     }
 
     fn of_store(&self, operation: Operation) -> Option<Response> {

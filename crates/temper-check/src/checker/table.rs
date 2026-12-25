@@ -36,6 +36,7 @@ pub enum Computed {
     ExistsElim,
     QuantVarElimEq,
     QuantMiniscopeAnd,
+    QuantMiniscopeOr,
     QuantUnusedVars,
     QuantMergePrenex,
     DtSplit,
@@ -128,7 +129,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
     schema(name, vars, premise, "", conclusion)
 }
 
-pub const RULES: [Row; 154] = [
+pub const RULES: [Row; 155] = [
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
     schema("modus_ponens", "(F Bool) (G Bool)", "F (=> F G)", "", "G"),
@@ -757,6 +758,12 @@ pub const RULES: [Row; 154] = [
         "(= (forall xs (and F0 .. Fn)) (and (forall xs F0) .. (forall xs Fn)))",
     ),
     computed(
+        "quant-miniscope-or",
+        Computed::QuantMiniscopeOr,
+        "(= (forall xs (or F0 .. Fn)) (or G0 .. Gn)), each Gi being Fi or (forall xsi Fi), the xsi being xs handed out \
+         in order, and no variable of xs free on the right",
+    ),
+    computed(
         "quant-unused-vars",
         Computed::QuantUnusedVars,
         "(= (Q xs F) (Q ys F)) with ys the xs that F has free, or (= (Q xs F) F) when it has none free",
@@ -852,7 +859,7 @@ pub struct CheckerId {
 
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-7",
+        version: "small-checker-8",
         table: sha256(table_text().as_bytes()),
     }
 }

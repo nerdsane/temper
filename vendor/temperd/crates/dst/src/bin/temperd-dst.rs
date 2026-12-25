@@ -33,6 +33,7 @@ const USAGE: &str = "usage: temperd-dst storm SEED STEPS [SCHEDULE.json]
        temperd-dst capture-fault forged-check|unchecked-read SCHEDULE.json OBSERVATIONS.json
        temperd-dst observe SCHEDULE.json OBSERVATIONS.json ACTOR
        temperd-dst capture-storage SEED|evict|restart|gap|superseded|read-during-check SCHEDULE.json OBSERVATIONS.json
+       temperd-dst run-storage SEED|evict|restart|gap|superseded|read-during-check|spill-reset|startup-refused|startup-foreign|startup-recovers
        temperd-dst capture-storage-fault forged-check|unchecked-read|restore-empty SCHEDULE.json OBSERVATIONS.json
        temperd-dst capture-pipeline SEED SCHEDULE.json OBSERVATIONS.json
        temperd-dst capture-execution SEED SCHEDULE.json OBSERVATIONS.json
@@ -447,8 +448,21 @@ fn storage_schedule(c: &mut Cluster, name: &str) -> Result<()> {
         "gap" => scenarios::listing_gap(c),
         "superseded" => scenarios::superseded_owner(c),
         "read-during-check" => scenarios::read_during_check(c),
+        "spill-reset" => scenarios::spill_onto_a_reset_log(c),
+        "startup-refused" => scenarios::startup_refused(c),
+        "startup-foreign" => scenarios::startup_foreign(c),
+        "startup-recovers" => scenarios::startup_recovers(c),
         seed => scenarios::tour(c, seed.parse().map_err(|_| USAGE)?),
     }
+}
+
+/// A storage schedule with no journal, for one whose steps `storage.qnt` does not describe, such as a checkpoint
+/// (`spill-reset`).
+fn run_storage(name: &str) -> Result<()> {
+    let mut c = Cluster::new();
+    storage_schedule(&mut c, name)?;
+    println!("{name}: {} steps; audit passed", c.trace.len());
+    Ok(())
 }
 
 fn capture_storage(name: &str, schedule: &str, observations: &str) -> Result<()> {
@@ -579,6 +593,7 @@ fn run(args: &[String]) -> Result<()> {
         [op, name, schedule, observations] if op == "capture-fault" => {
             capture_fault(name, schedule, observations)
         }
+        [op, name] if op == "run-storage" => run_storage(name),
         [op, name, schedule, observations] if op == "capture-storage" => {
             capture_storage(name, schedule, observations)
         }

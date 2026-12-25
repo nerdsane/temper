@@ -169,7 +169,7 @@ fn said(response: Response) -> Said {
         Response::Contended => Said::Contended,
         Response::Missing => Said::Missing,
         Response::Deleted => Said::Deleted,
-        Response::Failed(_) => Said::Failed,
+        Response::Failed(_) | Response::Refused(_) => Said::Failed,
         Response::Listed { keys, .. } => Said::Listed(keys),
     }
 }

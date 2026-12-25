@@ -1,0 +1,21 @@
+[package]
+name = "temper-lean"
+version = "0.1.0"
+description = "Offline proof-gate checker and Lean 4 certificate exporter over temper-check's single canonical obligation translator"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "proof-gate"
+path = "src/bin/proof_gate/main.rs"
+
+[dependencies]
+temper-check = { path = "../temper-check" }
+temper-ir = { path = "../temper-ir" }
+temper-io = { path = "../temper-io" }
+temper-solvers = { path = "../temper-solvers" }
+temper-step = { path = "../temper-step" }
+
+[lints]
+workspace = true

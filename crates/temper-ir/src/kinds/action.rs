@@ -176,16 +176,20 @@ pub enum FollowOn {
 
 /*~ verus! { ~*/
 
-/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's own record type, since each
-/// moves the record the sender moved.
+/// The moves each outcome goes on to, each an action of the sender's own record type, since each moves the record the
+/// sender moved: for a follow-on one path an outcome may name ([`OutcomePaths`]), for a module call an ordered list of
+/// candidates ([`ModulePaths`]). One form, so the four outcomes are encoded once.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct OutcomePaths {
+pub struct Paths<T> {
     /// It was applied, or answered.
-    pub applied: Option<Name>,
-    pub failed: Option<Name>,
-    pub unknown: Option<Name>,
-    pub refused: Option<Name>,
+    pub applied: T,
+    pub failed: T,
+    pub unknown: T,
+    pub refused: T,
 }
+
+/// The moves a follow-on's typed outcome goes on to.
+pub type OutcomePaths = Paths<Option<Name>>;
 
 /// A copy of what may be a name.
 fn copy_of_name(name: &Option<Name>) -> Option<Name> /*~ named copy ~*/
@@ -198,7 +202,7 @@ fn copy_of_name(name: &Option<Name>) -> Option<Name> /*~ named copy ~*/
     copy
 }
 
-impl Clone for OutcomePaths {
+impl Clone for Paths<Option<Name>> {
     fn clone(&self) -> Self /*~ named copy ~*/
     /*~ ensures copy == *self, ~*/ {
         Self {
@@ -247,16 +251,9 @@ impl OutcomePaths {
 /*~ verus! { ~*/
 
 /// The moves a module call's outcome goes on to (S-MODULE-06, decision 191 (g)): for each outcome an ordered list of
-/// candidate moves, each an action of the sender's own record type, and the first whose guard holds over the result is
-/// the one taken. An empty list moves nothing, and a list of one reads as one path does.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ModulePaths {
-    /// It answered.
-    pub applied: Vec<Name>,
-    pub failed: Vec<Name>,
-    pub unknown: Vec<Name>,
-    pub refused: Vec<Name>,
-}
+/// candidate moves, and the first whose guard holds over the result is the one taken. An empty list moves nothing, and a
+/// list of one reads as one path does.
+pub type ModulePaths = Paths<Vec<Name>>;
 
 /// A copy of a list of names, name by name.
 fn copy_of_names(names: &[Name]) -> Vec<Name> /*~ named copy ~*/
@@ -285,7 +282,7 @@ fn copy_of_names(names: &[Name]) -> Vec<Name> /*~ named copy ~*/
     copy
 }
 
-impl Clone for ModulePaths {
+impl Clone for Paths<Vec<Name>> {
     fn clone(&self) -> Self /*~ named copy ~*/
     /*~
         ensures

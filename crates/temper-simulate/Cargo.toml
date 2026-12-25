@@ -10,6 +10,7 @@ publish.workspace = true
 temper-api = { path = "../temper-api" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-load = { path = "../temper-load" }
 temper-policy = { path = "../temper-policy" }
 temper-step = { path = "../temper-step" }
 temper-wasm = { path = "../temper-wasm" }

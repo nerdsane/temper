@@ -65,8 +65,12 @@ module storage_pipeline {
     PAGES.mapBy(p => if (f.pages.get(p) == NO_PAGE) m.get(p) else f.pages.get(p))
   pure def commitsIn(fs: List[Frame]): List[int] =
     fs.foldl([], (acc, f) => if (f.commit) acc.append(f.txn) else acc)
-  pure def between(fs: List[Frame], low: int, high: int): List[Frame] =
-    if (low < high) fs.slice(low, high) else []
+  // Only READ_UNCOMMITTED's mark can pass the WAL's end, once the WAL shrinks under
+  // it; then the capturer reads the frames that are there.
+  pure def between(fs: List[Frame], low: int, high: int): List[Frame] = {
+    val top = if (high < fs.length()) high else fs.length()
+    if (low < top) fs.slice(low, top) else []
+  }
   // Commits covered by files 1..k.
   pure def commitsThrough(files: List[File], k: int): List[int] =
     files.slice(0, k).foldl([], (acc, f) => acc.concat(f.commits))

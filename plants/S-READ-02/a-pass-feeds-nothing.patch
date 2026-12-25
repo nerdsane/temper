@@ -3,15 +3,16 @@ line: the list never caught up with the single reads
 why: 6f351c5805's own repair (DST-FINDINGS 238) taken back: a pass finds the records the index is behind on and asks them for their rows, but never feeds the index, so a live feed lost under the faults is never made again.
 
 diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
-index 7346bd6d73..3c25123371 100644
+index 3e379bbb8..7fe7b9782 100644
 --- a/crates/temper-host/src/node_task.rs
 +++ b/crates/temper-host/src/node_task.rs
-@@ -396,7 +396,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
-                 if let Some(feed) = pass_feed_of(&answers) {
-                     // A feed that did not get through is the next pass's to make again.
-                     feeds = feeds.saturating_add(1);
--                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
-+                    drop(feed);
-                 }
+@@ -845,7 +845,8 @@ impl<S: NodeSeam> Pass<'_, S> {
+                 continue;
              }
-         }
+             self.takes_its_turn().await;
+-            let through = self.seam.ask(self.index, body).await.is_ok();
++            drop(body);
++            let through = false;
+             let now = self.seam.mono_ms();
+             self.asks(|asks| {
+                 let wait = (!through).then(|| ask_again_after(asks.index_waited.map(|(wait, _)| wait)));

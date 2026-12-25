@@ -4,6 +4,7 @@
 //! seed and n, each as eight bytes big-endian, read as a number. A run draws its moves in the order the request names
 //! them, each move's `at_ms` before its input, and an input's values in the order they are written.
 
+use temper_api::drawn::{Unfilled, only, unfilled};
 use temper_ir::errors::NotSimulable;
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
@@ -26,17 +27,6 @@ fn integer(json: &Json) -> Option<i128> {
     }
 }
 
-/// The one member of an object that has only that member.
-fn only<'j>(json: &'j Json, key: &str) -> Option<&'j Json> {
-    match json {
-        Json::Object(fields) => match fields.as_slice() {
-            [(name, value)] if name == key => Some(value),
-            [] | [_] | [_, _, ..] => None,
-        },
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => None,
-    }
-}
-
 impl Draws {
     #[must_use]
     pub const fn of(seed: u64) -> Self {
@@ -55,11 +45,10 @@ impl Draws {
     /// is no draw.
     pub fn fill(&mut self, json: &Json, depth: DepthLeft) -> Result<Json, NotSimulable> {
         let below = depth.deeper().map_err(|_| "a value nests too deep".to_owned())?;
-        if let Some(held) = only(json, "literal") {
-            return Ok(held.clone());
-        }
-        if let Some(draw) = only(json, "draw") {
-            return self.draw(draw);
+        match unfilled(json) {
+            Unfilled::Literal(held) => return Ok(held.clone()),
+            Unfilled::Draw(draw) => return self.draw(draw),
+            Unfilled::Value => {}
         }
         match json {
             Json::Object(fields) => {

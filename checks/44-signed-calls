@@ -53,7 +53,7 @@ use std::task::{Context, Poll, Waker};
 use rustls::RootCertStore;
 use rustls::crypto::CryptoProvider;
 use rustls::time_provider::TimeProvider;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_egress::client::{Client, Method, World};
 use temper_egress::egress::{EffectDescriptor, Egress, Outcome, RefusedFor, SignedBy};
@@ -198,7 +198,7 @@ fn hex_bytes(text: &str) -> Option<Vec<u8>> {
 /// its verdict names them: the app and its loaded modules.
 fn keyed(apps: &Path) -> Result<(App, AppModules), String> {
     let read = |file: &str| std::fs::read_to_string(apps.join(file)).map_err(|why| format!("{file}: {why}"));
-    let written = generate_marked_part(&read("keyed.qnt")?).map_err(|why| format!("the generator refused keyed.qnt: {why:?}"))?;
+    let written = read("keyed.qnt")?;
     let files = vec![
         BundleFile { path: "keyed.qnt".to_owned(), text: written },
         BundleFile { path: "keyed.rs".to_owned(), text: read("keyed.rs")? },

@@ -12,6 +12,10 @@ module timers {
   const TIME_LIMIT: int
   /// FIRE_RETRIES (protocol 2.2, 3.10): the failed deliveries a timer gets before its give-up.
   const FIRE_RETRIES: int
+  /// The app's hold (S-EVOLVE-15): it is held from HOLD_FROM until the serve at SERVE_AT, in true
+  /// time, and fires none of its timers while held. Equal, as by default, the app is never held.
+  const HOLD_FROM: int
+  const SERVE_AT: int
 
   import kernel(
     NODES = NODE_NAMES, MAX_CRASHES = CRASHES, MAX_STEALS = STEALS, MAX_TIME = TIME_LIMIT, REMOVED = RULE_REMOVED
@@ -25,6 +29,9 @@ module timers {
   pure val TIMERS = Set(FIRST, SECOND)
   pure def handler_always_fails(timer: str): bool = timer == SECOND
   pure def due_of(timer: str): int = if (timer == FIRST) 1 else 2
+
+  /// Whether the app is held at this true time.
+  pure def held_at(time: int): bool = HOLD_FROM <= time and time < SERVE_AT
 
   type ClientMove = { key: str, effect: Effect }
   pure val CLIENT_MOVES: Set[ClientMove] = Set(
@@ -91,7 +98,9 @@ module timers {
 
   /// StartFire (protocol 4.2) for a timer that is live (G-LIVE) and due (G-DUE). A failing
   /// handler rolls back and journals a retry, then a give-up (FIRE_FAILS, protocol 3.10, with
-  /// the give-up named `DropArming` there). A crash before the commit uses up no retry.
+  /// the give-up named `DropArming` there). A crash before the commit uses up no retry. While the
+  /// app is held nothing fires, and the arming stays live (HOLD-WAITS, S-EVOLVE-15), so the first
+  /// fire once it is served is the arming's one fire.
   action start_fire(n: str, timer: str): bool = {
     val me = nodes.get(n)
     val live = live_timers(me.view)
@@ -100,6 +109,7 @@ module timers {
     val retries_left = is_live and live.get(timer).retries < FIRE_RETRIES and not(removed("RETRIES-FIRST"))
     all {
       serving(n),
+      removed("HOLD-WAITS") or not(held_at(now)),
       removed("G-LIVE") or is_live,
       removed("G-DUE") or not(is_live) or is_due,
       not(removed("GIVE-UP")) or retries_left or not(handler_always_fails(timer)),
@@ -239,6 +249,14 @@ module timers {
       | _ => true
     })
 
+  /// S-EVOLVE-15: no fire is recorded at a time its app was held. With the serve, each arming that
+  /// came due while held fires once (`a_fire_applies_once`, and the fair schedule's ending).
+  val no_fire_while_held: bool =
+    restored.foldl(true, (holds, commit) => holds and match commit.effect {
+      | Fire(fire) => not(held_at(fire.at))
+      | _ => true
+    })
+
   /// FIRE_FAILS' promise (protocol 2.2): a timer has at most FIRE_RETRIES retries, and a
   /// give-up in the log comes only once they are spent. L-3's third ending, the give-up itself,
   /// is the quiet check of `nothing_left_to_do`: the timer's ending is in the log, or TLC stops.
@@ -295,6 +313,13 @@ module timers {
         | Stored(commit) => fired(commit, FIRST)
         | Snap(_) => false
       }))
+
+  /// A timer that came due while its app was held fires once the app is served.
+  val witness_a_timer_due_while_held_fires_once_served: bool =
+    not(restored.select(commit => match commit.effect {
+      | Fire(fire) => held_at(due_of(fire.timer)) and fire.at >= SERVE_AT
+      | _ => false
+    }).length() > 0)
 
   /// A give-up is recorded by a later holder than the one that journaled the retry.
   val witness_a_give_up_follows_a_takeover: bool =

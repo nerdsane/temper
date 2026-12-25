@@ -4,10 +4,10 @@ by: v2-actor-db-cap
 why: S-LOG-10 at release 2: a move's timer rows written before its commit is appended again, so where every move arms a timer whose row grows (a World record's body as its input), the store at its cap has no page for it before the checkpoint's trim frees any, and the move fails with "database or disk is full" (focus a Forum post; t-v2-release-2).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 2a43b3fe66..81e0f2c145 100644
+index 6ee9c2f55..6f9d3a325 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -3029,10 +3029,6 @@ impl MoveMachine {
+@@ -3612,10 +3612,6 @@ impl MoveMachine {
          stored.moved = Some((request.set.clone(), request.record.clone()));
          let at = (request, position, time_ms);
          let mut told = None;
@@ -18,10 +18,10 @@ index 2a43b3fe66..81e0f2c145 100644
          match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
              // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
              Err(reason) if cause == Cause::Request => {
-@@ -3100,12 +3096,14 @@ impl MoveMachine {
-                             ..
+@@ -3685,12 +3681,14 @@ impl MoveMachine {
                          } => {
-                             let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
+                             let armed_by = (position, &request.record, &made_as);
+                             let fires = self.fire_of(timer, input, armed_by)?.to_bytes()?;
 -                            timer_rows.push((seam_row(timer, request), Some((*deadline_ms, fires))));
 +                            txn.set_timer(&seam_row(timer, request), *deadline_ms, &fires, fire_retries())?;
                          }
@@ -36,17 +36,11 @@ index 2a43b3fe66..81e0f2c145 100644
                  leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
                  stored.claims = claims
                      .into_iter()
-@@ -3140,13 +3138,6 @@ impl MoveMachine {
+@@ -3730,7 +3728,6 @@ impl MoveMachine {
              self.told.push(told);
          }
          let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
--        for (timer, armed) in timer_rows {
--            let Some((ref deadline_ms, fires)) = armed else {
--                txn.cancel_timer(timer.as_str())?;
--                continue;
--            };
--            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
--        }
+-        put_timer_rows(timer_rows, txn)?;
          if touches_effects || leaves_work {
              set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
          }

@@ -47,16 +47,19 @@ pub fn placed(
 }
 
 /// Each app this node's program serves a bundle of, and what under: the pointer it adopted, as the reply that named it,
-/// which the board keeps under the app's own prefix. A row that doesn't read as a pointer says nothing.
+/// which the board keeps under the app's own prefix. A row that doesn't read as a pointer, or stands retired
+/// (`ControlReply::Retired`, S-TENANT-09), says nothing.
 #[must_use]
 pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
     board
         .iter()
         .filter_map(|(key, value)| {
             let app = BoardApp::in_key(key, NodeRow::Pointer)?;
-            let Ok(ControlReply::Pointer { bundle, position }) = ControlReply::from_bytes(value) else {
+            let reply = ControlReply::from_bytes(value).ok()?;
+            if matches!(reply, ControlReply::Retired { .. }) {
                 return None;
-            };
+            }
+            let (bundle, position) = reply.pointer_named()?;
             // Nothing is deployed at position zero: the app serves no bundle yet.
             if position == 0 {
                 return None;
@@ -64,11 +67,24 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
             Some(AppServed {
                 actors: app.prefix().to_owned(),
                 serving: Serving {
-                    bundle,
+                    bundle: bundle.to_owned(),
                     control_position: position,
                 },
                 older_life: None,
             })
+        })
+        .collect()
+}
+
+/// Each app prefix whose pointer on this node's board stands retired (`ControlReply::Retired`, S-TENANT-09).
+#[must_use]
+pub fn retired_on_board(board: &[Row]) -> Vec<String> {
+    board
+        .iter()
+        .filter_map(|(key, value)| {
+            let app = BoardApp::in_key(key, NodeRow::Pointer)?;
+            let reply = ControlReply::from_bytes(value).ok()?;
+            matches!(reply, ControlReply::Retired { .. }).then(|| app.prefix().to_owned())
         })
         .collect()
 }
@@ -94,7 +110,7 @@ pub fn node_report(
     }
 }
 
-/// This node's report, with how its pointer turns look at an older life for each app it serves, by the app's key prefix
+/// This node's report, with how its pointer turns wait for an older life for each app it serves, by the app's key prefix
 /// (`crate::pointers::PointerTurns::older_lives`).
 #[must_use]
 pub fn with_older_lives(mut report: NodeReport, looks: &[(String, OlderLife)]) -> NodeReport {

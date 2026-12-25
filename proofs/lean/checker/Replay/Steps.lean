@@ -775,6 +775,60 @@ def t757 : Term := (.app .eq [t734, t756])
 def t758 : Term := (.app .eq [t392, t46])
 def t759 : Term := (.app .eq [t389, t389])
 def t760 : Term := (.app .eq [t386, t389])
+def t761 : Term := (.app .or [t0, t45])
+def t762 : Term := (.quant .forall_ [⟨"u", .int⟩] t761)
+def t763 : Term := (.app .or [t0, t46])
+def t764 : Term := (.app .eq [t762, t763])
+def t765 : Term := (.app .or [t45, t6])
+def t766 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t765)
+def t767 : Term := (.app .or [t46, t421])
+def t768 : Term := (.app .eq [t766, t767])
+def t769 : Term := (.app .gt [t5, t3])
+def t770 : Term := (.app .or [t45, t0, t769])
+def t771 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t770)
+def t772 : Term := (.quant .forall_ [⟨"v", .int⟩] t769)
+def t773 : Term := (.app .or [t46, t0, t772])
+def t774 : Term := (.app .eq [t771, t773])
+def t775 : Term := (.app .or [t0, t33])
+def t776 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t775)
+def t777 : Term := (.app .or [t0, t386])
+def t778 : Term := (.app .eq [t776, t777])
+def t779 : Term := (.app (.symbol "open_task") [t726])
+def t780 : Term := (.app .or [t45, t779])
+def t781 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"t", (.sort "Task")⟩] t780)
+def t782 : Term := (.quant .forall_ [⟨"t", (.sort "Task")⟩] t779)
+def t783 : Term := (.app .or [t46, t782])
+def t784 : Term := (.app .eq [t781, t783])
+def t785 : Term := (.app .eq [t762, t761])
+def t786 : Term := (.app .or [t45, t488])
+def t787 : Term := (.app .eq [t766, t786])
+def t788 : Term := (.app .or [t45, t393])
+def t789 : Term := (.quant .forall_ [⟨"u", .int⟩] t788)
+def t790 : Term := (.app .or [t46, t393])
+def t791 : Term := (.app .eq [t789, t790])
+def t792 : Term := (.app .or [t46, t394])
+def t793 : Term := (.app .eq [t789, t792])
+def t794 : Term := (.app .or [t33, t0])
+def t795 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t794)
+def t796 : Term := (.app .or [t751, t0])
+def t797 : Term := (.app .eq [t795, t796])
+def t798 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t761)
+def t799 : Term := (.app .eq [t798, t763])
+def t800 : Term := (.app .or [t0, t1, t45])
+def t801 : Term := (.quant .forall_ [⟨"u", .int⟩] t800)
+def t802 : Term := (.app .or [t1, t45])
+def t803 : Term := (.quant .forall_ [⟨"u", .int⟩] t802)
+def t804 : Term := (.app .or [t0, t803])
+def t805 : Term := (.app .eq [t801, t804])
+def t806 : Term := (.app .or [t1, t46])
+def t807 : Term := (.app .eq [t762, t806])
+def t808 : Term := (.quant .exists_ [⟨"u", .int⟩] t761)
+def t809 : Term := (.app .or [t0, t411])
+def t810 : Term := (.app .eq [t808, t809])
+def t811 : Term := (.app .eq [t762, t423])
+def t812 : Term := (.app .and [t0, t45])
+def t813 : Term := (.quant .forall_ [⟨"u", .int⟩] t812)
+def t814 : Term := (.app .eq [t813, t423])
 def facts : List Term := [t2, t4, t10]
 
 theorem isQuestion_steps : isQuestion signature facts = true := by decide +kernel
@@ -4051,6 +4105,101 @@ example : firstRefused signature [] facts {} [
 /-- no: (step @s quant-merge-prenex () ()) -/
 example : firstRefused signature [] facts {} [
   .step .quantMergePrenex [] [] none] = some 0 := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p (> u 0))) (or p (forall ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t764] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or (> u 0) (> v 0))) (or (forall ((u Int)) (> u 0)) (forall ((v Int)) (> v 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t768] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or (> u 0) p (> v x))) (or (forall ((u Int)) (> u 0)) p (forall ((v Int)) (> v x)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t774] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or p (> u v))) (or p (forall ((u Int) (v Int)) (> u v)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t778] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int) (t Task)) (or (> u 0) (open_task t))) (or (forall ((u Int)) (> u 0)) (forall ((t Task)) (open_task t)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t784] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p (> u 0))) (or p (forall ((u Int)) (> u 0))))) (= (forall ((u Int)) (or p (> u 0))) (or p (forall ((u Int)) (> u 0))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t764] (some t764)] = none := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p (> u 0))) (or p (> (var u Int) 0))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t785] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or (> u 0) (> v 0))) (or (> (var u Int) 0) (forall ((u Int) (v Int)) (> v 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t787] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or (> u 0) (> u 1))) (or (forall ((u Int)) (> u 0)) (> (var u Int) 1))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t791] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or (> u 0) (> u 1))) (or (forall ((u Int)) (> u 0)) (forall ((u Int)) (> u 1)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t793] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or (> u v) p)) (or (forall ((v Int) (u Int)) (> u v)) p)))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t797] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int) (v Int)) (or p (> u 0))) (or p (forall ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t799] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p q (> u 0))) (or p (forall ((u Int)) (or q (> u 0))))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t805] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p (> u 0))) (or q (forall ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t807] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (exists ((u Int)) (or p (> u 0))) (or p (exists ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t810] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (or p (> u 0))) (and p (forall ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t811] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= (forall ((u Int)) (and p (> u 0))) (and p (forall ((u Int)) (> u 0)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t814] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ((= p p))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [t39] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-miniscope-or () ()) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMiniscopeOr [] [] none] = some 0 := by
   decide +kernel
 
 end Checker.Replay.Steps

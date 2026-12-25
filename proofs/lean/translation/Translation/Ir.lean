@@ -12,9 +12,8 @@ the job of the checks' comparison of sampled moves (C-12), `checks/49-lean-meani
 
 namespace Translation
 
-/-- The value types this spike covers. SPEC's list is longer: time, blobs, lists, sets, maps,
-records and sums are not here yet. -/
-inductive ValueType where
+/-- The scalar value types, which can also key sets and maps and have decidable equality. -/
+inductive KeyType where
   | bool
   | int
   | text
@@ -22,13 +21,78 @@ inductive ValueType where
   | recordId
   deriving DecidableEq, Repr
 
-/-- The Lean values of each type. Integers are unbounded, as S-IR-04 says. -/
+/-- The Lean values of each scalar key type. Integers are unbounded, as S-IR-04 says. -/
+@[reducible] def KeyType.Value : KeyType → Type
+  | .bool => Bool
+  | .int => Int
+  | .text => String
+  | .status => String
+  | .recordId => Nat
+
+instance keyHasDecidableEq : (k : KeyType) → DecidableEq k.Value
+  | .bool => inferInstanceAs (DecidableEq Bool)
+  | .int => inferInstanceAs (DecidableEq Int)
+  | .text => inferInstanceAs (DecidableEq String)
+  | .status => inferInstanceAs (DecidableEq String)
+  | .recordId => inferInstanceAs (DecidableEq Nat)
+
+/-- The empty value of each scalar key type. -/
+def blankKeyValue : (k : KeyType) → k.Value
+  | .bool => false
+  | .int => 0
+  | .text => ""
+  | .status => ""
+  | .recordId => 0
+
+/-- The value types this spike covers, including finite sets and maps over scalar keys. -/
+inductive ValueType where
+  | bool
+  | int
+  | text
+  | status
+  | recordId
+  | set (elem : KeyType)
+  | map (key val : KeyType)
+  deriving DecidableEq, Repr
+
+/-- Every key type is a value type. -/
+@[reducible] def KeyType.toValueType : KeyType → ValueType
+  | .bool => .bool
+  | .int => .int
+  | .text => .text
+  | .status => .status
+  | .recordId => .recordId
+
+/-- The Lean values of each type. Integers are unbounded, as S-IR-04 says. Sets and maps are finite
+lists of keys or key-value pairs so evaluation stays computable. -/
 @[reducible] def ValueType.Value : ValueType → Type
   | .bool => Bool
   | .int => Int
   | .text => String
   | .status => String
   | .recordId => Nat
+  | .set k => List k.Value
+  | .map k v => List (k.Value × v.Value)
+
+theorem KeyType.value_eq_toValueType (k : KeyType) : k.toValueType.Value = k.Value := by
+  cases k <;> rfl
+
+/-- Extensional equality on values (value equality on scalars, membership/lookup equivalence on sets and maps). -/
+@[reducible] def ValueType.equiv : (t : ValueType) → t.Value → t.Value → Bool
+  | .bool, a, b => decide (a = b)
+  | .int, a, b => decide (a = b)
+  | .text, a, b => decide (a = b)
+  | .status, a, b => decide (a = b)
+  | .recordId, a, b => decide (a = b)
+  | .set k, a, b =>
+    letI := keyHasDecidableEq k
+    a.all (b.contains ·) && b.all (a.contains ·)
+  | .map k v, a, b =>
+    letI := keyHasDecidableEq k
+    letI := keyHasDecidableEq v
+    let d := blankKeyValue v
+    a.all (fun p => decide ((a.lookup p.1).getD d = (b.lookup p.1).getD d)) &&
+    b.all (fun p => decide ((a.lookup p.1).getD d = (b.lookup p.1).getD d))
 
 instance valueHasDecidableEq : (t : ValueType) → DecidableEq t.Value
   | .bool => inferInstanceAs (DecidableEq Bool)
@@ -36,6 +100,13 @@ instance valueHasDecidableEq : (t : ValueType) → DecidableEq t.Value
   | .text => inferInstanceAs (DecidableEq String)
   | .status => inferInstanceAs (DecidableEq String)
   | .recordId => inferInstanceAs (DecidableEq Nat)
+  | .set k =>
+    letI := keyHasDecidableEq k
+    inferInstanceAs (DecidableEq (List k.Value))
+  | .map k v =>
+    letI := keyHasDecidableEq k
+    letI := keyHasDecidableEq v
+    inferInstanceAs (DecidableEq (List (k.Value × v.Value)))
 
 /-- A named, typed field of a record, an input or the context. -/
 structure Field where
@@ -73,6 +144,62 @@ inductive Expr (Slot : Type) : ValueType → Type where
   | or (a b : Expr Slot .bool) : Expr Slot .bool
   | not (a : Expr Slot .bool) : Expr Slot .bool
   | ifThenElse {t : ValueType} (condition : Expr Slot .bool) (a b : Expr Slot t) : Expr Slot t
+  | times (a b : Expr Slot .int) : Expr Slot .int
+  | bound (name : String) (k : KeyType) : Expr Slot k.toValueType
+  | emptySet (k : KeyType) : Expr Slot (.set k)
+  | setContains {k : KeyType} (s : Expr Slot (.set k)) (x : Expr Slot k.toValueType) : Expr Slot .bool
+  | setInsert {k : KeyType} (s : Expr Slot (.set k)) (x : Expr Slot k.toValueType) : Expr Slot (.set k)
+  | setRemove {k : KeyType} (s : Expr Slot (.set k)) (x : Expr Slot k.toValueType) : Expr Slot (.set k)
+  | setFilter {k : KeyType} (s : Expr Slot (.set k)) (name : String) (pred : Expr Slot .bool) : Expr Slot (.set k)
+  | emptyMap (k v : KeyType) : Expr Slot (.map k v)
+  | mapGet {k v : KeyType} (m : Expr Slot (.map k v)) (x : Expr Slot k.toValueType) : Expr Slot v.toValueType
+  | mapPut {k v : KeyType} (m : Expr Slot (.map k v)) (x : Expr Slot k.toValueType)
+      (val : Expr Slot v.toValueType) : Expr Slot (.map k v)
+  | forAll {k : KeyType} (s : Expr Slot (.set k)) (name : String) (body : Expr Slot .bool) : Expr Slot .bool
+  | exists_ {k : KeyType} (s : Expr Slot (.set k)) (name : String) (body : Expr Slot .bool) : Expr Slot .bool
+
+/-- Cast a key value into the corresponding value type. -/
+@[reducible] def KeyType.toValue {k : KeyType} (x : k.Value) : k.toValueType.Value :=
+  match k with
+  | .bool => x
+  | .int => x
+  | .text => x
+  | .status => x
+  | .recordId => x
+
+/-- Cast a value of `k.toValueType` back to `k.Value`. -/
+@[reducible] def KeyType.ofValue {k : KeyType} (x : k.toValueType.Value) : k.Value :=
+  match k with
+  | .bool => x
+  | .int => x
+  | .text => x
+  | .status => x
+  | .recordId => x
+
+@[simp] theorem KeyType.ofValue_toValue {k : KeyType} (x : k.Value) :
+    KeyType.ofValue (KeyType.toValue x) = x := by cases k <;> rfl
+
+@[simp] theorem KeyType.toValue_ofValue {k : KeyType} (x : k.toValueType.Value) :
+    KeyType.toValue (KeyType.ofValue x) = x := by cases k <;> rfl
+
+/-- Values of bound variables in scope (`setFilter`, `forAll`, `exists_`). -/
+abbrev BoundEnv := String → (k : KeyType) → k.Value
+
+/-- No bound variables in scope: every name maps to its type's blank value. -/
+def BoundEnv.empty : BoundEnv := fun _ k => blankKeyValue k
+
+/-- Bind one variable name and key type to a value. -/
+def BoundEnv.set (benv : BoundEnv) (name : String) (k : KeyType) (val : k.Value) : BoundEnv :=
+  fun n k' => if _ : n = name then if hk : k' = k then hk ▸ val else benv n k' else benv n k'
+
+@[simp] theorem BoundEnv.set_same (benv : BoundEnv) (name : String) (k : KeyType) (val : k.Value) :
+    (benv.set name k val) name k = val := by simp [BoundEnv.set]
+
+/-- Ambient bound-variable context for `Expr.eval` and `Expr.stops`, defaulting to empty at top level. -/
+class BoundCtx where
+  env : BoundEnv
+
+instance : BoundCtx := ⟨BoundEnv.empty⟩
 
 /-- What a guard or an effect may read: the record as it was before the move, the move's input,
 and the context (`now`, principal and cause, S-IR-02). -/

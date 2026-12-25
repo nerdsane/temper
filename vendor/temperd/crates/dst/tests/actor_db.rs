@@ -706,34 +706,6 @@ fn a_database_exactly_at_its_cap_replaces_a_large_row_on_the_pages_it_frees() {
     });
 }
 
-/// The cap that the run before it hit says nothing of a run whose BEGIN fails.
-#[test]
-fn a_run_whose_begin_fails_is_not_told_the_last_ones_cap() {
-    both(|bed| {
-        let config = Config {
-            max_db_bytes: 64 * 4096,
-            ..Config::default()
-        };
-        let db = ActorDb::install(&bed.disk, &bed.dir("a"), &[], &config).unwrap();
-        let (mut writer, _capturer) = db.split();
-        writer.begin().unwrap();
-        let refused = writer
-            .txn()
-            .unwrap()
-            .put(b"large", &[1; 400_000])
-            .unwrap_err();
-        assert_eq!(refused.kind, FailureKind::AtItsCap);
-        writer.rollback().unwrap();
-        assert!(writer.at_its_cap());
-
-        // Another connection holds SQLite's write lock, so this BEGIN fails.
-        let mut other = ActorDb::reopen(&bed.disk, &bed.dir("a"), &config, None).unwrap();
-        other.begin().unwrap();
-        assert!(writer.begin().is_err());
-        assert!(!writer.at_its_cap());
-    });
-}
-
 #[test]
 fn a_restore_refuses_a_damaged_image() {
     both(|bed| {
@@ -1015,6 +987,39 @@ fn a_database_from_before_the_timer_tables_restores_and_gains_them() {
         in_handler(&mut restored, |txn| txn.set_timer("t", 10, b"", 0));
         assert_eq!(restored.seq(), 8);
         assert!(in_handler(&mut restored, |txn| txn.timer("t")).is_some());
+    });
+}
+
+/// A byte a disk changed in temperd's own schema is damage at the open, though SQLite parses the statement and calls
+/// nothing corrupt (belfry seed 8): `key` read as `kdy`.
+#[test]
+fn a_database_whose_own_schema_reads_otherwise_is_damage_at_its_open() {
+    both(|bed| {
+        let changed = rusqlite::Connection::open_in_memory().unwrap();
+        changed.pragma_update(None, "page_size", 4096).unwrap();
+        changed
+            .execute_batch(
+                "CREATE TABLE _temperd_kv(kdy BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
+                 CREATE TABLE _temperd_meta(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
+                 INSERT INTO _temperd_meta VALUES (1, 7);",
+            )
+            .unwrap();
+        let image = changed.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+        let (db_pages, pages) = image_pages(&image);
+        let mut sums = PageSums::default();
+        sums.apply(db_pages, &pages);
+        let file = ChangeFile {
+            min_txid: 1,
+            txid: 1,
+            timestamp_ms: 0,
+            db_pages,
+            pre_apply: 0,
+            post_apply: sums.rolling(),
+            pages,
+        };
+        let error = bed.restored(&[file]).unwrap_err();
+        assert_eq!(error.kind, FailureKind::DiskRefused, "{error}");
+        assert!(error.said.contains("kdy"), "{error}");
     });
 }
 

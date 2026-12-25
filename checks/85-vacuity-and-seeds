@@ -15,10 +15,12 @@
 # - two-adds-both-live.qnt, the same with both enabled: admitted, its basis saying each of its 2 actions is enabled, though
 #   each type's add never moves in the other type's search.
 # - two-fits-past-budget.qnt, read-inputs.qnt's lamp as a shelf beside a crate that declares a move named `fit` too:
-#   admitted, its basis saying the vacuity of the shelf's fit was not shown, by its type, and no checker defect.
+#   admitted, its basis saying the shelf's fit, by its type, is shown enabled by a run a solver planned, replayed through
+#   the step, no move left not shown, and no checker defect.
 # - read-inputs.qnt, every move of which is live, whose first move's guard reads its fourteen switches, so the search has
-#   16,384 assignments of them, past what it may try: admitted, its basis saying the vacuity of each move was not shown,
-#   since its search stopped at its budget before it covered its bounds (decision 153).
+#   16,384 assignments of them, past what it may try: its search stops at its budget before it covers its bounds
+#   (decision 153), and it is admitted, its basis saying fit is shown enabled by a run a solver planned, replayed through
+#   the step, and each of its 4 actions enabled.
 # - many-inputs.qnt, the same with switches nothing but their own fields reads: the search tries one value of each and
 #   reaches every move, so its basis says each is enabled (decision 153 (2)).
 # - domain-inputs.qnt, every move of which is live, whose first move is enabled only by an option's payload at one or
@@ -51,11 +53,33 @@
 #   names, read as text, which holds whether the seat is there or not: refused for the intent to a seat that isn't
 #   there, which the search reaches only if a caller's child id can be one no record holds, as a caller may give one
 #   (S-WORK-12).
+# - sent-only-breaks.qnt, a desk whose take only a runner's message runs, its guard reading thirteen switches (8,192
+#   assignments as a request on each desk, within one action's budget, every one refused, which on two open desks use
+#   up the search before its rule breaks), and whose rule a take carrying approved false, then a stamp, breaks: refused
+#   naming the rule, on a run that delivers the take, since no request of take is offered and the budget goes on moves
+#   that can run (t-v2-broken-rule-admitted).
+# - quiet-hours.qnt, a gate whose aim and tell moves each carry fourteen switches (49,152 assignments, past one
+#   action's budget) and whose rule, that runway 7 is held from 43,200 to 68,400 seconds into the day, aiming at 7 and
+#   then telling a time in those hours breaks, values only the rule names: refused naming the rule, on a run that aims
+#   at 7 and then tells such a time, planned backward from the move that breaks it (t-v2-missing-guard-bmc).
+# - berth-retake.qnt, a berth whose take, leave and tell moves each carry fourteen switches and whose step rule says it
+#   is taken again only 120 seconds after its last take, which telling a time, taking, telling a later time, leaving and
+#   taking again breaks: refused naming the rule, on a run that takes, leaves and takes again, planned backward from
+#   the step that breaks it and planned again from the row the first plan's search reached (t-v2-planned-step-rules).
 # - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
 #   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
 #   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every
 #   seed of the set passing with the module calls its nodes ran, one at least across them, and no step left not run. A
 #   module app's seeds run its module (S-VERIFY-10), as a node would.
+# - bar-drift.qnt, a gauge whose quarter-hourly timer asks doubles (docs/first-run/modules/doubles.rs) on the level its
+#   last answer wrote, whose answer move takes the bar as its level: the explorer's stand-in answers never drift it, so
+#   its rule is left to the runtime and its seeds pass, and the steady-input run, its timer fired again and again with
+#   every outside answer held the same and the real module run, refuses it, naming the rule, the move and the tenth
+#   fire (t-temper-v2-steady-input-dst).
+# - bar-steady.qnt, the same gauge asking on its base, which no move changes: admitted.
+# - wide-steady.qnt, a dial whose set move takes twelve switches (4,096 assignments, within a search's budget) and whose
+#   timer is armed five moves in, so the steady-input walk meets its bound of states a level before it finds the timer:
+#   admitted within a minute (5 s on b3chd), since the walk steps no move past its bound.
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
 #   as anyone replaying a run gets.
 #
@@ -81,7 +105,7 @@
 # covers = ["S-VERIFY-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "scenarios/suite/apps", "checks/serve-modules/bundle.rs", "tools/module-compile"]
+# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-sim", "crate:temper-simulate", "crate:temper-wasm", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "scenarios/suite/apps", "checks/serve-modules/bundle.rs", "docs/first-run/modules/doubles.rs", "tools/module-compile"]
 set -uo pipefail
 dir=checks/vacuity-and-seeds
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
@@ -108,9 +132,9 @@ if [ ! -x "$built/bundle" ] || [ "$target/debug/libtemper_check.rlib" -nt "$buil
 fi
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
-# The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, Verus where a workspace keeps
-# it, and the seed program this built.
-tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$target/debug"
+# The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, and Verus where a workspace
+# keeps it. `temper-seeds` is deliberately omitted from PATH: user app admission does not run it.
+tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
 status=0
 fail() {
     echo "vacuity-and-seeds: $*"
@@ -120,8 +144,9 @@ fail() {
 # What admission said of one fixture, then each line of its record's basis.
 admit() {
     local name=$1
+    shift
     "$built/fill" "$dir/$name" "$scratch/$name" "$scratch/$name.read" || return 2
-    PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/$name" --store "$scratch/store-$name"
+    PATH="$tools" "$@" "$target/debug/temper-admission" --bundle "$scratch/$name" --store "$scratch/store-$name"
     find "$scratch/store-$name" -type f -name '*.verdict' -exec grep -hE '^(rule|bound|step-not-run|refused) ' {} +
     return 0
 }
@@ -136,24 +161,9 @@ esac
 grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 4 actions is enabled" <<<"$said" ||
     fail "lamp.qnt's basis does not say every action is enabled"
 grep -qE "^bound vacuity: the actions of Lamp: .*bounds: " <<<"$said" || fail "lamp.qnt's basis does not print the search's bounds"
-# A set that reaches every kind of fault runs exactly its eight seeds, with none past it (decision 202).
-past="$(grep -E "^bound seeds: seeds? 9 .*ran past the set, " <<<"$said")"
-if [ -n "$past" ]; then
-    fail "lamp.qnt's eight seeds missed a kind of fault, so seeds past the set ran: ${past#bound seeds: }"
-elif grep -qE "^bound seeds: seed (9|1[0-9]) " <<<"$said"; then
-    fail "lamp.qnt ran seeds past the set, though its eight reached every kind of fault"
+if grep -q "^bound seeds:" <<<"$said"; then
+    fail "lamp.qnt's admission basis unexpectedly ran seeds: $(grep '^bound seeds:' <<<"$said" | head -1)"
 fi
-for seed in 1 2 3 4 5 6 7 8; do
-    # Each seed's line names the module calls its nodes' module hosts ran, by their own count: none, for an app with none;
-    # and the takeovers that seed reached, so a seed that reached none says so.
-    grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]* module calls 0 takeovers [0-9]+$" <<<"$said" ||
-        fail "lamp.qnt's basis does not name seed $seed passing with commits"
-done
-for kind in CrashRestart Takeover MessageDelayed MessageDuplicated; do
-    grep -qE "^bound seeds: landed $kind [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kind"
-done
-grep -q "^bound seeds: a fault not run: nodes adopting a deploy at different moments" <<<"$said" ||
-    fail "lamp.qnt's basis does not name the deploy fault no seed runs"
 if grep -q "^step-not-run " <<<"$said"; then
     fail "lamp.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$said" | tr '\n' ' ')"
 fi
@@ -190,8 +200,11 @@ case "$first" in
     "admission: admitted "*) echo "vacuity-and-seeds: two-fits-past-budget.qnt: admitted, the shelf's search stopping at its budget" ;;
     *) fail "two-fits-past-budget.qnt, every move of which is live, was not admitted: $first" ;;
 esac
-grep -qE "^bound vacuity: vacuity not shown for fit of Shelf: its search stopped at its budget: " <<<"$said" ||
-    fail "two-fits-past-budget.qnt's basis does not say the vacuity of the shelf's fit was not shown, by its type"
+grep -qE "^bound vacuity: shown enabled by runs a solver planned, each replayed through the step \([0-9]+ solver units\): (.*; )?fit of Shelf \(a run of [0-9]+ moves\)" <<<"$said" ||
+    fail "two-fits-past-budget.qnt's basis does not say the shelf's fit, by its type, is shown enabled by a planned run"
+if grep -q "^bound vacuity: vacuity not shown for " <<<"$said"; then
+    fail "two-fits-past-budget.qnt's basis leaves a move not shown: $(grep "^bound vacuity: vacuity not shown for " <<<"$said" | head -1)"
+fi
 if grep -qi "checker defect" <<<"$said"; then
     fail "two-fits-past-budget.qnt's basis names a checker defect: $(grep -i 'checker defect' <<<"$said" | head -1)"
 fi
@@ -202,8 +215,10 @@ case "$first" in
     "admission: admitted "*) echo "vacuity-and-seeds: read-inputs.qnt: admitted, its search stopping at its budget" ;;
     *) fail "read-inputs.qnt, every move of which is live, was not admitted: $first" ;;
 esac
-grep -qE "^bound vacuity: vacuity not shown for fit: its search stopped at its budget: " <<<"$said" ||
-    fail "read-inputs.qnt's basis does not say the vacuity of fit was not shown"
+grep -qE "^bound vacuity: shown enabled by runs a solver planned, each replayed through the step \([0-9]+ solver units\): (.*; )?fit \(a run of [0-9]+ moves\)" <<<"$said" ||
+    fail "read-inputs.qnt's basis does not say fit is shown enabled by a planned run"
+grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 4 actions is enabled" <<<"$said" ||
+    fail "read-inputs.qnt's basis does not say each of its 4 actions is enabled"
 
 said="$(admit many-inputs.qnt)" || exit 2
 first="${said%%$'\n'*}"
@@ -293,18 +308,6 @@ case "$first" in
     *) fail "clocked-policy.qnt, whose touch past a close is refused for its status after a clocked policy, was not admitted: $first" ;;
 esac
 
-# A set that misses a kind of fault runs the seeds past it, one at a time, and is refused when they miss it too: so the
-# refusal names the kind and every seed that ran, to 16 (decision 202).
-said="$(admit rare-call.qnt)" || exit 2
-first="${said%%$'\n'*}"
-case "$first" in
-    *"refused "*": the vacuity and seed checks: the seed set's runs reached no OutsideStepFailed ("*") in seeds 1 to 16, "*)
-        echo "vacuity-and-seeds: rare-call.qnt: refused after seeds 1 to 16, naming OutsideStepFailed" ;;
-    "admission: admitted "*)
-        fail "rare-call.qnt was admitted, so a seed of 1 to 16 now fails its outside call and it checks nothing of the seeds past the set: it needs a shape that still misses one" ;;
-    *) fail "rare-call.qnt was not refused after seeds 1 to 16 for OutsideStepFailed alone: $first" ;;
-esac
-
 # A child's id given by a caller: a seat the state holds is tried, so a move guarded on one is enabled.
 said="$(admit pick-a-seat.qnt)" || exit 2
 first="${said%%$'\n'*}"
@@ -334,8 +337,43 @@ case "$first" in
     *) fail "pick-named-seat.qnt was not refused for its intent to a seat that isn't there: $first" ;;
 esac
 
-# A spec with a module, the suite's pager where it is: its seeds run its module, so each names the module calls its nodes
-# ran, one at least across the eight, and a seed set that ran none is refused by name, which is what admission then said.
+# A move only a message runs, whose refused requests would use up the search, then a request that breaks the rule:
+# refused on a run that delivers it, which no request of it can stand in for.
+said="$(admit sent-only-breaks.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": a verdict for every rule: rejected stamped_is_approved (rejected-false: "*)
+        echo "vacuity-and-seeds: sent-only-breaks.qnt: refused, naming stamped_is_approved" ;;
+    *) fail "sent-only-breaks.qnt, whose rule a delivered take then a stamp breaks, was not refused for it: $first" ;;
+esac
+grep -qE "^bound stamped_is_approved: false, on this run: .*Deliver .*Name\(\"take\"\)" <<<"$said" ||
+    fail "sent-only-breaks.qnt's basis does not show the run that delivers the take"
+
+# A rule whose break needs two moves past the budget, each given a value only the rule names: refused on a run that
+# makes both, which a search narrowed to the budget and a proposal for one move alone each miss.
+said="$(admit quiet-hours.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": a verdict for every rule: rejected quiet_hours_hold_runway_7 (rejected-false: "*)
+        echo "vacuity-and-seeds: quiet-hours.qnt: refused, naming quiet_hours_hold_runway_7" ;;
+    *) fail "quiet-hours.qnt, whose rule aiming at 7 then a quiet hour breaks, was not refused for it: $first" ;;
+esac
+grep -qE "^bound quiet_hours_hold_runway_7: false, on this run: .*Name\(\"aim\"\).*Name\(\"runway\"\): Int\(Int \{ negative: false, magnitude: \[7\] \}\).*Name\(\"tell\"\)" <<<"$said" ||
+    fail "quiet-hours.qnt's basis does not show the run that aims at 7 and then tells the time"
+
+# A step rule whose break needs a record's earlier take undone before the take that breaks it: refused on a run that
+# takes, leaves and takes again, which a plan from the berth's first row alone misses.
+said="$(admit berth-retake.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": a verdict for every rule: rejected retaken_after_120_seconds (rejected-false: "*)
+        echo "vacuity-and-seeds: berth-retake.qnt: refused, naming retaken_after_120_seconds" ;;
+    *) fail "berth-retake.qnt, whose step rule a take, a leave and a quick take again break, was not refused for it: $first" ;;
+esac
+grep -qE "^bound retaken_after_120_seconds: false, on this run: .*Name\(\"take\"\).*Name\(\"leave\"\).*Name\(\"take\"\)" <<<"$said" ||
+    fail "berth-retake.qnt's basis does not show the run that takes, leaves and takes again"
+
+# A spec with a module, the suite's pager where it is: admitted cleanly without running seeds.
 pager=scenarios/suite/apps
 "$built/bundle" "$pager/pager.qnt" "$scratch/pager.bundle" "$pager/pager.rs" >/dev/null || exit 2
 sha256sum "$pager/pager.rs" | cut -d' ' -f1 >"$scratch/pager.passes" || exit 2
@@ -344,15 +382,45 @@ said="$(PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/pager.
 first="${said##*$'\n'}"
 case "$first" in
     "admission: will not run"*) echo "vacuity-and-seeds: pager.qnt: $first"; exit 2 ;;
+    "admission: admitted "*) ;;
+    *) fail "pager.qnt was not admitted: $first" ;;
 esac
 basis="$(find "$scratch/store-pager" -type f -name '*.verdict' -exec grep -hE '^(bound|step-not-run) ' {} +)"
-calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [1-9][0-9]* module calls [0-9]+ takeovers [0-9]+$' <<<"$basis" |
-    awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
-if [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] && ! grep -q '^step-not-run ' <<<"$basis"; then
-    echo "vacuity-and-seeds: pager.qnt: admitted, its eight seeds running ${calls##* } module calls"
+if grep -q '^bound seeds:' <<<"$basis"; then
+    fail "pager.qnt's admission basis unexpectedly ran seeds: $(grep '^bound seeds:' <<<"$basis" | head -1)"
+elif grep -q '^step-not-run ' <<<"$basis"; then
+    fail "pager.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$basis" | tr '\n' ' ')"
 else
-    fail "pager.qnt's basis does not name eight seeds passing with commits and the module calls they ran, one at least ($calls): $first"
+    echo "vacuity-and-seeds: pager.qnt: admitted"
 fi
+
+# A gauge bundled with doubles.rs as an author's tooling writes it: admitted cleanly.
+admit_doubled() {
+    "$built/bundle" "$dir/$1" "$scratch/$1.bundle" docs/first-run/modules/doubles.rs >/dev/null || return 2
+    PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/$1.bundle" --store "$scratch/store-$1"
+    return 0
+}
+said="$(admit_doubled bar-steady.qnt)" || exit 2
+first="$(grep -m1 '^admission: ' <<<"$said")"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: bar-steady.qnt: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: bar-steady.qnt: admitted" ;;
+    *) fail "bar-steady.qnt was not admitted: $first" ;;
+esac
+
+# A dial whose steady-input walk meets its bound of states a level before its timer is armed, a level of thousands of
+# states each offering thousands of moves: admitted within WIDE_STEADY_SECONDS. A walk that steps each move of that level
+# past its bound passed 8 GB here in 105 s, as it held 20 GB for v2-control's bundle (37473f88).
+# A minute is twelve times what it takes, and stops a walk past its bound near 5 GB, before it holds the machine.
+WIDE_STEADY_SECONDS=60
+said="$(admit wide-steady.qnt "$(command -v timeout)" "$WIDE_STEADY_SECONDS")" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: wide-steady.qnt: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: wide-steady.qnt: admitted" ;;
+    "") fail "wide-steady.qnt's admission did not finish within $WIDE_STEADY_SECONDS seconds" ;;
+    *) fail "wide-steady.qnt was not admitted: $first" ;;
+esac
 
 # The seed program alone, as anyone replays it: handed what admission hands it, the bundle's hash and the app the one
 # loader made of it.

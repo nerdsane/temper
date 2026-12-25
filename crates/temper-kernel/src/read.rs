@@ -82,6 +82,30 @@ impl UnderPolicy {
     pub const fn authority(&self) -> &Authority {
         &self.authority
     }
+
+    /// A policy handle prepared for repeated reads of `record` by `caller` at `at` (S-POLICY-02, S-READ-02).
+    /// Every row still passes through [`AuthorizedRead::mint`] and this authorizer's [`Authorizer::readable`].
+    pub(crate) fn for_list(&self, record: &Name, caller: &Principal, at: ReadAt<'_>) -> Option<Self> {
+        if !self.authority.lets_act(caller) {
+            return None;
+        }
+        let template = ReadRequest::for_record(
+            caller,
+            at.cause,
+            at.now.clone(),
+            RequestResource {
+                record: record.clone(),
+                id: OpaqueId::new(String::new()),
+                fields: BTreeMap::new(),
+            },
+            &self.authority,
+        );
+        let authorizer = self.authorizer.for_list(&template)?;
+        Some(Self {
+            authorizer,
+            authority: self.authority.clone(),
+        })
+    }
 }
 
 /// One record's stored value at a named position of its actor's log, which the authorizer may be asked about.
@@ -169,6 +193,9 @@ impl AuthorizedRead {
                 why: String::from("no host has handed this machine an authorizer"),
             };
         };
+        if !under.authority.lets_act(caller) {
+            return Minted::Refused;
+        }
         let StoredRecord {
             record,
             id,
@@ -226,6 +253,9 @@ impl AuthorizedRead {
 
 /// What decided a read the authorizer refused this caller, which is all its refusal may say of it (S-POLICY-06).
 pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
+    if !under.authority.lets_act(caller) {
+        return DecidedBy::NoStatement;
+    }
     let resource = RequestResource {
         record: stored.record,
         id: stored.id,
@@ -273,6 +303,9 @@ pub(crate) fn read_of_nothing(
     let Some(under) = under else {
         return ReadOfNothing::MayHear;
     };
+    if !under.authority.lets_act(caller) {
+        return ReadOfNothing::Refused;
+    }
     let asked = request_of_nothing(record, id, caller, at, under);
     match under.authorizer.of_nothing().authorizer().readable(&asked) {
         ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
@@ -288,6 +321,9 @@ pub(crate) fn decided_read_of_nothing(
     at: ReadAt<'_>,
     under: &UnderPolicy,
 ) -> DecidedBy {
+    if !under.authority.lets_act(caller) {
+        return DecidedBy::NoStatement;
+    }
     let asked = request_of_nothing(record, id, caller, at, under);
     under.authorizer.of_nothing().authorizer().read_decided_by(&asked)
 }
@@ -307,7 +343,10 @@ pub enum GuardRead {
 /// Is a guard's read of every other record its expressions can reach allowed, for this caller? A guard names a table
 /// and the value of a reference picks the row, which only the step knows, so this asks of every row the table holds
 /// but the move's own: a caller who may not read one row of a table the guard reads can't make the move. `stored`
-/// gives those rows.
+/// gives those rows. Each table's rows are asked of the authorizer as a list's are, through the authorizer it prepares for one
+/// caller's reads of one type at one time ([`UnderPolicy::for_list`]), which answers each row as the authorizer itself does
+/// but asks again only what can differ between rows: asked of the authorizer itself, every row of a table of hundreds asked
+/// the policy everything again, for each link that names it (t-v2-authorize-held-fold).
 pub(crate) fn guard_may_read(
     guard: &[Require],
     stored: impl Fn(&Name) -> Vec<StoredRecord>,
@@ -315,11 +354,16 @@ pub(crate) fn guard_may_read(
     at: ReadAt<'_>,
     under: Option<&UnderPolicy>,
 ) -> GuardRead {
+    let mut prepared: BTreeMap<Name, Option<UnderPolicy>> = BTreeMap::new();
     for link in guard {
         let reads = Reads::of(&link.condition);
         for table in &reads.tables {
+            let list = prepared
+                .entry(table.clone())
+                .or_insert_with(|| under.and_then(|under| under.for_list(table, caller, at)));
+            let authorizer = list.as_ref().or(under);
             for row in stored(table) {
-                let read = match AuthorizedRead::mint(row, caller, at, under) {
+                let read = match AuthorizedRead::mint(row, caller, at, authorizer) {
                     Minted::Read(read) => read,
                     Minted::Refused => return GuardRead::Refused,
                     Minted::Undecided { why } => return GuardRead::Undecided { why },

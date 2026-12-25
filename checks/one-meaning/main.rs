@@ -28,7 +28,7 @@ use temper_admission::solvers::Tools;
 use temper_check::evaluator::Evaluator;
 use temper_check::explorer::replay::replay;
 use temper_check::explorer::report::Defect;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::on_terms::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
@@ -407,21 +407,6 @@ fn traces_against_the_step(
     Ok(())
 }
 
-/// An app its author left for the generator to finish, as an authoring tool finishes it before it proposes one. A file with
-/// a part already written stands as it is, so what the loader refuses of it, it still refuses.
-fn with_its_generated_part(spec: &str) -> Option<String> {
-    let lines: Vec<&str> = spec.lines().collect();
-    let left_empty = lines
-        .windows(2)
-        .any(|pair| pair[0].trim() == "// temper:generated begin" && pair[1].trim() == "// temper:generated end");
-    let has_no_part = !spec.contains("// temper:generated begin");
-    if left_empty || has_no_part {
-        generate_marked_part(spec).ok()
-    } else {
-        None
-    }
-}
-
 /// Every Quint file in the tree an app loads from, beside the fixture: the module last in it is what its wrapper steps.
 fn every_other_app_in_the_tree(
     scratch: &Path,
@@ -439,9 +424,11 @@ fn every_other_app_in_the_tree(
     };
     for (place, path) in listed.lines().enumerate() {
         let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let finished = with_its_generated_part(&spec);
-        let wrote_its_part = finished.is_some();
-        let spec = finished.unwrap_or(spec);
+        let lines: Vec<&str> = spec.lines().collect();
+        let has_generated_body = spec.contains("// temper:generated begin")
+            && !lines
+                .windows(2)
+                .any(|pair| pair[0].trim() == "// temper:generated begin" && pair[1].trim() == "// temper:generated end");
         let files = [BundleFile {
             path: "app.qnt".to_owned(),
             text: spec.clone(),
@@ -457,9 +444,8 @@ fn every_other_app_in_the_tree(
         fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
         let table = TransitionTable::new(admitted.ir);
         println!("one-meaning: {path}");
-        // A file that stands as an author wrote it. The others' traces are `checks/49-quint-walks-the-step`'s, which reads
-        // what a caller with no person comes to, and what only the kernel gives.
-        if !wrote_its_part {
+        // Only a spec carrying a Quint-runnable body can be driven directly by `quint` traces.
+        if has_generated_body {
             traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
         }
         reported_paths_as_tests(&dir, "app.qnt", main, &spec, table.app(), &mut tallies.0)?;
@@ -474,7 +460,6 @@ fn every_other_app_in_the_tree(
 fn a_path_fails_where_quint_reads_otherwise(scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
     let path = "checks/explorer/gate_apps/lamps.qnt";
     let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let spec = generate_marked_part(&spec).map_err(|why| format!("{path}: {why:?}"))?;
     let (line, changed) = ("status: Off, exp: 1 }", "status: Off, exp: 0 }");
     if !spec.contains(line) {
         return Err(format!("{path} no longer holds {line}"));

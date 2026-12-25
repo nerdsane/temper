@@ -43,6 +43,9 @@ RACES = [
     ("lost claim during a load", "lostClaimInit", "lostClaimStep", "lostClaimBroken", "everyMessageAccounted"),
     ("failed handler beside a capture", "failedWriteInit", "failedWriteStep", "failedWriteBroken", "wholeMessages"),
     ("commits against the log limit", "logInit", "logStep", "logBroken", "logBounded"),
+    ("activation hook beside a load", "hookInit", "hookStep", "hookBroken", "hookLeavesLoadRoom"),
+    ("wakes that take every place", "wakeInit", "wakeStep", "wakeTakesAll", "askedLoadHasRoom"),
+    ("a wake ahead of a message", "wakeInit", "wakeStep", "wakeGoesFirst", "messagesLoadFirst"),
 ]
 
 

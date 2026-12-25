@@ -22,7 +22,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, load};
 use temper_check::loader_checks::{Ceilings, check_app};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
@@ -34,6 +34,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
 };
@@ -521,8 +522,7 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<
 // ---- a spec through the skin and the one loader ----
 
 fn loaded(specs: &Path, file: &str) -> Result<Admitted, String> {
-    let authored = fs::read_to_string(specs.join(file)).map_err(|why| format!("{file}: {why}"))?;
-    let spec = generate_marked_part(&authored).map_err(|why| format!("{file}: {why:?}"))?;
+    let spec = fs::read_to_string(specs.join(file)).map_err(|why| format!("{file}: {why}"))?;
     let bundle = [BundleFile {
         path: file.to_string(),
         text: spec,
@@ -964,6 +964,10 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         u64::try_from(NOW + self.ahead).unwrap_or_default()
     }
@@ -1064,6 +1068,9 @@ fn request(set: &str, action: &str, keys: &[(&str, Value)]) -> MoveRequest {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
 }
 
@@ -1233,6 +1240,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;

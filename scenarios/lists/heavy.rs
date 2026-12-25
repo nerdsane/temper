@@ -39,11 +39,15 @@ use temper_sim::Failure;
 
 /// How many small waits the run opens and settles beside the heavy one, so the index holds more than one record.
 const SMALL: usize = 4;
-/// How many times the heavy wait's note is rewritten: enough that its copies, each about `NOTE_BYTES`, hold many times
-/// what a checkpoint of the small waits holds.
-const JOTS: usize = 24;
-/// About how many bytes of text each jot writes into the note.
+/// How many times the heavy wait's note is rewritten: enough that its inline copies, each about `INLINE_NOTE_BYTES`,
+/// hold many times what a checkpoint of the small waits holds while staying well below the entries checkpoint rule.
+const JOTS: usize = 32;
+/// About how many bytes of text each jot writes into the note for record-actor scenarios (`record_logs.rs`,
+/// `checkpointed_reads.rs`).
 pub(super) const NOTE_BYTES: usize = 16_384;
+/// About how many bytes of text each index-byte-checkpoint jot writes: just under `INDEX_INLINE_VALUE_BYTES` (4 KiB)
+/// so the note stays inline in the index and exercises the byte checkpoint rule rather than TOAST stripping.
+const INLINE_NOTE_BYTES: usize = 3_500;
 /// How long on the run's clock the scenario lets pass after each jot, so its feed reaches the index.
 const FEED_SETTLE_MS: u64 = 5_000;
 /// How many times a move is asked under its key, a stretch of the run apart, before the scenario says it never ended.
@@ -85,7 +89,7 @@ fn checkpointed_by_bytes(run: &mut Run, seed: u64) -> Result<(), Failure> {
     listed(run, &jots, 1, 0)?;
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
     for at in 0..JOTS {
-        let note = note_of(at);
+        let note = inline_note_of(at);
         jotted(run, &jots, &heavy, (&note, &format!("{heavy}-jot-{at}")))?;
         run.sim.pass(FEED_SETTLE_MS, &nodes, &mut run.judge)?;
     }
@@ -244,6 +248,13 @@ pub(super) fn installed_jots(run: &Run) -> Result<Waits, Failure> {
 pub(super) fn note_of(at: usize) -> String {
     let word = format!("jot{at:04} ");
     word.repeat(NOTE_BYTES.checked_div(word.len()).unwrap_or(1))
+}
+
+/// An inline note for `an_index_checkpoints_by_bytes_too`: about `INLINE_NOTE_BYTES` of text, staying under
+/// `INDEX_INLINE_VALUE_BYTES` so index copies carry the full note and exercise byte-based checkpointing.
+fn inline_note_of(at: usize) -> String {
+    let word = format!("jot{at:04} ");
+    word.repeat(INLINE_NOTE_BYTES.checked_div(word.len()).unwrap_or(1))
 }
 
 /// A POST of this move of one wait at the fronts by the tenant's first person, with this JSON body, under this key,

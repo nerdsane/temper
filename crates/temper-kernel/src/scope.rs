@@ -56,6 +56,12 @@ impl ScopeHandle<TenantScope> {
     pub fn platform_log_name(&self) -> String {
         format!("{}{PLATFORM_LOG}", self.tenant_key_prefix())
     }
+
+    /// The name the runtime holds `actor` of `app` in this tenant under, for a message to it (S-LOG-06). It is text
+    /// to send to and never a handle, so nothing it gives reads or writes that app's state.
+    pub fn message_to(&self, app: AppId, actor: &ActorId) -> String {
+        format!("{}a{:032x}-{}", self.tenant_key_prefix(), app.bits(), actor.as_str())
+    }
 }
 
 impl ScopeHandle<AppScope> {

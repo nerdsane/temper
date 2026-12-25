@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# The pinned runtime's planted-bug scripts (vendor/temperd/scripts/*planted_bugs.py) each check, before anything slow,
+# that every plant's text is in the code it patches exactly once, and stop when one is not. A change to the vendored
+# code that moves a plant's text left the script unable to start at its defaults until someone ran it hours later
+# (25 such plants on 1 December, task t-v2-refresh-stale-planted-bugs). This runs each script's own pattern check, so
+# such a change fails here, when it lands, and not at the next planted-bug run. It says nothing about whether a plant
+# compiles or is caught: only a run of the script shows that.
+#
+# Exit 1 means a plant's text no longer matches, and exit 2 that a script could not tell.
+# covers = ["C-07"]
+# route = "structure"
+# reads = ["vendor/temperd/scripts", "vendor/temperd/crates", "version:python3"]
+set -uo pipefail
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+status=0
+for script in planted_bugs execution_planted_bugs actor_planted_bugs messaging_planted_bugs timers_planted_bugs; do
+  out="$(python3 -B -I "vendor/temperd/scripts/$script.py" --check-patterns --work "$work" 2>&1)"
+  case $? in
+    0) echo "$script: ok" ;;
+    1)
+      if grep -q "expected one match" <<<"$out"; then
+        echo "$script: a plant no longer matches: $out"
+        status=1
+      else
+        echo "$script: could not tell: $out"
+        exit 2
+      fi
+      ;;
+    *) echo "$script: could not tell: $out"; exit 2 ;;
+  esac
+done
+exit "$status"

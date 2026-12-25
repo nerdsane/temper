@@ -829,4 +829,194 @@ theorem quantMergePrenex_is_sound : Sound quantMergePrenex := by
     · simp at h
   · simp at h
 
+/-! ## `quant-miniscope-or` -/
+
+/-- The variables a disjunct `g` of the right side takes for its `f` on the left: none when it is `f` itself,
+or those of the `∀` over `f` that it is. -/
+def binderOf (f g : Term) : Option (List Var) :=
+  if g = f then some []
+  else
+    match g with
+    | .quant .forall_ xs b => if b = f then some xs else none
+    | _ => none
+
+/-- The variables the disjuncts take, one after the other, when each is its own disjunct alone or under a `∀`. -/
+def bindersOf : List Term → List Term → Option (List Var)
+  | [], [] => some []
+  | f :: fs, g :: gs =>
+      match binderOf f g, bindersOf fs gs with
+      | some xs, some ys => some (xs ++ ys)
+      | _, _ => none
+  | _, _ => none
+
+/-- `(∀ xs. f₁ ∨ … ∨ fₙ) = g₁ ∨ … ∨ gₙ`, each `gᵢ` being `fᵢ` or `∀ xsᵢ. fᵢ`, as cvc5's `quant-miniscope-or`
+has it: the `xsᵢ` are `xs` handed out in order, and no variable of `xs` is free on the right. The sort check
+asks that no variable is bound twice, so each `fᵢ` uses no variable of `xs` but its own `xsᵢ`. -/
+def quantMiniscopeOr : RuleFn
+  | _, _, [.eq (.forall_ vs (.or fs)) (.or gs)] =>
+      if bindersOf fs gs = some vs ∧ vs.all (fun v => !Term.hasFree v (.or gs)) then
+        some (.eq (.forall_ vs (.or fs)) (.or gs))
+      else none
+  | _, _, _ => none
+
+section MiniscopeOr
+
+variable {sig : Signature} {m : Model sig}
+
+/-- A variable free in one of a list's terms is free in the list. -/
+theorem mem_freeVarsList {x : Var} {t : Term} :
+    ∀ {ts : List Term}, t ∈ ts → x ∈ Term.freeVars t → x ∈ Term.freeVarsList ts
+  | [], h, _ => by simp at h
+  | u :: us, h, hx => by
+      simp only [Term.freeVarsList, List.mem_append]
+      rcases List.mem_cons.1 h with rfl | h
+      · exact Or.inl hx
+      · exact Or.inr (mem_freeVarsList h hx)
+
+/-- A variable not free in a quantified term, and not bound by it, is not free in its body. -/
+theorem hasFree_body {q : Quantifier} {xs : List Var} {b : Term} {v : Var} (hv : v ∉ xs)
+    (h : Term.hasFree v (.quant q xs b) = false) : Term.hasFree v b = false := by
+  simp only [Term.hasFree, Term.freeVars, List.contains_eq_mem, decide_eq_false_iff_not,
+    List.mem_filter, not_and, Bool.not_eq_true'] at h ⊢
+  intro hb
+  exact h hb (by simpa using hv)
+
+/-- A variable a disjunct doesn't take, and isn't free in it, isn't free in its own `f`. -/
+theorem hasFree_of_binderOf {f g : Term} {xs : List Var} (hb : binderOf f g = some xs) {v : Var}
+    (hv : v ∉ xs) (h : Term.hasFree v g = false) : Term.hasFree v f = false := by
+  unfold binderOf at hb
+  split at hb
+  · rename_i hg; subst hg; exact h
+  · split at hb
+    · rename_i xs' b
+      split at hb
+      · rename_i hbf
+        simp only [Option.some.injEq] at hb
+        subst hb; subst hbf
+        exact hasFree_body hv h
+      · simp at hb
+    · simp at hb
+
+/-- A disjunct holds when its `f` holds for every value of the variables it takes. -/
+theorem holds_binderOf {f g : Term} {xs : List Var} (hb : binderOf f g = some xs) (env : Env m) :
+    Holds m env g ↔ ∀ as, m.AllSorted as (xs.map (·.ty)) → Holds m (env.setAll xs as) f := by
+  unfold binderOf at hb
+  split at hb
+  · rename_i hg
+    simp only [Option.some.injEq] at hb
+    subst hb; subst hg
+    constructor
+    · intro h as has
+      cases has
+      exact h
+    · intro h
+      exact h [] .nil
+  · split at hb
+    · rename_i xs' b
+      split at hb
+      · rename_i hbf
+        simp only [Option.some.injEq] at hb
+        subst hb; subst hbf
+        exact holds_forall _ _
+      · simp at hb
+    · simp at hb
+
+/-- A formula none of these variables is free in holds whatever they hold. -/
+theorem holds_setAll_not_free {vs : List Var} (as : List (Value m.carrier)) (t : Term) (env : Env m)
+    (h : ∀ v ∈ vs, Term.hasFree v t = false) : Holds m (env.setAll vs as) t ↔ Holds m env t := by
+  simp only [Holds, eval_setAll_not_free as t env h]
+
+/-- `∀ xs` over the disjunction of the `fs` is the disjunction of the `gs`, the variables handed out as
+`bindersOf` reads them, none bound twice and none free in any `g`. -/
+theorem holds_miniscopeOr : ∀ {fs gs : List Term} {vs : List Var}, bindersOf fs gs = some vs →
+    distinctVars vs = true → (∀ v ∈ vs, ∀ g ∈ gs, Term.hasFree v g = false) → ∀ (env : Env m),
+    ((∀ as, m.AllSorted as (vs.map (·.ty)) → ∃ f ∈ fs, Holds m (env.setAll vs as) f) ↔
+      ∃ g ∈ gs, Holds m env g)
+  | [], [], vs, hb, _, _, env => by
+      simp only [bindersOf, Option.some.injEq] at hb
+      subst hb
+      simp only [List.not_mem_nil, false_and, exists_false, iff_false, not_forall]
+      exact ⟨[], .nil, fun h => h⟩
+  | f :: fs, g :: gs, vs, hb, hd, hfree, env => by
+      simp only [bindersOf] at hb
+      split at hb
+      · rename_i xs ys hx hy
+        simp only [Option.some.injEq] at hb
+        subst hb
+        obtain ⟨hdy, hdis⟩ := distinctVars_append_inv hd
+        have ih := holds_miniscopeOr hy hdy fun v hv g' hg' =>
+          hfree v (List.mem_append_right _ hv) g' (List.mem_cons_of_mem _ hg')
+        have hfy : ∀ y ∈ ys, Term.hasFree y f = false := fun y hy' =>
+          hasFree_of_binderOf hx (fun hin => hdis y hin hy') (hfree y (List.mem_append_right _ hy') g (by simp))
+        have hgx : ∀ g' ∈ gs, ∀ x ∈ xs, Term.hasFree x g' = false := fun g' hg' x hx' =>
+          hfree x (List.mem_append_left _ hx') g' (List.mem_cons_of_mem _ hg')
+        -- What the rest of the disjuncts say doesn't depend on the variables the first takes.
+        have hrest : ∀ as1, m.AllSorted as1 (xs.map (·.ty)) →
+            ((∀ as2, m.AllSorted as2 (ys.map (·.ty)) →
+                ∃ f' ∈ fs, Holds m ((env.setAll xs as1).setAll ys as2) f') ↔
+              ∃ g' ∈ gs, Holds m env g') := by
+          intro as1 _
+          rw [ih (env.setAll xs as1)]
+          constructor
+          · rintro ⟨g', hg', hh⟩
+            exact ⟨g', hg', (holds_setAll_not_free as1 g' env (hgx g' hg')).1 hh⟩
+          · rintro ⟨g', hg', hh⟩
+            exact ⟨g', hg', (holds_setAll_not_free as1 g' env (hgx g' hg')).2 hh⟩
+        have hsplit : ∀ as1 as2, m.AllSorted as1 (xs.map (·.ty)) → m.AllSorted as2 (ys.map (·.ty)) →
+            env.setAll (xs ++ ys) (as1 ++ as2) = (env.setAll xs as1).setAll ys as2 := fun as1 as2 h1 h2 =>
+          (Env.setAll_append env (AllSorted.length_eq h2) (AllSorted.length_eq h1) hdis).symm
+        simp only [List.mem_cons, exists_eq_or_imp]
+        rw [holds_binderOf hx]
+        constructor
+        · intro hall
+          by_cases hc : ∃ g' ∈ gs, Holds m env g'
+          · exact Or.inr hc
+          · refine Or.inl fun as1 has1 => ?_
+            have hno := mt (hrest as1 has1).1 hc
+            simp only [not_forall] at hno
+            obtain ⟨as2, has2, hnf⟩ := hno
+            have hh := hall (as1 ++ as2) (allSorted_append has1 has2)
+            rw [hsplit as1 as2 has1 has2] at hh
+            rcases hh with hh | hh
+            · exact (holds_setAll_not_free as2 f _ hfy).1 hh
+            · exact absurd hh hnf
+        · intro hor cs hcs
+          obtain ⟨as1, as2, rfl, has1, has2⟩ := allSorted_split hcs
+          rw [hsplit as1 as2 has1 has2]
+          rcases hor with hf | hc
+          · exact Or.inl ((holds_setAll_not_free as2 f _ hfy).2 (hf as1 has1))
+          · exact Or.inr ((hrest as1 has1).2 hc as2 has2)
+      · simp at hb
+  | [], _ :: _, _, hb, _, _, _ | _ :: _, [], _, hb, _, _, _ => by simp [bindersOf] at hb
+
+end MiniscopeOr
+
+theorem quantMiniscopeOr_is_sound : Sound quantMiniscopeOr := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold quantMiniscopeOr at h
+  split at h
+  · rename_i vs fs gs
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨hb, hall⟩ := hcond
+      obtain ⟨ty, hl, hrs⟩ := sortOf_eq_inv hc
+      obtain ⟨rfl, hbinds, _⟩ := sortOf_quant_inv hl
+      have hd : distinctVars vs = true := by
+        simp only [bindsWell, Bool.and_eq_true] at hbinds
+        exact hbinds.1.2
+      have hfree : ∀ v ∈ vs, ∀ g ∈ gs, Term.hasFree v g = false := by
+        intro v hv g hg
+        have hn := List.all_eq_true.1 hall v hv
+        simp only [Bool.not_eq_true', Term.hasFree, Term.freeVars, List.contains_eq_mem,
+          decide_eq_false_iff_not] at hn ⊢
+        exact fun hin => hn (mem_freeVarsList hg hin)
+      rw [holds_eq]
+      apply value_eq_of_holds_iff m hEnv hl hrs
+      rw [holds_forall, holds_or]
+      simp only [holds_or]
+      exact holds_miniscopeOr hb hd hfree env
+    · simp at h
+  · simp at h
+
 end Checker

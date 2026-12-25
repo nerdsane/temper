@@ -12,8 +12,11 @@
 //!
 //! The log is filled the way release 1 fills it: moves, each through the machine in one transaction of the store, until
 //! a move fails at the cap. A release that writes checkpoints would take its log out as it goes, so while the log is
-//! filled this store keeps every commit and stores no checkpoint, which is what release 1 does of its own accord (at a
-//! release that writes none, nothing is ever held back here, and the count of what was says so).
+//! filled this store keeps every commit and stores no checkpoint, nor the dedup bucket rows a checkpoint writes beside
+//! it, which is what release 1 does of its own accord (at a release that writes none, nothing is ever held back here,
+//! and the count of what was says so). A log with no checkpoint is due one at every commit, so a bucket row let through
+//! would be written again at every move of the fill, which release 1 never did: under the small-cap profile's 16
+//! buckets those rows pass SQLite's 1,002 bytes, and rewriting a row that keeps overflow pages leaves pages free.
 //!
 //! Then, as the release under check (a) the next move must commit and answer, store the checkpoint it is due (a log
 //! with none is due one at its next commit), take out every commit before it, and leave the database's rows bounded;
@@ -44,15 +47,16 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::claims::actor_name;
 use temper_kernel::commit::{
-    KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS,
+    KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, Serving,
 };
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, chain_head_named};
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::policy::Authority;
-use temper_kernel::read_models::CHECKPOINT_PREFIX;
+use temper_kernel::read_models::{CHECKPOINT_PREFIX, DEDUP_BUCKET_PREFIX};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -226,6 +230,9 @@ fn a_move(at: u64, bytes: usize) -> Result<Vec<u8>, MachineError> {
         trace_context: vec![],
         platform_positions: vec![],
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     }
     .to_bytes()
 }
@@ -233,8 +240,8 @@ fn a_move(at: u64, bytes: usize) -> Result<Vec<u8>, MachineError> {
 /// One actor's database, as the runtime opens it, and the transaction a handler runs in.
 struct Store {
     db: ActorDb,
-    /// While the log is filled as release 1 fills it: no row is taken out and no checkpoint stored, and how many a
-    /// release that writes them asked for.
+    /// While the log is filled as release 1 fills it: no row is taken out and no checkpoint stored, nor its dedup
+    /// buckets' rows, and how many a release that writes them asked for.
     as_release_1: bool,
     held_back: u64,
     /// While it is: under each of the two prefixes a release that writes checkpoints takes out from, the last row it
@@ -254,6 +261,10 @@ fn store_said(failure: temperd_storage::failure::Failure) -> MachineError {
 }
 
 impl Txn for Store {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -268,7 +279,8 @@ impl Txn for Store {
         self.db.txn().and_then(|mut txn| txn.get(key)).map_err(store_said)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
-        if self.as_release_1 && key.starts_with(CHECKPOINT_PREFIX) {
+        let of_a_checkpoint = key.starts_with(CHECKPOINT_PREFIX) || key.starts_with(DEDUP_BUCKET_PREFIX);
+        if self.as_release_1 && of_a_checkpoint {
             self.held_back += 1;
             return Ok(());
         }
@@ -707,8 +719,7 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
         }
         other => {
             broken.push(format!(
-                "{}: the move at {next} on the full store came to {other:?}, with {after:?} (WRITES_CHECKPOINTS is \
-                 {WRITES_CHECKPOINTS})",
+                "{}: the move at {next} on the full store came to {other:?}, with {after:?}",
                 case.called
             ));
             return Ok(said.join("\n"));

@@ -37,13 +37,14 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use temper_check::explorer::search::action_assignments;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{bytes_of_hex, hex_of, sha256};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, ModulePaths, OutcomePaths, Sources};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::action::{Action, FollowOn as Sent, ModulePaths, OutcomePaths, Sources};
+use temper_ir::kinds::expr::{Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{
@@ -54,7 +55,7 @@ use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
 use temper_step::explore::{
     AppFacts, ExploreStep, FollowOn, InputFacts, InputKind, InputValue, Instance, PendingRow, Renaming, RuleAt,
-    RuleFacts, RuleKind, Taken,
+    RuleFacts, RuleKind, Taken, offered_moves,
 };
 use temper_step::integers;
 use temper_step::interpret::{
@@ -66,10 +67,12 @@ use temper_step::one_move::{
 };
 use temper_step::rule_checks::Reads;
 
+use crate::value_classes::{ValueClasses, moved};
+
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
 /// What a text input tries besides the texts that guards and rules compare it with.
-const FRESH_TEXT: &str = "fresh";
+pub(crate) const FRESH_TEXT: &str = "fresh";
 
 // ---- ids ----
 
@@ -1031,7 +1034,7 @@ impl Compared {
 }
 
 /// What a rule reads.
-fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
+pub(crate) fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
     match &rule.form {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             vec![holds]
@@ -1126,6 +1129,14 @@ fn messages_of(app: &App) -> Vec<(usize, usize)> {
 }
 
 /// One value of a type, for an input the search does not try more of.
+/// One value of an input's type, as the vacuity search tries an input nothing reads: what an input a solver's proposal
+/// leaves out is pinned to, since the action's guard holds whatever it is.
+pub fn one_value_of(ty: &Type) -> Option<Value> {
+    some_value(ty, &Outside::of_a_search().person, DepthLeft::of(RECURSION))
+        .ok()
+        .flatten()
+}
+
 fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Option<Value>, LimitReached> {
     let below = depth.deeper()?;
     Ok(Some(match ty {
@@ -1304,6 +1315,138 @@ fn kind_of_key(
     }
 }
 
+/// What one input key of an action tries in a rule's search: what its value class can tell apart ([`ValueClasses`]).
+/// Where the class is compared with itself, a number, a count of milliseconds or a time takes each literal of its
+/// class, plus and minus one, or three values where it has none, and a text takes each text of its class and three
+/// fresh texts. Where it is not, its members are told apart only by the literals they are compared with, so a value
+/// of each stretch those literals cut takes them all: one below the least, each literal, one above each where that is
+/// short of the next, and one value where there is no literal; a text takes each text it is compared with and one
+/// fresh text. An unsure class, and every other type, takes what [`kind_of_key`] gives.
+fn kind_in_class(
+    app: &App,
+    compared: &Compared,
+    classes: &ValueClasses,
+    (action, key, ty): (&Action, &Name, &Type),
+    principal: &Principal,
+) -> InputKind<Pick> {
+    let class = classes.of_input(&action.record, &action.name, key);
+    if class.unsure {
+        return kind_of_key(app, compared, action, key, ty, principal, false);
+    }
+    // Literals a member is only given tell no member apart from another unless members are compared with each other.
+    let telling = if class.equated {
+        &class.literals
+    } else {
+        &class.compared
+    };
+    let of_kind = |kept: fn(&Value) -> bool| -> Vec<Pick> {
+        let literals = telling.iter().filter(|literal| kept(literal));
+        literals.cloned().map(Pick::Value).collect()
+    };
+    let ordered = |constants: Vec<Pick>, centre: Value| {
+        if class.equated {
+            let constants = if constants.is_empty() {
+                vec![Pick::Value(centre)]
+            } else {
+                constants
+            };
+            InputKind::Unbounded {
+                constants: apart(constants, &class.offsets),
+            }
+        } else if constants.is_empty() {
+            let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
+            InputKind::Wide {
+                small_set: value.map(Pick::Value).into_iter().collect(),
+            }
+        } else {
+            InputKind::Wide {
+                small_set: one_of_each_stretch(&constants),
+            }
+        }
+    };
+    match ty {
+        Type::Int => ordered(
+            of_kind(|value| matches!(value, Value::Int(_))),
+            Value::Int(Int::from_i128(0)),
+        ),
+        // One, so that one below it is no negative count.
+        Type::Milliseconds => ordered(
+            of_kind(|value| matches!(value, Value::Milliseconds(_))),
+            Value::Milliseconds(Int::from_i128(1)),
+        ),
+        Type::Time => ordered(
+            of_kind(|value| matches!(value, Value::Time(_))),
+            Value::Time(search_time()),
+        ),
+        Type::Text => {
+            let mut small_set = of_kind(|value| matches!(value, Value::Text(_)));
+            let fresh = if class.equated { 3 } else { 1 };
+            let named = |at: usize| match at {
+                1 => FRESH_TEXT.to_string(),
+                at => format!("{FRESH_TEXT}-{at}"),
+            };
+            let texts = (1..=class.literals.len().saturating_add(fresh)).map(|at| Value::Text(named(at).into()));
+            let unliteral: Vec<Value> = texts
+                .filter(|text| !class.literals.contains(text))
+                .take(fresh)
+                .collect();
+            small_set.extend(unliteral.into_iter().map(Pick::Value));
+            small_set.sort();
+            small_set.dedup();
+            InputKind::Wide { small_set }
+        }
+        Type::Bool
+        | Type::Blob
+        | Type::Bytes
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => kind_of_key(app, compared, action, key, ty, principal, false),
+    }
+}
+
+/// Each constant, and each value one or two of these offsets from it either way: of the at most three values a search
+/// tells apart in a class, two differ by at most two steps from a constant, so these keep each run whose members'
+/// differences the app compares with an offset.
+fn apart(constants: Vec<Pick>, offsets: &BTreeSet<Value>) -> Vec<Pick> {
+    let mut values: BTreeSet<Pick> = constants.into_iter().collect();
+    for _ in 0..2 {
+        let mut reached = Vec::new();
+        for value in &values {
+            let Pick::Value(value) = value else {
+                continue;
+            };
+            for by in offsets {
+                let either = [moved(value, by, true), moved(value, by, false)];
+                reached.extend(either.into_iter().flatten().map(Pick::Value));
+            }
+        }
+        values.extend(reached);
+    }
+    values.into_iter().collect()
+}
+
+/// One value of each stretch these ordered literals cut a number line into: one below the least, each literal, and one
+/// above each where that is short of the next.
+fn one_of_each_stretch(literals: &[Pick]) -> Vec<Pick> {
+    let mut values: Vec<Pick> = literals.first().and_then(InputValue::minus_one).into_iter().collect();
+    for (at, literal) in literals.iter().enumerate() {
+        values.push(literal.clone());
+        let next = literals.get(at.saturating_add(1));
+        if let Some(above) = literal.plus_one()
+            && next.is_none_or(|next| above < *next)
+        {
+            values.push(above);
+        }
+    }
+    values
+}
+
 /// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
 /// slot names one (S-IR-05).
 fn child_type<'a>(app: &'a App, ty: &Type) -> Option<(&'a Name, &'a Name)> {
@@ -1319,6 +1462,143 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
         .iter()
         .filter(|key| matches!(key.source, InputSource::Caller));
     from_caller.map(|key| (&key.name, &key.ty))
+}
+
+/// Whether the step refuses every move of this action this cause runs, whatever the state and its inputs: a condition
+/// of its guard that the cause alone decides is false for it. A request the step refuses changes nothing, so the search
+/// offers none of these, and spends nothing of its budget on them.
+fn refuses_every(action: &Action, cause: Cause) -> bool {
+    action
+        .guard
+        .iter()
+        .any(|link| decided_by(&link.condition, cause) == Some(false))
+}
+
+/// What a condition is for a move this cause runs, where the cause alone decides it.
+fn decided_by(condition: &Expr, cause: Cause) -> Option<bool> {
+    if let Expr::CausedBy(named) = condition {
+        return Some(*named == cause);
+    }
+    if let Expr::Unary(UnaryOp::Not, inner) = condition {
+        return decided_by(inner, cause).map(|holds| !holds);
+    }
+    let Expr::Many(op @ (ManyOp::And | ManyOp::Or), all) = condition else {
+        return None;
+    };
+    // The value that decides an and or an or by itself, and what it is where every part is the other.
+    let decides = matches!(op, ManyOp::Or);
+    let mut all_decided = true;
+    for one in all {
+        match decided_by(one, cause) {
+            Some(holds) if holds == decides => return Some(decides),
+            Some(_) => {}
+            None => all_decided = false,
+        }
+    }
+    all_decided.then_some(!decides)
+}
+
+/// Whether the search chooses this action's inputs: a request may run it, or it is a path an answer goes on to, which
+/// takes what the instance gives (`answer_inputs`). Otherwise only a send runs it, a message, a make, an intent or a
+/// timer's fire, which carries what its sender wrote, so no value the instance gives its inputs is ever tried.
+fn inputs_chosen(app: &App, action: &Action) -> bool {
+    let an_answers_path = app
+        .actions
+        .iter()
+        .filter(|sender| sender.record == action.record)
+        .flat_map(|sender| &sender.follow_ons)
+        .any(|sent| answer_paths(sent).contains(&action.name));
+    an_answers_path || !refuses_every(action, Cause::Request)
+}
+
+/// The moves of its sender's record that a send's answer goes on to (`plan_rows` queues an answer row for each).
+fn answer_paths(sent: &Sent) -> Vec<Name> {
+    match sent {
+        Sent::Message { paths, .. } | Sent::OutsideCall { paths, .. } | Sent::Make { paths, .. } => {
+            paths.named().cloned().collect()
+        }
+        Sent::ToOtherApp(message) => message.paths.named().cloned().collect(),
+        Sent::Grant(grant) => grant.paths.named().cloned().collect(),
+        Sent::ModuleCall { paths, .. } => paths.named().cloned().collect(),
+        Sent::Intent { .. }
+        | Sent::ArmTimer { .. }
+        | Sent::CancelTimer { .. }
+        | Sent::WhenLeft { .. }
+        | Sent::WhenHolds { .. } => Vec::new(),
+    }
+}
+
+/// The actions, by place, of each record in the group of one of these records.
+fn of_groups(app: &App, records: &BTreeSet<Name>) -> BTreeSet<usize> {
+    let in_one = |action: &Action| records.iter().any(|record| app.same_group(&action.record, record));
+    (0..app.actions.len())
+        .filter(|&at| app.actions.get(at).is_some_and(in_one))
+        .collect()
+}
+
+/// The actions, by place, that could lead to a move of one of these actions ([`AppOnTheStep::toward_rule`]): those, then
+/// each that sends to one of them, as a message, a make, an intent, a path its outcome goes on to or a timer it arms,
+/// and the first moves of each record type one of them moves, until no more join.
+fn leading_to(app: &App, mut leads: BTreeSet<usize>) -> BTreeSet<usize> {
+    let place = |set: &Name, name: &Name| {
+        app.actions
+            .iter()
+            .position(|action| action.record == *set && action.name == *name)
+    };
+    // What each action sends to, by place: a move it asks of a record, and each path an outcome of its sends goes on to.
+    let sends: Vec<Vec<usize>> = app
+        .actions
+        .iter()
+        .map(|sender| {
+            let mut to = Vec::new();
+            for sent in &sender.follow_ons {
+                let asked: Option<(&Name, &Name)> = match sent {
+                    Sent::Message { record, action, .. } | Sent::Make { record, action, .. } => Some((record, action)),
+                    Sent::Intent { action, .. } => Some((&sender.record, action)),
+                    Sent::ArmTimer { timer, .. } => app.timer(timer).map(|timer| (&timer.record, &timer.fires)),
+                    Sent::OutsideCall { .. }
+                    | Sent::ToOtherApp(_)
+                    | Sent::ModuleCall { .. }
+                    | Sent::Grant(_)
+                    | Sent::CancelTimer { .. }
+                    | Sent::WhenLeft { .. }
+                    | Sent::WhenHolds { .. } => None,
+                };
+                to.extend(asked.and_then(|(set, name)| place(set, name)));
+                to.extend(answer_paths(sent).iter().filter_map(|path| place(&sender.record, path)));
+            }
+            to
+        })
+        .collect();
+    loop {
+        let before = leads.len();
+        for (at, to) in sends.iter().enumerate() {
+            if to.iter().any(|one| leads.contains(one)) {
+                leads.insert(at);
+            }
+        }
+        let moved: BTreeSet<&Name> = leads
+            .iter()
+            .filter_map(|&at| app.actions.get(at))
+            .map(|action| &action.record)
+            .collect();
+        for (at, action) in app.actions.iter().enumerate() {
+            if first_move(action) && moved.contains(&action.record) {
+                leads.insert(at);
+            }
+        }
+        if leads.len() == before {
+            return leads;
+        }
+    }
+}
+
+/// A first move: one that makes its record.
+pub(crate) fn first_move(action: &Action) -> bool {
+    matches!(
+        action.sources,
+        Sources::Absent | Sources::Opening(_) | Sources::Imported
+    )
 }
 
 /// What the search names an action by, in its facts and so in every report and in what vacuity matches: its name, or
@@ -1337,6 +1617,7 @@ fn facts_of(
     app: &App,
     principal: &Principal,
     one_value: &BTreeSet<(Name, Name, Name)>,
+    pinned: &Pinned,
     widened: bool,
 ) -> AppFacts<Pick> {
     let compared = if widened {
@@ -1344,6 +1625,8 @@ fn facts_of(
     } else {
         Compared::of(app)
     };
+    // The vacuity search tries what it tried before; the rules' searches try what each input's class tells apart.
+    let classes = (!widened).then(|| ValueClasses::of(app, &Value::Time(search_time())));
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
     let mut branches = Vec::new();
@@ -1357,14 +1640,25 @@ fn facts_of(
                 )
             });
             let stored = stored.unwrap_or_default();
+            let kind = match (
+                pinned.get(&(action.record.clone(), action.name.clone(), key.clone())),
+                &classes,
+            ) {
+                (Some(value), _) => InputKind::Wide {
+                    small_set: value.iter().cloned().map(Pick::Value).collect(),
+                },
+                (None, Some(classes)) => kind_in_class(app, &compared, classes, (action, key, ty), principal),
+                (None, None) => kind_of_key(app, &compared, action, key, ty, principal, widened),
+            };
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}{stored}", key.as_str(), action_label(app, action)),
-                kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
+                kind: match kind {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
                     kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
-                        if one_value.contains(&(action.record.clone(), action.name.clone(), key.clone())) {
+                        let one_key = (action.record.clone(), action.name.clone(), key.clone());
+                        if one_value.contains(&one_key) || !inputs_chosen(app, action) {
                             let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
                             InputKind::Wide {
                                 small_set: value.map(Pick::Value).into_iter().collect(),
@@ -1411,6 +1705,32 @@ fn facts_of(
 fn search_time() -> Time {
     Time(Int::from_i128(0))
 }
+
+/// A row of a record type a run reaches, with that run: its start's place among the starts, and its moves.
+#[derive(Clone, Debug)]
+pub struct Reached {
+    pub row: BTreeMap<Name, Value>,
+    /// The record whose row it is, where a run reached one.
+    pub id: Option<OpaqueId>,
+    pub start: usize,
+    pub moves: Vec<AppMove>,
+}
+
+/// The moves from a start to the state met at `at`, by each state's link to the one before it.
+fn run_to(met: &[(usize, Option<(usize, AppMove)>)], at: usize) -> Vec<AppMove> {
+    let mut moves = Vec::new();
+    let mut here = at;
+    while let Some((_, Some((before, one_move)))) = met.get(here) {
+        moves.push(one_move.clone());
+        here = *before;
+    }
+    moves.reverse();
+    moves
+}
+
+/// Inputs a search tries only these values of, by their action's record type and name and their own: none leaves the
+/// action untried.
+pub type Pinned = BTreeMap<(Name, Name, Name), Vec<Value>>;
 
 /// The world outside the app that a search stands in for: who calls its moves, and what only the kernel hands a move
 /// in. Two admission findings were this world drawn too small (docs/DST-FINDINGS.md): 284, where no move was handed
@@ -1467,6 +1787,12 @@ pub struct AppOnTheStep {
     facts: AppFacts<Pick>,
     outside: Outside,
     now: Time,
+    /// The actions, by place, that a search toward one rule leaves untried ([`AppOnTheStep::toward_rule`]): none is
+    /// requested, no timer fires one and no answer goes on to one. A pending row may wait as long as a run goes, so a run
+    /// without them is a run of the app.
+    untried: BTreeSet<usize>,
+    /// The state a search starts from where not the empty app's: one a run reached ([`AppOnTheStep::after_run`]).
+    from: Option<AppState>,
 }
 
 /// What one try of the one step came to.
@@ -1555,6 +1881,9 @@ struct Offered {
 
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
 struct OfferedOfAction {
+    /// Whether a request is offered of it: none of one whose guard refuses every request (`refuses_every`), or that a
+    /// search toward one rule leaves untried (`untried`).
+    requested: bool,
     records: Vec<OpaqueId>,
     assignments: Vec<Input>,
     moves: Vec<AppMove>,
@@ -1570,12 +1899,218 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
-        Self::built(app, &BTreeSet::new(), false)
+        Self::built(app, &BTreeSet::new(), &Pinned::new(), false)
+    }
+
+    /// The first row of each of `records` that a breadth-first walk of the moves this app offers on `instance` meets,
+    /// with the first run met that reaches it, the walk stopping once it has met a row of each or after `states` states;
+    /// with the states it walked. The rows a plan of the witness pass is pinned to, so what it plans is near a row a run
+    /// holds (S-VERIFY-04).
+    pub fn first_rows(
+        &self,
+        instance: &Instance<Pick>,
+        records: &BTreeSet<Name>,
+        states: u64,
+    ) -> (BTreeMap<Name, Reached>, u64) {
+        let mut first: BTreeMap<Name, Reached> = BTreeMap::new();
+        let walked = self.walk(instance, states, |state, _, run| {
+            for (record, rows) in state.records.iter() {
+                if first.contains_key(record) || !records.contains(record) {
+                    continue;
+                }
+                if let Some((id, row)) = rows.iter().next() {
+                    let (start, moves) = run();
+                    first.insert(
+                        record.clone(),
+                        Reached {
+                            row: row.fields.clone(),
+                            id: Some(id.clone()),
+                            start,
+                            moves,
+                        },
+                    );
+                }
+            }
+            records.iter().all(|record| first.contains_key(record))
+        });
+        (first, walked)
+    }
+
+    /// The row nearest a plan's target that a breadth-first walk of the moves this app offers on `instance` meets
+    /// within `states` states: of the rows met, the first that `goal` places lowest, with that place, its record and
+    /// the first run met that reaches it, after which a search may go on ([`Self::after_run`]); with the states it
+    /// walked. None where `goal` places no row it meets.
+    pub fn row_toward(
+        &self,
+        instance: &Instance<Pick>,
+        states: u64,
+        goal: impl Fn(&Name, &BTreeMap<Name, Value>) -> Option<usize>,
+    ) -> (Option<(usize, Name, Reached)>, u64) {
+        let mut nearest: Option<(usize, Name, Reached)> = None;
+        let walked = self.walk(instance, states, |state, _, run| {
+            for (record, rows) in state.records.iter() {
+                for (id, row) in rows {
+                    if let Some(place) = goal(record, &row.fields)
+                        && nearest.as_ref().is_none_or(|(held, _, _)| place < *held)
+                    {
+                        let (start, moves) = run();
+                        let reached = Reached {
+                            row: row.fields.clone(),
+                            id: Some(id.clone()),
+                            start,
+                            moves,
+                        };
+                        nearest = Some((place, record.clone(), reached));
+                    }
+                }
+            }
+            nearest.as_ref().is_some_and(|(place, _, _)| *place == 0)
+        });
+        (nearest, walked)
+    }
+
+    /// The first run a breadth-first walk of the moves this app offers on `instance` takes that ends in a move of the
+    /// action at `place` the step takes, within `states` states; with the states it walked.
+    pub fn run_ending_in(&self, instance: &Instance<Pick>, place: usize, states: u64) -> (Option<Vec<AppMove>>, u64) {
+        let mut found = None;
+        let walked = self.walk(instance, states, |_, last, run| {
+            if last.is_some_and(|one_move| self.action_of(one_move) == place) {
+                found = Some(run().1);
+            }
+            found.is_some()
+        });
+        (found, walked)
+    }
+
+    /// This app with the actions [`Self::past_budget`] names left untried, as a search past the budget leaves an action
+    /// it can't list (S-VERIFY-04): a walk or a search of it within `states` states can list every move the rest offer
+    /// at a state, and goes past it.
+    pub fn leaving_past(mut self, instance: &Instance<Pick>, states: u64) -> Self {
+        let past = self.past_budget(instance, states);
+        self.untried.extend(past);
+        self.offered = Shared::new(None);
+        self
+    }
+
+    /// Of the actions that run on `instance`, those whose requests at a state, one for each record of its type and each
+    /// assignment of its inputs, are more than `states`, and then the widest of the rest, until the requests of those
+    /// left are no more than `states` together: a search that can't hold the moves of one state goes no further.
+    fn past_budget(&self, instance: &Instance<Pick>, states: u64) -> BTreeSet<usize> {
+        let mut past = BTreeSet::new();
+        let mut fitting: Vec<(u64, usize)> = Vec::new();
+        for action in (0..self.facts.actions.len()).filter(|&action| self.action_runs_in(action, instance)) {
+            let record = self.app().actions.get(action).map(|one| &one.record);
+            let records = record
+                .and_then(|record| type_index(self.app(), record))
+                .map_or(0, |record_type| instance.slots_of(record_type).len());
+            let requests = action_assignments(&self.facts, instance, action)
+                .and_then(|product| product.checked_mul(u64::try_from(records).ok()?));
+            match requests {
+                Some(requests) if requests <= states => fitting.push((requests, action)),
+                Some(_) | None => {
+                    past.insert(action);
+                }
+            }
+        }
+        // Widest last, and of two as wide, the later in the app last, so the one left untried first is the same each time.
+        fitting.sort_unstable();
+        let mut together = fitting
+            .iter()
+            .fold(0_u64, |sum, (requests, _)| sum.saturating_add(*requests));
+        while together > states {
+            let Some((requests, action)) = fitting.pop() else { break };
+            together = together.saturating_sub(requests);
+            past.insert(action);
+        }
+        past
+    }
+
+    /// Whether this app leaves an action untried.
+    pub fn leaves_untried(&self) -> bool {
+        !self.untried.is_empty()
+    }
+
+    /// The places of the actions this run's moves take.
+    pub fn actions_in(&self, run: &[AppMove]) -> BTreeSet<usize> {
+        run.iter()
+            .map(|one_move| self.action_of(one_move))
+            .filter(|place| *place < self.app().actions.len())
+            .collect()
+    }
+
+    /// A breadth-first walk from where this app's searches start, by the moves it offers on `instance` as a search
+    /// does, showing `met` each state it starts from, and the state each move the step takes leaves, with that move and
+    /// the run to it (its start's place and its moves), until `met` says to stop or it has spent `states`; with what it
+    /// spent. It spends as a search does: the states it has met, or the moves it has tried where those are more, so a
+    /// walk whose moves come back to states it has met stops where a search would. A state is shown as soon as a move
+    /// makes it, so a walk still shows every state the moves of its first state make. Where an action that runs has
+    /// more assignments than `states`, it walks nothing, as a search stops on one ([`Self::leaving_past`] leaves them
+    /// untried).
+    fn walk(
+        &self,
+        instance: &Instance<Pick>,
+        states: u64,
+        mut met: impl FnMut(&AppState, Option<&AppMove>, &dyn Fn() -> (usize, Vec<AppMove>)) -> bool,
+    ) -> u64 {
+        let mut tried = 0_u64;
+        let count = |seen: &BTreeSet<Vec<u8>>, tried: u64| u64::try_from(seen.len()).unwrap_or(u64::MAX).max(tried);
+        let mut seen = BTreeSet::new();
+        if !self.past_budget(instance, states).is_empty() {
+            return 0;
+        }
+        // Each state met: the start it comes from, and the state before it with the move between them.
+        let mut links: Vec<(usize, Option<(usize, AppMove)>)> = Vec::new();
+        let mut frontier = std::collections::VecDeque::new();
+        for (start, state) in self.start(instance).into_iter().enumerate() {
+            if met(&state, None, &|| (start, Vec::new())) {
+                return count(&seen, tried);
+            }
+            let mut bytes = Vec::new();
+            put_state(&state, &mut bytes);
+            if seen.insert(bytes) {
+                frontier.push_back((state, links.len()));
+                links.push((start, None));
+            }
+        }
+        let mut moves = Vec::new();
+        while let Some((state, at)) = frontier.pop_front() {
+            if count(&seen, tried) >= states {
+                break;
+            }
+            let start = links.get(at).map_or(0, |(start, _)| *start);
+            moves.clear();
+            offered_moves(self, instance, &state, &mut moves);
+            for one_move in &moves {
+                if count(&seen, tried) >= states {
+                    break;
+                }
+                tried = tried.saturating_add(1);
+                let mut taken = Taken::none_of(self.facts.branches.len());
+                let Some(next) = self.step(&state, one_move, &mut taken) else {
+                    continue;
+                };
+                let run = || {
+                    let mut run = run_to(&links, at);
+                    run.push(one_move.clone());
+                    (start, run)
+                };
+                if met(&next, Some(one_move), &run) {
+                    return count(&seen, tried);
+                }
+                let mut bytes = Vec::new();
+                put_state(&next, &mut bytes);
+                if seen.insert(bytes) {
+                    frontier.push_back((next, links.len()));
+                    links.push((start, Some((at, one_move.clone()))));
+                }
+            }
+        }
+        count(&seen, tried)
     }
 
     /// The app as the vacuity search drives it: each input nothing reads but to copy it where nothing reads it
     /// ([`inputs_nothing_reads`], by its action's record type and name and its own) takes one value, so the search spends its budget on
-    /// what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value. The search works the set out
+    /// what can enable a move (decision 153 (2)). The rules' searches try every value. The search works the set out
     /// here, from the app, so its tables are made from nothing but the app (decision 113).
     ///
     /// Its inputs also take what the rules' searches leave out, since a move it never enables is refused as dead: each
@@ -1584,12 +2119,12 @@ impl AppOnTheStep {
     /// and `Set(..).contains(i.kind)`).
     pub fn trying_one_value_of(app: App) -> Self {
         let one_value = inputs_nothing_reads(&app);
-        Self::built(app, &one_value, true)
+        Self::built(app, &one_value, &Pinned::new(), true)
     }
 
-    fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> Self {
+    fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, pinned: &Pinned, widened: bool) -> Self {
         let outside = Outside::of_a_search();
-        let facts = facts_of(&app, &outside.person, one_value, widened);
+        let facts = facts_of(&app, &outside.person, one_value, pinned, widened);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
@@ -1602,7 +2137,84 @@ impl AppOnTheStep {
             facts,
             outside,
             now: search_time(),
+            untried: BTreeSet::new(),
+            from: None,
         }
+    }
+
+    /// This app with its searches starting from the state this run leaves, each of its moves taken by this app's own
+    /// step from the empty app's state, since a state holds what the step that made it worked out of its parts: a run
+    /// found from there is a run of the app only after this one, so it counts only once both replay as one. None where
+    /// the step refuses a move of it.
+    pub fn after_run(mut self, run: &[AppMove]) -> Option<Self> {
+        let mut state = AppState::default();
+        for one_move in run {
+            let mut taken = Taken::none_of(self.facts.branches.len());
+            state = self.step(&state, one_move, &mut taken)?;
+        }
+        self.from = Some(state);
+        Some(self)
+    }
+
+    /// The app as a search toward one rule of a record drives it, where its rule's searches found no run and its proof
+    /// was not accepted: only the actions that could lead to a move of that record are tried, the record's own, each
+    /// that sends to one of those, as a message, a make, an intent, a path its outcome goes on to or a timer it arms,
+    /// and the first moves of each record type one of them moves, so that a run to a move of the record deep in the app
+    /// is not lost among the moves of what no move of it waits on (S-VERIFY-04). It only narrows what a search tries,
+    /// so a run it finds is a run of the app, and is kept only where it replays through the whole app's step. None for a
+    /// rule of no one record, or where every action could lead to one.
+    pub fn toward_rule(app: App, rule: usize) -> Option<Self> {
+        let record = match &app.rules.get(rule)?.form {
+            RuleForm::SingleRecord { record, .. } | RuleForm::Step { record, .. } => record.clone(),
+            RuleForm::CrossRecord { .. }
+            | RuleForm::Liveness { .. }
+            | RuleForm::RecordLiveness { .. }
+            | RuleForm::Policy { .. } => return None,
+        };
+        let own = of_groups(&app, &BTreeSet::from([record]));
+        Self::leading_to_these(app, own, &Pinned::new(), &BTreeSet::new())
+    }
+
+    /// The app as a search toward a planned run drives it ([`crate::witness`]): only the actions of the planned actions'
+    /// records' groups and those that could lead to one of them are tried, as [`Self::toward_rule`] tries them, since a
+    /// planned move may need a row its record's other moves make that its question does not read, as a child; and each
+    /// planned input takes only its planned values, or none, which leaves its action untried. A planned action's input
+    /// the plan leaves out takes one value: the solver's model of each planned move held whatever it was, so trying its
+    /// every class would only multiply the states between the planned moves. It only narrows what a search tries
+    /// (S-VERIFY-04). None where every action could lead to one and no input is planned, as the search would be the
+    /// app's own.
+    pub fn toward_plan(app: App, actions: BTreeSet<usize>, inputs: &Pinned) -> Option<Self> {
+        let mut one_value = BTreeSet::new();
+        for action in actions.iter().filter_map(|&at| app.actions.get(at)) {
+            for (key, _) in caller_keys(&action.input) {
+                let one = (action.record.clone(), action.name.clone(), key.clone());
+                if !inputs.contains_key(&one) {
+                    one_value.insert(one);
+                }
+            }
+        }
+        let records = actions
+            .iter()
+            .filter_map(|&at| app.actions.get(at))
+            .map(|action| action.record.clone());
+        let own = of_groups(&app, &records.collect());
+        Self::leading_to_these(app, own, inputs, &one_value)
+    }
+
+    fn leading_to_these(
+        app: App,
+        actions: BTreeSet<usize>,
+        pinned: &Pinned,
+        one_value: &BTreeSet<(Name, Name, Name)>,
+    ) -> Option<Self> {
+        let leads = leading_to(&app, actions);
+        let untried: BTreeSet<usize> = (0..app.actions.len()).filter(|place| !leads.contains(place)).collect();
+        if untried.is_empty() && pinned.is_empty() && one_value.is_empty() {
+            return None;
+        }
+        let mut toward = Self::built(app, one_value, pinned, false);
+        toward.untried = untried;
+        Some(toward)
     }
 
     fn app(&self) -> &App {
@@ -2199,7 +2811,10 @@ impl AppOnTheStep {
         for (place, action) in self.app().actions.iter().enumerate() {
             let slots = type_index(self.app(), &action.record).map(|record_type| instance.slots_of(record_type));
             let records: Vec<OpaqueId> = slots.into_iter().flatten().map(slot_id).collect();
-            let assignments = if records.is_empty() {
+            // A request is offered only of an action one may run and the search tries, so only such an action's inputs
+            // are assigned here: an answer's are assigned as it comes (`answer_inputs`).
+            let requested = !refuses_every(action, Cause::Request) && !self.untried.contains(&place);
+            let assignments = if records.is_empty() || !requested {
                 Vec::new()
             } else {
                 self.assignments(instance, action, place)
@@ -2208,7 +2823,7 @@ impl AppOnTheStep {
                     .collect()
             };
             let mut moves = Vec::new();
-            for record in &records {
+            for record in records.iter().filter(|_| requested) {
                 for input in &assignments {
                     moves.push(AppMove::Request {
                         set: action.record.clone(),
@@ -2219,6 +2834,7 @@ impl AppOnTheStep {
                 }
             }
             actions.push(OfferedOfAction {
+                requested,
                 records,
                 assignments,
                 moves,
@@ -2382,12 +2998,15 @@ impl ExploreStep for AppOnTheStep {
     }
 
     fn start(&self, _: &Instance<Pick>) -> Vec<AppState> {
-        vec![AppState::default()]
+        vec![self.from.clone().unwrap_or_default()]
     }
 
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         let offered = self.offered_on(instance);
         for (action, one) in self.app().actions.iter().zip(&offered.actions) {
+            if !one.requested {
+                continue;
+            }
             // A child's id is made of its parent's, so its records are those its parent's moves made, and an input that
             // names one takes what this state gives it.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
@@ -2433,6 +3052,13 @@ impl ExploreStep for AppOnTheStep {
             }
         }
         for ((actor, _), row) in state.timers.iter() {
+            let fires = self
+                .app()
+                .timer(&row.timer)
+                .map(|timer| self.place_of((&timer.record, &timer.fires)));
+            if fires.flatten().is_some_and(|place| self.untried.contains(&place)) {
+                continue;
+            }
             let delivers = AppMove::Fire {
                 actor: actor.clone(),
                 row: row.clone(),
@@ -2440,7 +3066,11 @@ impl ExploreStep for AppOnTheStep {
             rows.push(row_of(FollowOn::Timer, 0, delivers));
         }
         for row in state.answers.iter() {
-            for path in &row.paths {
+            let tried = |path: &&Name| {
+                self.place_of((&row.set, path))
+                    .is_none_or(|place| !self.untried.contains(&place))
+            };
+            for path in row.paths.iter().filter(tried) {
                 for input in self.answer_inputs(instance, (&row.set, path)) {
                     let delivers = AppMove::Answer {
                         row: row.clone(),
@@ -2468,6 +3098,9 @@ impl ExploreStep for AppOnTheStep {
     }
 
     fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        if self.untried.contains(&action) {
+            return false;
+        }
         let record = self.app().actions.get(action).map(|action| &action.record);
         let record_type = record.and_then(|record| type_index(self.app(), record));
         record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())

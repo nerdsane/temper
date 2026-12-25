@@ -36,6 +36,11 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
     fn sleep(&self, ms: u64) -> Going<()>;
     /// Asks this actor this through the node, past the transaction's recheck, as the node asks for its own work.
     fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// [`Self::ask`] for a request at the node's edge, which waits on it, so the node may load its actor before the
+    /// actors of its own work. A node with no such order asks as for its own work.
+    fn ask_for_a_request(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
+        self.ask(actor, body)
+    }
     /// This work, going on where waiting holds up nothing else of the node's.
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
     /// Tells this record of the node's own work to its telemetry (S-OBSERVE-01): a typed view, whose fields are names and
@@ -69,6 +74,17 @@ pub trait OutsideIo: NodeIo {
     /// as its own reads list them, or none if the store did not answer all of it
     /// (`crate::node_task::files_for_the_index`).
     fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>>;
+    /// Each actor under `under` that the node's store holds files of, with its newest file's place, when this node
+    /// holds `index` (`crate::node_task::files_for_named_index`). Defaults to `files_for_the_index(app_prefix)` for
+    /// hosts that list an app's actors under one prefix.
+    fn files_for_named_index(
+        &self,
+        app_prefix: &str,
+        _index: &str,
+        _under: &str,
+    ) -> Going<Option<Vec<(String, StoredAt)>>> {
+        self.files_for_the_index(app_prefix)
+    }
     /// A module call of this actor begins, for whoever watches the node: one that never ends, as its node went down or it
     /// still waits on a destination, began all the same. Nothing decides by it.
     fn began_a_run(&self, _actor: &str, _module: &Name) {}
@@ -92,4 +108,8 @@ pub trait InterceptIo: NodeIo {
     /// How this actor's latest wake here went, for telemetry, if the ask that took this time (`within`) is the one it is
     /// told under: none where the node keeps none of it, or told it under another ask.
     fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes>;
+    /// Puts this row on the node's board, for its next turn at its pointers to take up: the pointer the ingress asked an
+    /// app's control actor for (`crate::pointers::asked_at_ingress`). A node that does not put it there adopts nothing
+    /// from it, and its ingress asks again on its next read of an actor with no files.
+    fn tell_the_pointers(&self, _row: (Vec<u8>, Vec<u8>)) {}
 }

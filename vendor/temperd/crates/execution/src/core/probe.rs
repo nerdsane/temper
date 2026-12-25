@@ -9,6 +9,7 @@ temperd_probe::probes! {
         LoadBehindLeftoverWork => "execution: load waited behind leftover work",
         LoadingLimitReached => "execution: loads held at the loading limit",
         NodeFull => "execution: node full, loads wait for room",
+        WakeLeftRoom => "execution: loads with no message wait, leaving the last places to messages",
         ClosedToMakeRoom => "execution: idle actor closed to make room",
         Routed => "execution: claim routed elsewhere",
         HookFinishedTooLate => "execution: hook finished after its activation ended",

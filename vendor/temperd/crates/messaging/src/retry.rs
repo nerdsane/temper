@@ -13,7 +13,7 @@ pub const ASK_WITHIN_MS: u64 = 60_000;
 /// How long past that an ask's caller waits to hear how it ended, for the core to end what is out.
 pub const HEAR_ITS_END_MS: u64 = 5_000;
 
-/// A send with a caller that keeps trying for up to `budget_ms`.
+/// A send with a caller that keeps trying for up to `budget_ms`, live when a request at the node's edge waits on it.
 #[must_use]
 pub fn send_with_budget(
     call: u64,
@@ -21,6 +21,7 @@ pub fn send_with_budget(
     body: Vec<u8>,
     limit_ms: Option<u64>,
     budget_ms: u64,
+    live: bool,
 ) -> Input {
     Input::Send {
         call,
@@ -30,11 +31,12 @@ pub fn send_with_budget(
         wait_ms: None,
         has_caller: true,
         retry_ms: Some(budget_ms),
+        live,
     }
 }
 
-/// More time could change this error. `LoadFailed` and `AtItsCap` end a send at once, and so does
-/// the unknown error, because the message may have run.
+/// More time could change this error. `LoadFailed` ends a send at once, and so does the unknown
+/// error, because the message may have run.
 #[must_use]
 pub const fn can_clear_up(error: &SendError) -> bool {
     match error {
@@ -61,7 +63,7 @@ mod tests {
             has_caller,
             retry_ms,
             ..
-        } = send_with_budget(1, "a", vec![], None, 750)
+        } = send_with_budget(1, "a", vec![], None, 750, false)
         else {
             panic!("expected a send")
         };
@@ -87,7 +89,6 @@ mod tests {
             RefuseReason::LoadFailed,
             RefuseReason::OutOfFiles,
             RefuseReason::AtCapacity,
-            RefuseReason::AtItsCap,
         ] {
             assert!(!can_clear_up(&SendError::NeverRan(NeverRan::Refused(
                 reason

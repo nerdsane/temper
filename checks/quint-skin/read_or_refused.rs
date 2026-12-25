@@ -18,12 +18,10 @@ use std::thread;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_quint::forms::{constructor_of, list_items};
-use temper_quint::generate::marked_part;
 use temper_quint::library::TEXT as LIBRARY;
 use temper_quint::lower_app::{APP_FORMS, RECORD_FORMS};
 use temper_quint::program::{Program, TypeDeclared, walk};
-use temper_quint::shape::in_marked_part;
-use temper_quint::{Reason, Refusal, Source, SpecRead, builtin_names, builtin_tree, builtins, read_spec, write_generated};
+use temper_quint::{Reason, Refusal, Source, SpecRead, builtin_names, builtin_tree, builtins, read_spec, strip_generated_blocks};
 use temper_quint_parser::{DeclarationKind, Definition, Expr, ExprKind, Span, parse};
 
 /// The library's types each of whose constructors is a thing a declaration holds in a list.
@@ -92,11 +90,12 @@ fn judge_one(path: &Path, listed: &BTreeSet<String>, seen: &mut BTreeSet<String>
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let shown = path.display();
     let base = read_spec(&text).map_err(|refusal| format!("the whole-form fixture {shown} is refused: {refusal:?}"))?;
-    let spec = parse(&text).map_err(|e| format!("the whole-form fixture {shown} does not parse: {e:?}"))?;
+    let cleaned = strip_generated_blocks(&text).map_err(|refusal| format!("{refusal:?}"))?;
+    let source = cleaned.as_deref().unwrap_or(&text);
+    let spec = parse(source).map_err(|e| format!("the whole-form fixture {shown} does not parse: {e:?}"))?;
 
     let mut edits = Vec::new();
     for module in &spec.modules {
-        let marked = marked_part(&text, module.span).map_err(|refusal| format!("{refusal:?}"))?;
         let forms: &[&str] = if declares(module, "record") { &RECORD_FORMS } else { &APP_FORMS };
         for declaration in &module.declarations {
             let DeclarationKind::Definition(Definition::Operator(definition)) = &declaration.kind else {
@@ -106,9 +105,6 @@ fn judge_one(path: &Path, listed: &BTreeSet<String>, seen: &mut BTreeSet<String>
                 continue;
             };
             let name = definition.name.last().text;
-            if in_marked_part(declaration, marked) {
-                continue;
-            }
             if forms.contains(&name) || name == WIRE_NAMES {
                 seen.insert(name.to_string());
                 // An empty list says what having no such form says.
@@ -306,11 +302,7 @@ fn try_one(text: &str, base: &SpecRead, edit: &Edit, told: &mut Told) -> Result<
         told.refused += 1;
         Ok(())
     };
-    let written = match write_generated(&edited) {
-        Ok(written) => written,
-        Err(refusal) => return refused(refusal, told),
-    };
-    match read_spec(&written) {
+    match read_spec(&edited) {
         Ok(read) if read == *base => {
             told.same.push(format!("{}: the fixture reads the same with or without it, so nothing reads it", edit.what));
             Ok(())

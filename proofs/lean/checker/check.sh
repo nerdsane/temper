@@ -30,7 +30,7 @@ done
 
 # Every stored proof through both: what the Rust checker says now is written into Lean's, and Lean's build
 # must agree. If the Rust verdict on any proof or case has moved, what this writes differs.
-"${box[@]}" cargo build -q --locked -p temper-admission --bin proof-gate
+"${box[@]}" cargo build -q --locked -p temper-lean --bin proof-gate
 python3 -I translate/both.py "${CARGO_TARGET_DIR:-../../../target}/debug/proof-gate" "$tmp/both" > /dev/null
 for f in "$tmp"/both/Replay/*; do
   cmp -s "$f" "Replay/$(basename "$f")" || { echo "Replay/$(basename "$f") is stale: a checker's verdict moved" >&2; exit 1; }

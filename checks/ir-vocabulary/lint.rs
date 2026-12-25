@@ -192,7 +192,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
         "StreamDecoder",
         &["TextDeltasInServerSentEvents", "TextDeltasInNewlineDelimitedJson"],
     ),
-    ("ModuleForm", &["Pure", "Calling", "Signing"]),
+    ("ModuleForm", &["Pure", "Calling", "Signing", "Verifying"]),
     (
         "CallerKind",
         &["Person", "AgentForPerson", "App", "Platform", "Anonymous", "Hook"],

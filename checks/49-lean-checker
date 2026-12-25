@@ -8,7 +8,7 @@
 # covers = ["C-12"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["proofs/lean/checker", "proofs/checker", "crate:temper-admission", "version:python3", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
+# reads = ["proofs/lean/checker", "proofs/checker", "crate:temper-lean", "crate:temper-solvers", "version:python3", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
 set -uo pipefail
 
 # Lean 4.34.0 under ~/opt, beside the other tools, where tools/setup/setup.sh installs it, or else the one on PATH.

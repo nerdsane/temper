@@ -101,38 +101,104 @@ pub fn bundle_hash_under(version: crate::encoding::IrVersion, bundle: &[u8]) -> 
     sha256(crate::encoding::bytes_under(version, &crate::bundle::split(bundle).bundle).as_slice()).hex()
 }
 
+/// Incremental SHA-256 hasher for streaming bytes without buffering the whole payload in memory (S-READ-08).
+#[derive(Clone, Debug)]
+pub struct Sha256 {
+    state: [u32; START.len()],
+    tail: [u8; PADDING.len()],
+    tail_len: usize,
+    total_bytes: u64,
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha256 {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: START,
+            tail: [0u8; PADDING.len()],
+            tail_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    /// Feeds the next chunk of bytes into the running digest.
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        self.total_bytes = self
+            .total_bytes
+            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        if self.tail_len > 0 {
+            let need = PADDING.len().saturating_sub(self.tail_len);
+            let take = bytes.len().min(need);
+            if let (Some(dst), Some(src)) = (
+                self.tail.get_mut(self.tail_len..self.tail_len.saturating_add(take)),
+                bytes.get(..take),
+            ) {
+                dst.copy_from_slice(src);
+            }
+            self.tail_len = self.tail_len.saturating_add(take);
+            bytes = bytes.get(take..).unwrap_or_default();
+            if self.tail_len == PADDING.len() {
+                self.state = one_block(self.state, &self.tail);
+                self.tail_len = 0;
+            }
+        }
+        let (blocks, rest) = bytes.as_chunks::<{ PADDING.len() }>();
+        for block in blocks {
+            self.state = one_block(self.state, block);
+        }
+        if !rest.is_empty() {
+            if let Some(dst) = self.tail.get_mut(..rest.len()) {
+                dst.copy_from_slice(rest);
+            }
+            self.tail_len = rest.len();
+        }
+    }
+
+    /// Finishes the digest and returns the 32-byte SHA-256 hash.
+    #[must_use]
+    pub fn finish(mut self) -> Hash {
+        let rest = self.tail.get(..self.tail_len).unwrap_or_default();
+        let bits = self.total_bytes.wrapping_mul(u64::from(u8::BITS));
+        let mut last = [0u8; PADDING.len() + PADDING.len()];
+        for (place, byte) in last.iter_mut().zip(rest.iter().chain(PADDING.first())) {
+            *place = *byte;
+        }
+        let room = PADDING.len().saturating_sub(size_of::<u64>());
+        let (end, length_at) = if rest.len() < room {
+            (PADDING.len(), room)
+        } else {
+            (last.len(), PADDING.len().saturating_add(room))
+        };
+        for (place, byte) in last.iter_mut().skip(length_at).zip(bits.to_be_bytes()) {
+            *place = byte;
+        }
+        for block in last.get(..end).unwrap_or(&last).as_chunks::<{ PADDING.len() }>().0 {
+            self.state = one_block(self.state, block);
+        }
+        let mut hash = [0u8; START.len() * size_of::<u32>()];
+        for (place, word) in hash
+            .as_chunks_mut::<{ size_of::<u32>() }>()
+            .0
+            .iter_mut()
+            .zip(self.state)
+        {
+            *place = word.to_be_bytes();
+        }
+        Hash(hash)
+    }
+}
+
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
-    let (blocks, rest) = bytes.as_chunks::<{ PADDING.len() }>();
-    let mut state = START;
-    for block in blocks {
-        state = one_block(state, block);
-    }
-    // What's left, a one bit, then zeros up to where the length still fits in the last block, which may be the next.
-    let bits = u64::try_from(bytes.len())
-        .unwrap_or(u64::MAX)
-        .wrapping_mul(u64::from(u8::BITS));
-    let mut last = [0u8; PADDING.len() + PADDING.len()];
-    for (place, byte) in last.iter_mut().zip(rest.iter().chain(PADDING.first())) {
-        *place = *byte;
-    }
-    let room = PADDING.len().saturating_sub(size_of::<u64>());
-    let (end, length_at) = if rest.len() < room {
-        (PADDING.len(), room)
-    } else {
-        (last.len(), PADDING.len().saturating_add(room))
-    };
-    for (place, byte) in last.iter_mut().skip(length_at).zip(bits.to_be_bytes()) {
-        *place = byte;
-    }
-    for block in last.get(..end).unwrap_or(&last).as_chunks::<{ PADDING.len() }>().0 {
-        state = one_block(state, block);
-    }
-    let mut hash = [0u8; START.len() * size_of::<u32>()];
-    for (place, word) in hash.as_chunks_mut::<{ size_of::<u32>() }>().0.iter_mut().zip(state) {
-        *place = word.to_be_bytes();
-    }
-    Hash(hash)
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finish()
 }
 
 /// The words of a block, and of the schedule at each turn of it.

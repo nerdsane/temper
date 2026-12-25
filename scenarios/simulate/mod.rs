@@ -12,19 +12,20 @@
 //! On the counter, by the tenant's first person, all through the front under the seed's faults, each asked again a
 //! lease later while no try was told an end:
 //!
-//! 1. A fresh counter is started for real and read: its fields and the position its log stands at.
-//! 2. A simulation of three moves of it: two bumps and a stop. It must be answered a forecast.
-//! 3. The counter is read again, and its log must stand where it stood: a simulation appends nothing to any log.
-//! 4. The same three moves are made for real, under keys of their own. Each must end as the forecast said: applied, or
-//!    refused with the status and code the forecast names. The counter is read, and its fields must be the forecast's,
-//!    all but `created` and `updated`: those are commit times, which a forecast on its virtual clock can't know.
-//! 5. A simulation of a bump whose amount is drawn, run for three seeds, is asked twice. Each answer must hold one run
-//!    per seed in the order asked, each run's drawn amount within the draw's ends, and the two answers must agree run
-//!    for run: the same seed on the same snapshot gives the same draw and the same trace.
-//! 6. A simulation of a move as another person must be refused `not_your_move`: the counter's policy does not let the
-//!    caller read the app's grants, and a caller simulates another person only when it may read them and every record
-//!    the run reads. So must one by an agent the person gave a program, of a move as that person: an agent runs as
-//!    itself alone, so its own person is another person to it.
+//! - Step 1: A fresh counter is started for real and read: its fields and the position its log stands at.
+//! - Step 2: A simulation of three moves of it: two bumps and a stop. It must be answered a forecast.
+//! - Step 3: The counter is read again, and its log must stand where it stood: a simulation appends nothing to any log.
+//! - Step 4: The same three moves are made for real, under keys of their own. Each must end as the forecast said:
+//!   applied, or refused with the status and code the forecast names. The counter is read, and its fields must be the
+//!   forecast's, all but `created` and `updated`: those are commit times, which a forecast on its virtual clock can't
+//!   know.
+//! - Step 5: A simulation of a bump whose amount is drawn, run for three seeds, is asked twice. Each answer must hold
+//!   one run per seed in the order asked, each run's drawn amount within the draw's ends, and the two answers must
+//!   agree run for run: the same seed on the same snapshot gives the same draw and the same trace.
+//! - Step 6: A simulation of a move as another person must be refused `not_your_move`: the counter's policy does not
+//!   let the caller read the app's grants, and a caller simulates another person only when it may read them and every
+//!   record the run reads. So must one by an agent the person gave a program, of a move as that person: an agent runs
+//!   as itself alone, so its own person is another person to it.
 //!
 //! On the ledger, by the same person: an entry is opened for real, and a simulation of its amend must be answered a
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use temper_admission::modules::{ModuleBuilder, ModuleToolPaths};
 use temper_check::gate::{ReviewAsk, Reviewer};
-use temper_check::loader::{BundleFile, generate_marked_part};
+use temper_check::loader::BundleFile;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::values::{Name, Type};
@@ -124,7 +124,7 @@ module scores {{
 }}
 "#
     );
-    generate_marked_part(&text).expect("the generator takes this fixture")
+    text
 }
 
 /// The files of that app with this module source beside its spec.

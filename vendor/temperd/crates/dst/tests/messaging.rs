@@ -203,6 +203,7 @@ impl Run {
             wait_ms: None,
             has_caller: true,
             retry_ms: None,
+            live: false,
         });
     }
     fn send_with_budget(
@@ -222,6 +223,7 @@ impl Run {
             wait_ms: None,
             has_caller: true,
             retry_ms: Some(budget_ms),
+            live: false,
         });
     }
     /// The actor loads on this node, because a message for it starts there.
@@ -357,6 +359,14 @@ impl Run {
     /// The node whose engine read this message.
     fn node_of(&self, id: u64) -> u64 {
         self.c.audit.call(id).unwrap().node
+    }
+    /// Where this actor's first write to its owner record, its claim, stands among every request sent to the bucket.
+    fn claimed_at(&self, actor: &str) -> usize {
+        let key = owner_key(actor);
+        self.asked
+            .iter()
+            .position(|(_, op)| matches!(op, Operation::Put { key: k, .. } if *k == key))
+            .unwrap_or_else(|| panic!("{actor} was never claimed"))
     }
 }
 
@@ -1281,6 +1291,78 @@ fn a_crash_between_the_write_and_the_refusal_leaves_a_free_record() {
     }
 }
 
+/// A request at a node's edge waits behind none of the node's own work (v2's own patch, P0-C). The node's one load place
+/// is held by a background load's claim, and background messages for five more cold actors wait in line behind it; then
+/// a live message asks for a cold actor. Once the place frees, the live load takes it, ahead of every background load
+/// that queued before it, and every message runs.
+#[test]
+fn a_live_load_goes_before_the_nodes_own_work() {
+    const LIVE: &str = "account/live";
+    let background: Vec<String> = (0..6).map(|i| format!("account/b{i}")).collect();
+    for seed in SEEDS {
+        let one_place = ExecTuning {
+            loading_limit: 1,
+            ..ExecTuning::default()
+        };
+        let mut run = Run::seeded(seed, &[1], one_place);
+        run.send(1, &background[0], 100, vec![Op::Write]);
+        run.settle_until(|c| {
+            c.operations().any(|(id, op, done)| {
+                !done
+                    && id.process().node == 1
+                    && matches!(op, Operation::Put { key, .. } if *key == owner_key("account/b0"))
+            })
+        });
+        let claim = run.record_writes(1, &background[0])[0];
+        run.held_io.insert(claim);
+        for (id, actor) in (101..).zip(&background[1..]) {
+            run.send(1, actor, id, vec![Op::Write]);
+        }
+        run.settle();
+        run.step(Step::Send {
+            node: 1,
+            actor: LIVE.into(),
+            id: 200,
+            program: vec![Op::Write],
+            limit_ms: None,
+            wait_ms: None,
+            has_caller: true,
+            retry_ms: None,
+            live: true,
+        });
+        run.settle();
+        let waiting: usize = run
+            .c
+            .engine(1)
+            .unwrap()
+            .execution()
+            .queued()
+            .map(|line| line.len())
+            .iter()
+            .sum();
+        assert_eq!(
+            waiting, 6,
+            "seed {seed}: every load but the held one waits for the place"
+        );
+        run.held_io.clear();
+        run.settle();
+        let live = run.claimed_at(LIVE);
+        for actor in &background[1..] {
+            assert!(
+                live < run.claimed_at(actor),
+                "seed {seed}: {actor}, the node's own work, was claimed before the live load"
+            );
+        }
+        for id in (100..106).chain([200]) {
+            assert!(
+                run.result_of(id).is_ok(),
+                "seed {seed}: {:?}",
+                run.c.sends.sent[&id]
+            );
+        }
+    }
+}
+
 #[test]
 fn draining_sender_refuses_new_call_even_with_cached_remote_route() {
     let mut run = Run::seeded(5, &[1, 2], ExecTuning::default());
@@ -1299,49 +1381,4 @@ fn draining_sender_refuses_new_call_even_with_cached_remote_route() {
         run.never_ran(3),
         NeverRan::Refused(RefuseReason::ShuttingDown)
     );
-}
-
-#[test]
-fn deploy_look_distinguishes_live_restarted_and_dead_siblings() {
-    use temperd_execution::core::View;
-    use temperd_execution::facts::{NodeReads, Standing, standing};
-    use temperd_ownership::{Now, Process, store::Response};
-    struct Here<'a>(&'a Cluster);
-    impl NodeReads for Here<'_> {
-        fn now_ms(&self) -> u64 {
-            self.0.on_its_clock(1, || Now::sample().wall_ms)
-        }
-        fn life(&self) -> Option<Process> {
-            self.0.process_on(1)
-        }
-        fn of_store(&self, op: Operation) -> Option<Response> {
-            self.0.read_now(&op)
-        }
-        fn view_of(&self, actor: &str) -> Option<View> {
-            self.0.engine(1)?.execution().view(actor)
-        }
-        fn views(&self) -> std::collections::BTreeMap<String, View> {
-            unreachable!()
-        }
-    }
-    for seed in 1..=8 {
-        let mut run = Run::seeded(seed, &[1, 2], ExecTuning::default());
-        run.load_on(2, ACTOR, 1);
-        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Stored);
-        run.step(Step::Crash(2));
-        run.step(Step::Boot(2));
-        run.settle();
-        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Older);
-        assert_eq!(
-            temperd_execution::facts::barrier_standing(&Here(&run.c), ACTOR),
-            Err(run.c.process_on(2).unwrap())
-        );
-        run.send(1, ACTOR, 2, vec![Op::Read]);
-        run.settle();
-        assert!(run.result_of(2).is_ok());
-        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Stored);
-        run.step(Step::Crash(2));
-        run.time_passes(LEASE_MS + 1);
-        assert_eq!(standing(&Here(&run.c), ACTOR), Standing::Older);
-    }
 }

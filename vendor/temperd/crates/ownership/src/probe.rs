@@ -4,6 +4,9 @@ temperd_probe::probes! {
     /// Rare branches the ownership core records when it takes them.
     pub enum Probe {
         StartupProbeFailed => "ownership: startup probe failed",
+        StartupCheckRetried => "ownership: a store request of the startup check asked again",
+        StartupCheckOwnWriteLanded => "ownership: the startup check read back its own lost write",
+        StartupStoreRefused => "ownership: the store refused the startup check for good",
         LeaseReadFailed => "ownership: lease read failed at startup",
         LeaseNamesAnotherNode => "ownership: lease record names another node",
         LeaseAnswerTooLate => "ownership: lease answer came after expiry",

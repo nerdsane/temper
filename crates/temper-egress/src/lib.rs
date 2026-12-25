@@ -7,5 +7,6 @@ pub mod effects;
 pub mod egress;
 pub mod secret;
 pub mod sign;
+pub mod stores;
 pub mod telemetry;
 pub mod vault;

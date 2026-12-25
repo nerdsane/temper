@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Who reads an app's whole policy sheet is decided by the same "acts as" rule the policy step uses
+# (`holds_the_grants_of`): an agent acting for the app's approver reads what the approver reads, through the node's
+# own reader (`Authority::sheet_for`, what `GET /apps/{app}/$sheet` answers with), on a journaled verdict. The
+# non-disclosure line stays where it is: a principal that does not hold the approver's grants (an agent for anyone
+# else, an agent for no one, an agent whose own id is the approver's, an owner by ownership grant alone, a person with
+# no grant, a caller with no credential) reads only what anyone holding the app's id may (record.published), and so
+# does a caller whose credential caps its roles (S-AUTH-08), the approver's own agent included, since no cap names it.
+# covers = ["S-POLICY-08"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/sheet-acts-as", "scenarios/suite/apps/keyed.verdict", "crate:temper-ir", "crate:temper-kernel", ".cargo"]
+set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+# Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
+cargo build -q --locked -p temper-ir -p temper-kernel || exit 2
+target="${CARGO_TARGET_DIR:-target}/debug"
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
+    --extern "temper_ir=$target/libtemper_ir.rlib" \
+    --extern "temper_kernel=$target/libtemper_kernel.rlib" \
+    checks/sheet-acts-as/fixtures.rs || exit 2
+"$built/fixtures" scenarios/suite/apps/keyed.verdict

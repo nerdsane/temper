@@ -1,0 +1,18 @@
+check: an_older_lifes_upload_past_its_signing_is_refused
+line: so the store took a write the node signed to expire later than the fence
+by: v2-evolve-B-code
+why: S-EVOLVE-03: no commit decided under older rules lands after a deploy's answer. A restarted node's first answer waits out every write an older life of it signed, counted as UPLOAD_VALID past its signing (temper_ir::limits::older_life_uploads_land_within_ms), so each write must be signed to expire no later than that. The patch signs each upload and delete 30 s past UPLOAD_VALID, as a bucket client whose expiry drifted from the fence would; the simulated store refuses by what the operation says, so an older life's upload handed to it a second past UPLOAD_VALID after its stamp lands, and an_older_lifes_upload_past_its_signing_is_refused says it landed.
+
+diff --git a/vendor/temperd/crates/ownership/src/store.rs b/vendor/temperd/crates/ownership/src/store.rs
+index dc94f9edb8..6c175ac9b8 100644
+--- a/vendor/temperd/crates/ownership/src/store.rs
++++ b/vendor/temperd/crates/ownership/src/store.rs
+@@ -89,7 +89,7 @@ impl Operation {
+     #[must_use]
+     pub const fn signed_to_expire_ms(&self) -> Option<u64> {
+         match self {
+-            Self::Put { .. } | Self::Delete { .. } => Some(UPLOAD_VALID.value().0),
++            Self::Put { .. } | Self::Delete { .. } => Some(UPLOAD_VALID.value().0.saturating_add(30_000)),
+             Self::Get { .. } | Self::List { .. } => None,
+         }
+     }

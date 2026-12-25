@@ -41,7 +41,7 @@ module storage_observations {
        }
        else if (k == "reuse") reuseLocal(n)
        else if (k == "ship") shipFile(n, f.snapshot)
-       else if (k == "final_snapshot") finalSnapshot(n)
+       else if (k == "final_snapshot" or k == "final_skipped") finalSnapshot(n)
        else if (k == "land") {
          if (s.puts.contains(file)) uploadLand(file) else all { stored(file), s' = s }
        }
@@ -77,6 +77,7 @@ module storage_observations {
       s.nodes.get(n).phase == 4, s.nodes.get(n).epoch == f.epoch, s.nodes.get(n).local == f.view
     }
     else if (k == "ship" or k == "final_snapshot" or k == "retry") s.nodes.get(n).sendingFile == fileOf(f)
+    else if (k == "final_skipped") s.nodes.get(n).phase == 5 and s.nodes.get(n).sending == 0
     else if (k == "land") stored(fileOf(f))
     else if (k == "ack") s.nodes.get(n).epoch == f.epoch and s.files.get(f.epoch).get(f.txid).present
     else if (k == "handle" or k == "reply") s.ops.get(f.op).epoch == f.epoch and s.ops.get(f.op).view == f.view

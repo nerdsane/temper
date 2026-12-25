@@ -92,7 +92,7 @@ impl Bed {
             };
             local.install(&activation, None, &[], 0).unwrap();
         }
-        let shared = System::builder()
+        let shared = Builder::default()
             .register::<Account>()
             .into_shared()
             .unwrap();
@@ -375,7 +375,7 @@ fn a_timer_with_a_damaged_payload_fails_as_a_handlers_error() {
 
 #[test]
 fn two_items_with_one_name_stop_a_harness_too() {
-    let shared = System::builder()
+    let shared = Builder::default()
         .register::<Account>()
         .register::<Account>()
         .into_shared();

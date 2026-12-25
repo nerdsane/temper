@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use temper_admission::gate::{STEPS, verdict_on, verdict_with};
 use temper_admission::solvers::Tools;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::loader_checks::raising::{Power, Raises, a_move_that_raises};
 use temper_ir::kinds::App;
@@ -78,7 +78,7 @@ module club {{
 }}
 "#
     );
-    generate_marked_part(&text).expect("this fixture's spec reads")
+    text
 }
 
 fn permit(who: &str, what: &str) -> String {
@@ -434,6 +434,7 @@ fn asker(groups: &[&str], owner: bool) -> RequestPrincipal {
         groups: groups.iter().map(|one| name(one)).collect(),
         roles: Vec::new(),
         owner,
+        only_roles: None,
     }
 }
 

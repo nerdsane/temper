@@ -116,17 +116,11 @@ impl Stamp {
 }
 
 /// The record type of a commit's changes to the stores outside every actor (S-LOG-04). The kernel writes
-/// it, and no app may declare it, so nothing an app writes can read as such a change.
+/// it, and no app record type may take its name, so nothing an app writes can read as such a change.
 pub const OUTSIDE_CHANGE_RECORD: &str = "kernel_outside_change";
 
-/// The field of such a record that says which change it is.
-pub const OUTSIDE_CHANGE_FIELD: &str = "change";
-
-/// The field of such a record that holds a blob's hash and size.
-pub const OUTSIDE_BLOB_FIELD: &str = "blob";
-
-/// What a kernel commit's `action` says, since no action of an app made it. The kernel writes it, and no app
-/// may declare it, so nothing an app runs can read as a commit of the kernel's own.
+/// What a kernel commit's `action` says, and what an index copy keeps its source metadata under (`FED_FROM`).
+/// No app record type or record field may take its name.
 pub const KERNEL_COMMIT_ACTION: &str = "kernel_commit";
 
 impl Record {

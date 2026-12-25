@@ -1,7 +1,8 @@
 //! A request to an operator's S3 store, signed with its keys (AWS Signature Version 4), as an S3 store such as R2 wants
 //! before it answers: the vault's store (S-DOOR-03) is one. The keys are the operator's, read from a file the node is
 //! given as its bucket's are, and no app, module or caller reaches them. Only the headers a request needs are signed:
-//! its host, the hash of its body and its time.
+//! its host, the hash of its body and its time. A query, as a listing of the store sends, is signed in the one form S3
+//! reads it in.
 
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ impl StoreKeys {
 
     /// The headers that sign this request, made at this time, in seconds since 1970: its time, its body's hash and
     /// the authorization; none for a time past the calendar. `host` is its `Host` header and `path_and_query` its first line's target, both as the client
-    /// sends them. The request carries no query.
+    /// sends them, its query among them.
     #[must_use]
     pub fn headers(
         &self,
@@ -45,14 +46,27 @@ impl StoreKeys {
         body: &[u8],
         seconds: u64,
     ) -> Option<Vec<(&'static str, String)>> {
+        self.headers_for_hash(method, (host, path_and_query), &sha256(body).hex(), seconds)
+    }
+
+    /// As [`Self::headers`], taking the hex SHA-256 of a body already hashed while streaming, so the body need not be
+    /// buffered in memory to sign the request (S-READ-08).
+    #[must_use]
+    pub fn headers_for_hash(
+        &self,
+        method: Method,
+        (host, path_and_query): (&str, &str),
+        body_hash: &str,
+        seconds: u64,
+    ) -> Option<Vec<(&'static str, String)>> {
         let (day, time) = utc_of(seconds)?;
-        let body_hash = sha256(body).hex();
-        let path = path_and_query.split('?').next().unwrap_or("/");
+        let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
         let signed = "host;x-amz-content-sha256;x-amz-date";
         let canonical = format!(
-            "{}\n{}\n\nhost:{host}\nx-amz-content-sha256:{body_hash}\nx-amz-date:{time}\n\n{signed}\n{body_hash}",
+            "{}\n{}\n{}\nhost:{host}\nx-amz-content-sha256:{body_hash}\nx-amz-date:{time}\n\n{signed}\n{body_hash}",
             method.word(),
-            escaped(path),
+            escaped(path, b"/"),
+            canonical_query(query)?,
         );
         let scope = format!("{day}/{}/s3/aws4_request", self.region);
         let hash = sha256(canonical.as_bytes()).hex();
@@ -68,16 +82,53 @@ impl StoreKeys {
         );
         Some(vec![
             ("x-amz-date", time),
-            ("x-amz-content-sha256", body_hash),
+            ("x-amz-content-sha256", body_hash.to_owned()),
             ("authorization", authorization),
         ])
     }
 }
 
-/// A path as S3 reads it to sign: each byte but a letter, a digit, `-._~` and `/` written `%XX`.
-fn escaped(path: &str) -> String {
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte);
-    path.bytes()
+/// A query as S3 reads it to sign: each name and value as it means them, escaped with no byte left plain but the
+/// unreserved ones, a name with no `=` taking an empty value, in the order of their names and then of their values;
+/// none for a query that escapes a byte as no `%XX`.
+fn canonical_query(query: &str) -> Option<String> {
+    let mut pairs = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        pairs.push((escaped(&unescaped(name)?, b""), escaped(&unescaped(value)?, b"")));
+    }
+    pairs.sort();
+    let pairs: Vec<String> = pairs
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    Some(pairs.join("&"))
+}
+
+/// The bytes a part of a query means, each `%XX` read as its byte; none if a `%` starts no `%XX`.
+fn unescaped(part: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut rest = part.bytes();
+    while let Some(byte) = rest.next() {
+        bytes.push(match byte {
+            b'%' => {
+                let high = char::from(rest.next()?).to_digit(16)?;
+                let low = char::from(rest.next()?).to_digit(16)?;
+                u8::try_from(high.checked_mul(16)?.checked_add(low)?).ok()?
+            }
+            other => other,
+        });
+    }
+    Some(bytes)
+}
+
+/// Bytes as S3 reads them to sign: each byte but a letter, a digit, `-._~` and those in `also` written `%XX`. A path
+/// keeps its `/` plain, and a query's name or value escapes it too.
+fn escaped(text: &(impl AsRef<[u8]> + ?Sized), also: &[u8]) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || also.contains(&byte);
+    text.as_ref()
+        .iter()
+        .copied()
         .map(|byte| {
             if plain(byte) {
                 char::from(byte).to_string()

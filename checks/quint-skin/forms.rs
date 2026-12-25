@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
+use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
 };
@@ -26,7 +27,7 @@ use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use with_authorizer::with_authorizer;
 
-use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::one_meaning::{Disagreement, compare_message_move, compare_move};
 use temper_ir::kinds::App;
@@ -341,8 +342,7 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
 /// note, told so by a message, keeps who told it. Each comes out of the one step as worked out by hand here.
 fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/sender.qnt")).map_err(|why| why.to_string());
-    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
-    let loaded = written.and_then(|text| load(&[file("sender.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let loaded = read.and_then(|text| load(&[file("sender.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
     let table = match loaded {
         Ok(admitted) => TransitionTable::new(admitted.ir),
         Err(why) => {
@@ -395,8 +395,7 @@ fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, brok
 /// by it, through the step on the group's one actor's records, as worked out by hand here.
 fn the_parent_of(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("../group-reads/space.qnt")).map_err(|why| why.to_string());
-    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
-    let loaded = written.and_then(|text| load(&[file("space.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let loaded = read.and_then(|text| load(&[file("space.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
     let table = match loaded {
         Ok(admitted) => TransitionTable::new(admitted.ir),
         Err(why) => {
@@ -593,6 +592,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>,
         module_journal: Vec::new(),
         egress_journal: Vec::new(),
         moved: None,
+        standing: CauseStanding::MayChangeApps,
     };
     let mut notes = Rows::default();
     notes.rows.insert(log_key(0), sending.to_row().map_err(|why| why.0)?);
@@ -664,8 +664,7 @@ impl MoveWatch for BothReadings {
 /// absent id of the minted form is not found, as any later move on an absent record is.
 fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
-    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
-    let loaded = written.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let loaded = read.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
     let app = match loaded {
         Ok(admitted) => admitted.ir,
         Err(why) => return broken.push(format!("minted_id: forms/minted.qnt does not load: {why}")),
@@ -703,7 +702,6 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
     }
     let read_again = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
     let renamed = read_again.map(|text| text.replace("Note", "Card"));
-    let renamed = renamed.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
     let renamed = renamed.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
     let another = match renamed {
         Ok(admitted) => TransitionTable::new(admitted.ir),
@@ -735,6 +733,9 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
         stored_bytes: None,
+        only_roles: None,
+        standing: CauseStanding::MayChangeApps,
+        asked: None,
     };
     let mut desks = Rows::default();
     let mut desk = with_authorizer(table.clone(), serving.clone());
@@ -856,6 +857,10 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -1185,12 +1190,13 @@ fn main() -> ExitCode {
     };
     let dir = Path::new(fixtures);
     let read = |path: &str| fs::read_to_string(dir.join(path));
-    let (Ok(spec), Ok(operators), Ok(shop), Ok(score), Ok(charge)) = (
+    let (Ok(spec), Ok(operators), Ok(shop), Ok(score), Ok(charge), Ok(paid_verify)) = (
         read("forms/forms.qnt"),
         read("forms/operators.qnt"),
         read("shop/shop.qnt"),
         read("shop/score.rs"),
         read("shop/charge.rs"),
+        read("shop/paid_verify.rs"),
     ) else {
         eprintln!("quint-forms: the fixtures are not there");
         return ExitCode::from(2);
@@ -1204,7 +1210,15 @@ fn main() -> ExitCode {
     };
     let mut broken = Vec::new();
     the_forms(&table, &mut broken);
-    let shop_ir = load(&[file("shop.qnt", &shop), file("score.rs", &score), file("charge.rs", &charge)], &CEILINGS)
+    let shop_ir = load(
+        &[
+            file("shop.qnt", &shop),
+            file("score.rs", &score),
+            file("charge.rs", &charge),
+            file("paid_verify.rs", &paid_verify),
+        ],
+        &CEILINGS,
+    )
         .map(|admitted| admitted.ir)
         .ok();
     match load(&[file("operators.qnt", &operators)], &CEILINGS) {
@@ -1263,7 +1277,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let not_a_hash = shop.replacen(hash, "zz", 1);
-    let files = [file("shop.qnt", &not_a_hash), file("score.rs", &score), file("charge.rs", &charge)];
+    let files = [
+        file("shop.qnt", &not_a_hash),
+        file("score.rs", &score),
+        file("charge.rs", &charge),
+        file("paid_verify.rs", &paid_verify),
+    ];
     match load(&files, &CEILINGS) {
         Err(LoadRefusal::Spec(refusal)) if refusal.reason == Reason::NotAHash => {}
         other => broken.push(format!("a module's hash that is no hash: {:?}", other.map(|_| "it loads"))),

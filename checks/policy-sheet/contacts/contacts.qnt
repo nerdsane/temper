@@ -79,7 +79,7 @@ module contact_record {
   }
   pure def restore_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def restore_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { ...t, status: t.last_status },
+    next: { ...t, status: if (t.last_status == Draft) Active else t.last_status },
     follow: [],
   }
   pure def retire_guard(t: Row, i: NoInput, c: Ctx): bool = require(t.score >= 0, "A contact with a score below zero stays.")
@@ -136,7 +136,7 @@ module contacts {
   ]
   pure val integrations: List[IntegrationDecl] = [
     Secret({ name: "crm_key" }),
-    Route({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", header: "x-crm-key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
+    Route({ name: "crm_hook", path: "/hooks/crm", middleware: "crm_verify", params: [{ name: "digest", value: "sha256" }, { name: "header", value: "x-crm-key" }, { name: "prefix", value: "sha256=" }], keys: ["crm_key"], event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
     Destination({
       name: "crm", deadline: seconds(5), honours_keys: false, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: false,
@@ -156,6 +156,10 @@ module contacts {
     {
       name: "scorer", source_hash: "62b135cf4ef28f259caedee094763344009cb67a5711ed7074461cb2007bed92", form: PureModule, input: "ScoreIn", answer: "ScoreOut",
       constraints: [{ holds: "score_in_range", must_never_fail: false }, { holds: "score_small", must_never_fail: true }],
+    },
+    {
+      name: "crm_verify", source_hash: "bb5e4855d944f40195a5eb2bdcc80a961049c9b8d9a2d06cb6990acf1445e31e", form: VerifyingModule, input: "", answer: "",
+      constraints: [],
     },
   ]
   pure val groups: List[str] = ["staff"]

@@ -268,6 +268,7 @@ proof fn computed_grows(
         Computed::AlphaEquiv => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::ExistsElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::QuantMiniscopeAnd => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::QuantMiniscopeOr => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::QuantUnusedVars => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
     }
 }

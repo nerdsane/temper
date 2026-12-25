@@ -11,12 +11,16 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::record::{OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD};
+use temper_ir::kinds::record::OUTSIDE_CHANGE_RECORD;
 use temper_ir::values::{Blob, Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{CommitRecord, WrittenRecord};
 use crate::keys::{KeyId, VaultKey, hex_of};
+
+/// Private field keys inside [`OUTSIDE_CHANGE_RECORD`] log records (never in an app record's namespace).
+const OUTSIDE_CHANGE_FIELD: &str = "change";
+const OUTSIDE_BLOB_FIELD: &str = "blob";
 
 const KEY_MADE: &str = "key_made";
 const KEY_DESTROYED: &str = "key_destroyed";

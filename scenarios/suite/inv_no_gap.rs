@@ -30,12 +30,27 @@
 //! deferred as a failed log read is. Any other start past 0 is judged from 0, so its gap is named. (t-v2-actor-db-cap:
 //! record actors keep the index's checkpoint and trim rule.)
 //!
+//! A checkpoint takes out the commits before it only once a file its holder stored holds them all; until then they
+//! stay, under the checkpoint's wait, a `trim-wait/P` row beside `checkpoint/P` (S-LOG-10, release A). The checkpoint
+//! before P goes at once, so the rows themselves no longer say where such a log may start. So a record actor's log may
+//! also start at F below its one checkpoint P when its store holds `trim-wait/P` (`view_starts_at`, which every judge
+//! that asks where a log starts shares), and this judge holds F to a position where it read a checkpoint of that actor
+//! before, on any node: the start of a log a later wait keeps is always an earlier checkpoint's. A log that starts at F
+//! with no wait at P, or at an F this judge never read as a checkpoint (a trim that took out a row too many among
+//! them), is judged from 0, so its gap is named. To know every checkpoint, it reads a record actor's checkpoint rows at
+//! each look that reads its log, past 0 or not; one that fails to read for a log at 0 leaves nothing learned, and the
+//! log is judged from 0 as before. It runs before every judge that walks a log or asks where one starts
+//! (`invariant::every`), so none of them reads a start it refuses.
+//!
 //! It says how much it judged, for the seed's report (`judged`): the commits it held to their place, each once by its
 //! node, actor and position, however many looks showed it.
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, checkpoint_key};
+use super::invariant::{
+    Broken, CHECKPOINT_ROWS, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, checkpoint_key,
+    checkpoint_position, checkpoints_and_waits, trim_wait_key,
+};
 use super::unread::{Read, Unread};
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::commit::index::{entries_of, is_index_actor};
@@ -47,6 +62,9 @@ pub struct NoGap {
     /// How many commits from its start each node's log of each actor has had held to their place: their positions,
     /// from 0, are each judged once.
     judged: RefCell<BTreeMap<(u64, String), usize>>,
+    /// The positions of each record actor's checkpoints this judge has read, on any node: where a log that a later
+    /// checkpoint's wait keeps may start.
+    checkpoints_read: RefCell<BTreeMap<String, BTreeSet<u64>>>,
 }
 
 impl Invariant for NoGap {
@@ -110,6 +128,14 @@ impl NoGap {
             };
             let first = view_starts_at(actor, commits.as_slice(), &checkpoints)
                 .map_err(|what| self.broken(format!("{actor} on node {node}: {what}")))?;
+            let by_a_wait = first != 0
+                && !is_index_actor(mint_running(actor).ok().as_ref())
+                && !checkpoints.contains(&checkpoint_key(first));
+            let read_before = self.checkpoints_read.try_borrow().is_ok_and(|read| {
+                read.get(actor.as_str())
+                    .is_some_and(|positions| positions.contains(&first))
+            });
+            let first = if by_a_wait && !read_before { 0 } else { first };
             for (at, commit) in commits.iter().enumerate() {
                 let at = u64::try_from(at).unwrap_or(u64::MAX).saturating_add(first);
                 if commit.position != at {
@@ -131,10 +157,12 @@ impl NoGap {
         Ok(())
     }
 
-    /// The keys of the checkpoint rows this node holds beside a log whose first commit is past 0, of an actor that is no
-    /// app's index (`Sees::checkpoints`), and none to read for any other log. `None` when that read failed: the log is
-    /// kept, as one whose own read failed is (`Unread::keep`), and judged at the first later look that reads both. A
-    /// lock a handler's panic poisoned breaks this at once. Added for t-v2-actor-db-cap.
+    /// The keys of the checkpoint rows and their waits this node holds beside a log whose first commit is past 0, of an
+    /// actor that is no app's index (`checkpoints_and_waits`), and none for any other log. Each checkpoint read is
+    /// remembered, past 0 or not, for where a log a later wait keeps may start. `None` when that read failed for a log
+    /// past 0: the log is kept, as one whose own read failed is (`Unread::keep`), and judged at the first later look
+    /// that reads both; for a log at 0 a failed read leaves nothing learned. A lock a handler's panic poisoned breaks
+    /// this at once. Added for t-v2-actor-db-cap.
     fn checkpoints_beside(
         &self,
         seen: &dyn Sees,
@@ -142,12 +170,20 @@ impl NoGap {
         commits: &[CommitRecord],
     ) -> Result<Option<Vec<Vec<u8>>>, Broken> {
         let past_0 = commits.first().is_some_and(|first| first.position != 0);
-        if !past_0 || is_index_actor(mint_running(actor).ok().as_ref()) {
+        if commits.is_empty() || is_index_actor(mint_running(actor).ok().as_ref()) {
             return Ok(Some(vec![]));
         }
-        match seen.checkpoints(node, actor) {
-            Ok(keys) => Ok(Some(keys.unwrap_or_default())),
+        match checkpoints_and_waits(seen, (node, actor)) {
+            Ok(keys) => {
+                let keys = keys.unwrap_or_default();
+                if let Ok(mut read) = self.checkpoints_read.try_borrow_mut() {
+                    let positions = read.entry(actor.to_owned()).or_default();
+                    positions.extend(keys.iter().filter_map(|key| checkpoint_position(key)));
+                }
+                Ok(Some(if past_0 { keys } else { vec![] }))
+            }
             Err(LogUnread::Poisoned(why)) => Err(self.broken(why)),
+            Err(LogUnread::Failed(_)) if !past_0 => Ok(Some(vec![])),
             Err(LogUnread::Failed(why)) => {
                 self.unread.keep((node, actor), why).map_err(|what| self.broken(what))?;
                 Ok(None)
@@ -157,16 +193,27 @@ impl NoGap {
 }
 
 /// Where this log starts: 0, or, for an app's index, at its latest checkpoint, the one its last commit names, which its
-/// first commit must be; or, for any other actor, at its first commit's position P when `checkpoints`, the keys of the
-/// checkpoint rows its store holds beside the log, are `checkpoint/P` alone (S-LOG-10, t-v2-actor-db-cap). Any other
-/// log that starts past 0 is judged from 0, so its gap is named.
+/// first commit must be; or, for any other actor, at its first commit's position F when `checkpoints`, the keys of the
+/// checkpoint rows and their waits its store holds beside the log (`checkpoints_and_waits`), hold `checkpoint/F` and no
+/// other checkpoint row (S-LOG-10, t-v2-actor-db-cap), or `checkpoint/P` alone for a P past F with `trim-wait/P`, the
+/// wait that keeps the commits from F for a file to hold them (release A's trim). Any other log that starts past 0 is
+/// judged from 0, so its gap is named. a_log_has_no_gap holds the F below a wait to a checkpoint it read.
 pub(super) fn view_starts_at(actor: &str, commits: &[CommitRecord], checkpoints: &[Vec<u8>]) -> Result<u64, String> {
     let Some(first) = commits.first().filter(|first| first.position != 0) else {
         return Ok(0);
     };
     if !is_index_actor(mint_running(actor).ok().as_ref()) {
-        let only_its_own = checkpoints == [checkpoint_key(first.position)].as_slice();
-        return Ok(if only_its_own { first.position } else { 0 });
+        let rows: Vec<&Vec<u8>> = checkpoints
+            .iter()
+            .filter(|key| key.starts_with(CHECKPOINT_ROWS))
+            .collect();
+        let starts_here = match rows.as_slice() {
+            [only] if **only == checkpoint_key(first.position) => true,
+            [only] => checkpoint_position(only)
+                .is_some_and(|at| at > first.position && checkpoints.contains(&trim_wait_key(at))),
+            _ => false,
+        };
+        return Ok(if starts_here { first.position } else { 0 });
     }
     let names = |commit: &CommitRecord| entries_of(commit).1;
     let latest = commits.last().and_then(names);

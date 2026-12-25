@@ -5,12 +5,18 @@
 //! type dropped: each must be refused naming the type and the part of the definition it fails,
 //! and the converter that would fix a status or a field must take that refusal away. Additive changes, and the version
 //! itself, and a changed rule, must pass naming what was not checked. So a step that checks the new version alone, or skips a kind of change, is caught.
+//! Through the whole gate, `verdict_on`, over a parent given beside it: a version that adds a field to a stored type with
+//! no initial value and no converter must be refused, and one that gives it an initial value, one that changes a field's
+//! type with no converter and one that adds a new type must be admitted.
 //!
 //! Exit 1 means a change was judged otherwise than the strand definition says, and exit 2 that this could not run.
 
 use std::process::ExitCode;
 
-use temper_check::gate::{NotOverStored, Parent, compared_with};
+use temper_check::gate::{
+    NotOverStored, PARENT, Parent, REPLACED, STORED_RECORDS, bundle_hash, bundle_of_files, compared_with, verdict_on,
+};
+use temper_check::loader::BundleFile;
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
@@ -298,7 +304,7 @@ fn changes() -> Vec<Change> {
         all.push(Change {
             what: format!("{} gains a field with no initial value", was.name.as_str()),
             new,
-            says: refused(&[was.name.as_str(), "added", "would not be of its type"]),
+            says: refused(&[was.name.as_str(), "added", "adds it with no initial value"]),
         });
         let mut new = base.clone();
         let regrouped = record_mut(&mut new, was.name.as_str());
@@ -386,6 +392,162 @@ fn changes() -> Vec<Change> {
     all
 }
 
+/// A version of one type, `Tally`, whose field `a` starts at 0, as an author writes it; each version over it below
+/// changes these lines.
+const TALLIES: &str = r#"module tally_record {
+  import temper.* from "./temper"
+
+  type TallyId = Id
+  type Phase = Open | Closed
+  type Row = { phase: Phase, a: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+
+  pure val record: RecordDecl = { name: "Tally", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [
+    { name: "start", from: FirstMove },
+    { name: "close", from: Statuses([Open]) },
+  ]
+  pure val initial: { a: int } = { a: 0 }
+
+  pure def start_guard(i: NoInput, c: Ctx): bool = true
+  pure def start_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Open, a: 0 }, follow: [] }
+  pure def close_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def close_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Closed }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
+module tallies {
+  import temper.* from "./temper"
+  import tally_record as tally_record
+
+  pure val statements: List[Statement] = [
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Tally", moves: ["start", "close"] }), when: Always },
+  ]
+  // temper:generated begin
+  // temper:generated end
+}
+"#;
+
+/// The version over [`TALLIES`] these replacements make, its marked part written as an author's tool writes it.
+fn tallies_with(replaced: &[(&str, &str)]) -> Result<String, String> {
+    let mut text = TALLIES.to_owned();
+    for (was, now) in replaced {
+        if !text.contains(was) {
+            return Err(format!("the fixture holds no {was:?} to replace"));
+        }
+        text = text.replace(was, now);
+    }
+    Ok(text)
+}
+
+/// What admission's whole gate, `temper_check::gate::verdict_on`, says of a version given over [`TALLIES`] with that
+/// version's files beside it, as a proposal over a deployed version is: refused, with why, or admitted, with its bounds.
+fn over_tallies(parent: &str, child: &str) -> Result<Option<String>, Vec<String>> {
+    let file = |path: &str, text: &str| BundleFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    };
+    let given = bundle_of_files(&[
+        file(PARENT, &bundle_hash(parent.as_bytes())),
+        file(&format!("{REPLACED}spec.qnt"), parent),
+        file("spec.qnt", child),
+    ]);
+    let verdict = verdict_on(&given, Vec::new());
+    match verdict.refused_at {
+        Some(why) => Ok(Some(why)),
+        None => Err(verdict.basis.bounds),
+    }
+}
+
+/// Over the parent, admission refuses a version that adds a field to a stored type with neither an initial value nor
+/// a converter, naming the type, the field and the fix; the same field with an initial value is admitted, and so is a
+/// field whose type changes with no converter (Rita, 27 Nov 2026), its verdict saying what changed. Err when a fixture
+/// can't be made or the parent is not admitted on its own, so nothing here was judged.
+fn over_a_parent(broken: &mut Vec<String>) -> Result<(), String> {
+    let parent = tallies_with(&[])?;
+    if let Some(why) = verdict_on(parent.as_bytes(), Vec::new()).refused_at {
+        return Err(format!("the parent fixture is refused on its own: {why}"));
+    }
+    let row = "type Row = { phase: Phase, a: int }";
+    let started = "{ phase: Open, a: 0 }";
+    let added = tallies_with(&[
+        (row, "type Row = { phase: Phase, a: int, b: int }"),
+        (started, "{ phase: Open, a: 0, b: 0 }"),
+    ])?;
+    match over_tallies(&parent, &added) {
+        Ok(Some(why)) => {
+            let missing: Vec<&str> = [STORED_RECORDS, "Tally's b", "initial value"]
+                .into_iter()
+                .filter(|part| !why.contains(part))
+                .collect();
+            if !missing.is_empty() {
+                broken.push(format!(
+                    "over the parent, Tally gains b with no initial value: refused without naming {missing:?}: {why}"
+                ));
+            }
+        }
+        Ok(None) => {}
+        Err(bounds) => broken.push(format!(
+            "over the parent, Tally gains b with no initial value: admitted, and every stored Tally would stop any move that reads b: {bounds:?}"
+        )),
+    }
+    let with_initial = tallies_with(&[
+        (row, "type Row = { phase: Phase, a: int, b: int }"),
+        (started, "{ phase: Open, a: 0, b: 0 }"),
+        (
+            "pure val initial: { a: int } = { a: 0 }",
+            "pure val initial: { a: int, b: int } = { a: 0, b: 0 }",
+        ),
+    ])?;
+    if let Ok(Some(why)) = over_tallies(&parent, &with_initial) {
+        broken.push(format!(
+            "over the parent, Tally gains b with an initial value: refused, and it strands nothing: {why}"
+        ));
+    }
+    let retyped = tallies_with(&[
+        (row, "type Row = { phase: Phase, a: bool }"),
+        (started, "{ phase: Open, a: false }"),
+        ("pure val initial: { a: int } = { a: 0 }", "pure val initial: { a: bool } = { a: false }"),
+    ])?;
+    match over_tallies(&parent, &retyped) {
+        Ok(Some(why)) => broken.push(format!(
+            "over the parent, Tally's a changes its type with no converter: refused, though Rita's default of 27 Nov admits it: {why}"
+        )),
+        Ok(None) => {}
+        Err(bounds) => {
+            let said = bounds.iter().any(|bound| {
+                bound.contains("admitted as it changes the version it replaces")
+                    && bound.contains("Tally's a")
+                    && bound.contains("would not be of its type")
+            });
+            if !said {
+                broken.push(format!(
+                    "over the parent, Tally's a changes its type with no converter: admitted, and its verdict does not say what changed: {bounds:?}"
+                ));
+            }
+        }
+    }
+    // A type the parent never had has no stored records, so a field of it with no initial value strands nothing.
+    let new_type = tallies_with(&[
+        (
+            "module tallies {",
+            "module mark_record {\n  import temper.* from \"./temper\"\n\n  type MarkId = Id\n  type Phase = Placed | Gone\n  type Row = { phase: Phase, n: int }\n  type Msg = NoMsgs\n  type Ask = NoAsks\n\n  pure val record: RecordDecl = { name: \"Mark\", status: \"phase\" }\n  pure val moves: List[MoveDecl[Phase]] = [{ name: \"place\", from: FirstMove }]\n\n  pure def place_guard(i: NoInput, c: Ctx): bool = true\n  pure def place_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Placed, n: 1 }, follow: [] }\n  // temper:generated begin\n  // temper:generated end\n}\n\nmodule tallies {",
+        ),
+        (
+            "import tally_record as tally_record",
+            "import tally_record as tally_record\n  import mark_record as mark_record",
+        ),
+    ])?;
+    if let Ok(Some(why)) = over_tallies(&parent, &new_type) {
+        broken.push(format!(
+            "over the parent, a new type Mark with a field of no initial value: refused, and it has no stored records to strand: {why}"
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let old = parent();
     let parent = Parent {
@@ -417,6 +579,10 @@ fn main() -> ExitCode {
                 change.what
             )),
         }
+    }
+    if let Err(why) = over_a_parent(&mut broken) {
+        println!("{why}, so nothing over a parent was judged");
+        return ExitCode::from(2);
     }
     if judged < 40 {
         println!("only {judged} changes were judged, so this checked too little");

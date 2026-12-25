@@ -425,7 +425,7 @@ fn a_hook_that_fails_on_a_first_load_refuses_the_mail_and_the_next_load_tries_ag
 }
 
 #[test]
-fn a_hook_past_its_limit_is_leftover_work_and_frees_its_place() {
+fn a_hook_past_its_limit_is_leftover_work() {
     let tuning = ExecTuning {
         loading_limit: 1,
         ..ExecTuning::default()
@@ -437,14 +437,18 @@ fn a_hook_past_its_limit_is_leftover_work_and_frees_its_place() {
     send(&mut c, ONE, A, 2, &[Op::Read]);
     send(&mut c, ONE, "other", 3, &[Op::Read]);
     settle(&mut c, ONE);
-    assert_eq!(ended(&c, 3), None, "the hook holds the one load place");
+    // An actor in its activation hook holds no load place (0c7b38b90), so the other actor loads past the hung hook.
+    assert_eq!(
+        ended(&c, 3),
+        Some(Ended::Reply),
+        "a hook holds no load place"
+    );
     let hook = c.outstanding(ONE).tasks[0];
     c.step(Step::Block(ONE, hook)).unwrap();
     pass(&mut c, ONE, 29_000);
-    assert_eq!(ended(&c, 3), None);
+    assert_eq!(ended(&c, 2), None);
     pass(&mut c, ONE, 1_000);
     assert_eq!(ended(&c, 2), Some(Ended::Refused));
-    assert_eq!(ended(&c, 3), Some(Ended::Reply));
     assert!(
         view(&c, ONE, A).in_flight > 0,
         "the blocked hook is still there"
@@ -503,6 +507,33 @@ fn an_idle_actor_leaves_nothing_behind() {
     assert!(c.live(ONE));
     assert!(c.engine(ONE).unwrap().execution().view(A).is_none());
     assert_eq!(c.engine(ONE).unwrap().execution().loaded_count(), 0);
+}
+
+/// A load with no message may not take the node's last `loading_limit` places (9eab5a92b): with 2 places and 1 for
+/// loading, it stops at 1 loaded, on a node that is not full, and closes the idle actor holding that place to load.
+#[test]
+fn a_load_with_no_message_leaves_the_last_places_to_messages() {
+    let tuning = ExecTuning {
+        loaded_limit: 2,
+        loading_limit: 1,
+        ..ExecTuning::default()
+    };
+    let (mut c, _) = cluster(tuning, &[ONE]);
+    send(&mut c, ONE, A, 1, &[Op::Read]);
+    settle(&mut c, ONE);
+    assert_eq!(c.engine(ONE).unwrap().execution().loaded_count(), 1);
+    c.step(Step::Load(ONE, "other".into())).unwrap();
+    settle(&mut c, ONE);
+    assert!(
+        c.coverage
+            .contains("execution: loads with no message wait, leaving the last places to messages")
+    );
+    let execution = c.engine(ONE).unwrap().execution();
+    assert!(execution.view(A).is_none(), "the idle actor made room");
+    assert!(
+        execution.view("other").is_some(),
+        "the load with no message took it"
+    );
 }
 
 #[test]

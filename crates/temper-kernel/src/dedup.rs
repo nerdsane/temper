@@ -14,7 +14,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::HISTORY_WINDOW;
+use temper_ir::limits::{Amount, Caps, DEDUP_BUCKETS, HISTORY_WINDOW};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::integers::{add, subtract};
 
@@ -22,6 +22,19 @@ use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, MoveRequest, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_list, put_text, write};
+
+/// The bucket this key's entry is kept in: the first eight bytes of the SHA-256 of its encoding, as a number, modulo
+/// [`DEDUP_BUCKETS`] as the profile its node runs under has it, so every build, platform and simulation under one
+/// profile puts it in the same one.
+pub fn bucket_of(key: &CommitKey, caps: Caps) -> Result<u64, MachineError> {
+    let mut fed = Vec::new();
+    key.put(&mut fed)?;
+    let digest = sha256(&fed).0;
+    let first = digest.first_chunk::<8>().copied().unwrap_or_default();
+    u64::from_be_bytes(first)
+        .checked_rem(DEDUP_BUCKETS.under(caps).value().get())
+        .ok_or_else(|| MachineError(String::from("no dedup buckets")))
+}
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
@@ -210,10 +223,12 @@ pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Val
     Ok(sha256(&fed).0.to_vec())
 }
 
-/// A request's digest: its set, its record and its params, as [`params_digest`] takes them, and an upload's stored bytes,
-/// so that other bytes under its key are another request, a conflict (S-READ-08). Only a request has one.
+/// A request's digest: its set, its record and its params as asked (`MoveRequest::asked`, else its input), as
+/// [`params_digest`] takes them, and an upload's stored bytes, so that other bytes under its key are another request, a
+/// conflict (S-READ-08). Only a request has one.
 pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
-    let params = params_digest(&request.set, &request.record, &request.input)?;
+    let asked = request.asked.as_deref().unwrap_or(&request.input);
+    let params = params_digest(&request.set, &request.record, asked)?;
     let Some(blob) = &request.stored_bytes else {
         return Ok(params);
     };

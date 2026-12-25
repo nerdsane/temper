@@ -6,13 +6,13 @@
 pub mod explore_app;
 pub mod gate;
 pub mod modules;
-pub mod mutation;
-pub mod opaque_core;
-pub mod opaque_std;
 pub mod proof_budget;
 pub mod review;
 pub mod rules;
-pub mod solvers;
+pub mod spec_mutants;
 pub mod store;
-pub mod tool_lock;
 pub mod vacuity;
+mod value_classes;
+pub mod witness;
+
+pub use temper_solvers::{opaque_core, opaque_std, solvers, tool_lock};

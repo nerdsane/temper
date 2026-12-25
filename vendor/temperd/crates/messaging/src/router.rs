@@ -39,6 +39,8 @@ pub enum Input {
         wait_ms: Option<u64>,
         has_caller: bool,
         retry_ms: Option<u64>,
+        /// A request at this node's edge waits on its answer (Execution's `Message::live`).
+        live: bool,
     },
     Opened {
         peer: u64,
@@ -114,10 +116,12 @@ enum Todo {
         actor: String,
         entry: String,
     },
-    /// A start hook's read of the app's pointer, from the control actor's holder wherever it is.
+    /// A start hook's read of the app's pointer, from the control actor's holder wherever it is, live when the
+    /// load it serves is.
     AskPointer {
         call: u64,
         actor: String,
+        live: bool,
     },
     Engine(EngineInput),
 }
@@ -221,6 +225,7 @@ impl Router {
                 wait_ms,
                 has_caller,
                 retry_ms,
+                live,
             } => {
                 // Refuse before route lookup, including a cached remote route.
                 // Existing sends, handler deliveries and budgeted retries continue.
@@ -246,6 +251,7 @@ impl Router {
                     has_caller,
                     retry_ms,
                     local,
+                    live,
                 }));
             }
             Input::Opened { peer } => self.todo.push_back(Todo::Core(Event::Opened { peer })),
@@ -267,6 +273,13 @@ impl Router {
             }
         }
         while let Some(todo) = self.todo.pop_front() {
+            self.carry(now, todo);
+        }
+        std::mem::take(&mut self.out)
+    }
+
+    fn carry(&mut self, now: Now, todo: Todo) {
+        {
             match todo {
                 Todo::Core(event) => {
                     for effect in self.core.step(now, event) {
@@ -295,6 +308,8 @@ impl Router {
                         has_caller: false,
                         retry_ms: None,
                         local,
+                        // A handler's message leaves after its commit, and no request at the edge waits on it.
+                        live: false,
                     };
                     for effect in self.core.step(now, event) {
                         self.effect(effect);
@@ -311,7 +326,7 @@ impl Router {
                         self.effect(effect);
                     }
                 }
-                Todo::AskPointer { call, actor } => {
+                Todo::AskPointer { call, actor, live } => {
                     let local = self.local(&actor);
                     let event = Event::Send {
                         call,
@@ -322,19 +337,35 @@ impl Router {
                         has_caller: false,
                         retry_ms: None,
                         local,
+                        live,
                     };
                     for effect in self.core.step(now, event) {
                         self.effect(effect);
                     }
                 }
                 Todo::Engine(input) => {
+                    let mut said = self.todo.len();
                     for output in self.engine.step(now, input) {
+                        // An actor's let-go waits for what this step said before it: its sends, then its
+                        // answers. Otherwise its owner hears the actor unloaded before a call into it ends,
+                        // and a later step may load it again first (DST-FINDINGS 311).
+                        if let EngineOutput::Owner(
+                            OwnerEffect::Evicted(_)
+                            | OwnerEffect::HandedOff(_)
+                            | OwnerEffect::Unload { .. },
+                        ) = &output
+                        {
+                            let before: Vec<Todo> = self.todo.drain(said..).collect();
+                            for todo in before {
+                                self.carry(now, todo);
+                            }
+                            said = self.todo.len();
+                        }
                         self.engine_output(output);
                     }
                 }
             }
         }
-        std::mem::take(&mut self.out)
     }
 
     fn effect(&mut self, effect: Effect) {
@@ -468,6 +499,7 @@ impl Router {
             EngineOutput::PointerWanted {
                 activation,
                 control,
+                live,
             } => {
                 self.next_hook += 1;
                 let call = HOOK_CALLS | self.next_hook;
@@ -475,6 +507,7 @@ impl Router {
                 self.todo.push_back(Todo::AskPointer {
                     call,
                     actor: control.clone(),
+                    live: *live,
                 });
             }
             EngineOutput::Owner(OwnerEffect::Stopped(_)) => {

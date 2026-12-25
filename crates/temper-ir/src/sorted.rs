@@ -4,8 +4,10 @@
 //! canonical forms, each once. That order needs nothing of the type, which a recursive value's `Ord`
 //! could not prove, so the decoder can check it and the proof can read it. A value's own nesting limit
 //! can stop a key's form being taken: such a key sorts first, and encoding the whole refuses it. Lookups
-//! compare keys one by one, since a map in an IR value is short.
+//! compare keys one by one, since a map in an IR value is short. A copy shares its list, and a change to a
+//! shared list copies it first, so copying a value is one count however much it holds.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::slice;
 
@@ -22,13 +24,13 @@ use crate::limits::{Below, DepthLeft, FORM_DEPTH};
 /// A map, sorted by the forms of its keys.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SortedMap<K, V> {
-    pub(crate) entries: Vec<(K, V)>,
+    pub(crate) entries: Arc<Vec<(K, V)>>,
 }
 
 /// A set, sorted by the forms of its items.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SortedSet<T> {
-    pub(crate) items: Vec<T>,
+    pub(crate) items: Arc<Vec<T>>,
 }
 
 /*~ } ~*/
@@ -37,8 +39,10 @@ pub struct SortedSet<T> {
 
 impl<K, V> SortedMap<K, V> {
     /// A map with no entries.
-    pub const fn new() -> Self {
-        Self { entries: Vec::new() }
+    pub fn new() -> Self {
+        Self {
+            entries: Arc::new(Vec::new()),
+        }
     }
 
     /// Its entries, in order.
@@ -74,17 +78,17 @@ impl<K, V> View for SortedMap<K, V> {
 }
 ~*/
 
-impl<K, V> SortedMap<K, V> {
-    /// Its entries, in the map's own order.
-    pub fn into_entries(self) -> Vec<(K, V)> {
-        self.entries
-    }
-}
-
 /*~ } ~*/
 
 impl<K, V> SortedMap<K, V> {
     //@ pub open(crate) spec fn view(&self) -> Seq<(K, V)> { self.entries@ }
+    //@ /// The list it shares, for a proof that reads it whole: a proof can't move it out of its `Arc`.
+    //@ pub open(crate) spec fn list(&self) -> Vec<(K, V)> { *self.entries }
+}
+
+impl<T> SortedSet<T> {
+    //@ /// The list it shares, for a proof that reads it whole: a proof can't move it out of its `Arc`.
+    //@ pub open(crate) spec fn list(&self) -> Vec<T> { *self.items }
 }
 
 //@ /// The forms of a map's entries.
@@ -279,7 +283,12 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
         //@         assert(entry_forms(other@).take(done as int) =~= entry_forms(other@));
         //@     }
         //@ }
-        Ok((Self { entries }, next))
+        Ok((
+            Self {
+                entries: Arc::new(entries),
+            },
+            next,
+        ))
     }
 }
 
@@ -310,7 +319,7 @@ impl<K, V> SortedMap<K, V> {
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.entries = Arc::new(Vec::new());
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
@@ -326,6 +335,13 @@ impl<K, V> SortedMap<K, V> {
     }
 }
 
+impl<K: Clone, V: Clone> SortedMap<K, V> {
+    /// Its entries, in the map's own order.
+    pub fn into_entries(self) -> Vec<(K, V)> {
+        Arc::unwrap_or_clone(self.entries)
+    }
+}
+
 impl<K: PartialEq, V> SortedMap<K, V> {
     pub fn get(&self, key: &K) -> Option<&V> {
         self.iter().find(|(held, _)| *held == key).map(|(_, value)| value)
@@ -334,28 +350,43 @@ impl<K: PartialEq, V> SortedMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool {
         self.get(key).is_some()
     }
+}
 
-    /// Takes a key out, and gives back its value.
-    pub fn remove(&mut self, key: &K) -> Option<V> {
-        let at = self.entries.iter().position(|entry| entry.0 == *key)?;
-        Some(self.entries.remove(at).1)
+impl<K: Canonical + Clone, V> SortedMap<K, V> {
+    /// Its keys, as the set inserting them in turn leaves ([`SortedSet::insert`]), from the map's own order, in which they
+    /// already ascend by form, each once, so no key but those at its front is formed again: the keys with no form, which
+    /// go first in both, each the later first, so that a set holds those of a map the other way round.
+    pub fn key_set(&self) -> SortedSet<K> {
+        let formless = self.keys().take_while(|key| form_of(*key).is_empty()).count();
+        let (front, rest) = self.entries.split_at(formless);
+        let keys = front.iter().rev().chain(rest).map(|entry| entry.0.clone()).collect();
+        SortedSet { items: Arc::new(keys) }
     }
 }
 
-impl<K: Canonical + PartialEq, V> SortedMap<K, V> {
+impl<K: PartialEq + Clone, V: Clone> SortedMap<K, V> {
+    /// Takes a key out, and gives back its value.
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        let at = self.entries.iter().position(|entry| entry.0 == *key)?;
+        Some(Arc::make_mut(&mut self.entries).remove(at).1)
+    }
+}
+
+impl<K: Canonical + PartialEq + Clone, V: Clone> SortedMap<K, V> {
     /// Puts a value at its key, and gives back the value that was there.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.0 == key) {
+        let entries = Arc::make_mut(&mut self.entries);
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.0 == key) {
             return Some(core::mem::replace(&mut entry.1, value));
         }
         // With nothing to go before or after, its form says nothing, and most maps of rows here hold one.
-        if self.entries.is_empty() {
-            self.entries.push((key, value));
+        if entries.is_empty() {
+            entries.push((key, value));
             return None;
         }
         let form = form_of(&key);
-        let at = self.entries.partition_point(|entry| form_of(&entry.0) < form);
-        self.entries.insert(at, (key, value));
+        let at = entries.partition_point(|entry| form_of(&entry.0) < form);
+        entries.insert(at, (key, value));
         None
     }
 }
@@ -364,19 +395,17 @@ impl<K: Canonical + PartialEq, V> SortedMap<K, V> {
     /// A map of these entries, for a function that is spending a depth: it starts no limit of its own. As with any
     /// map, a later entry at a key takes the place of an earlier one.
     pub(crate) fn of_within<I: IntoIterator<Item = (K, V)>>(entries: I, below: &Below) -> Self {
-        let mut map = Self::new();
+        let mut map: Vec<(K, V)> = Vec::new();
         for (key, value) in entries {
-            if let Some(held) = map.entries.iter_mut().find(|held| held.0 == key) {
+            if let Some(held) = map.iter_mut().find(|held| held.0 == key) {
                 held.1 = value;
             } else {
                 let form = form_within(&key, below.child());
-                let at = map
-                    .entries
-                    .partition_point(|held| form_within(&held.0, below.child()) < form);
-                map.entries.insert(at, (key, value));
+                let at = map.partition_point(|held| form_within(&held.0, below.child()) < form);
+                map.insert(at, (key, value));
             }
         }
-        map
+        Self { entries: Arc::new(map) }
     }
 }
 
@@ -396,8 +425,10 @@ impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
 }
 
 impl<T> SortedSet<T> {
-    pub const fn new() -> Self {
-        Self { items: Vec::new() }
+    pub fn new() -> Self {
+        Self {
+            items: Arc::new(Vec::new()),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -438,7 +469,7 @@ impl<T: PartialEq> SortedSet<T> {
     }
 }
 
-impl<T: Canonical + PartialEq> SortedSet<T> {
+impl<T: Canonical + PartialEq + Clone> SortedSet<T> {
     /// Adds an item, and says whether it was new.
     pub fn insert(&mut self, item: T) -> bool {
         if self.items.contains(&item) {
@@ -446,7 +477,7 @@ impl<T: Canonical + PartialEq> SortedSet<T> {
         }
         let form = form_of(&item);
         let at = self.items.partition_point(|held| form_of(held) < form);
-        self.items.insert(at, item);
+        Arc::make_mut(&mut self.items).insert(at, item);
         true
     }
 }
@@ -460,17 +491,49 @@ impl<T> Default for SortedSet<T> {
 impl<T: Canonical + PartialEq> SortedSet<T> {
     /// A set of these items, for a function that is spending a depth: it starts no limit of its own.
     pub(crate) fn of_within<I: IntoIterator<Item = T>>(items: I, below: &Below) -> Self {
-        let mut set = Self::new();
+        let mut set: Vec<T> = Vec::new();
         for item in items {
-            if !set.items.contains(&item) {
+            if !set.contains(&item) {
                 let form = form_within(&item, below.child());
-                let at = set
-                    .items
-                    .partition_point(|held| form_within(held, below.child()) < form);
-                set.items.insert(at, item);
+                let at = set.partition_point(|held| form_within(held, below.child()) < form);
+                set.insert(at, item);
             }
         }
-        set
+        Self { items: Arc::new(set) }
+    }
+
+    /// The set [`Self::insert`] leaves of these items inserted in turn: ascending by form, the later first among items of
+    /// one form (only items with none share one, and they go first), and an item equal to one before it left out. Each
+    /// item's form is taken once and an item is compared only with those of its own form, where inserting one at a time
+    /// takes forms at every step of its search and compares each item with every one before it: a step that read a
+    /// table's ids (`keys`) took that in its rows squared, every time it read them (t-v2-authorize-held-fold).
+    pub(crate) fn of_inserted(items: Vec<T>) -> Self {
+        let mut formed: Vec<(Vec<u8>, T)> = items.into_iter().rev().map(|item| (form_of(&item), item)).collect();
+        // A stable sort, so among items of one form the later stays first, as an insertion puts it before those of its
+        // form.
+        formed.sort_by(|one, other| one.0.cmp(&other.0));
+        let mut set: Vec<T> = Vec::with_capacity(formed.len());
+        let mut formed = formed.into_iter().peekable();
+        while let Some((form, item)) = formed.next() {
+            if formed.peek().is_none_or(|(next, _)| *next != form) {
+                set.push(item);
+                continue;
+            }
+            let mut run = alloc::vec![item];
+            while let Some((_, item)) = formed.next_if(|(next, _)| *next == form) {
+                run.push(item);
+            }
+            // Equal items have one form, so they are in one run, and of them an insertion keeps the first to come, which
+            // is last here.
+            let mut kept: Vec<T> = Vec::with_capacity(run.len());
+            for item in run.into_iter().rev() {
+                if !kept.contains(&item) {
+                    kept.push(item);
+                }
+            }
+            set.extend(kept.into_iter().rev());
+        }
+        Self { items: Arc::new(set) }
     }
 }
 

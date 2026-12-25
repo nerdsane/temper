@@ -135,6 +135,12 @@ pub fn root_of<'a>(app: &'a App, record: &'a Name, id: &OpaqueId) -> (&'a Name, 
     (set, root)
 }
 
+/// The root record type at the top of `record`'s entity group (itself when `record` has no declared parent).
+#[must_use]
+pub fn root_type_of<'a>(app: &'a App, record: &'a Name) -> &'a Name {
+    app.group_root(record)
+}
+
 /// The actor a record's id names: the root's id.
 pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
     root_of(app, record, id).1
@@ -1084,7 +1090,7 @@ pub fn give_ups_in(commit: &CommitRecord) -> impl Iterator<Item = (u64, &ClaimFa
 }
 
 /// The claim that holds one slot.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Hold {
     claim: ClaimId,
     claiming: String,
@@ -1094,7 +1100,7 @@ pub(crate) struct Hold {
 }
 
 /// What an actor's log says of claims, folded: the model's `hold`, `carried` and `abandoned`.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ClaimsSoFar {
     holds: BTreeMap<Slot, Hold>,
     /// The slot each claim that holds one holds.

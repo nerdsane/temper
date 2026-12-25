@@ -312,9 +312,9 @@ module parcel_record {
   action parcel_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids)
     any {
-      { nondet k_weight = oneOf(Set(0, 1)) nondet k_note = oneOf(Set("a", "b")) nondet k_insured = oneOf(Set(true, false)) do_book(id, { weight: k_weight, note: k_note, insured: k_insured, }, c) },
-      { nondet k_weight = oneOf(Set(0, 1)) do_reweigh(id, { weight: k_weight, }, c) },
-      { nondet k_attempts = oneOf(Set(0, 1)) do_revise(id, { attempts: k_attempts, }, c) },
+      { nondet k_weight = oneOf(Set(0, 1, 2)) nondet k_note = oneOf(Set("a", "b")) nondet k_insured = oneOf(Set(true, false)) do_book(id, { weight: k_weight, note: k_note, insured: k_insured, }, c) },
+      { nondet k_weight = oneOf(Set(0, 1, 2)) do_reweigh(id, { weight: k_weight, }, c) },
+      { nondet k_attempts = oneOf(Set(0, 1, 2)) do_revise(id, { attempts: k_attempts, }, c) },
       { nondet k_part = oneOf(Set("a", "b")) do_print_label(id, { part: k_part, }, c) },
       { do_load(id, Nothing, c) },
       { do_deliver(id, Nothing, c) },

@@ -123,6 +123,20 @@ module storage_scenarios {
     .then(loaded(2))
     .expect(safety and s.owner == 2 and s.epoch == 2 and s.nodes.get(2).local == [1])
 
+  // A close right after a stored snapshot of every commit stores no other file.
+  run closeOnAStoredSnapshotStoresNoFileTest = init.then(loaded(1)).then(finalSnapshot(1))
+    .expect(safety and s.puts == Set() and s.nodes.get(1).sending == 0 and not(s.files.get(1).get(2).present))
+    .then(evictFinish(1))
+    .expect(safety and s.nodes.get(1).memo == 1)
+  run closeOnALaterSnapshotStoresNoFileTest = ownerWithReply.then(shipFile(1, true)).then(landSending(1))
+    .then(uploadAck(1)).then(finalSnapshot(1))
+    .expect(safety and s.puts == Set() and s.nodes.get(1).sending == 0)
+    .then(handoff(1)).then(loaded(2))
+    .expect(safety and s.nodes.get(2).local == [1])
+  run closeOnAChangeFileStoresASnapshotTest = ownerWithReply.then(finalSnapshot(1))
+    .expect(safety and s.nodes.get(1).sendingFile == { epoch: 1, txid: 3, snapshot: true, log: [1] })
+    .then(evictFinish(1).fail())
+
   // ---- Restore races ----
   // A file that lands during the listing may be missed. Safe: its reply can't pass.
   run lateFileMissedByListingTest = ownerWithReply.then(write(1, 2)).then(shipFile(1, false))
@@ -236,7 +250,7 @@ module storage_scenarios {
   run ctlReuseAfterPowerLossTest = init_REUSE_AFTER_POWER_LOSS.then(loaded(1)).then(replied(1, 1)).then(evicted(1))
     .then(powerLoss(1, 0)).then(start(1)).then(claimOnly(1)).then(reuseLocal(1))
     .expect(not(reuseMatchesRestore) and not(acknowledgedHistorySurvives))
-  run ctlReuseAfterOtherOwnerTest = init_REUSE_AFTER_OTHER_OWNER.then(loaded(1)).then(evicted(1))
+  run ctlReuseAfterOtherOwnerTest = init_REUSE_AFTER_OTHER_OWNER.then(loaded(1)).then(finalSnapshot(1)).then(evictFinish(1))
     .then(loaded(2)).then(replied(2, 1)).then(claimOnly(1)).then(reuseLocal(1))
     .expect(not(reuseMatchesRestore) and not(acknowledgedHistorySurvives))
   run ctlDurableEarlyTest = init_DURABLE_EARLY.then(loaded(1)).then(write(1, 1))
@@ -245,6 +259,9 @@ module storage_scenarios {
   run ctlCheckBeforeDurableTest = init_CHECK_BEFORE_DURABLE.then(loaded(1)).then(write(1, 1))
     .then(checked(1)).then(release(1, 1))
     .expect(not(durableReplies))
+  run ctlCloseOnAChangeFileTest = init_CLOSE_ON_A_CHANGE_FILE.then(loaded(1)).then(replied(1, 1))
+    .then(finalSnapshot(1))
+    .expect(not(closesEndOnASnapshot))
   run ctlSkipCheckTest = init_SKIP_CHECK.then(loaded(1)).then(loaded(2)).then(write(1, 1)).then(saved(1)).then(release(1, 1))
     .expect(not(repliedChangesSurvive))
   // Without the check a stale node's reply diverges from the new owner's.

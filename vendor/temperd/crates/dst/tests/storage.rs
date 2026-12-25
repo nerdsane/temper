@@ -928,3 +928,29 @@ fn nonstop_writes_report_the_peak_log_size() -> Result {
     assert!(peak > 0);
     Ok(())
 }
+
+// A handler spills onto a log a checkpoint copied whole, so SQLite resets it, and the capturer reads twice under
+// that handler. The writer's count of committed frames is the old log's, so neither read may hold the new log to it
+// (storm seed 1499; t-v2-capture-check-false-alarm-after-log-reset).
+#[test]
+fn reads_under_a_handler_that_spilled_onto_a_reset_log_are_not_damage() -> Result {
+    let mut c = Cluster::new();
+    temperd_dst::scenarios::spill_onto_a_reset_log(&mut c)
+}
+
+// The startup check's stops, which storms never reach now that a failed request is asked again: a refusal for good
+// stops the start with what the store said, and so does a store that answers wrongly (storm.rs `NEVER_TAKEN`).
+#[test]
+fn a_start_stops_when_its_store_refuses_a_check_request_for_good() -> Result {
+    temperd_dst::scenarios::startup_refused(&mut Cluster::new())
+}
+
+#[test]
+fn a_start_stops_on_a_foreign_probe_object_or_lease_record() -> Result {
+    temperd_dst::scenarios::startup_foreign(&mut Cluster::new())
+}
+
+#[test]
+fn a_start_whose_store_fails_a_check_request_then_works_goes_live() -> Result {
+    temperd_dst::scenarios::startup_recovers(&mut Cluster::new())
+}

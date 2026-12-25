@@ -13,6 +13,7 @@
 //! This says nothing about who may run. Two processes configured with one node number both get a number here, and the lease
 //! settles the rest: see `docs/ownership.md`. A deleted record starts counting again from 1.
 use crate::store::{Condition, Operation, Response};
+use crate::{Lease, lease_key};
 use serde::{Deserialize, Serialize};
 
 /// How many requests that come back unknown or conflicted a start tolerates before it gives up.
@@ -44,7 +45,8 @@ pub enum Next {
 #[derive(Debug)]
 pub struct Raise {
     node: u64,
-    floor: u64,
+    /// What the number must be above, unread until the lease is, for a start that reads it.
+    floor: Option<u64>,
     tries: u32,
     /// The number the write in flight is asking for.
     writing: Option<u64>,
@@ -53,12 +55,15 @@ pub struct Raise {
 impl Raise {
     #[must_use]
     pub const fn new(node: u64) -> Self {
-        Self::above(node, 0)
+        Self::with(node, Some(0))
     }
-    /// Allocate above both the stored counter and a previously issued lease
-    /// boot, even when the latter came from a clock that has since gone back.
+    /// Read the node's lease first, and allocate above both the stored counter and the lease's boot, even when that
+    /// boot came from a clock that has since gone back.
     #[must_use]
-    pub const fn above(node: u64, floor: u64) -> Self {
+    pub const fn above_lease(node: u64) -> Self {
+        Self::with(node, None)
+    }
+    const fn with(node: u64, floor: Option<u64>) -> Self {
         Self {
             node,
             floor,
@@ -69,16 +74,41 @@ impl Raise {
     /// The first request.
     #[must_use]
     pub fn read(&self) -> Operation {
-        Operation::get(boot_key(self.node))
+        Operation::get(self.reading())
+    }
+    fn reading(&self) -> String {
+        match self.floor {
+            None => lease_key(self.node),
+            Some(_) => boot_key(self.node),
+        }
     }
     /// Take the response to the last request.
     pub fn step(&mut self, response: Response) -> Next {
-        match self.writing.take() {
-            None => self.read_ended(response),
-            Some(boot) => self.write_ended(boot, response),
+        // A boot number is raised before any check, and a refusal here only costs a try, as a failure does.
+        let response = response.unless_refused();
+        match (self.writing.take(), self.floor) {
+            (Some(boot), _) => self.write_ended(boot, response),
+            (None, None) => self.lease_ended(response),
+            (None, Some(floor)) => self.read_ended(floor, response),
         }
     }
-    fn read_ended(&mut self, response: Response) -> Next {
+    fn lease_ended(&mut self, response: Response) -> Next {
+        if let Response::Failed(why) = response {
+            return self.again(&why);
+        }
+        let floor = match response.object::<Lease>() {
+            Ok(None) => 0,
+            Ok(Some((lease, _))) if lease.holder.node == self.node => lease.holder.boot,
+            Ok(Some(_)) => {
+                return Next::Failed(format!("{} names another node", lease_key(self.node)));
+            }
+            Err(why) => return Next::Failed(format!("{}: {why}", lease_key(self.node))),
+        };
+        self.floor = Some(floor);
+        self.tries = RAISE_TRIES;
+        Next::Send(self.read())
+    }
+    fn read_ended(&mut self, floor: u64, response: Response) -> Next {
         if let Response::Failed(why) = response {
             return self.again(&why);
         }
@@ -87,7 +117,7 @@ impl Raise {
             Ok(Some((counter, etag))) => (counter.boot, Condition::Matches(etag)),
             Err(why) => return Next::Failed(format!("{}: {why}", boot_key(self.node))),
         };
-        match last.max(self.floor).checked_add(1) {
+        match last.max(floor).checked_add(1) {
             Some(boot) => self.write(boot, condition),
             None => Next::Failed(format!("{} is exhausted", boot_key(self.node))),
         }
@@ -112,7 +142,7 @@ impl Raise {
         if self.tries == 0 {
             return Next::Failed(format!(
                 "{} after {RAISE_TRIES} tries: {why}",
-                boot_key(self.node)
+                self.reading()
             ));
         }
         Next::Send(self.read())
@@ -193,7 +223,7 @@ mod tests {
         fn step(&mut self, response: Response) -> Next {
             let mut raise = Raise {
                 node: 1,
-                floor: 0,
+                floor: Some(0),
                 tries: self.tries,
                 writing: self.writing,
             };
@@ -432,6 +462,57 @@ mod tests {
         assert!(matches!(
             raise.step(Response::Failed("down".into())),
             Next::Failed(why) if why.contains("down")
+        ));
+    }
+
+    #[test]
+    fn a_start_above_a_lease_reads_it_again_after_a_failure_and_counts_from_its_boot() {
+        let lease = Response::Found {
+            etag: "l".into(),
+            bytes: br#"{"holder":{"node":7,"boot":40},"revision":1,"expires_ms":1,"address":"a","loaded_actors":0}"#.to_vec(),
+        };
+        let mut raise = Raise::above_lease(7);
+        assert_eq!(raise.read(), Operation::get(lease_key(7)));
+        assert_eq!(
+            raise.step(Response::Failed("slow".into())),
+            Next::Send(Operation::get(lease_key(7)))
+        );
+        assert_eq!(raise.step(lease), Next::Send(Operation::get(boot_key(7))));
+        let Next::Send(Operation::Put { bytes, .. }) = raise.step(Response::Missing) else {
+            panic!("a write");
+        };
+        assert_eq!(bytes, br#"{"boot":41}"#);
+        assert_eq!(
+            raise.step(Response::Stored { etag: "b".into() }),
+            Next::Boot(41)
+        );
+    }
+
+    #[test]
+    fn a_start_above_a_lease_it_cannot_read_takes_no_number() {
+        let found = |bytes: &[u8]| Response::Found {
+            etag: "l".into(),
+            bytes: bytes.to_vec(),
+        };
+        for bad in [
+            &b"not a lease"[..],
+            br#"{"holder":{"node":8,"boot":40},"revision":1,"expires_ms":1,"address":"a","loaded_actors":0}"#,
+        ] {
+            assert!(matches!(
+                Raise::above_lease(7).step(found(bad)),
+                Next::Failed(why) if why.contains("nodes/7.json")
+            ));
+        }
+        let mut raise = Raise::above_lease(7);
+        for _ in 1..RAISE_TRIES {
+            assert!(matches!(
+                raise.step(Response::Failed("down".into())),
+                Next::Send(_)
+            ));
+        }
+        assert!(matches!(
+            raise.step(Response::Failed("down".into())),
+            Next::Failed(why) if why.contains("nodes/7.json")
         ));
     }
 }
