@@ -23,7 +23,7 @@ index 644b91e2..9772f7d0 100644
 +        event_id: None,
 +        moves: Vec::new(),
 +    };
-+    app.authorizers.push(temper_ir::kinds::integration::Integration::Route(route));
++    app.integrations.push(temper_ir::kinds::integration::Integration::Route(route));
 +}
 +
  /// A commit's time: the later of the holder's clock and the actor's last commit time, so that it never goes back
