@@ -1390,8 +1390,10 @@ fn stream_upload_to_spool(
             let mut wire = conn.take_leftover();
             loop {
                 if !wire.is_empty() {
+                    let mut brought = 0_usize;
                     let step = decoder
                         .feed(&wire, limit, &mut |data| {
+                            brought = brought.saturating_add(data.len());
                             hasher.update(data);
                             got = got.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
                             spool.write_chunk(data)
@@ -1401,14 +1403,14 @@ fn stream_upload_to_spool(
                         ChunkStep::Done => break,
                         ChunkStep::TooLarge => return Err(UploadRead::TooLarge),
                         ChunkStep::Malformed => return Err(UploadRead::Malformed),
-                        ChunkStep::More => {}
+                        // The file's own bytes alone are progress, not the framing around them.
+                        ChunkStep::More => pace.heard(brought, conn.now_ms())?,
                     }
                 }
                 wire = conn.receive(per_read).ok_or(UploadRead::Malformed)?;
                 if wire.is_empty() {
                     return Err(UploadRead::Malformed);
                 }
-                pace.heard(wire.len(), conn.now_ms())?;
             }
             got
         }
