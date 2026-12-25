@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use temper_ir::hash::sha256;
+use temper_ir::limits::REQUESTS_AT_ONCE;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
@@ -63,13 +64,18 @@ impl StatusMoved {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusHeard {
     heard: u64,
-    latest: Option<StatusMoved>,
+    /// Keep one notification per concurrent request slot, enough for a full wave of single-commit requests.
+    /// Older cursors must read again because an evicted notification could have matched.
+    recent: VecDeque<StatusMoved>,
 }
 
 impl StatusHeard {
     pub fn tell(&mut self, moved: StatusMoved) {
         self.heard = self.heard.saturating_add(1);
-        self.latest = Some(moved);
+        if self.recent.len() >= usize::try_from(REQUESTS_AT_ONCE.value().0).unwrap_or(usize::MAX) {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(moved);
     }
 
     #[must_use]
@@ -79,9 +85,12 @@ impl StatusHeard {
 
     #[must_use]
     pub fn still_holds(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
-        let missed = self.heard > looked.saturating_add(1);
-        let latest_moves = self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard()));
-        (!missed && !latest_moves).then_some(self.heard)
+        let unseen = usize::try_from(self.heard.checked_sub(looked)?).ok()?;
+        if self.heard == u64::MAX || unseen > self.recent.len() {
+            return None;
+        }
+        let changed = self.recent.iter().rev().take(unseen).any(|one| moved(&one.as_heard()));
+        (!changed).then_some(self.heard)
     }
 }
 
@@ -146,16 +155,14 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    pub fn moved_by_start_of(&self, actor: &str) -> bool {
-        self.apps.iter().any(|prefix| actor.starts_with(prefix.as_str()))
-    }
-
-    pub fn moved_by_commit_of(&self, actor: &str) -> bool {
-        self.moved_by_start_of(actor) || self.logs.iter().any(|log| log == actor)
-    }
-
-    pub fn moved_by_adoption_of(&self, actors: &str) -> bool {
-        self.apps.iter().any(|prefix| prefix == actors)
+    pub(crate) fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
+        let in_app = |actor: &str| self.apps.iter().any(|prefix| actor.starts_with(prefix.as_str()));
+        match heard {
+            NodeHeard::Start(actor) => in_app(actor),
+            NodeHeard::Commit(actor) => in_app(actor) || self.logs.iter().any(|log| log == actor),
+            NodeHeard::Adopted(actors) => self.apps.iter().any(|prefix| prefix == actors),
+            NodeHeard::NodeWent => true,
+        }
     }
 }
 
@@ -352,7 +359,10 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     // positions, and how many.
     let missed = reading.missed_actors.iter().filter_map(|(actor, heard)| {
         let latest = heard.latest?;
-        let Missed::CheckpointSkipped { position, head_at } = latest;
+        // A trim's wait is said by its app alone and kept for no actor (`told::hear_misses`).
+        let Missed::CheckpointSkipped { position, head_at } = latest else {
+            return None;
+        };
         let latest = written(&[
             ("kind", quoted(latest.word())),
             ("position", position.to_string()),

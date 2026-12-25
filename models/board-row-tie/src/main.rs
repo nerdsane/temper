@@ -93,6 +93,10 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -147,6 +151,10 @@ impl OnNode for OnBoard<'_> {
 }
 
 impl Txn for OnBoard<'_> {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.rows.now()
     }
@@ -618,8 +626,6 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
             NodeWork::Put { key, value } if key == barrier => passed = Some(value),
             NodeWork::Put { key, .. } => return Err(format!("the turn put {}", String::from_utf8_lossy(&key))),
             NodeWork::Remove { key } => removed.push(key),
-            // The older life is a wait on the clock alone, and the model's node loads nothing.
-            NodeWork::LoadToRead { actor } => return Err(format!("the turn loads {actor}, and the model's node loads nothing")),
             NodeWork::Ask { asked: one, actor, body } => {
                 if actor != real.control_name || body != ControlRequest::Pointer.to_bytes().map_err(failed)? {
                     return Err(format!("the turn asks {actor} for something other than the pointer"));

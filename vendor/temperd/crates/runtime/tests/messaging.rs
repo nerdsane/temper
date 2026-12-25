@@ -274,6 +274,7 @@ impl Node {
             wait_ms: None,
             has_caller: true,
             retry_ms: None,
+            live: false,
         });
     }
     /// How this send ended, once it has.
@@ -297,6 +298,7 @@ impl Node {
             serde_json::to_vec(ask).unwrap(),
             None,
             ANSWER.as_millis() as u64 / 2,
+            false,
         ));
         self.end_of(call)
             .unwrap_or_else(|e| panic!("{actor} {ask:?}: {e:?}"))

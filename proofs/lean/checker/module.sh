@@ -1,7 +1,7 @@
 #!/bin/bash
 # What Verus proved of a module, checked by Lean's kernel through the same checker as every stored proof (C-12):
 #   1. `proof-gate export-module` has Verus prove the module's proof file with cvc5, makes each query it logged a
-#      question (crates/temper-admission/src/verus_vc.rs), and needs the Rust checker to accept cvc5's translated proof
+#      question (crates/temper-lean/src/verus_vc.rs), and needs the Rust checker to accept cvc5's translated proof
 #      of each;
 #   2. translate/module_to_lean.py writes them over Lean's checker, with `verification_condition_holds` for each;
 #   3. Lean builds that file, which may use no sorry and rest on no more than Lean's three standard axioms.
@@ -21,7 +21,7 @@ cvc5=$(command -v "${CVC5:-cvc5}") || { echo "no cvc5: set CVC5" >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd "$here/../../.." && cargo build -q --locked -p temper-admission --bin proof-gate)
+(cd "$here/../../.." && cargo build -q --locked -p temper-lean --bin proof-gate)
 gate="${CARGO_TARGET_DIR:-$here/../../../target}/debug/proof-gate"
 "$gate" export-module "$proof" --out "$work/module" --verus "$verus" --cvc5 "$cvc5"
 python3 -I "$here/translate/module_to_lean.py" "$work/module" "$out"

@@ -130,6 +130,9 @@ pub struct Audit {
     opaque_replies: BTreeMap<(Process, u64), OpaqueReply>,
     /// The hash of every row such an actor's owner held, at each commit.
     rows_at: BTreeMap<Slot, BTreeMap<u64, u64>>,
+    /// The commits whose owner's rows an observer could not read, its disk changed where it lay: their files are held
+    /// to their log and commit number, not to rows no read saw.
+    rows_unread: BTreeSet<(Slot, u64)>,
 }
 
 /// A reply or an error of an actor this audit cannot read.
@@ -477,6 +480,11 @@ impl Audit {
         let slot = (actor_prefix(&a.actor), a.epoch);
         self.rows_at.entry(slot).or_default().insert(seq, rows);
     }
+    /// This commit's owner's rows did not read, its disk changed where it lay.
+    pub(super) fn owner_rows_unread(&mut self, a: &Activation, seq: u64) {
+        let slot = (actor_prefix(&a.actor), a.epoch);
+        self.rows_unread.insert((slot, seq));
+    }
     /// A run with no caller committed. It leaves the log as it was.
     pub(super) fn commit_with_no_call(&mut self, a: &Activation, seq: u64) {
         let local = self
@@ -511,8 +519,16 @@ impl Audit {
     }
 
     /// A page of a restore's listing reached its process.
+    /// The prefix is the actor's whole folder, `.../e`, or one epoch's, `.../e<epoch>/` (v2's own patch,
+    /// t-v2-large-actor-read): an actor's segment holds no slash, so the last `/e` starts its epochs either way. Whether
+    /// the plan's epoch is the one the whole bucket calls for is held by [`Self::restored`]: no reply of an earlier
+    /// epoch may be missing from what it installs.
     pub(super) fn listed(&mut self, process: Process, prefix: &str, first: bool, keys: &[String]) {
-        let actor = prefix.strip_suffix("/e").unwrap_or(prefix).to_owned();
+        let actor = prefix
+            .trim_end_matches('/')
+            .rsplit_once("/e")
+            .map_or(prefix, |(actor, _)| actor)
+            .to_owned();
         let seen = self.listings.entry((process, actor)).or_default();
         if first {
             seen.clear();
@@ -671,7 +687,13 @@ impl Audit {
                 state.log
             ))?;
         }
-        if self.opaque {
+        let newest = self
+            .locals
+            .get(&slot)
+            .and_then(|l| l.keys().next_back())
+            .copied();
+        let unread = newest.is_some_and(|seq| self.rows_unread.contains(&(slot.clone(), seq)));
+        if self.opaque && !unread {
             let rows = self.rows_at.get(&slot).and_then(|r| r.values().next_back());
             if rows != Some(&state.rows) {
                 self.reject(format!(
@@ -862,7 +884,7 @@ impl Audit {
                 state.log
             ))?;
         }
-        if self.opaque {
+        if self.opaque && !self.rows_unread.contains(&(slot.clone(), seq)) {
             let rows = self.rows_at.get(slot).and_then(|r| r.get(&seq));
             if rows != Some(&state.rows) {
                 self.reject(format!(

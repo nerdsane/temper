@@ -13,35 +13,124 @@ namespace Translation
 def rowOf (record : RowTerms) (values : Assignment) : Row :=
   fun field => (record field).eval values
 
+/-- Translating an expression and evaluating the term under a bound environment agrees with `Expr.eval`,
+whenever every slot read ignores the bound environment. -/
+theorem term_of_expression_means_the_expression_bound {Slot : Type}
+    (values : Assignment) {t : ValueType} (expression : Expr Slot t) :
+    ∀ (reads : Slot → RowTerms) (benv : BoundEnv),
+      (∀ slot field, (reads slot field).evalBound values benv = (reads slot field).eval values) →
+      (expression.toTerm reads).evalBound values benv =
+        @Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ expression := by
+  induction expression with
+  | literal value => intro _ _ _; rfl
+  | read slot field => intro reads benv hcl; exact hcl slot field
+  | equal a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | lessThan a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | atMost a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+    by_cases h : (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ a) ≤
+        (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ b)
+    · have : ¬ (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ b) <
+          (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ a) := Int.not_lt.mpr h
+      simp [h, this]
+    · have : (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ b) <
+          (@Expr.eval _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ a) := Int.not_le.mp h
+      simp [h, this]
+  | plus a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | minus a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | minusCount a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | and a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | or a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | not a iha =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl]
+  | ifThenElse condition a b ihc iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval,
+      ihc reads benv hcl, iha reads benv hcl, ihb reads benv hcl]
+  | times a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, iha reads benv hcl, ihb reads benv hcl]
+  | bound _ _ => intro _ _ _; rfl
+  | emptySet _ => intro _ _ _; rfl
+  | setContains s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl, ihx reads benv hcl]
+  | setInsert s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl, ihx reads benv hcl]
+  | setRemove s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl, ihx reads benv hcl]
+  | setFilter s name pred ihs ihp =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl]
+    congr 1; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihp (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+  | emptyMap _ _ => intro _ _ _; rfl
+  | mapGet m x ihm ihx =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihm reads benv hcl, ihx reads benv hcl]
+  | mapPut m x v ihm ihx ihv =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval,
+      ihm reads benv hcl, ihx reads benv hcl, ihv reads benv hcl]
+  | forAll s name body ihs ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl]
+    congr 1; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihb (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+  | exists_ s name body ihs ihb =>
+    intro reads benv hcl
+    simp only [Expr.toTerm, Term.evalBound, Expr.eval, ihs reads benv hcl]
+    congr 1; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihb (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+
 /-- Translating an expression and evaluating the term is the same as evaluating the expression
 on the values of its reads. -/
 theorem term_of_expression_means_the_expression {Slot : Type} (reads : Slot → RowTerms)
     (values : Assignment) {t : ValueType} (expression : Expr Slot t) :
     (expression.toTerm reads).eval values =
       expression.eval fun slot => rowOf (reads slot) values := by
-  induction expression with
-  | literal value => rfl
-  | read slot field => rfl
-  | equal a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | lessThan a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | atMost a b iha ihb =>
-    simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-    by_cases h : (a.eval fun slot => rowOf (reads slot) values) ≤
-        (b.eval fun slot => rowOf (reads slot) values)
-    · have : ¬ (b.eval fun slot => rowOf (reads slot) values) <
-          (a.eval fun slot => rowOf (reads slot) values) := Int.not_lt.mpr h
-      simp [h, this]
-    · have : (b.eval fun slot => rowOf (reads slot) values) <
-          (a.eval fun slot => rowOf (reads slot) values) := Int.not_le.mp h
-      simp [h, this]
-  | plus a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | minus a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | minusCount a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | and a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | or a b iha ihb => simp only [Expr.toTerm, Term.eval, Expr.eval, iha, ihb]
-  | not a iha => simp only [Expr.toTerm, Term.eval, Expr.eval, iha]
-  | ifThenElse condition a b ihc iha ihb =>
-    simp only [Expr.toTerm, Term.eval, Expr.eval, ihc, iha, ihb]
+  rw [← Term.evalBound_empty]
+  exact term_of_expression_means_the_expression_bound values expression reads BoundEnv.empty
+    (fun slot field => Term.evalBound_empty values (reads slot field))
 
 /-- A move's reads, as terms, stand for the move's view. -/
 theorem move_reads_mean_the_move_view (record : RowTerms) (values : Assignment) :
@@ -65,39 +154,168 @@ theorem terms_after_mean_the_row_after (action : Action) (record : RowTerms) (va
     rw [term_of_expression_means_the_expression, move_reads_mean_the_move_view]
   | none => rfl
 
+private theorem eval_disj_opt (values : Assignment) (benv : BoundEnv) (a b : Question) :
+    (disjOpt a b).evalBound values benv = (a.evalBound values benv || b.evalBound values benv) := by
+  unfold disjOpt
+  split <;> simp [Term.evalBound]
+
+private theorem eval_disj_opt_eval (values : Assignment) (a b : Question) :
+    (disjOpt a b).eval values = (a.eval values || b.eval values) := by
+  rw [← Term.evalBound_empty, ← Term.evalBound_empty, ← Term.evalBound_empty]
+  exact eval_disj_opt values BoundEnv.empty a b
+
+private theorem eval_conj_opt (values : Assignment) (benv : BoundEnv) (a b : Question) :
+    (conjOpt a b).evalBound values benv = (a.evalBound values benv && b.evalBound values benv) := by
+  unfold conjOpt
+  split <;> simp [Term.evalBound]
+
+private theorem eval_ite_opt (values : Assignment) (benv : BoundEnv) (c a b : Question) :
+    (iteOpt c a b).evalBound values benv =
+      if c.evalBound values benv then a.evalBound values benv else b.evalBound values benv := by
+  unfold iteOpt
+  split <;> simp [Term.evalBound]
+
+private theorem eval_disj_exists_opt {k : KeyType} (values : Assignment) (benv : BoundEnv)
+    (sStops : Question) (sTerm : Term (.set k)) (name : String) (pTerm : Question) :
+    (disjExistsOpt sStops sTerm name pTerm).evalBound values benv =
+      (sStops.evalBound values benv ||
+        (sTerm.evalBound values benv).any fun x => pTerm.evalBound values (benv.set name k x)) := by
+  unfold disjExistsOpt
+  split
+  · have hall : ((sTerm.evalBound values benv).any fun x =>
+        (Term.const (t := .bool) false).evalBound values (benv.set name k x)) = false := by
+      apply List.any_eq_false.mpr
+      intro _ _
+      simp [Term.evalBound]
+    simp [hall]
+  · rw [eval_disj_opt]; rfl
+
+/-- Whether an expression stops under a bound environment agrees with `Expr.stopsTerm`. -/
+theorem stops_term_means_it_stops_bound {Slot : Type} (values : Assignment)
+    {t : ValueType} (expression : Expr Slot t) :
+    ∀ (reads : Slot → RowTerms) (benv : BoundEnv),
+      (∀ slot field, (reads slot field).evalBound values benv = (reads slot field).eval values) →
+      (expression.stopsTerm reads).evalBound values benv =
+        @Expr.stops _ ⟨benv⟩ (fun slot => rowOf (reads slot) values) _ expression := by
+  induction expression with
+  | literal _ => intro _ _ _; rfl
+  | read _ _ => intro _ _ _; rfl
+  | equal a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | lessThan a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | atMost a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | plus a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | minus a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | minusCount a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Term.evalBound, Expr.stops, iha reads benv hcl, ihb reads benv hcl,
+      term_of_expression_means_the_expression_bound values a reads benv hcl,
+      term_of_expression_means_the_expression_bound values b reads benv hcl]
+  | and a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, eval_conj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl,
+      term_of_expression_means_the_expression_bound values a reads benv hcl]
+  | or a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, eval_conj_opt, Term.evalBound, Expr.stops, iha reads benv hcl, ihb reads benv hcl,
+      term_of_expression_means_the_expression_bound values a reads benv hcl]
+  | not a iha =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, Expr.stops, iha reads benv hcl]
+  | ifThenElse condition a b ihc iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, eval_ite_opt, Expr.stops,
+      ihc reads benv hcl, iha reads benv hcl, ihb reads benv hcl,
+      term_of_expression_means_the_expression_bound values condition reads benv hcl]
+  | times a b iha ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, iha reads benv hcl, ihb reads benv hcl]
+  | bound _ _ => intro _ _ _; rfl
+  | emptySet _ => intro _ _ _; rfl
+  | setContains s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, ihs reads benv hcl, ihx reads benv hcl]
+  | setInsert s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, ihs reads benv hcl, ihx reads benv hcl]
+  | setRemove s x ihs ihx =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, ihs reads benv hcl, ihx reads benv hcl]
+  | setFilter s name pred ihs ihp =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, Expr.stops]
+    rw [eval_disj_exists_opt, ihs reads benv hcl,
+      term_of_expression_means_the_expression_bound values s reads benv hcl]
+    congr 2; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihp (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+  | emptyMap _ _ => intro _ _ _; rfl
+  | mapGet m x ihm ihx =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops, ihm reads benv hcl, ihx reads benv hcl]
+  | mapPut m x v ihm ihx ihv =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, eval_disj_opt, Expr.stops,
+      ihm reads benv hcl, ihx reads benv hcl, ihv reads benv hcl]
+  | forAll s name body ihs ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, Expr.stops]
+    rw [eval_disj_exists_opt, ihs reads benv hcl,
+      term_of_expression_means_the_expression_bound values s reads benv hcl]
+    congr 2; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihb (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+  | exists_ s name body ihs ihb =>
+    intro reads benv hcl
+    simp only [Expr.stopsTerm, Expr.stops]
+    rw [eval_disj_exists_opt, ihs reads benv hcl,
+      term_of_expression_means_the_expression_bound values s reads benv hcl]
+    congr 2; funext x
+    have hcl' : ∀ slot field,
+        (Term.closed (reads slot field)).evalBound values (benv.set name _ x) =
+          (Term.closed (reads slot field)).eval values := fun slot field =>
+      Term.evalBound_empty values (reads slot field)
+    have hrow : (fun slot => rowOf (fun field => Term.closed (reads slot field)) values) =
+        (fun slot => rowOf (reads slot) values) := by
+      funext slot field; rfl
+    rw [ihb (fun slot field => .closed (reads slot field)) (benv.set name _ x) hcl', hrow]
+
 /-- Whether an expression stops, over terms, is whether it stops on the values of its reads. -/
 theorem stops_term_means_it_stops {Slot : Type} (reads : Slot → RowTerms) (values : Assignment)
     {t : ValueType} (expression : Expr Slot t) :
     (expression.stopsTerm reads).eval values =
       expression.stops fun slot => rowOf (reads slot) values := by
-  induction expression with
-  | literal value => rfl
-  | read slot field => rfl
-  | equal a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
-  | lessThan a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
-  | atMost a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
-  | plus a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
-  | minus a b iha ihb => simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb]
-  | minusCount a b iha ihb =>
-    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
-      term_of_expression_means_the_expression]
-  | and a b iha ihb =>
-    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
-      term_of_expression_means_the_expression]
-  | or a b iha ihb =>
-    simp only [Expr.stopsTerm, Term.eval, Expr.stops, iha, ihb,
-      term_of_expression_means_the_expression]
-  | not a iha => simp only [Expr.stopsTerm, Expr.stops, iha]
-  | ifThenElse condition a b ihc iha ihb =>
-    simp only [Expr.stopsTerm, Term.eval, Expr.stops, ihc, iha, ihb,
-      term_of_expression_means_the_expression]
+  rw [← Term.evalBound_empty]
+  exact stops_term_means_it_stops_bound values expression reads BoundEnv.empty
+    (fun slot field => Term.evalBound_empty values (reads slot field))
 
 /-- At least one holds, over terms, is at least one holds on the values. -/
 theorem any_holds_means_any (questions : List Question) (values : Assignment) :
     (anyHolds questions).eval values = questions.any fun question => question.eval values := by
   induction questions with
   | nil => rfl
-  | cons question rest ih => simp only [anyHolds, Term.eval, List.any_cons, ih]
+  | cons question rest ih => simp only [anyHolds, eval_disj_opt_eval, List.any_cons, ih]
 
 /-- Whether effects stop, over terms, is whether they stop on the values of their reads. -/
 theorem effects_stop_term_means_they_stop (effects : List Effect) (reads : MoveSlot → RowTerms)
@@ -107,7 +325,7 @@ theorem effects_stop_term_means_they_stop (effects : List Effect) (reads : MoveS
   induction effects with
   | nil => rfl
   | cons effect rest ih =>
-    simp only [effectsStopTerm, effectsStop, anyHolds, List.map_cons, List.any_cons, Term.eval,
+    simp only [effectsStopTerm, effectsStop, anyHolds, List.map_cons, List.any_cons, eval_disj_opt_eval,
       stops_term_means_it_stops] at ih ⊢
     rw [ih]
 
@@ -118,7 +336,7 @@ theorem follow_on_stops_term_means_it_stops (followOn : FollowOn) (record after 
       followOn.stops (moveView (rowOf record values) (values .input) (values .context))
         (rowOf after values) := by
   unfold FollowOn.stopsTerm FollowOn.stops
-  simp only [Term.eval, effects_stop_term_means_they_stop, move_reads_mean_the_move_view]
+  simp only [eval_disj_opt_eval, effects_stop_term_means_they_stop, move_reads_mean_the_move_view]
   cases followOn.kind with
   | timer fires wait =>
     simp only [stops_term_means_it_stops, move_reads_mean_the_move_view]
@@ -145,7 +363,7 @@ theorem move_stops_means_it_stops (action : Action) (values : Assignment) :
     funext followOn
     simp only [Function.comp, follow_on_stops_term_means_it_stops, terms_after_mean_the_row_after]
   unfold moveStops Action.stops
-  simp only [Term.eval, stops_term_means_it_stops, effects_stop_term_means_they_stop,
+  simp only [eval_disj_opt_eval, stops_term_means_it_stops, effects_stop_term_means_they_stop,
     move_reads_mean_the_move_view, followOns]
   rfl
 
@@ -200,8 +418,8 @@ theorem status_test_means_contains (statuses : List String) (values : Assignment
   | cons status rest ih =>
     simp only [statusIsOneOf, Term.eval, ih, List.contains_cons]
     by_cases h : values .moved statusField = status
-    · simp [h]
-    · simp [h]
+    · simp [h, ValueType.equiv]
+    · simp [h, ValueType.equiv]
 
 /-- The values of a question's variables that describe one concrete move. -/
 def assignmentFor (moved other input context : Row) : Assignment

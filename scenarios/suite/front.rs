@@ -305,7 +305,7 @@ impl Front {
     /// `REQUEST_READ_WITHIN`, so a try still going after as long as temperd's quiet phase gives each wait on the run's
     /// clock (twelve leases, twice the widest skew and one ask's whole wait) is a shell that asks again without end. In
     /// production it would hold its caller and a thread of its node's listener for good (`REQUESTS_AT_ONCE`), and here
-    /// the run would never end, so a door bug of that kind would hide as a hang. While the run draws faults, a node's
+    /// the run would never end, so an ingress bug of that kind would hide as a hang. While the run draws faults, a node's
     /// life may end under a try and take it with it, so the time counts from the last fault drawn as well.
     fn ends_within_the_bound(&mut self, (sim, judge): (&Sim<PlatformMachine>, &Judge)) -> Result<(), Failure> {
         let world = sim.world();
@@ -1247,8 +1247,8 @@ impl ShellsNode for OnNode {
         self.on_the_vault(|vault| vault.storing(object.to_owned(), bytes.to_vec()))
     }
     /// As serve's shell runs its vault's `file`, polled as a carry-out is.
-    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
-        self.on_the_vault(|vault| vault.fetching(object.to_owned()))
+    fn file(&self, object: &str, size: u64) -> impl Future<Output = Option<Option<Vec<u8>>>> {
+        self.on_the_vault(|vault| vault.fetching(object.to_owned(), size))
     }
     /// As serve's shell runs the simulation program in a process of its own: here the same program's function runs on the
     /// world's one thread, since the process is the I/O boundary, as the module host's is, and what it decides is that

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
-use temper_check::obligation::{Asking, NoQuestion, obligations_of};
+use temper_check::obligation::{Asking, Gap, NoQuestion, obligations_of};
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::policy::Policy;
@@ -279,7 +279,13 @@ fn no_question_calls_it_safe(z3: &str, called: &str, the_app: &App, wants_a_ques
                 if wants_a_question {
                     return Err(format!("{called}: there should be a question, and there is none: {why:?}"));
                 }
-                if !matches!(why, NoQuestion::ReadsWhatHasNoForm | NoQuestion::StepCouldNotRun) {
+                // Two texts that would take one word are named as that, and nothing else names a gap here.
+                if !matches!(
+                    why,
+                    NoQuestion::ReadsWhatHasNoForm
+                        | NoQuestion::Untranslatable(Gap::TextsShareAName)
+                        | NoQuestion::StepCouldNotRun
+                ) {
                     return Err(format!("{called}: no question, for no reason it can have: {why:?}"));
                 }
                 println!("question-words: {called}: the second thing under one word is not written ({why:?})");

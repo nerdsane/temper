@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <em>A verified, policy-driven runtime for agents that build their own tools.</em>
+  <em>A runtime for cognitive applications, built by composing verified automatons.</em>
 </p>
 
 <p align="center">
@@ -14,42 +14,38 @@
 
 ---
 
-> This is Temper v2, a rewrite from what v1 taught us. Temper v1 is untouched at the tag [`v1-archive`](https://github.com/nerdsane/temper/tree/v1-archive) and the branch [`archive/v1`](https://github.com/nerdsane/temper/tree/archive/v1). v2 does not run v1 specs.
+<p align="center">
+  <a href="https://a8zuxxawxqj9.unikon.app/">
+    <img src="assets/neurips-2026-keynote.png" alt="Agents as socio-technical systems, Sesh Nalla's NeurIPS 2026 keynote on UniKon" width="760">
+  </a>
+  <br>
+  <sub>
+    <a href="https://a8zuxxawxqj9.unikon.app/"><strong>NeurIPS 2026 keynote: Agents as socio-technical systems</strong></a>
+    (interactive deck and speaker notes on <a href="https://unikon.dev">UniKon</a>, built on Temper)
+    &middot;
+    Built on Temper example: <a href="https://a85m08yh6p79.unikon.app/"><strong>Sydney Air Traffic Control</strong></a>
+  </sub>
+</p>
 
 ## Why Temper
 
-Temper is a machine tool for agents.
+Treating agents like employees you manage runs into the substitution myth: dropping automation in to replace workers doesn't remove human work, it shifts it into coordination and oversight, and human attention runs out under load. Most agent infrastructure also stops at recovery. Durable actors and workflows save a model's output and pick up after a crash, but they don't tell you whether a decision was valid or whether it is still valid when the application acts on it.
 
-Agents are fast at writing code, but the code drifts: invariants get missed, integrations break in ways no one anticipated. Temper inverts the path. Agents describe what a system should do, and Temper builds the running version from the description.
+Temper treats agents as cognitive machines (automatons) that you program for configurable agency. People and automatons work as one joint system, with the control loop engineered for common ground, observability, directability, and runtime-enforced autonomy with bounds. People direct, set bounds and stay accountable for the problem and how it evolves, while automatons run the loop and escalate to people when a decision needs judgment or approval.
 
-An app can be replaced under a running node, and the promises about that are the `S-EVOLVE` entries in [SPEC.md](SPEC.md). Temper has no barrier yet that confirms every node has taken a change.
+Each automaton is a communicating state machine small enough to read. It declares the records it maintains, the state transitions it allows (called `moves` in Temper), who may request each transition (suggest, act with approval, act and report, or act within bounds), and the logic that runs on each transition across three speeds:
 
-```text
-Agent
-  understands a need
-    |
-    | writes
-    v
-Spec
-  Quint state machine + Rust modules (WASM) + policy
-    |
-    | verifies
-    v
-Kernel
-  parser + SMT proofs + Verus + deterministic simulation
-    |
-    | serves
-    v
-Runtime
-  live actors + typed API + durable log
-    |
-    | used by
-    v
-Same or another agent
-  calls in, composes, writes the next spec
+| | What runs | Speed | Job |
+| --- | --- | --- | --- |
+| System 0 | Quint state machines (lowered to Temper's IR), Verus-proved Rust WASM modules, Cedar policy, durable log | Microseconds | Enforces hard rules for authority, separation, money and uniqueness. |
+| System 1 | Small one-pass models (classifiers, predictors, forecasters like Jev or Toto) | Milliseconds | Fast judgment for recurring ambiguous calls like triage. Can only pick enabled, policy-allowed transitions. |
+| System 2 | Frontier reasoning models and coding agents under policy | Seconds to hours | Unfamiliar situations, multi-turn work, and writing or updating automaton specs. |
 
-Tools build on tools.
-```
+Automatons compose through typed, durable, policy-checked transitions and call outside services only through policy-checked egress. A plain Temper app is a System 0 automaton with no model calls, while an agent loop runs System 2 inside System 0 rules for its identity, grants and sandbox lease. Because an automaton's spec, policy and modules are data, an agent can propose a new version while the app runs, and Temper admits it only after it passes the same verification checks.
+
+Today Temper runs the verified System 0 layer, calls System 1 and System 2 explicitly through modules, enforces per-transition policy, and checks spec changes at admission. Moving recurring work from System 2 down to System 1 (distillation) or System 0 (crystallization) automatically from production traces is not built yet.
+
+[UniKon](https://unikon.dev) is built on top of Temper, adding multi-tenant hosting, sign-in and sharing, live React interfaces, vault-injected egress credentials, and an MCP endpoint for building and updating automatons live. For a live example built on Temper through UniKon, see [Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) ([details below](#example-sydney-air-traffic-control)).
 
 ---
 
@@ -69,7 +65,7 @@ Tools build on tools.
 12) Apps evolve from how they're used.
 13) Everyone uses their own software version. One product becomes many personal versions, that stay compatible via shared rules.
 
-Temper embodies these ideas.
+Temper is built on these ideas.
 
 ---
 
@@ -78,45 +74,33 @@ Temper embodies these ideas.
 The toolchain is pinned in `rust-toolchain.toml` (Rust 1.99.1), so `rustup` fetches it.
 
 ```bash
-export TEMPER_V2_SPEC=$PWD/SPEC.md
 cargo build --workspace --locked
 cargo run -q --locked -p temper-v2 -- check --only 49-ir-vocabulary
 ```
 
-`temper-v2 check` runs the scripts in `checks/`. A check exits 1 on a finding and 2 when it could not run, and says why. Many checks need more than cargo: cvc5 and Z3, Verus, Lean 4.34, Quint 0.33, a nightly Rust, and Docker for the checks that run a node on a bucket. On x86-64 Linux, `tools/setup/setup.sh` installs each at its pinned version and verifies it, and [docs/SETUP.md](docs/SETUP.md) says where each comes from.
+Full verification needs cvc5, Z3, Verus, Lean 4.34, Quint 0.33, nightly Rust, and Docker (see `tools/setup/setup.sh` on x86-64 Linux and [docs/SETUP.md](docs/SETUP.md)).
 
-Run the simulator on a hostile cluster:
+Run the deterministic simulator on a 3 to 5 node cluster with injected faults:
 
 ```bash
-# one scenario, seeds 0 to 15
 cargo run -q --locked -p temper-v2 -- dst a_storm_holds_every_invariant --seeds 16
-
-# every scenario on 3 seeds, the first one run twice to confirm the same trace
 cargo run -q --locked -p temper-v2 -- dst all --seeds 3 --twice-first 1
 ```
 
-A passing seed prints `trace <hash>` and exits 0. A failing one prints a `RED.md line:` that names the scenario, the seed, the commit and the broken assertion, and you replay it with `--seed`.
-
-Plant a bug and watch a check catch it (`ls plants/` lists the IDs):
-
-```bash
-cargo run -q --locked -p temper-v2 -- plant <ID>
-```
-
-To run an app on a node end to end, see `tools/first-run/run.sh` and [docs/FIRST-RUN.md](docs/FIRST-RUN.md).
+To run an automaton on a node end to end, follow `tools/first-run/run.sh` and [docs/FIRST-RUN.md](docs/FIRST-RUN.md).
 
 ---
 
-## What an app looks like
+## What an automaton looks like
 
-An app is one [Quint](https://quint-lang.org) file, plus any Rust modules it names. It has four parts:
+An automaton is one [Quint](https://quint-lang.org) file plus any Rust modules it calls. It defines four parts:
 
-- Behavior: the states, the moves between them, the guard on each move and what each move writes.
-- Data: the types of the records and of what callers send, which become the typed API.
-- Authorization: who may make which move, checked by a policy that is part of the app.
-- Application logic: Rust modules that a move calls, compiled to WebAssembly and run inside per-call limits.
+- Behavior: states, allowed state transitions (declared as `moves` in Quint), guards, and invariants.
+- Data: record and input types, which become the typed API.
+- Authorization: Cedar policy for who may request each transition.
+- Application logic: Verus-proved Rust modules compiled to WebAssembly (pure code or external/model calls).
 
-Each part is small enough for an agent to write and a person to read. This is the start of `docs/first-run/spec.qnt`, a note that can be written, amended and closed:
+Here is the start of `docs/first-run/spec.qnt`, a System 0 note automaton with no model calls:
 
 ```quint
 module note_record {
@@ -146,102 +130,51 @@ module note_record {
 }
 ```
 
-`amend` and `close` start only from `Open`, so a node refuses both on a closed note. This example states no rule of its own. When an app does state one, admission proves it before the node serves the app, and refuses the app with the line and the reason if the proof fails. The rest of the file is generated: it connects these moves to the Quint model.
+`amend` and `close` start only from `Open`, so a node refuses both on a closed note. When an automaton declares invariants, admission proves them before serving the app and rejects the spec with the line and reason if a proof fails.
 
-Temper's own parser accepts a subset of Quint and nothing else. It lowers an app to a table of moves with a content hash, and one interpreter, `temper-step`, runs that table for the simulator, the node and the prover.
+### Example: Sydney air traffic control
 
----
+[Sydney Air Traffic Control](https://a85m08yh6p79.unikon.app/) is a live research application built on Temper through UniKon. It reads public ADS-B traffic around Sydney (`YSSY`) every 15 seconds and runs four controller agents (`APP`, `TWR`, `DEP` and `FLOW`) inside the app, sending no instructions to real aircraft.
 
-## What gets verified
+One Quint spec composes the airspace automatons (`Sector`, `Clearance`, `Instruction`) with the controllers' own loop automatons (`Agent`, `Session`, `Turn`, `ToolCall`, `Computer`) and 10 Verus-proved Rust WASM modules. The deterministic System 0 modules (`feed` and `sepcheck`) ingest radar sweeps and check 4D separation (5 nm horizontal or 1,000 ft vertical over 21 steps / 300 seconds, plus a 3,000 ft floor) against live traffic and every active clearance. For System 1, `jev` triages each sweep into `quiet`, `watch` or `escalate` so routine traffic skips System 2. When a sweep escalates, System 2 wakes the controller agents over UniKon's MCP endpoint, where they can propose transitions (like a clearance or runway order) but can't approve their own clearances.
 
-An app has to pass four layers before a node serves it.
+```quint
+pure def approves(t: Row, i: SepOut): bool =
+  i.ok and i.approved and i.clr_version == t.clr_version and i.violations == 0 and i.steps == 21
+    and i.min_alt_ft >= 3000 and i.age_s >= 0 and i.age_s <= 90
+    and (t.phase != Emergency or (i.callsign == t.emergency_cs and i.priority >= 100))
 
-- Parser: Temper's own, for the accepted Quint subset. The parser refuses anything outside it.
-- Proofs: admission turns each rule into obligations, cvc5 or Z3 discharges them, and a small proof checker (Ethos, Carcara, and a Lean checker) accepts or rejects the proofs. Temper does not take a solver's "unsat" on trust.
-- Rust modules: proved against their stated rules with Verus.
-- Simulation: the app runs on fixed seeds under injected faults.
+pure def vector_decided_guard(t: Row, i: SepOut, c: Ctx): bool =
+  require(by_module_answer(c), "Only System 0's check decides a clearance.")
 
-The kernel gets the same checking. Its formal models are in `models/` (Stateright, Quint, Verus) and its Lean proofs are in `proofs/lean`. [docs/MODELS.md](docs/MODELS.md) says what each states and leaves out, and [docs/TRUSTED-BASE.md](docs/TRUSTED-BASE.md) lists what a proven verdict still assumes without proof.
-
-### Deterministic simulation
-
-`crates/temper-sim` runs whole clusters of 3 to 5 production nodes in one process, built from the same crates as the release binary. A seeded scheduler replaces the network, disk, clock, randomness and task scheduling, and injects faults. One seed gives one run, and the same seed gives the same trace.
-
-`scenarios/suite` has a storm that installs apps, drives moves and faults, and checks every step against the kernel's invariants, plus written schedules that each aim at one race. Every bug the simulator finds in existing code goes into [docs/DST-FINDINGS.md](docs/DST-FINDINGS.md), open or fixed.
-
-### Planted bugs
-
-A check counts only after it has failed once on a planted bug. `plants/` has 358 patches for 73 promise IDs, and each patch puts one known bug into the code. `temper-v2 plant` applies it in a throwaway worktree, builds the workspace and requires the named check to fail on an assertion (a build error does not count). A check that passes with its bug in place does not cover the promise.
-
-[SPEC.md](SPEC.md) has the promises: 169 IDs, each with the rule, the reason, how it is checked (proof, simulation or structure) and the bug planted against it.
-
----
-
-## Architecture
-
-```text
-App: one Quint file + Rust modules
-  |
-  v
-temper-quint-parser, temper-quint     refuse anything outside the subset
-  |
-  v
-temper-ir                             move table, canonical encoding, content hash
-  |
-  +--> temper-check, temper-admission explorer, proofs, verdict
-  |
-  v
-temper-step                           the one interpreter of the table, pure
-  |
-  v
-temper-kernel (actor machine)         commits, receipts, timers, messages, claims
-  |
-  v
-temper-host, runtime, temper-serve    actors on a node, HTTP API
+val runway_is_one_slot: bool = rule(
+  every(sector_record_rows, s => (s.runway == 0 or s.runway == 34 or s.runway == 7) and ((s.runway == 0) iff (s.holder == ""))),
+  "The crossing runways 34L and 07/25 are one slot: free with no holder, or one runway with exactly one holder."
+)
 ```
 
-Decision logic is a pure step, `(state, input) -> (state, effects)`. No clock, thread, file, socket or random source can compile into that code, and thin shells move the bytes. The simulator and the release binary run the same steps and differ only in the shell around them, so what the simulator shows about a step is true of the step that ships. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full layer table.
+On version 10 of the app, admission proved all 27 Quint rules inductively in 24.5 s (0 runtime-enforced), Verus proved all 10 WASM modules (and caught an overflowing counter in `feed.rs` before deploy), stock Lean 4.34.0 checked 299 of 299 `sepcheck.rs` verification conditions and 16 of the 27 Quint rules with 0 `sorry` and standard axioms only, and the simulator passed 8 of 8 seeds across 3,785 injected faults with 0 violations. On live traffic, System 0 refused a descending clearance below 3,000 ft (`QLK426D`, min 963 ft), an active-clearance conflict (`CCA173` vs `CSN325`, 4.57 nm / 635 ft), and a crossing-runway clearance onto `07` while `34L` was occupied.
 
-<details>
-<summary>Repository layout</summary>
-
-| Path | Contents |
-| --- | --- |
-| `SPEC.md` | What the kernel promises. The checks read it. |
-| `crates/` | The kernel. `temper-ir`, `temper-step`, `temper-check`, `temper-kernel` and the Quint crates are `no_std` core. `temper-host`, `temper-serve`, `temper-api`, `temper-egress`, `temper-policy`, `temper-wasm` and `temper-sim` build on it. `temper-io` is the only crate that touches files, the environment or the clock. |
-| `checks/` | One script or program per check. |
-| `scenarios/` | Simulation scenarios and the `RED.md` records of failing seeds. |
-| `plants/` | The planted bugs. |
-| `models/`, `proofs/` | Formal models and Lean proofs. |
-| `promises/` | The ID list and routes generated from `SPEC.md`. |
-| `tools/` | The `temper-v2` CLI, first-run and setup scripts, the module compiler. |
-| `docs/` | Architecture, verification, simulation findings, setup. |
-| `vendor/` | Pinned third-party code, including the runtime nodes run on. `vendor/temperd/VENDORED.md` lists every local change. |
-
-</details>
+The proofs only cover what is specified (ADS-B accuracy, agent judgment, human oversight, the React UI and [docs/TRUSTED-BASE.md](docs/TRUSTED-BASE.md) are outside them). In a blind test where the coding agent was asked to pick its own safety rules, it chose easy ones and missed active-clearance separation, and the verifier accepted them. People still have to decide which rules the domain requires.
 
 ---
 
-## What Temper is and is not
+## How verification works
 
-Temper is a verified runtime for the systems agents build.
+Before a node serves an automaton, admission runs four checks:
 
-| It is not | Why |
-| --- | --- |
-| The runtime the agent runs in | Hosted agent platforms and CLIs run the agent itself. Temper is what the agent calls from wherever it runs. |
-| A framework for the agent loop | SDKs handle prompts, tools and conversation. Temper holds what the loop calls into: verified state, integrations checked by policy, typed APIs. |
-| A backend-as-a-service | A BaaS gives you CRUD from a data schema and leaves the rules of the system implicit. Temper compiles a runtime from an explicit contract (legal moves, required invariants) and verifies it before it runs. |
-| A workflow builder | There is no flow editor. Capabilities are declared as verified state machines that any caller can use. |
+- Parser: accepts only Temper's Quint subset and lowers it to a content-hashed transition table run by one pure interpreter (`temper-step`) in the prover, simulator and production binary.
+- Proofs: turns each declared rule into SMT obligations, discharges them with cvc5 (and Z3), and checks every proof certificate with Temper's small Rust checker (whose rules are proved sound in Lean 4). Obligations can also be exported to stock Lean 4.
+- Rust modules: Verus checks each module against its contracts before compiling to WebAssembly.
+- Deterministic simulation: `crates/temper-sim` runs 3 to 5 production nodes in one process under a seeded scheduler that injects network, disk, crash and clock faults. Same seed gives the same trace.
+
+Decision logic is a pure step, `(state, input) -> (state, effects)`, with thin I/O shells around it so the simulator exercises the same code that ships. For crate layout, kernel proofs and assumptions, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODELS.md](docs/MODELS.md) and [docs/TRUSTED-BASE.md](docs/TRUSTED-BASE.md).
 
 ---
 
 ## Status
 
-Temper v2 is unfinished and the API is not frozen. [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) lists what works and what fails, with the run behind each claim. Its header is dated 15 November, so read it as a snapshot and run the checks for the current answer.
-
-## How it is built
-
-Agents write most of the code, under the rules any contributor follows. A change is merged when the checks, the models and the simulator pass against SPEC.md, and a new simulation scenario must be seen failing on its assertion before the code that fixes it exists. [AGENTS.md](AGENTS.md) has the rules.
+Temper is under active development and the API is not frozen. It runs live multi-actor cognitive applications, and [docs/WHAT-IS-BUILT.md](docs/WHAT-IS-BUILT.md) is an earlier point-in-time snapshot.
 
 ## License
 

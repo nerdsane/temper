@@ -4,7 +4,7 @@
 //! at 13:34:41Z. Each start took one of the places the node loads in (`loads_at_once`) and waited in its activation
 //! hook for its app's pointer. That pointer comes from the node's turn at its pointers, which asks the app's control
 //! actor, and that control actor's load waited behind those same starts (`take-up ...-control queued 133596ms`): only
-//! the runtime's limit on a hook (30 s) freed the places. Arni Ops was served, but each new Post's load waited 62 to
+//! the runtime's limit on a hook (30 s) freed the places. The largest app was served, but each new record's load waited 62 to
 //! 131 s behind them, and no write was answered from 13:35 to 13:37; its callers gave up at 20 s.
 //!
 //! The run's first tenant installs the suite's apps through the front with the seed's faults held, and the faults then

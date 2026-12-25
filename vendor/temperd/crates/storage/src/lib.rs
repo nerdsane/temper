@@ -16,6 +16,7 @@ pub mod ltx;
 mod lz4_block;
 pub mod names;
 pub mod node;
+pub mod old_epochs;
 /// Public so that an observer of a node's disk reads which frames of a log count by these rules (v2's own patch,
 /// decision 217).
 pub mod wal;
@@ -26,6 +27,16 @@ pub mod written;
 /// files for 10,000 loaded actors); while a new database is made a log-keeping one, SQLite also holds its rollback
 /// journal open, so 8 at once. A node sizes how many actors it keeps loaded by this (v2's own patch, W-kernel-a).
 pub const FILES_PER_LOADED_ACTOR: u64 = 8;
+
+/// Whether writing commits reclaim free SQLite pages. Existing databases
+/// without pointer maps are never converted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vacuum {
+    #[default]
+    Off,
+    /// Create new databases with pointer maps and reclaim up to 16 pages per write.
+    Incremental,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {

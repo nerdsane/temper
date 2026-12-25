@@ -1,6 +1,6 @@
 check: an_apps_description_names_its_vault_handles
 line: Route("poked", "/poked")), ("token_key", Route("nudged"
-why: S-READ-03: doors reading one handle stay in declaration order instead of sorted by the door's name, so a reader of the description gets a list that changes with how the app was written.
+why: S-READ-03: integrations reading one handle stay in declaration order instead of sorted by the integration's name, so a reader of the description gets a list that changes with how the app was written.
 by: plant-writer
 
 diff --git a/crates/temper-api/src/described.rs b/crates/temper-api/src/described.rs
@@ -13,6 +13,6 @@ index 8f3d603..e0a0977 100644
      }
 -    entries.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
 +    entries.sort_by(|left, right| left.0.cmp(right.0));
-     let entry = |(handle, _, door): VaultEntry| {
+     let entry = |(handle, _, integration): VaultEntry| {
          let mut fields = vec![("handle", text(handle.as_str()))];
-         fields.extend(door);
+         fields.extend(integration);

@@ -24,7 +24,7 @@ impl Execution {
             ));
         }
         let mut queued = BTreeSet::new();
-        for (line, actors) in [(Line::Asked, &self.asked), (Line::Wake, &self.wakes)] {
+        for (line, actors) in Line::ALL.into_iter().zip(&self.lines) {
             for actor in actors {
                 if !queued.insert(actor.as_str()) {
                     return Err(format!("{actor} is queued twice"));
@@ -32,8 +32,13 @@ impl Execution {
                 let Some(s) = self.actors.get(actor).filter(|s| s.queued == Some(line)) else {
                     return Err(format!("{actor} is in the {line:?} line but not marked so"));
                 };
-                if line == Line::Wake && !s.mailbox.is_empty() {
-                    return Err(format!("{actor} waits as a wake's load with a message"));
+                // A refused message can leave a load in an earlier line than its mailbox asks for, until the line
+                // reaches it; a message never leaves its load waiting in a later one.
+                let asks = Line::of(&s.mailbox);
+                if asks < line {
+                    return Err(format!(
+                        "{actor} waits in the {line:?} line, and its mailbox asks for {asks:?}"
+                    ));
                 }
             }
         }
@@ -66,11 +71,6 @@ impl Execution {
         }
         if s.run.is_some() && s.stage != Stage::Ready {
             return Err("a handler runs outside Ready".into());
-        }
-        if s.cap_wait_until_ms.is_some()
-            && (s.run.is_some() || self.caps.own_from(actor) != s.cap_wait_until_ms)
-        {
-            return Err("a wait at the size cap with a run or without its mark".into());
         }
         if s.building.is_some() && !matches!(s.stage, Stage::Building | Stage::Rebuilding) {
             return Err("a hook runs outside a build".into());

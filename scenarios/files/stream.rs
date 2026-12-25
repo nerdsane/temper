@@ -2,9 +2,9 @@
 //! undeclared), while non-blob requests stay capped at `REQUEST_BODY` and refused uploads write nothing to the store
 //! (S-READ-08, task t-v2-blob-upload-streams).
 //!
-//! Runs under `Caps::Small` (`REQUEST_BODY = 64 KiB`, `BLOB_SIZE_CEILING = 2 MiB`) with `apps::large_filer()`:
-//! - `Doc.file` declares NO `BlobSizeLimit` (uses default `BLOB_SIZE_CEILING`, matching Katagami apps such as
-//!   Australia, together);
+//! Runs under `Caps::Small` (`REQUEST_BODY = 64 KiB`, `BLOB_SIZE_CEILING = 78,125,000 B`) with `apps::large_filer()`:
+//! - `Doc.file` declares NO `BlobSizeLimit` (uses default `BLOB_SIZE_CEILING`, as deployed
+//!   apps do);
 //! - `Note.file` declares explicit `BlobSizeLimit = 256 KiB` (4x `REQUEST_BODY.under(Caps::Small)`).
 //!
 //! Under the seed's faults, the first tenant's first person uploads `DOCS` 192 KiB docs (`3 * 64 KiB`, past
@@ -20,7 +20,8 @@
 //! - a cross-tenant 192 KiB `PUT /$value` returns 404 (`no_such`) with zero store PUTs;
 //! - a same-tenant policy-denied (non-owner agent) 192 KiB `PUT /$value` returns 403 with zero store PUTs;
 //! - from every node up, every `Doc`'s `$value` reads back byte-for-byte with matching ETag and record SHA-256/size;
-//! - the production loader admits a Quint bundle declaring `BlobSizeLimit = 12 MiB` (`> 4 MiB REQUEST_BODY`).
+//! - the production loader admits a Quint bundle declaring `BlobSizeLimit = 12 MiB` (`> 4 MiB REQUEST_BODY`), and one
+//!   declaring 1 GiB, past the 128 MiB ceiling that held a whole file in a node's memory to read it back.
 //!
 //! check = "a_large_file_streams_past_request_body"
 //! covers = ["S-READ-08"]
@@ -33,7 +34,7 @@ use crate::suite::apps;
 use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
 use temper_ir::limits::{Caps, DESTINATION_DEADLINE_CEILING, REQUEST_BODY};
@@ -383,11 +384,9 @@ fn stream_past_request_body(run: &mut Run) -> Result<(), Failure> {
         "BlobSizeLimit({ record: \"Doc\", field: \"file\", bytes: 12582912 }),",
         1,
     );
-    let written = generate_marked_part(&twelve_mib_qnt)
-        .map_err(|why| failed(run, format!("generator refused 12 MiB filer: {why:?}")))?;
     let files = vec![BundleFile {
         path: "filer.qnt".to_owned(),
-        text: written,
+        text: twelve_mib_qnt,
     }];
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
@@ -396,6 +395,24 @@ fn stream_past_request_body(run: &mut Run) -> Result<(), Failure> {
         return Err(failed(
             run,
             format!("production loader refused BlobSizeLimit = 12 MiB (> 4 MiB REQUEST_BODY): {why:?}"),
+        ));
+    }
+
+    // 10. It admits BlobSizeLimit = 1 GiB, past the 128 MiB a node once held whole to read a file back, since reads
+    // stream and only the store's one-PUT size bounds a file; past that size is refused (checks/ir-vocabulary).
+    let one_gib_qnt = FILER_QNT.replacen(
+        "BlobSizeLimit({ record: \"Doc\", field: \"file\", bytes: 65536 }),",
+        "BlobSizeLimit({ record: \"Doc\", field: \"file\", bytes: 1073741824 }),",
+        1,
+    );
+    let files = vec![BundleFile {
+        path: "filer.qnt".to_owned(),
+        text: one_gib_qnt,
+    }];
+    if let Err(why) = load(&files, &ceilings) {
+        return Err(failed(
+            run,
+            format!("production loader refused BlobSizeLimit = 1 GiB (under one store PUT): {why:?}"),
         ));
     }
 

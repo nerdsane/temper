@@ -213,6 +213,46 @@ impl ActorRecords {
         rows.flat_map(SortedMap::keys)
             .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
     }
+
+    /// Each id of [`Self::ids_of`] that `keep` takes, with what [`Self::record`] gives for it, read in one walk of the
+    /// rows, since looking each id up again compares it with every row before it. Only a kept record's fields are copied.
+    pub fn records_of<'a>(
+        &'a self,
+        record: &'a Name,
+        mut keep: impl FnMut(&OpaqueId) -> bool + 'a,
+    ) -> impl Iterator<Item = (&'a OpaqueId, BTreeMap<Name, Value>)> + 'a {
+        let rows = if let Some(Value::Map(rows)) = self.tables.get(record) {
+            Some(rows)
+        } else {
+            None
+        };
+        rows.into_iter()
+            .flat_map(SortedMap::iter)
+            .filter_map(move |(key, row)| {
+                let Value::Id { record: held, id } = key else {
+                    return None;
+                };
+                if !keep(id) {
+                    return None;
+                }
+                // A row keyed by another type's id is what `record` would look up by this one.
+                let row = if held == record {
+                    row
+                } else {
+                    rows?.get(&id_value(record, id))?
+                };
+                let Value::Record(fields) = row else {
+                    return None;
+                };
+                Some((
+                    id,
+                    fields
+                        .iter()
+                        .map(|(name, value)| (name.clone(), value.clone()))
+                        .collect(),
+                ))
+            })
+    }
 }
 
 /*@ data { @*/

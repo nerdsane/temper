@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod clients;
+mod cors;
 mod described;
 pub mod drawn;
 mod hooks;
@@ -33,7 +34,8 @@ use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
     ASK_BODY, ASKS_ONE_AUTHORIZE_MAKES, BLOB_SIZE_CEILING, Bytes, Caps, Count, DepthLeft, HYDRATION_READS_AT_ONCE,
     IDEMPOTENCY_KEY, Limit, PARTIAL_CONTENT_WINDOW, PROPOSALS_OF_ONE_REQUEST, READS_ONE_SIMULATION_MAKES, RECURSION,
-    REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
+    REQUEST_BODY, STATUS_WAIT_HELD, UPLOAD_GRANT_DEFAULT_WINDOW, UPLOAD_GRANT_EXPIRY_LIMIT,
+    proposal_keys_of_one_request,
 };
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::scope::{ActorId, AppId, TenantId};
@@ -43,7 +45,7 @@ use temper_kernel::admitted::serving_verdict;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
-    ActsIn, Arrival, Authenticator, CallerRefusal, CauseStanding, Verification, VerifiedCaller, Verifying,
+    ActsIn, Arrival, Authenticator, CallerRefusal, CauseStanding, UploadScope, Verification, VerifiedCaller, Verifying,
     VerifyingAsk, platform_asks, platform_read,
 };
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
@@ -78,6 +80,8 @@ use temper_load::loader_checks::sheet_reads::{FromState, ToState, status_writes,
 use temper_load::receipt::{Receipt, receipt_of};
 
 use crate::clients::client_from;
+pub use crate::cors::BrowserOrigin;
+use crate::cors::{attach_upload_cors, origin_of, preflight_allowed, preflight_method_allowed, preflight_refused};
 use crate::described::{
     ACTION_HEADER, ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, INPUT_HEADER,
     MIN_POSITION_HEADER, PIN_HEADER, TRACEPARENT_HEADER, is_internal, kernel_openapi, metadata, openapi,
@@ -85,7 +89,7 @@ use crate::described::{
 };
 use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
-use crate::query::{CHECK_ONLY, EXPAND, IndexAsk, ListAsk, Options, PageAsked, SELECT};
+use crate::query::{CHECK_ONLY, EXPAND, IndexAsk, ListAsk, ORIGIN_GRANT, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, failed, file as file_answer, file_head, file_partial,
     file_range_unsatisfiable, of_caller, of_control, of_move, of_platform, refused, refused_naming, refused_past,
@@ -240,7 +244,10 @@ impl Asking {
     /// once its node has adopted it (the barrier), so whoever heard a deploy answered is served and read under it. A
     /// read's `least` is the record actor's position (`heard_read`), not the control actor's, so it asks nothing more.
     pub fn serves_under_the_adopted_pointer(&self) -> bool {
-        matches!(self.at.as_ref(), At::PointerToServe { .. } | At::PointerOfRead { .. })
+        matches!(
+            self.at.as_ref(),
+            At::PointerToServe { .. } | At::PointerOfRead { .. } | At::PointerOfUploadGrant { .. }
+        )
     }
 
     /// What this ask is for (`AskedFor`): the authenticator verifying the request's caller, who a person the request names by
@@ -291,16 +298,7 @@ impl Asking {
                 NodeHeard::NodeWent => true,
             };
         }
-        if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
-            match heard {
-                NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
-                NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
-                NodeHeard::Adopted(actors) => waiting.moved_by_adoption_of(actors),
-                NodeHeard::NodeWent => true,
-            }
-        } else {
-            false
-        }
+        matches!(self.at.as_ref(), At::Status(StatusAt::Change(waiting)) if waiting.moved_by(heard))
     }
 }
 
@@ -367,6 +365,25 @@ impl Fetching {
     pub fn range(&self) -> Option<(u64, u64)> {
         self.file.range
     }
+
+    /// The size and hash of the file the record names, which what the store holds must match (S-READ-08).
+    #[must_use]
+    pub fn named(&self) -> (u64, &[u8]) {
+        (self.file.blob.size.0, &self.file.blob.hash)
+    }
+}
+
+/// What a node that streams a file read's body itself found on the store, before any of the body is read (S-READ-08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOpened {
+    /// The store could not be read.
+    Unread,
+    /// Nothing under this name.
+    Missing,
+    /// Bytes of another size than the record names.
+    Differs,
+    /// The bytes asked for, held by the node to send after the answer's head.
+    Held,
 }
 
 /// A parsed single RFC 9110 `Range: bytes=...` specifier (S-READ-08).
@@ -377,7 +394,7 @@ enum ByteRangeSpec {
     Suffix { length: u64 },
 }
 
-/// What a `/$value` file route asks once the record's read door lets its blob field through (S-READ-08).
+/// What a `/$value` file route asks once the record's read authorization lets its blob field through (S-READ-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FileAsked {
     Head,
@@ -423,6 +440,7 @@ enum Job {
         expected: u64,
         user: Option<OpaqueId>,
         tenant: Option<TenantId>,
+        remove: bool,
     },
     /// The platform holds an app of this tenant, or releases it (S-EVOLVE-15).
     HoldApp {
@@ -430,6 +448,13 @@ enum Job {
         tenant: TenantId,
         release: bool,
         key: String,
+    },
+    /// The platform deletes an app of this tenant (S-TENANT-09). A retry under the same key once the delete is done
+    /// answers 410 gone, not its 200 again: the app is read as retired before the key is, and a caller reads 410 as done.
+    DeleteApp {
+        app: AppId,
+        tenant: TenantId,
+        key: u64,
     },
     Propose {
         app: AppId,
@@ -507,7 +532,38 @@ enum Job {
         readable: String,
         rest: String,
     },
+    UploadGrant {
+        app: AppId,
+        actor: ActorId,
+        set: Name,
+        record: String,
+        upload_path: String,
+        requested_action: Option<Name>,
+        key: String,
+        ttl_ms: u64,
+        origin: Option<BrowserOrigin>,
+        input: Vec<(String, Value)>,
+        input_header: Option<String>,
+        nonce: NonceBytes,
+    },
     Answer(ApiAnswer),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GrantingUpload {
+    caller: Box<VerifiedCaller>,
+    app: AppId,
+    actor: ActorId,
+    set: Name,
+    record: String,
+    upload_path: String,
+    requested_action: Option<Name>,
+    key: String,
+    ttl_ms: u64,
+    origin: Option<BrowserOrigin>,
+    input: Vec<(String, Value)>,
+    input_header: Option<String>,
+    nonce: NonceBytes,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -624,6 +680,23 @@ enum At {
         tenant: TenantId,
         app: AppId,
     },
+    /// The platform's delete of an app, asked of the app's control actor once the cluster's log names the tenant's log
+    /// (S-TENANT-09).
+    TenantOfDelete {
+        asked: Box<ControlRequest>,
+        key: u64,
+        tenant: TenantId,
+        app: AppId,
+    },
+    /// The app's control actor's answer to its delete, which the tenant's log `log` then takes from the platform naming
+    /// the position it rests on (S-TENANT-09, S-LOG-11).
+    DeleteDecided {
+        log: String,
+        key: u64,
+        app: AppId,
+    },
+    /// The tenant's log taking an app's delete, which destroys its keys and retires its id (S-TENANT-09).
+    DeletingApp,
     MakingApp {
         caller: Box<VerifiedCaller>,
         key: u64,
@@ -757,6 +830,20 @@ enum At {
         blob: Blob,
         object: String,
     },
+    AppToUploadGrant {
+        granting: Box<GrantingUpload>,
+    },
+    PointerOfUploadGrant {
+        granting: Box<GrantingUpload>,
+        actors: String,
+    },
+    UploadGrantDecided {
+        granting: Box<GrantingUpload>,
+        action: Name,
+        budget: Bytes,
+        bundle: String,
+        include_action_header: bool,
+    },
     AppToServe {
         serving: Box<Serving>,
     },
@@ -825,6 +912,7 @@ struct KeyWriting {
     input: Vec<(String, Value)>,
     principal: Principal,
     user: Option<OpaqueId>,
+    remove: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1244,15 +1332,15 @@ struct Subjects {
     asked: Vec<(usize, String, usize)>,
     /// Each move one of its own subjects refuses: its place and the code.
     refused: Vec<(usize, &'static str)>,
-    /// Whether a move names someone by subject at the top of its input while the door can't read its bundle: what the
-    /// door can't turn it into is not sent on as text, and the request is asked again later (503).
+    /// Whether a move names someone by subject at the top of its input while the authorizer can't read its bundle: what the
+    /// authorizer can't turn it into is not sent on as text, and the request is asked again later (503).
     unread: bool,
 }
 
 impl Subjects {
     /// Every subject these moves give a `User` input, each with its place among the request's, in one pass, and, `as_asked`,
     /// every one they give an input of another type in the form a `User` input takes, for the digest of the move as
-    /// asked. A move whose bundle the door can't read is left for its schema to judge, unless it names someone by subject
+    /// asked. A move whose bundle the authorizer can't read is left for its schema to judge, unless it names someone by subject
     /// at the top of its input (`unread`). A move whose action the bundle lacks is left for its schema to judge.
     fn of(
         held: Option<&LoadedBundle>,
@@ -2495,6 +2583,155 @@ pub trait FindsBundles: Send + Sync {
     }
 }
 
+struct ParsedGrantInput {
+    values: Vec<(String, Value)>,
+    header: Option<String>,
+}
+
+struct ParsedUploadGrant {
+    action: Option<Name>,
+    key: String,
+    ttl_ms: u64,
+    origin: Option<BrowserOrigin>,
+    input: Vec<(String, Value)>,
+    input_header: Option<String>,
+}
+
+/// Parses the optional JSON body of `POST /apps/{app}/tdata/{Set}('{id}')/$value` (S-READ-08, S-DOOR-06).
+/// Empty body or `{}` uses the record's sole non-imported upload action, a freshly drawn idempotency key, the default
+/// 5-minute TTL, no per-upload origin grant, and empty input.
+fn parse_upload_grant_request(request: &ApiRequest, nonce: &Nonce) -> Result<ParsedUploadGrant, ApiAnswer> {
+    let malformed = || refused(Status::Malformed, "malformed_body");
+    let mut action: Option<Name> = None;
+    let mut key: Option<String> = None;
+    let mut ttl_ms: Option<u64> = None;
+    let mut origin: Option<BrowserOrigin> = None;
+    let mut input: Option<ParsedGrantInput> = None;
+
+    if !request.body.is_empty() {
+        let Some(fields) = fields_of(&request.body) else {
+            return Err(malformed());
+        };
+        for (name, value) in fields {
+            match name.as_str() {
+                "action" => {
+                    if action.is_some() {
+                        return Err(malformed());
+                    }
+                    let Json::Text(text) = value else {
+                        return Err(malformed());
+                    };
+                    action = Some(Name::parse(&text).map_err(|_| malformed())?);
+                }
+                "idempotency_key" => {
+                    if key.is_some() {
+                        return Err(malformed());
+                    }
+                    let Json::Text(text) = value else {
+                        return Err(malformed());
+                    };
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        return Err(malformed());
+                    }
+                    let length = Bytes(u64::try_from(trimmed.len()).unwrap_or(u64::MAX));
+                    if IDEMPOTENCY_KEY.within(length).is_err() {
+                        return Err(refused_past(
+                            Status::Malformed,
+                            "key_past_its_limit",
+                            None,
+                            IDEMPOTENCY_KEY,
+                        ));
+                    }
+                    if trimmed.starts_with(hooks::HOOK_KEYS) {
+                        return Err(refused(Status::Malformed, "reserved_idempotency_key"));
+                    }
+                    key = Some(trimmed.to_owned());
+                }
+                "expires_in" => {
+                    if ttl_ms.is_some() {
+                        return Err(malformed());
+                    }
+                    let Json::Number(secs) = value else {
+                        return Err(malformed());
+                    };
+                    let secs: u64 = secs.to_decimal().parse().map_err(|_| malformed())?;
+                    if secs == 0 {
+                        return Err(malformed());
+                    }
+                    let ms = secs
+                        .checked_mul(1_000)
+                        .filter(|&ms| ms <= UPLOAD_GRANT_EXPIRY_LIMIT.value().0)
+                        .ok_or_else(|| {
+                            refused_past(
+                                Status::Malformed,
+                                "expires_in_past_its_limit",
+                                Some("expires_in"),
+                                UPLOAD_GRANT_EXPIRY_LIMIT,
+                            )
+                        })?;
+                    ttl_ms = Some(ms);
+                }
+                "origin" => {
+                    if origin.is_some() {
+                        return Err(malformed());
+                    }
+                    let Json::Text(text) = value else {
+                        return Err(malformed());
+                    };
+                    let parsed = BrowserOrigin::parse(&text)
+                        .ok_or_else(|| refused_naming(Status::Malformed, "malformed_origin", "origin"))?;
+                    origin = Some(parsed);
+                }
+                "input" => {
+                    if input.is_some() {
+                        return Err(malformed());
+                    }
+                    let Json::Object(given) = value else {
+                        return Err(malformed());
+                    };
+                    if given.is_empty() {
+                        input = Some(ParsedGrantInput {
+                            values: Vec::new(),
+                            header: None,
+                        });
+                    } else {
+                        let encoded_json =
+                            written(&Json::Object(given.clone()), DepthLeft::of(RECURSION)).ok_or_else(malformed)?;
+                        let header = base64_in(encoded_json.as_bytes(), BASE64_URL);
+                        let values = given
+                            .into_iter()
+                            .map(|(k, v)| Some((k, as_value(v)?)))
+                            .collect::<Option<Vec<(String, Value)>>>()
+                            .ok_or_else(malformed)?;
+                        input = Some(ParsedGrantInput {
+                            values,
+                            header: Some(header),
+                        });
+                    }
+                }
+                _ => return Err(malformed()),
+            }
+        }
+    }
+
+    let ParsedGrantInput {
+        values: input,
+        header: input_header,
+    } = input.unwrap_or(ParsedGrantInput {
+        values: Vec::new(),
+        header: None,
+    });
+    Ok(ParsedUploadGrant {
+        action,
+        key: key.unwrap_or_else(|| format!("up-{}", hex_of(&nonce.0))),
+        ttl_ms: ttl_ms.unwrap_or(UPLOAD_GRANT_DEFAULT_WINDOW.value().0),
+        origin,
+        input,
+        input_header,
+    })
+}
+
 pub struct Api {
     authenticator: Authenticator,
     held: BTreeMap<String, LoadedBundle>,
@@ -2504,6 +2741,9 @@ pub struct Api {
     finds: Option<Box<dyn FindsBundles>>,
     /// The profile of limits its node runs under: production's, unless the simulator hands it its small-cap profile.
     caps: Caps,
+    /// Browser origins statically allowed by operator configuration (`--allow-origin`) for CORS preflight and `PUT /$value`
+    /// uploads (S-DOOR-06).
+    allowed_origins: Vec<BrowserOrigin>,
 }
 
 impl Api {
@@ -2514,6 +2754,7 @@ impl Api {
             held_beside: BTreeMap::new(),
             finds: None,
             caps: Caps::Production,
+            allowed_origins: Vec::new(),
         }
     }
 
@@ -2522,6 +2763,52 @@ impl Api {
     pub fn under_caps(mut self, caps: Caps) -> Self {
         self.caps = caps;
         self
+    }
+
+    /// Browser origins statically allowed by operator configuration (`--allow-origin`) for CORS preflight and `PUT /$value`
+    /// uploads (S-DOOR-06).
+    #[must_use]
+    pub fn with_allowed_origins(mut self, origins: Vec<BrowserOrigin>) -> Self {
+        self.allowed_origins = origins;
+        self
+    }
+
+    /// Whether `request`'s `Origin` header is allowed for a `PUT /$value` upload to `(app, set, record)` at `now_ms`:
+    /// either statically configured via `--allow-origin` or authorised by a matching, unexpired `?origin_grant=tog1.<...>`
+    /// query parameter bound to this exact `(app, set, record, origin)` (S-DOOR-06, S-READ-08).
+    fn allowed_upload_origin(
+        &self,
+        request: &ApiRequest,
+        app: AppId,
+        set: &Name,
+        record: &str,
+        origin_grant: Option<&str>,
+        now_ms: u64,
+    ) -> Option<BrowserOrigin> {
+        let origin = origin_of(request)?;
+        if self.allowed_origins.iter().any(|allowed| allowed == &origin) {
+            return Some(origin);
+        }
+        let token = origin_grant?;
+        self.authenticator
+            .open_origin_grant(token, app, set, record, origin.as_str(), now_ms)
+            .then_some(origin)
+    }
+
+    /// Attaches CORS headers to a completed `PUT /$value` answer when the request carried an allowed browser `Origin`
+    /// (S-DOOR-06). Non-upload routes and disallowed origins are left untouched; `Access-Control-Allow-Credentials` is
+    /// never emitted.
+    pub fn apply_upload_cors(&self, request: &ApiRequest, now_ms: u64, answer: &mut ApiAnswer) {
+        let Some(Route::Upload { app, set, record, .. }) = route_of(&request.method, &request.path) else {
+            return;
+        };
+        let query = request.path.split_once('?').map(|(_, query)| query);
+        let origin_grant = Options::read(query)
+            .ok()
+            .and_then(|options| options.value(ORIGIN_GRANT).map(str::to_owned));
+        if let Some(origin) = self.allowed_upload_origin(request, app, &set, &record, origin_grant.as_deref(), now_ms) {
+            attach_upload_cors(&origin, answer);
+        }
     }
 
     pub fn find_others_in(&mut self, finds: Box<dyn FindsBundles>) {
@@ -2578,6 +2865,33 @@ impl Api {
             .split_once('?')
             .map_or((request.path.as_str(), None), |(path, query)| (path, Some(query)));
         let route = route_of(&request.method, &request.path);
+        // CORS preflight (`OPTIONS`) on a declared upload route carries no caller credential and makes zero actor asks
+        // (S-DOOR-06, S-READ-08): only statically configured origins or a valid `?origin_grant=tog1.<...>` pass.
+        if let Some(Route::UploadPreflight { app, set, record, .. }) = &route {
+            let body_bytes = Bytes(u64::try_from(request.body.len()).unwrap_or(u64::MAX));
+            let body_limit = REQUEST_BODY.under(self.caps);
+            if body_limit.within(body_bytes).is_err() {
+                return done(refused_past(Status::Malformed, "body_past_its_limit", None, body_limit));
+            }
+            if !request.body.is_empty() {
+                return done(refused(Status::Malformed, "malformed_body"));
+            }
+            let options = match Options::read(query) {
+                Ok(options) => options,
+                Err(refusal) => return done(refusal),
+            };
+            if let Err(refusal) = options.only(&[ORIGIN_GRANT]) {
+                return done(refusal);
+            }
+            if !preflight_method_allowed(request) {
+                return done(preflight_refused());
+            }
+            let origin_grant = options.value(ORIGIN_GRANT);
+            return match self.allowed_upload_origin(request, *app, set, record, origin_grant, now_ms) {
+                Some(origin) => done(preflight_allowed(&origin)),
+                None => done(preflight_refused()),
+            };
+        }
         let named_app = match &route {
             Some(Route::Authorize) => authorize_ask(&request.body).map(|(app, _)| app),
             Some(other) => other.app(),
@@ -2611,7 +2925,7 @@ impl Api {
             Ok(options) => options,
             Err(refusal) => return done(refusal),
         };
-        match Self::read_of(route, request, &options) {
+        match Self::read_of(route, path, request, &options, nonce) {
             Ok(Read::Write(route)) => {
                 let key = match key_of(request) {
                     KeyOf::Key(key) => key,
@@ -2699,7 +3013,13 @@ impl Api {
         self.heard_hook_checked(said, *checking)
     }
 
-    fn read_of(route: Route, request: &ApiRequest, options: &Options) -> Result<Read, ApiAnswer> {
+    fn read_of(
+        route: Route,
+        path: &str,
+        request: &ApiRequest,
+        options: &Options,
+        nonce: &Nonce,
+    ) -> Result<Read, ApiAnswer> {
         let body_empty = || {
             if request.body.is_empty() {
                 Ok(())
@@ -2925,6 +3245,34 @@ impl Api {
                 options.none()?;
                 Ok(Read::Hook { tenant, app, path })
             }
+            Route::UploadGrant {
+                app,
+                set,
+                record,
+                actor,
+            } => {
+                options.none()?;
+                let parsed = parse_upload_grant_request(request, nonce)?;
+                Ok(Read::Job(Job::UploadGrant {
+                    app,
+                    actor,
+                    set,
+                    record,
+                    upload_path: path.to_owned(),
+                    requested_action: parsed.action,
+                    key: parsed.key,
+                    ttl_ms: parsed.ttl_ms,
+                    origin: parsed.origin,
+                    input: parsed.input,
+                    input_header: parsed.input_header,
+                    nonce: nonce.0,
+                }))
+            }
+            Route::UploadPreflight { .. } => Err(preflight_refused()),
+            upload @ Route::Upload { .. } => {
+                options.only(&[ORIGIN_GRANT])?;
+                Ok(Read::Write(upload))
+            }
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
             | Route::ChangeBinding { .. }
@@ -2932,9 +3280,9 @@ impl Api {
             | Route::AskDecision { .. }
             | Route::WriteVaultKey { .. }
             | Route::HoldApp { .. }
+            | Route::DeleteApp { .. }
             | Route::ChangeGrant { .. }
             | Route::Move { .. }
-            | Route::Upload { .. }
             | Route::Create { .. }) => {
                 options.none()?;
                 Ok(Read::Write(write))
@@ -2960,8 +3308,17 @@ impl Api {
         let body = request.body.as_slice();
         let numbered = platform_key(&[key.as_bytes()]);
         Some(match route {
-            Route::WriteVaultKey { app, handle, tenant } => {
-                (!body.is_empty()).then_some(())?;
+            Route::WriteVaultKey {
+                app,
+                handle,
+                tenant,
+                remove,
+            } => {
+                if remove {
+                    body.is_empty().then_some(())?;
+                } else {
+                    (!body.is_empty()).then_some(())?;
+                }
                 let expected = one_header(request, VAULT_EXPECTED_HEADER).ok()??.parse().ok()?;
                 let user = one_header(request, VAULT_USER_HEADER).ok()?;
                 let user = user.map(OpaqueId::parse).transpose().ok()?;
@@ -2972,6 +3329,7 @@ impl Api {
                     expected,
                     user,
                     tenant,
+                    remove,
                 }
             }
             Route::MakeTenant => {
@@ -2985,6 +3343,14 @@ impl Api {
                     tenant,
                     release,
                     key,
+                }
+            }
+            Route::DeleteApp { app, tenant } => {
+                body.is_empty().then_some(())?;
+                Job::DeleteApp {
+                    app,
+                    tenant,
+                    key: numbered,
                 }
             }
             Route::BindIssuer { tenant } => Job::Bind {
@@ -3108,7 +3474,9 @@ impl Api {
             | Route::Named { .. }
             | Route::Status { .. }
             | Route::AppStatus { .. }
-            | Route::Hook { .. } => return None,
+            | Route::Hook { .. }
+            | Route::UploadGrant { .. }
+            | Route::UploadPreflight { .. } => return None,
         })
     }
 
@@ -3159,11 +3527,62 @@ impl Api {
     }
 
     fn verified(&self, caller: VerifiedCaller, job: Job) -> Turn {
+        // A short-lived single-file upload credential (`Bearer tup1.<...>`) may execute ONLY `PUT /$value` matching
+        // its exact `(app, set, record, action, key)` scope; every other route and every mismatched upload target is
+        // refused (`403 not_allowed`) (S-READ-08).
+        let job = if let Some(scope) = &caller.only_upload {
+            let Job::Move {
+                app,
+                actor,
+                request,
+                set,
+                record,
+                action:
+                    MoveOf::Upload {
+                        declared_length,
+                        action: named,
+                    },
+                key,
+                conditions,
+                made,
+            } = job
+            else {
+                return not_allowed();
+            };
+            if app != scope.app
+                || set != scope.set
+                || record != scope.record
+                || key != scope.key
+                || !named.as_ref().is_none_or(|action| action == &scope.action)
+            {
+                return not_allowed();
+            }
+            Job::Move {
+                app,
+                actor,
+                request,
+                set,
+                record,
+                action: MoveOf::Upload {
+                    declared_length,
+                    action: Some(scope.action.clone()),
+                },
+                key,
+                conditions,
+                made,
+            }
+        } else {
+            job
+        };
         // An agent hired for only some roles changes nothing of an app, its bundles, its grants or a vault key: those
         // are no move a role's statement permits it (S-AUTH-08), and its cap only narrows, so it fails closed.
         let changes_an_app = matches!(
             job,
-            Job::Propose { .. } | Job::ChangeGrant { .. } | Job::WriteVaultKey { .. } | Job::HoldApp { .. }
+            Job::Propose { .. }
+                | Job::ChangeGrant { .. }
+                | Job::WriteVaultKey { .. }
+                | Job::HoldApp { .. }
+                | Job::DeleteApp { .. }
         );
         if changes_an_app && caller.only_roles.is_some() {
             return not_allowed();
@@ -3375,6 +3794,7 @@ impl Api {
                 expected,
                 user,
                 tenant,
+                remove,
             } => {
                 let log = match (tenant, caller.tenant_log()) {
                     (Some(_), _) if caller.acts_in != ActsIn::Platform => return not_allowed(),
@@ -3403,6 +3823,7 @@ impl Api {
                     input,
                     principal,
                     user,
+                    remove,
                 });
                 if let Some(tenant) = tenant {
                     let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
@@ -3432,6 +3853,28 @@ impl Api {
                     release,
                 });
                 asking(CLUSTER_LOG.to_owned(), body, At::TenantOfHold { asked, tenant, app })
+            }
+            Job::DeleteApp { app, tenant, key } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
+                    return done(unavailable());
+                };
+                let asked = Box::new(ControlRequest::Change {
+                    change: AppChange::Delete,
+                    principal: caller.principal.clone(),
+                    key: control_key(&key.to_string(), "delete", 0),
+                    user: None,
+                    release: false,
+                });
+                let at = At::TenantOfDelete {
+                    asked,
+                    key,
+                    tenant,
+                    app,
+                };
+                asking(CLUSTER_LOG.to_owned(), body, at)
             }
             Job::Propose {
                 app,
@@ -3584,6 +4027,46 @@ impl Api {
                 }
                 status::first_ask(*asked)
             }
+            Job::UploadGrant {
+                app,
+                actor,
+                set,
+                record,
+                upload_path,
+                requested_action,
+                key,
+                ttl_ms,
+                origin,
+                input,
+                input_header,
+                nonce,
+            } => {
+                if !matches!(caller.acts_in, ActsIn::Tenant(_)) || caller.only_upload.is_some() {
+                    return not_allowed();
+                }
+                let granting = GrantingUpload {
+                    caller: Box::new(caller.clone()),
+                    app,
+                    actor,
+                    set,
+                    record,
+                    upload_path,
+                    requested_action,
+                    key,
+                    ttl_ms,
+                    origin,
+                    input,
+                    input_header,
+                    nonce,
+                };
+                Self::ask_its_log(
+                    &caller,
+                    app,
+                    At::AppToUploadGrant {
+                        granting: Box::new(granting),
+                    },
+                )
+            }
             Job::AppStatus(asked) => match asked.app {
                 Some(app) => {
                     let at = At::AppToReadStatus {
@@ -3648,6 +4131,14 @@ impl Api {
             At::TenantOfHold { asked, tenant, app } => {
                 Self::heard_tenant_of_hold(platform_reply(reply), asked, (tenant, app))
             }
+            At::TenantOfDelete {
+                asked,
+                key,
+                tenant,
+                app,
+            } => Self::heard_tenant_of_delete(platform_reply(reply), asked, key, (tenant, app)),
+            At::DeleteDecided { log, key, app } => Self::heard_delete_decided(control_reply(reply), log, key, app),
+            At::DeletingApp => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
             }
@@ -3733,6 +4224,25 @@ impl Api {
             } => Self::heard_upload_head_decided(ended, writing, budget, repeat_only),
             At::ReadingUpload { .. } => done(unavailable()),
             At::UploadDecided { writing, blob, object } => Self::heard_upload_decided(ended, writing, blob, object),
+            At::AppToUploadGrant { granting } => Self::ask_pointer_of_app(platform_reply(reply), |actors| {
+                At::PointerOfUploadGrant { granting, actors }
+            }),
+            At::PointerOfUploadGrant { granting, actors } => {
+                self.heard_pointer_of_upload_grant(control_reply(reply), granting, &actors)
+            }
+            At::UploadGrantDecided {
+                granting,
+                action,
+                budget,
+                bundle,
+                include_action_header,
+            } => self.heard_upload_grant_decided(
+                ended,
+                *granting,
+                (action, budget, include_action_header),
+                &bundle,
+                now_ms,
+            ),
             At::AppToRead { reading } => {
                 Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfRead { reading, actors })
             }
@@ -3930,10 +4440,11 @@ impl Api {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
+        let tag = if writing.remove { "vault_delete" } else { "vault" };
         let asked = ControlRequest::Change {
             change: AppChange::WriteVaultKey,
             principal: writing.principal.clone(),
-            key: control_key(&writing.key.to_string(), "vault", 0),
+            key: control_key(&writing.key.to_string(), tag, 0),
             user: writing.user.clone(),
             release: false,
         };
@@ -3951,7 +4462,12 @@ impl Api {
         };
         let decided_at = Value::Int(Int::from_i128(i128::from(position)));
         writing.input.push((field::DECIDED_AT.to_owned(), decided_at));
-        match platform_asks(writing.key, PlatformAction::WriteVaultKey, writing.input) {
+        let action = if writing.remove {
+            PlatformAction::DeleteVaultKey
+        } else {
+            PlatformAction::WriteVaultKey
+        };
+        match platform_asks(writing.key, action, writing.input) {
             Some(body) => asking(writing.log, body, At::WritingVaultKey),
             None => done(unavailable()),
         }
@@ -3978,7 +4494,7 @@ impl Api {
     }
 
     /// The platform's hold of an app, or its release, in the log of the tenant it names as the cluster's log lists it:
-    /// the app's control actor decides it by the door's built-in statements and journals it, and it is answered done at
+    /// the app's control actor decides it by the authorizer's built-in statements and journals it, and it is answered done at
     /// that position (S-EVOLVE-15).
     fn heard_tenant_of_hold(
         reply: Option<PlatformReply>,
@@ -3993,6 +4509,49 @@ impl Api {
             return done(of_platform(&PlatformRefusal::NoSuch));
         };
         Self::ask_log_of_app(log, app, to_control(asked, At::GrantChanged))
+    }
+
+    /// The platform's delete of an app, in the log of the tenant it names as the cluster's log lists it: the app's control
+    /// actor decides it by the authorizer's built-in statements and journals it, and the tenant's log takes it from the
+    /// platform naming that decision, destroying the app's keys and retiring its id (S-TENANT-09, S-LOG-11). A retired
+    /// app's read answers gone.
+    fn heard_tenant_of_delete(
+        reply: Option<PlatformReply>,
+        asked: Box<ControlRequest>,
+        key: u64,
+        (tenant, app): (TenantId, AppId),
+    ) -> Turn {
+        let fact = match found(reply) {
+            Ok(fact) => fact,
+            Err(turn) => return turn,
+        };
+        let Some(log) = status::log_of_tenant(&fact, tenant) else {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        };
+        let then = At::DeleteDecided {
+            log: log.clone(),
+            key,
+            app,
+        };
+        Self::ask_log_of_app(log, app, to_control(asked, then))
+    }
+
+    fn heard_delete_decided(reply: Option<ControlReply>, log: String, key: u64, app: AppId) -> Turn {
+        let position = match reply {
+            Some(ControlReply::Committed { position }) => position,
+            other => return unheard(other),
+        };
+        let input = vec![
+            (field::APP.to_owned(), app_value(app)),
+            (
+                field::DECIDED_AT.to_owned(),
+                Value::Int(Int::from_i128(i128::from(position))),
+            ),
+        ];
+        match platform_asks(key, PlatformAction::DeleteApp, input) {
+            Some(body) => asking(log, body, At::DeletingApp),
+            None => done(unavailable()),
+        }
     }
 
     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
@@ -4860,6 +5419,150 @@ impl Api {
         }
     }
 
+    /// Checks whether the caller's live Cedar policy and the record's current state permit an upload move before
+    /// minting a short-lived single-file upload credential (`POST /$value`, S-READ-08).
+    fn heard_pointer_of_upload_grant(
+        &self,
+        reply: Option<ControlReply>,
+        granting: Box<GrantingUpload>,
+        actors: &str,
+    ) -> Turn {
+        let (bundle, under) = match deployed_pointer(reply) {
+            Ok(pointer) => pointer,
+            Err(turn) => return turn,
+        };
+        let held = self.held_of(actors, &bundle);
+        let app = held.as_ref().map(LoadedBundle::app);
+        if let Some(turn) = app.and_then(|app| personal_file(app, &granting.set, &bundle)) {
+            return turn;
+        }
+        let no_route = || refused(Status::NotFound, "no_upload_route");
+        let (action, budget) = match app.map_or_else(
+            || Err(no_route()),
+            |app| upload_of(app, &granting.set, granting.requested_action.as_ref(), self.caps),
+        ) {
+            Ok(resolved) => resolved,
+            Err(refusal) => return done(under_bundle(refusal, &bundle)),
+        };
+        if let Some(code) = Self::refused_by_version(held.as_ref(), (&granting.set, &action)) {
+            return done(under_bundle(
+                refused_naming(Status::NotAllowed, code, action.as_str()),
+                &bundle,
+            ));
+        }
+        let include_action_header = granting.requested_action.is_some();
+        let bare = Self::actor_serving(held.as_ref(), &granting.set, &granting.record, &granting.actor);
+        let actor = format!("{actors}{}", bare.as_str());
+        let asked = MoveRequest {
+            set: granting.set.clone(),
+            action: action.clone(),
+            record: OpaqueId::new(granting.record.clone()),
+            input: granting.input.clone(),
+            principal: granting.caller.principal.clone(),
+            key: granting.key.clone(),
+            trace_context: Vec::new(),
+            platform_positions: granting.caller.read.clone(),
+            stored_bytes: Some(Blob {
+                hash: sha256(&[]).0.to_vec(),
+                size: Bytes(0),
+            }),
+            only_roles: granting.caller.only_roles.clone(),
+            standing: granting.caller.standing,
+            asked: None,
+        };
+        let asked = AskedMove {
+            requests: vec![asked],
+            repeat_only: false,
+            under,
+        };
+        let Ok(body) = asked.to_bytes() else {
+            return done(unavailable());
+        };
+        asking(
+            actor,
+            body,
+            At::UploadGrantDecided {
+                granting,
+                action,
+                budget,
+                bundle,
+                include_action_header,
+            },
+        )
+    }
+
+    /// Mints the AEAD-sealed single-file upload credential (`Bearer tup1.<...>`) and optional per-upload CORS origin
+    /// grant (`?origin_grant=tog1.<...>`) once the record actor confirms the upload move is permitted (S-READ-08,
+    /// S-DOOR-06).
+    fn heard_upload_grant_decided(
+        &self,
+        ended: CallEnded<'_>,
+        granting: GrantingUpload,
+        (action, budget, include_action_header): (Name, Bytes, bool),
+        bundle: &str,
+        now_ms: u64,
+    ) -> Turn {
+        match ended.reply().map(AskedAnswer::only_from_bytes) {
+            Some(Ok(AskedAnswer::Allowed { .. } | AskedAnswer::Repeat(_))) => {}
+            Some(Ok(AskedAnswer::Refused { reason, .. })) => {
+                return done(under_bundle(of_move(&reason, heard_refusal(ended).as_ref()), bundle));
+            }
+            Some(Ok(AskedAnswer::NotARepeat) | Err(_)) | None => return done(unavailable()),
+        }
+        let expires_at_ms = now_ms.saturating_add(granting.ttl_ms);
+        let scope = UploadScope {
+            app: granting.app,
+            set: granting.set.clone(),
+            record: granting.record.clone(),
+            action: action.clone(),
+            key: granting.key.clone(),
+        };
+        let nonce = Nonce(granting.nonce);
+        let Some(token) = self
+            .authenticator
+            .seal_upload_grant(&granting.caller, &scope, expires_at_ms, &nonce)
+        else {
+            return not_allowed();
+        };
+        let upload_path = match &granting.origin {
+            Some(origin) => {
+                let Some(origin_token) = self.authenticator.seal_origin_grant(
+                    granting.app,
+                    &granting.set,
+                    &granting.record,
+                    origin.as_str(),
+                    expires_at_ms,
+                    &nonce,
+                ) else {
+                    return done(unavailable());
+                };
+                format!("{}?{ORIGIN_GRANT}={origin_token}", granting.upload_path)
+            }
+            None => granting.upload_path,
+        };
+        let mut headers = vec![
+            ("authorization", quoted(&format!("Bearer {token}"))),
+            (IDEMPOTENCY_HEADER, quoted(&granting.key)),
+        ];
+        if include_action_header {
+            headers.push((ACTION_HEADER, quoted(action.as_str())));
+        }
+        if let Some(input_b64) = &granting.input_header {
+            headers.push((INPUT_HEADER, quoted(input_b64)));
+        }
+        let answered = answer(
+            Status::Done,
+            &[
+                ("upload_path", quoted(&upload_path)),
+                ("headers", written_object(&headers)),
+                ("action", quoted(action.as_str())),
+                ("expires_at_ms", expires_at_ms.to_string()),
+                ("most_bytes", budget.0.to_string()),
+            ],
+        );
+        done(under_bundle(answered, bundle))
+    }
+
     /// A let-through file read's next name to read on the store, or, with none left, that none of them holds the bytes
     /// a committed move names.
     fn fetch(file: FileRead) -> Turn {
@@ -4894,7 +5597,10 @@ impl Api {
                 &file.bundle,
             ));
         }
-        done(under_bundle(file_answer(bytes, file.position), &file.bundle))
+        done(under_bundle(
+            file_answer(bytes, file.position, &file.blob.hash),
+            &file.bundle,
+        ))
     }
 
     /// What the store held for a requested inclusive byte range `[start, end_inclusive]` under the content-addressed
@@ -4923,9 +5629,44 @@ impl Api {
             ));
         }
         done(under_bundle(
-            file_partial(bytes, start, end_inclusive, file.blob.size.0, file.position),
+            file_partial(
+                bytes,
+                start,
+                end_inclusive,
+                file.blob.size.0,
+                file.position,
+                &file.blob.hash,
+            ),
             &file.bundle,
         ))
+    }
+
+    /// What a node that streams a file read found on the store under the name it opened: the answer's head, its body
+    /// the bytes the node holds open, sent after it; nothing there, and the next name is read; or a refusal. The node
+    /// checks the bytes against the record's hash as they pass and cuts the body short if they differ (S-READ-08).
+    pub fn opened(&self, fetching: Fetching, opened: FileOpened) -> Turn {
+        let mut file = *fetching.file;
+        let size = file.blob.size.0;
+        let answered = match opened {
+            FileOpened::Held => match file.range {
+                Some((start, end)) => file_partial(Vec::new(), start, end, size, file.position, &file.blob.hash),
+                None => file_answer(Vec::new(), file.position, &file.blob.hash),
+            },
+            FileOpened::Missing => {
+                file.names.remove(0);
+                return Self::fetch(file);
+            }
+            FileOpened::Differs => refused(Status::Unavailable, "stored_bytes_differ"),
+            FileOpened::Unread => unavailable(),
+        };
+        let mut answered = under_bundle(answered, &file.bundle);
+        if opened == FileOpened::Held {
+            let length = file
+                .range
+                .map_or(size, |(start, end)| end.saturating_sub(start).saturating_add(1));
+            answered.headers.push(("content-length".to_owned(), length.to_string()));
+        }
+        done(answered)
     }
 
     fn heard_of_task(ended: CallEnded<'_>, mut moving: MoveTask) -> Turn {
@@ -5112,7 +5853,7 @@ impl Api {
                 };
                 let range = match ask.file.as_ref() {
                     Some(FileAsked::Head) => {
-                        return done(under_bundle(file_head(blob.size.0, position), bundle));
+                        return done(under_bundle(file_head(blob.size.0, position, &blob.hash), bundle));
                     }
                     Some(FileAsked::Get { range, if_range }) => {
                         let etag = format!("\"{position}\"");

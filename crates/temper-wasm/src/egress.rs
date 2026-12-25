@@ -261,8 +261,12 @@ pub fn egress_import(engine: &Engine, form: &ModuleForm, component: &Component) 
     let mut found = EgressImport::None;
     for (import, item) in component.component_type().imports(engine) {
         match item {
+            // Admission builds a component with one call function, so one that imports it under both names is not its form.
             ComponentItem::ComponentFunc(function) if import == EGRESS_CALL => {
-                found = egress_import_for(&function, &destinations)
+                found = match found {
+                    EgressImport::None => egress_import_for(&function, &destinations),
+                    EgressImport::Of(_) | EgressImport::NotOfTheForm => EgressImport::NotOfTheForm,
+                }
             }
             ComponentItem::ComponentFunc(_)
             | ComponentItem::CoreFunc(_)

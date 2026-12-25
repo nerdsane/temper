@@ -19,16 +19,17 @@ use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
 use temperd_execution::facts::{self, Looked, NodeReads, WithFiles, Woken};
+use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
-use temperd_messaging::{NeverRan, SendError};
+use temperd_ownership::boot::{Next, Raise};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Now, Process};
+use temperd_ownership::{Now, Process, REQUEST_MS, RETRY_MS};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
 use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, said, spawn};
-use temperd_execution::{FailureKind, RefuseReason};
+use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -70,7 +71,7 @@ pub struct NodeSettings {
 /// table that the node's actors' stores share.
 #[derive(Debug)]
 struct AtMost {
-    bucket: Bucket,
+    bucket: Arc<dyn ObjectStore>,
     room: tokio::sync::Semaphore,
 }
 
@@ -106,8 +107,6 @@ pub enum Asked {
     HandlerFailed,
     /// It never reached a handler, for as long as it was tried.
     NeverRan,
-    /// It never reached a handler: the actor is at its database's size cap, and waits before it runs another.
-    AtItsCap,
     /// The node lost sight of it, so a handler may have run.
     MayHaveRun,
 }
@@ -115,6 +114,7 @@ pub enum Asked {
 /// What is open on one actor of a node, and how an actor stands in the store: the node's facts, whose rules are
 /// `temperd_execution::facts`'s (v2's own patch, decision 188).
 pub use temperd_execution::facts::OpenWork;
+pub use temperd_storage::db::Pages;
 
 /// The path of this under that directory, for what a program keeps beside its node.
 #[must_use]
@@ -181,6 +181,8 @@ pub struct Confirmed {
     pub notes: Vec<Vec<u8>>,
     /// When its run started, returned, asked to commit, committed and was confirmed (wall-clock ms).
     pub times: temperd_execution::core::CommitTimes,
+    /// Its actor's database's pages and the most it may hold, after its last commit here: none if none said.
+    pub pages: Option<Pages>,
 }
 
 /// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
@@ -315,8 +317,11 @@ struct Running<A: Actor> {
     /// This start of the node, as its owner records name it.
     life: Process,
     /// The number the last look at every actor was asked under, and that look while it is unanswered.
-    looking: Mutex<(u64, Option<Receiver<BTreeMap<String, View>>>)>,
+    looking: Mutex<Looking>,
 }
+
+/// The number the last look at every actor was asked under, and that look while it is unanswered.
+type Looking = (u64, Option<Receiver<BTreeMap<String, View>>>);
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
@@ -339,6 +344,7 @@ fn hear_events(
                 epoch,
                 notes,
                 times,
+                pages,
             } => {
                 held(with_files).confirmed(&actor);
                 if let Some(tell) = &*held(telling) {
@@ -347,6 +353,7 @@ fn hear_events(
                         epoch,
                         notes,
                         times,
+                        pages,
                     }));
                 }
             }
@@ -412,6 +419,50 @@ fn hear_events(
     }
 }
 
+/// Carry out what `Raise` asks. Its requests have the limit a node's own requests have, and it waits as they do before a retry.
+pub async fn raise_counter(bucket: &dyn ObjectStore, mut raise: Raise) -> Result<u64, String> {
+    let limit = Duration::from_millis(REQUEST_MS);
+    let mut operation = raise.read();
+    loop {
+        let response = tokio::time::timeout(limit, bucket.execute(&operation))
+            .await
+            .unwrap_or_else(|_| Response::Failed(format!("no answer within {limit:?}")));
+        let retrying = matches!(
+            response,
+            Response::Failed(_) | Response::Conflict | Response::Contended
+        );
+        match raise.step(response) {
+            Next::Send(next) => operation = next,
+            Next::Boot(boot) => return Ok(boot),
+            Next::Failed(why) => return Err(why),
+        }
+        if retrying {
+            tokio::time::sleep(Duration::from_millis(RETRY_MS)).await;
+        }
+    }
+}
+
+/// Serve used wall milliseconds before the counter. Read the lease on every
+/// start, including when a counter already exists from another entry point.
+/// The lease CAS and boot fence protect the interval after this read.
+fn serve_boot(store: Arc<dyn ObjectStore>, node: u64) -> io::Result<u64> {
+    let (tx, rx) = mpsc::channel();
+    spawn::thread(format!("temperd-boot-{node}"), move || {
+        let raised = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .and_then(|rt| {
+                rt.block_on(async {
+                    raise_counter(store.as_ref(), Raise::above_lease(node))
+                        .await
+                        .map_err(io::Error::other)
+                })
+            });
+        let _ = tx.send(raised);
+    })?;
+    rx.recv().map_err(io::Error::other)?
+}
+
 /// Messaging's port, as its operator named it. A port alone is on loopback.
 fn bound(listen: &str) -> io::Result<TcpListener> {
     match listen.strip_prefix(':') {
@@ -451,7 +502,7 @@ fn files_for_actors(beside: u64) -> io::Result<u64> {
 
 impl<A: Actor> Node<A> {
     /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
-    /// a new boot of its node, by the clock.
+    /// a new boot of its node, allocated by the store.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
         Self::start_hearing(settings, given, None)
     }
@@ -464,6 +515,24 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
+        Self::start_configured(
+            settings,
+            given,
+            hear,
+            &crate::store_choice::StoreChoice::S3,
+            crate::RuntimeFeatures::default(),
+        )
+    }
+
+    /// Start on an explicitly selected store with optional runtime features.
+    /// The same request and file limits apply to either store.
+    pub fn start_configured(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+        choice: &crate::store_choice::StoreChoice,
+        features: crate::RuntimeFeatures,
+    ) -> io::Result<Self> {
         said::node_starts();
         let beside = settings
             .files_beside_actors
@@ -475,12 +544,36 @@ impl<A: Actor> Node<A> {
         ));
         execution.timers.scan_ms = settings.scan_ms;
         let listener = bound(&settings.messaging.listen)?;
+        let address = listener.local_addr()?.to_string();
+        let messaging = MessagingOptions::new(
+            listener,
+            Tls {
+                authority: settings.messaging.authority,
+                certificate: settings.messaging.certificate,
+                key: settings.messaging.key,
+            },
+        );
+        features.peer_transport.validate(&messaging.tls)?;
+        let bucket = crate::store_choice::open_store(choice, || {
+            Ok(Arc::new(Bucket::new(
+                settings.bucket_keys,
+                settings.bucket_name,
+                Some(&settings.bucket_endpoint),
+            )))
+        })
+        .map_err(io::Error::other)?;
+        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
+            bucket,
+            room: tokio::sync::Semaphore::new(
+                usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
+            ),
+        });
         let options = Options {
             process: Process {
                 node: settings.node,
-                boot: Now::sample().wall_ms,
+                boot: serve_boot(Arc::clone(&store), settings.node)?,
             },
-            address: listener.local_addr()?.to_string(),
+            address,
             root: settings.root,
             execution,
             storage: temperd_storage::Config {
@@ -492,30 +585,13 @@ impl<A: Actor> Node<A> {
             record: false,
             shared: Arc::new(()),
         };
-        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
-            bucket: Bucket::new(
-                settings.bucket_keys,
-                settings.bucket_name,
-                Some(&settings.bucket_endpoint),
-            ),
-            room: tokio::sync::Semaphore::new(
-                usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
-            ),
-        });
         let (given, life) = (Arc::new(given), options.process);
-        let messaging = MessagingOptions::new(
-            listener,
-            Tls {
-                authority: settings.messaging.authority,
-                certificate: settings.messaging.certificate,
-                key: settings.messaging.key,
-            },
-        );
-        let mut runtime = Runtime::start_with_given_and_messaging(
+        let mut runtime = Runtime::start_configured(
             options,
             Arc::clone(&store),
             given.clone(),
             messaging,
+            features,
         )?;
         let listing = runtime.control_handle();
         let events = runtime
@@ -651,9 +727,19 @@ impl<A: Actor> Node<A> {
         Ok(())
     }
 
-    /// Sends this to this actor, wherever it is, and the core goes on sending it while what stops it can clear up,
-    /// until it ends or its time is up.
+    /// Sends this to this actor, wherever it is, for the node's own work, and the core goes on sending it while what
+    /// stops it can clear up, until it ends or its time is up.
     pub fn ask(&self, actor: &str, body: &[u8]) -> Asked {
+        self.asked(actor, body, false)
+    }
+
+    /// [`Self::ask`] for a request at the node's edge, which waits on it: its load goes before the loads of the
+    /// nodes' own work (v2's own patch, P0-C).
+    pub fn ask_for_a_request(&self, actor: &str, body: &[u8]) -> Asked {
+        self.asked(actor, body, true)
+    }
+
+    fn asked(&self, actor: &str, body: &[u8], live: bool) -> Asked {
         let call = self.0.next.fetch_add(1, Ordering::Relaxed);
         let (asker, ended) = mpsc::channel();
         held(&self.0.waiting).insert(call, asker);
@@ -663,6 +749,7 @@ impl<A: Actor> Node<A> {
             body.to_vec(),
             None,
             ASK_WITHIN_MS,
+            live,
         ));
         let within = ASK_WITHIN_MS.saturating_add(HEAR_ITS_END_MS);
         match ended.recv_timeout(Duration::from_millis(within)) {
@@ -670,10 +757,6 @@ impl<A: Actor> Node<A> {
             Ok(Err(SendError::Handler(why))) => {
                 said::line(format_args!("a handler of {actor} failed: {why}"));
                 Asked::HandlerFailed
-            }
-            // The actor's node says this once for each wait, so a refused ask adds no line.
-            Ok(Err(SendError::NeverRan(NeverRan::Refused(RefuseReason::AtItsCap)))) => {
-                Asked::AtItsCap
             }
             Ok(Err(SendError::NeverRan(why))) => {
                 said::line(format_args!("an ask of {actor} never ran: {why:?}"));
@@ -733,13 +816,6 @@ impl<A: Actor> Node<A> {
     /// Loads this actor, with no message.
     pub fn load(&self, actor: &str) {
         held(&self.0.runtime).load(actor.to_owned());
-    }
-
-    /// Loads this actor only to read it, with no message: if this load is what activates it, it goes as soon as it is
-    /// idle, until anything other than a read reaches it. An actor held already, or loading for another reason, stays as
-    /// it is.
-    pub fn load_to_read(&self, actor: &str) {
-        held(&self.0.runtime).load_to_read(actor.to_owned());
     }
 
     /// Keeps this actor loaded however long it is idle, or stops doing so, its idle time starting now: for work this node

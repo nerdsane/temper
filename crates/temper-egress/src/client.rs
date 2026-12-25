@@ -38,7 +38,7 @@ use temper_io::net::{CertificateRefused, CountedNetwork, NetError, Network, Pend
 
 use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
-use temper_ir::limits::{BLOB_UPLOAD_WITHIN, Bytes, Limit, Milliseconds, UPLOAD_STREAM_CHUNK};
+use temper_ir::limits::{Bytes, Limit, Milliseconds, UPLOAD_STREAM_CHUNK};
 
 pub use target::{ParseRefused, Scheme, Target};
 
@@ -246,6 +246,57 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
+/// A reply whose status and headers are read and whose body is still on its connection ([`Client::open`]). It does
+/// not print, for the same reason as [`Reply`].
+pub struct Opened {
+    pub status: u16,
+    /// Each name in lower case, in the order they came.
+    pub headers: Vec<(String, String)>,
+    pub body: ReplyBody,
+}
+
+/// A reply's body, read off its connection a part at a time.
+pub struct ReplyBody {
+    incoming: Incoming,
+    /// What is left of a body that said its length up front, or none for one that did not, which this does not read.
+    left: Option<u64>,
+}
+
+impl ReplyBody {
+    /// How many bytes the body is, if the reply said it before the body: the one figure its caller can check against
+    /// what it asked for before it reads a byte.
+    #[must_use]
+    pub fn length(&self) -> Option<u64> {
+        self.left
+    }
+
+    /// The body's next part, as much of it as one receive brought, or none once all of it has come. Each part is held
+    /// only until its caller takes it. A body of no stated length is refused, since nothing would bound it.
+    pub async fn part(&mut self) -> Result<Option<Vec<u8>>, ClientError> {
+        let Some(left) = self.left else {
+            return Err(malformed("a body that did not say its length"));
+        };
+        if left == 0 {
+            return Ok(None);
+        }
+        if self.incoming.buffered.is_empty() {
+            let step = self.incoming.bounds.step.value();
+            let bytes = self.incoming.stream.receive(step).await.map_err(ClientError::Lost)?;
+            if bytes.is_empty() {
+                return Err(malformed("a reply that ended inside its body"));
+            }
+            self.incoming.buffered = bytes;
+        }
+        let take = usize::try_from(left)
+            .unwrap_or(usize::MAX)
+            .min(self.incoming.buffered.len());
+        let rest = self.incoming.buffered.split_off(take);
+        let part = mem::replace(&mut self.incoming.buffered, rest);
+        self.left = Some(left.saturating_sub(u64::try_from(part.len()).unwrap_or(u64::MAX)));
+        Ok(Some(part))
+    }
+}
+
 /// What one call may cost, each from its caller's own limit (C-04), and what it may reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
@@ -372,6 +423,37 @@ impl Client {
 
     /// Sends one request and reads its whole reply.
     pub async fn send(&self, request: &Request<'_>, bounds: Bounds) -> Result<Reply, ClientError> {
+        let stream = self.sent(request, bounds).await?;
+        read_reply(stream, request.method, bounds).await
+    }
+
+    /// Sends one request and reads its reply's status and headers, under `bounds.reply`, and leaves its body on the
+    /// connection, for [`ReplyBody::part`] to read a part at a time: a body of any length passes through one
+    /// receive's memory (S-READ-08). What bounds the body is its stated length, which its caller checks.
+    pub async fn open(&self, request: &Request<'_>, bounds: Bounds) -> Result<Opened, ClientError> {
+        let stream = self.sent(request, bounds).await?;
+        let mut incoming = Incoming {
+            stream,
+            bounds,
+            buffered: Vec::new(),
+            received: 0,
+        };
+        let (status, headers, framing) = incoming.head(request.method).await?;
+        let left = match framing {
+            Framing::Empty => Some(0),
+            Framing::Length(length) => Some(length),
+            Framing::Chunked | Framing::UntilClosed => None,
+        };
+        Ok(Opened {
+            status,
+            headers,
+            body: ReplyBody { incoming, left },
+        })
+    }
+
+    /// One request, signed when this client signs, sent whole on a connection of its own, which is handed back for its
+    /// reply.
+    async fn sent(&self, request: &Request<'_>, bounds: Bounds) -> Result<Box<dyn Stream>, ClientError> {
         let head = match &self.signs {
             None => head_of(request)?,
             Some(keys) => {
@@ -394,7 +476,7 @@ impl Client {
         let mut stream = self.connect(request.target, bounds).await?;
         stream.send(&head, step).await.map_err(ClientError::Lost)?;
         stream.send(request.body, step).await.map_err(ClientError::Lost)?;
-        read_reply(stream, request.method, bounds).await
+        Ok(stream)
     }
 
     /// Sends one request whose body is read from `reader` in `UPLOAD_STREAM_CHUNK` chunks without buffering the whole
@@ -427,33 +509,11 @@ impl Client {
                 head_with_length(method, target, &all, length)?
             }
         };
+        // Each send below waits at most one step for the store to take its buffer, a progress rule on every chunk, so
+        // a store that stops taking bytes ends the upload within a step and a large file is never cut off by a clock.
         let step = bounds.step.value();
-        let now_secs = || {
-            self.guard
-                .as_ref()
-                .ok()
-                .and_then(|guard| guard.time_provider.current_time())
-                .map(|time| time.as_secs())
-        };
-        let upload_ms = BLOB_UPLOAD_WITHIN.value().0;
-        let upload_secs = core::time::Duration::from_millis(upload_ms).as_secs();
-        let deadline_secs = now_secs().map(|started| started.saturating_add(upload_secs));
-        let remaining_step = |step: Milliseconds| -> Result<Milliseconds, ClientError> {
-            let (Some(until), Some(now)) = (deadline_secs, now_secs()) else {
-                return Ok(step);
-            };
-            let left_secs = until.saturating_sub(now);
-            if left_secs == 0 {
-                return Err(ClientError::Lost(NetError::TimedOut));
-            }
-            let left_ms = u64::try_from(core::time::Duration::from_secs(left_secs).as_millis()).unwrap_or(u64::MAX);
-            Ok(Milliseconds(step.0.min(left_ms)))
-        };
         let mut stream = self.connect(target, bounds).await?;
-        stream
-            .send(&head, remaining_step(step)?)
-            .await
-            .map_err(ClientError::Lost)?;
+        stream.send(&head, step).await.map_err(ClientError::Lost)?;
         let chunk_size = usize::try_from(UPLOAD_STREAM_CHUNK.value().0.min(length)).unwrap_or(usize::MAX);
         let mut buf = vec![0_u8; chunk_size];
         let mut left = length;
@@ -470,12 +530,11 @@ impl Client {
                 return Err(ClientError::Lost(NetError::Closed));
             }
             stream
-                .send(buf.get(..read).unwrap_or_default(), remaining_step(step)?)
+                .send(buf.get(..read).unwrap_or_default(), step)
                 .await
                 .map_err(ClientError::Lost)?;
             left = left.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
         }
-        let _ = remaining_step(step)?;
         read_reply(stream, method, bounds).await
     }
 
@@ -997,6 +1056,23 @@ impl Incoming {
         while !self.line().await?.is_empty() {}
         Ok(body)
     }
+
+    /// The reply's final status and headers, past any interim one, and how its body ends.
+    async fn head(&mut self, method: Method) -> Result<(u16, Vec<(String, String)>, Framing), ClientError> {
+        loop {
+            let status = status_in_line(&self.line().await?)?;
+            let headers = self.headers().await?;
+            match status {
+                101 => return Err(malformed("a switch of protocol no request asked for")),
+                interim if interim / 100 == 1 => {}
+                204 | 304 => return Ok((status, headers, Framing::Empty)),
+                _ => {
+                    let framing = framing_of(method, &headers)?;
+                    return Ok((status, headers, framing));
+                }
+            }
+        }
+    }
 }
 
 async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> Result<Reply, ClientError> {
@@ -1006,30 +1082,14 @@ async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> 
         buffered: Vec::new(),
         received: 0,
     };
-    loop {
-        let status = status_in_line(&incoming.line().await?)?;
-        let headers = incoming.headers().await?;
-        match status {
-            101 => return Err(malformed("a switch of protocol no request asked for")),
-            interim if interim / 100 == 1 => {}
-            204 | 304 => {
-                return Ok(Reply {
-                    status,
-                    headers,
-                    body: Vec::new(),
-                });
-            }
-            _ => {
-                let body = match framing_of(method, &headers)? {
-                    Framing::Empty => Vec::new(),
-                    Framing::Length(length) => incoming.take(length).await?,
-                    Framing::Chunked => incoming.chunks().await?,
-                    Framing::UntilClosed => incoming.until_closed().await?,
-                };
-                return Ok(Reply { status, headers, body });
-            }
-        }
-    }
+    let (status, headers, framing) = incoming.head(method).await?;
+    let body = match framing {
+        Framing::Empty => Vec::new(),
+        Framing::Length(length) => incoming.take(length).await?,
+        Framing::Chunked => incoming.chunks().await?,
+        Framing::UntilClosed => incoming.until_closed().await?,
+    };
+    Ok(Reply { status, headers, body })
 }
 
 fn status_in_line(line: &[u8]) -> Result<u16, ClientError> {

@@ -399,8 +399,18 @@ pub fn canonical_path(path: &str) -> Result<String, IoFailure> {
     Ok(canonical.to_string_lossy().into_owned())
 }
 
+/// Reports whether `path` is an existing directory.
+pub fn is_directory(path: &str) -> bool {
+    Path::new(path).is_dir()
+}
+
+/// Reports whether `path` is an existing regular file.
+pub fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
 /// Runs `program` with `args` and extra environment variables `settings`, inheriting the rest of the environment.
-/// Used only by `proof-gate export-module`.
+/// Used only by `proof-gate`.
 pub fn run_with_env(program: &str, args: &[String], settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {
     let output = Command::new(program)
         .args(args)
@@ -414,55 +424,123 @@ pub fn run_with_env(program: &str, args: &[String], settings: &[(&str, &str)]) -
     })
 }
 
-/// Resolves `lean_bin` (either a real toolchain's `bin/` or an `elan` shim `bin/`) to the canonical toolchain root
-/// containing `bin/lean`, `bin/leanchecker` and `lib/lean`. Used only by `proof-gate verify-lean-proof`.
-pub fn resolve_lean_toolchain(lean_bin: &str) -> Result<String, String> {
-    let direct = fs::canonicalize(Path::new(lean_bin).join(".."))
-        .map_err(|failure| format!("no Lean toolchain at {lean_bin}: {failure}"))?;
-    if direct.join("lib/lean").is_dir() {
-        return Ok(direct.to_string_lossy().into_owned());
-    }
-    let elan = Path::new(lean_bin).join("elan");
-    if elan.is_file() {
-        let output = Command::new(&elan)
-            .args(["which", "lean"])
-            .output()
-            .map_err(|failure| format!("could not ask elan for Lean's toolchain: {failure}"))?;
-        if output.status.success() {
-            let real_lean = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let root = fs::canonicalize(Path::new(&real_lean).join("../.."))
-                .map_err(|failure| format!("no Lean toolchain at {real_lean}: {failure}"))?;
-            if root.join("lib/lean").is_dir() {
-                return Ok(root.to_string_lossy().into_owned());
-            }
-        }
-    }
-    Err(format!("no Lean toolchain with lib/lean at {lean_bin}"))
-}
-
-/// Runs `program` inside macOS `sandbox-exec` under `profile`, in `work_dir`, with only `settings` in its environment.
-/// Used only by `proof-gate verify-lean-proof`.
+/// Runs `program` inside an OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) with read-only access to
+/// `toolchain` and system libraries, read-write (when `writable`) or read-only access to `work_dir`, only
+/// `allowed_execs` executable on macOS, no network access, and only `settings` in its environment.
+/// Fails closed if no supported sandbox is available. Used only by `proof-gate`.
 pub fn run_sandboxed_in(
+    toolchain: &str,
     work_dir: &str,
-    profile: &str,
+    writable: bool,
+    allowed_execs: &[&str],
     program: &str,
     args: &[&str],
     settings: &[(&str, &str)],
 ) -> Result<Finished, String> {
-    let sandbox = Path::new("/usr/bin/sandbox-exec");
-    if !sandbox.exists() {
-        return Err(String::from("no sandbox here: this runs Lean in macOS's sandbox-exec"));
+    let macos_sandbox = Path::new("/usr/bin/sandbox-exec");
+    if macos_sandbox.exists() {
+        if [toolchain, work_dir]
+            .iter()
+            .chain(allowed_execs.iter())
+            .any(|path| path.contains(['"', '\\']))
+        {
+            return Err(String::from("a path the sandbox profile can't hold"));
+        }
+        let mut exec_rules = String::new();
+        for exec in allowed_execs {
+            exec_rules.push_str(&format!(" (literal \"{exec}\")"));
+        }
+        let write_dir = if writable {
+            format!("(allow file-write* (subpath \"{work_dir}\"))\n")
+        } else {
+            String::new()
+        };
+        let profile = format!(
+            "(version 1)\n(deny default)\n\
+             (allow process-exec{exec_rules})\n\
+             (allow process-fork)\n\
+             (allow file-read* (subpath \"{toolchain}\") (subpath \"{work_dir}\") (subpath \"/usr/lib\") \
+             (subpath \"/System\") (literal \"/\") (literal \"/dev/null\") (literal \"/dev/urandom\") \
+             (literal \"/dev/random\"))\n\
+             (allow file-read-metadata)\n\
+             {write_dir}\
+             (allow file-write-data (literal \"/dev/null\"))\n\
+             (allow sysctl-read)\n"
+        );
+        let output = Command::new(macos_sandbox)
+            .arg("-p")
+            .arg(&profile)
+            .arg(program)
+            .args(args)
+            .env_clear()
+            .envs(settings.iter().copied())
+            .current_dir(work_dir)
+            .output()
+            .map_err(|failure| format!("could not run {program} in the sandbox: {failure}"))?;
+        return Ok(Finished {
+            code: output.status.code(),
+            output: String::from_utf8_lossy(&output.stdout).into_owned(),
+            errors: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
     }
-    let output = Command::new(sandbox)
-        .arg("-p")
-        .arg(profile)
-        .arg(program)
-        .args(args)
-        .env_clear()
-        .envs(settings.iter().copied())
-        .current_dir(work_dir)
+    let bwrap = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"]
+        .into_iter()
+        .map(String::from)
+        .find(|candidate| Path::new(candidate).is_file())
+        .or_else(|| find_on_path("bwrap").map(|(_, path)| path));
+    let Some(bwrap) = bwrap else {
+        return Err(String::from(
+            "no sandbox here: requires macOS sandbox-exec or Linux bwrap (bubblewrap)",
+        ));
+    };
+    let mut cmd = Command::new(&bwrap);
+    cmd.args([
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--ro-bind-try",
+        "/usr/lib",
+        "/usr/lib",
+        "--ro-bind-try",
+        "/usr/lib64",
+        "/usr/lib64",
+        "--ro-bind-try",
+        "/lib",
+        "/lib",
+        "--ro-bind-try",
+        "/lib64",
+        "/lib64",
+        "--ro-bind-try",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.cache",
+        "--ro-bind-try",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf",
+        "--ro-bind-try",
+        "/etc/ld.so.conf.d",
+        "/etc/ld.so.conf.d",
+        "--ro-bind",
+        toolchain,
+        toolchain,
+    ]);
+    if writable {
+        cmd.args(["--bind", work_dir, work_dir]);
+    } else {
+        cmd.args(["--ro-bind", work_dir, work_dir]);
+    }
+    cmd.args(["--remount-ro", "/", "--chdir", work_dir]);
+    for (key, value) in settings {
+        cmd.args(["--setenv", key, value]);
+    }
+    cmd.arg("--").arg(program).args(args).env_clear();
+    let output = cmd
         .output()
-        .map_err(|failure| format!("could not run {program} in the sandbox: {failure}"))?;
+        .map_err(|failure| format!("could not run {program} in bwrap: {failure}"))?;
     Ok(Finished {
         code: output.status.code(),
         output: String::from_utf8_lossy(&output.stdout).into_owned(),

@@ -216,6 +216,7 @@ impl<A: SimActor> Cluster<A> {
         wait_ms: Option<u64>,
         has_caller: bool,
         retry_ms: Option<u64>,
+        live: bool,
     ) -> Result<(), String> {
         let h = self.nodes.get(&node).ok_or("node not booted")?;
         if h.paused {
@@ -252,6 +253,7 @@ impl<A: SimActor> Cluster<A> {
             wait_ms,
             has_caller,
             retry_ms,
+            live,
         };
         // The message's name on the network, kept by its call before anything it led to is read, so a run can say
         // which call it serves (`call_of_arrival`), the opaque body naming none (v2's own patch, decision 188).
@@ -412,6 +414,7 @@ impl<A: SimActor> Cluster<A> {
             limit_ms: None,
             may_wait_for_room: true,
             known_owner: None,
+            live: false,
         };
         let Runner::Router(router) = &mut h.node else {
             return Err("this node runs no router".into());
@@ -841,7 +844,6 @@ impl<A: SimActor> Cluster<A> {
                 RefuseReason::OutOfFiles => "a sender heard out of files",
                 RefuseReason::WrongRelease => "a sender heard wrong release",
                 RefuseReason::CannotRun => "a sender heard cannot run",
-                RefuseReason::AtItsCap => "a sender heard at its cap",
             });
         }
         self.tell(

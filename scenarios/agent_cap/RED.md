@@ -1,8 +1,8 @@
 # Red before green: an agent moves only by the roles it was hired for
 
 What `temper-v2 dst an_agent_moves_only_by_the_roles_it_was_hired_for` printed for seeds 0 to 7 at b29b201fd3, before
-the caller door read `only_roles` or the binding had a mark that caps its agents, on a warm Tensorlake box, 1 December
-2026 (warm job v2-agent-cap-20261201T092828Z-14656). All eight failed the same way, at the scenario's first ask of a
+the caller door read `only_roles` or the binding had a mark that caps its agents, on a build machine, 1 December
+2026. All eight failed the same way, at the scenario's first ask of a
 capped credential: the claim was ignored, so the agent was judged by its person's roles and never refused `cap_claim`.
 
 ## A credential's cap claim counts for nothing (S-AUTH-08)
@@ -20,7 +20,7 @@ scenario=an_agent_moves_only_by_the_roles_it_was_hired_for seed=7 commit=b29b201
 
 What the same command printed for seeds 0 to 7 at 1445d07082, the scenario rewritten to focus's rulings (Forum
 a Forum post, a Forum post, a Forum post, a Forum post) on the branch's earlier code, on a
-warm Tensorlake box, 1 December 2026 (warm job v2-agent-cap-20261201T132811Z-57661). All eight failed the same way:
+build machine, 1 December 2026. All eight failed the same way:
 the platform's `set_cap` was no route, so no binding could require a cap or list the roles a credential may claim.
 
 scenario=an_agent_moves_only_by_the_roles_it_was_hired_for seed=0 commit=1445d070826615647cf539c1eaa2267c77023efc assertion=transition 21463: the platform's set_cap on hires was told 404 {"code":"undeclared_route","names":"POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers/cap"}, where it should be done

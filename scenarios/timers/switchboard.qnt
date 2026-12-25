@@ -2,7 +2,7 @@
 // and the one loader, in one bundle with the pager's own module source, pager.rs, whose contract and source hash are
 // the pager's. It says nothing true of any switchboard. A board opens and
 // gains one line, a child record in the board's own actor. A board and its line can each ask the pager's calling module's
-// run, which makes two door calls to `keeper`, and each ask one plain outside effect, of `bell`. Neither's moves turn on
+// run, which makes two egress calls to `keeper`, and each ask one plain outside effect, of `bell`. Neither's moves turn on
 // the other's work, so what lets one go, or holds it, is the kernel's alone.
 module line_record {
   import temper.* from "./temper"

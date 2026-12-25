@@ -1501,7 +1501,7 @@ fn record_breaks() -> Vec<Break> {
             problem: Problem::SizeBudgetOnNonBlob(name("total")),
         },
         Break {
-            what: "a blob's size budget past a request's body, which no upload could reach",
+            what: "a blob's size budget past what an object store takes in one PUT, which no upload could be stored at",
             change: |app| {
                 for limit in &mut app.limits {
                     if let BundleLimit::BlobSize { size, .. } = limit {
@@ -1510,7 +1510,7 @@ fn record_breaks() -> Vec<Break> {
                 }
             },
             kind: Kind::Record,
-            problem: Problem::SizeBudgetPastABody(name("file")),
+            problem: Problem::SizeBudgetPastOnePut(name("file")),
         },
     ]
 }
@@ -6018,7 +6018,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
     ) {
         Err(why) => broken.push(format!("a route naming an undeclared verifying module: {why}")),
         Ok(LoadRefusal::Checks(LoaderRefusal {
-            kind: Kind::Door,
+            kind: Kind::Integration,
             problem: Problem::Undeclared(missing),
             ..
         })) if missing == name("no_such_verifier") => {}
@@ -6492,7 +6492,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
         }),
     ];
     for integration in &integrations {
-        let declared = integration.name().and_then(|encode_actor_name| ir.integration(encode_actor_name));
+        let declared = integration.name().and_then(|integration_name| ir.integration(integration_name));
         same_as_written(&format!("the integration {:?}", integration.name()), &declared, &Some(integration), broken);
     }
     let named: Vec<&Name> = ir.integrations.iter().filter_map(Integration::name).collect();

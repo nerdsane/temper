@@ -6,7 +6,35 @@ use std::fmt::Write;
 use temperd_execution::Firing;
 use temperd_execution::engine::Done;
 use temperd_ownership::Activation;
-use temperd_storage::db::TimerRow;
+use temperd_storage::db::{TimerRow, Writer};
+
+/// Reads the rows under `prefix` from an actor's writer. On a node whose disk a landed fault changed, each row is held
+/// to what this process wrote, leaving out any row whose bytes the node's own reads would refuse as disk damage while
+/// keeping every row the process actually wrote (including any uncommitted or rolled-back write that stayed behind).
+fn rows_from_writer(
+    disk_changed: bool,
+    writer: &mut Writer,
+    prefix: &[u8],
+) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    if !disk_changed {
+        return writer.unheld_observer().list(prefix).ok();
+    }
+    writer.take_seen();
+    let listed = writer.unheld_observer().list(prefix).ok();
+    let rows = listed.map(|listed| {
+        listed
+            .into_iter()
+            .filter(|(key, value)| {
+                writer
+                    .observer()
+                    .get(key)
+                    .is_ok_and(|held| held.as_ref() == Some(value))
+            })
+            .collect()
+    });
+    writer.take_seen();
+    rows
+}
 
 impl<A: SimActor> Cluster<A> {
     /// What this work reports when `Step::Report` next runs it. `Execution` keeps no record of a
@@ -64,7 +92,11 @@ impl<A: SimActor> Cluster<A> {
         slot.observe_unheld(|txn| txn.timers()).ok()
     }
     /// The rows under a prefix that this node's database shows now, through its own connection, so an
-    /// open run's writes count. `None` when the database is not here or has been closed.
+    /// open run's writes count. On a node whose disk a fault changed (`Self::disk_changed`) each row
+    /// is held to what the process wrote, as [`Self::rows_of_commit_on_its_way`] does, so a byte a
+    /// disk fault flipped in an already-committed row is not reported as a write left behind by a
+    /// rolled-back run while any genuine leftover write the process made still reads. `None` when the
+    /// database is not here or has been closed.
     #[must_use]
     pub fn rows_now(
         &self,
@@ -77,20 +109,31 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.observe_unheld(|txn| txn.list(prefix)).ok()
+        if slot.is_closed() {
+            return None;
+        }
+        let mut writer = slot.writer().ok()?;
+        rows_from_writer(self.disk_changed(node), &mut writer, prefix)
     }
     /// Every row a commit that has not run yet will leave, read through its own slot, which is where it
-    /// lands even after a fence has closed that slot to anything else.
+    /// lands even after a fence has closed that slot to anything else. On a node whose disk a fault changed
+    /// (`Self::disk_changed`) each row is held to what the process wrote, as the harness's other reads of
+    /// rows there are (`Self::rows_read_back`), and a row whose held read gives back anything else is left out:
+    /// bytes the node's own reads would restore from the bucket are no commit's rows. The rows the process wrote,
+    /// this commit's among them, are still its rows: a fault that changed one older row does not hide what the
+    /// commit made (one app seed 2, trace e4dff852a54699ee: a timer's commit of `commit/4` read as
+    /// none because the fault had changed `commit/0`, so a later restore holding it was called a stray).
     #[must_use]
     pub fn rows_of_commit_on_its_way(
         &self,
         node: u64,
         work: u64,
     ) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
-        match self.nodes.get(&node)?.exec.jobs.get(&work)? {
-            Job::Commit { slot, .. } => slot.writer().ok()?.unheld_observer().list(b"").ok(),
-            _ => None,
-        }
+        let Job::Commit { slot, .. } = self.nodes.get(&node)?.exec.jobs.get(&work)? else {
+            return None;
+        };
+        let mut writer = slot.writer().ok()?;
+        rows_from_writer(self.disk_changed(node), &mut writer, b"")
     }
     /// A digest of every row and timer this node's database shows now, through its own connection,
     /// so an open run's writes count. `None` when the database is not here or has been closed.

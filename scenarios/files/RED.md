@@ -31,7 +31,7 @@ scenario=an_unnamed_upload_skips_import seed=2 commit=28b1ae1368529cf38ed24c5f07
 ## A large file streams past REQUEST_BODY (S-READ-08, task t-v2-blob-upload-streams)
 
 What `temper-v2 dst` printed on the red commit, on warm-pool job v2-blob-upload-streams-1796256610-84068, 2 December 2026:
-a 192 KiB `PUT /$value` upload under `Caps::Small` (`REQUEST_BODY = 64 KiB`, `BLOB_SIZE_CEILING = 2 MiB`) was refused
+a 192 KiB `PUT /$value` upload under `Caps::Small` (`REQUEST_BODY = 64 KiB`, `BLOB_SIZE_CEILING = 2 MiB` at that commit) was refused
 with `400 body_past_its_limit` because `Api::begin` enforced `REQUEST_BODY` on `PUT /$value` uploads.
 
 scenario=a_large_file_streams_past_request_body seed=0 commit=0acbc4920ddaeec18554aad9f08f249fb977b264 assertion=transition 13893: under the faults, the 196608 B upload of sd-0-0 (PUT /apps/64d4b0eb7c3da6f4df2b4ee6c47e43cf/tdata/Doc('sd-0-0')/$value) was answered 400 {"code":"body_past_its_limit","refused_by":{"kind":"limit","resource":"a request's body","unit":"bytes","most":65536,"set_by":{"kind":"attack","words":"a body sent long so that reading it holds a node's memory"}},"would_pass":{"kind":"within_the_limit"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the limit on a request's body, at most 65536 bytes, against a body sent long so that reading it holds a node's memory; the same request within that limit would pass. No decision would change this."}

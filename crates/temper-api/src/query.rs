@@ -32,6 +32,8 @@ pub const CHECK_ONLY: &str = "check_only";
 /// The pair a binding's read names (S-AUTH-02).
 pub const ISSUER: &str = "issuer";
 pub const AUDIENCE: &str = "audience";
+/// Short-lived per-upload CORS origin grant minted by `POST /$value` (S-DOOR-06, S-READ-08).
+pub const ORIGIN_GRANT: &str = "origin_grant";
 
 const WORD_TRUE: &str = "true";
 const WORD_FALSE: &str = "false";
@@ -110,7 +112,7 @@ impl Options {
         }
     }
 
-    fn value(&self, name: &str) -> Option<&str> {
+    pub fn value(&self, name: &str) -> Option<&str> {
         self.given
             .iter()
             .find(|(held, _)| held == name)

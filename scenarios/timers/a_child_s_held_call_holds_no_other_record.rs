@@ -56,7 +56,7 @@ use core::net::{IpAddr, Ipv4Addr};
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_host::modules::artefacts_named;
 use temper_ir::kinds::App;
@@ -616,7 +616,7 @@ fn work((set, of, record): (&str, &str, &OpaqueId), work: Work, path: &str) -> R
     a_move((set, record), (&action, input))
 }
 
-/// The app with each outside effect's request as a door sends one: the payload of its variant, where its record's `Ask`
+/// The app with each outside effect's request as an authorizer sends one: the payload of its variant, where its record's `Ask`
 /// is a sum, as the loader takes a module's input.
 fn as_sent(mut app: App) -> App {
     let asked = app.actions.iter_mut().flat_map(|action| action.follow_ons.iter_mut());
@@ -650,9 +650,7 @@ fn switchboard() -> Result<(App, String, Vec<SeedModule>), String> {
             bytes: named.bytes,
         })
         .collect();
-    let written =
-        generate_marked_part(SWITCHBOARD).map_err(|why| format!("the generator refused switchboard.qnt: {why:?}"))?;
-    let files = [("switchboard.qnt", written.as_str()), ("pager.rs", PAGER_SOURCE)].map(|(path, text)| BundleFile {
+    let files = [("switchboard.qnt", SWITCHBOARD), ("pager.rs", PAGER_SOURCE)].map(|(path, text)| BundleFile {
         path: path.to_owned(),
         text: text.to_owned(),
     });

@@ -44,11 +44,10 @@ const REACHED: [&str; 23] = [
 /// reach. Before, one failed request stopped a node in every one of these seeds. A handoff's write conflicts in too
 /// few seeds for 400 to be sure of one (1 of 400 at main 81fe9de7d2; 0 of 400 with the startup retry): v2's
 /// `checks/63-temperd-storm` soak of 2,000 seeds reaches it (6 of 2,000), and so does execution_storm.rs.
-const NEVER_TAKEN: [&str; 20] = [
+const NEVER_TAKEN: [&str; 19] = [
     "ownership: startup probe failed",
     "ownership: the store refused the startup check for good",
     "ownership: lease read failed at startup",
-    "ownership: handoff write conflicted",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
     "ownership: epoch exhausted",

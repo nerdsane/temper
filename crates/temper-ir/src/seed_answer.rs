@@ -26,7 +26,7 @@ pub fn seed_set() -> Vec<u64> {
 pub const STEADY_SAID: &str = "temper-seeds: steady: ";
 
 /// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
-/// another node taking over, messages between actors arriving late, twice or lost, disk corruption, failed door listings,
+/// another node taking over, messages between actors arriving late, twice or lost, disk corruption, failed intercept listings,
 /// rolling upgrades, and a second version deployed mid-run. A seed set that reached none of one is a run with that fault
 /// off, and says nothing of it, so the step fails.
 pub const FAULTS_TO_REACH: [(&str, &str); 9] = [
@@ -36,7 +36,7 @@ pub const FAULTS_TO_REACH: [(&str, &str); 9] = [
     ("a message arriving twice", "MessageDuplicated"),
     ("a message lost in transit", "MessageLost"),
     ("a node's disk corrupted", "DiskCorrupted"),
-    ("a door's listing failing", "ListingsFail"),
+    ("an intercept's listing failing", "ListingsFail"),
     ("a rolling upgrade", "RollingUpgrade"),
     (
         "nodes adopting a second version deployed mid-run",
@@ -210,9 +210,8 @@ impl SeedAnswer {
     /// Why this answer refuses the bundle with this hash, or `None` if it admits it, when admission asked for seeds
     /// 1 to `ran`: the set's, and any past it (decision 202). It must be of this bundle and of exactly those seeds, in
     /// turn, with each passing, and its runs must have reached each kind of fault listed, and for an app that makes an
-    /// outside call, an outside call failing too; and for an app with modules, a module call run, asked before the
-    /// faults.
-    pub fn refusal(&self, bundle: &str, ran: u64, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
+    /// outside call, an outside call failing too. Runs that called no module refuse nothing (decision 233).
+    pub fn refusal(&self, bundle: &str, ran: u64, calls_out: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
             return Some(SeedStepError::OtherBundle {
                 answered: self.bundle.clone(),
@@ -231,11 +230,6 @@ impl SeedAnswer {
                 trace: run.trace.clone(),
                 why,
             });
-        }
-        // A module app whose seeds ran none of its modules, as one whose modules no node loaded, is refused for that
-        // first, before any fault it then never reached.
-        if has_modules && self.runs.iter().all(|run| run.module_calls == 0) {
-            return Some(SeedStepError::NoModuleCall);
         }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
         let reached = |kind: &str| self.landed.iter().any(|(name, times)| name == kind && *times > 0);

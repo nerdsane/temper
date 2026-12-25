@@ -1,20 +1,20 @@
-//! A rule about the policy (S-VERIFY-10) as solver questions, over what the app's door decides: its own statements and
-//! the built-in ones, as `temper-policy`'s door turns them into Cedar and decides with them. A question is about any one
-//! request the rule's caller and moves or reads cover, and is unsatisfiable only when the door decides as the rule says
+//! A rule about the policy (S-VERIFY-10) as solver questions, over what the app's authorizer decides: its own statements and
+//! the built-in ones, as `temper-policy`'s authorizer turns them into Cedar and decides with them. A question is about any one
+//! request the rule's caller and moves or reads cover, and is unsatisfiable only when the authorizer decides as the rule says
 //! for every such request.
 //!
-//! What a request can be is read as widely as the door could see it, so a proof holds of every real request:
+//! What a request can be is read as widely as the authorizer could see it, so a proof holds of every real request:
 //! - its caller's kind, groups, roles, ownership, agent kind (or none), the roles a capped credential claims, its cause,
-//!   and whether an app caller is the app itself or one an import names, are each free, within what the door's own
-//!   entities allow: one kind, one cause, at most one agent kind, and an agent of no known kind in the door's
+//!   and whether an app caller is the app itself or one an import names, are each free, within what the authorizer's own
+//!   entities allow: one kind, one cause, at most one agent kind, and an agent of no known kind in the authorizer's
 //!   `NoAgentKind`;
 //! - a statement's condition is read exactly where it is made only of truths, the caller's kind or agent kind, the
 //!   move's cause, `not`, `and` and `or`, none of which Cedar can fail on. Any other condition is a free truth that may
-//!   also fail to evaluate, which, as the door decides, refuses the whole request (`Undecided::Evaluation`);
+//!   also fail to evaluate, which, as the authorizer decides, refuses the whole request (`Undecided::Evaluation`);
 //! - an authorizer may know no app as itself (`CedarAuthorizer::new`), so whether it does is free too.
 //!
 //! So a rule that needs some condition to hold, or to stay unevaluated, is not proven, which leaves it as unproven as
-//! before and never proves a false one. What a proof does not cover is the door's limits on one request (its values,
+//! before and never proves a false one. What a proof does not cover is the authorizer's limits on one request (its values,
 //! depth and work): a request past them is refused as an engine error, as no statement says.
 
 use alloc::format;
@@ -78,7 +78,7 @@ const OWN_KEY: &str = "p_own_key";
 const NO_ITSELF: &str = "p_no_itself";
 const ITSELF: &str = "p_itself";
 
-/// What one request asks of the door, as the door names it: one Cedar action.
+/// What one request asks of the authorizer, as the authorizer names it: one Cedar action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
     Move(Name, Name),
@@ -214,12 +214,12 @@ fn cause_of(one: &CedarForm<'_>, other: &CedarForm<'_>) -> Option<String> {
     (*key == CAUSE && matches!(**of, CedarForm::Context)).then(|| cause_word(*cause).to_string())
 }
 
-/// An agent whose kind is unknown is in the door's `NoAgentKind`, and only an agent for a person can be one.
+/// An agent whose kind is unknown is in the authorizer's `NoAgentKind`, and only an agent for a person can be one.
 fn no_known_kind() -> String {
     format!("(and {} (not {HAS_AGENT_KIND}))", kind_word(CallerKind::AgentForPerson))
 }
 
-/// One statement as the door holds it: when its scope holds of the request, whether it holds, and whether it fails.
+/// One statement as the authorizer holds it: when its scope holds of the request, whether it holds, and whether it fails.
 struct Held {
     permits: bool,
     covers: Vec<Asked>,
@@ -272,7 +272,7 @@ fn held(app: &App, at: usize, statement: &Statement, names: &mut Names) -> Held 
     let mut always_fails = false;
     let mut condition = statement.condition.as_ref();
     let scope = match &statement.who {
-        // `policy_of`: the app itself only, and a door that knows no app as itself lets none in by its permit, whose
+        // `policy_of`: the app itself only, and an authorizer that knows no app as itself lets none in by its permit, whose
         // condition is then `false`, and holds its forbid for every app.
         Who::Caller(CallerKind::App) if permits => format!("(and {app_kind} (not {NO_ITSELF}) {ITSELF})"),
         Who::Caller(CallerKind::App) => format!("(and {app_kind} (or {NO_ITSELF} {ITSELF}))"),
@@ -354,7 +354,7 @@ fn allowed(statements: &[Held], asked: &Asked) -> String {
         .filter(|held| !held.permits)
         .map(|held| held.applies.clone())
         .collect();
-    // A read fails whole when a statement over any field the door reads of the record fails (`reach_each_field`).
+    // A read fails whole when a statement over any field the authorizer reads of the record fails (`reach_each_field`).
     let evaluated = |held: &&Held| match asked {
         Asked::Read(record, _) => held
             .covers
@@ -426,7 +426,7 @@ fn arming(app: &App) -> Result<Vec<String>, NoQuestion> {
     Ok(said)
 }
 
-/// The questions that the door decides `decides` for every request from `asker` of each of `what`, under `cause` if
+/// The questions that the authorizer decides `decides` for every request from `asker` of each of `what`, under `cause` if
 /// one is given and under any cause if not: one for the rule, or one for each action or field it names.
 pub fn questions_of_policy(
     app: &App,

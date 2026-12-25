@@ -4,12 +4,11 @@
 //! so a quarter hour between fires costs what a second does.
 
 use core::fmt;
-use std::collections::BTreeMap;
 
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::{POLICY_WORK, STEADY_FIRES, STEPS_ONE_SIMULATION_RUNS};
+use temper_ir::limits::{Count, POLICY_WORK, STEPS_ONE_SIMULATION_RUNS};
 use temper_ir::seed_answer::SteadyAsked as Asked;
 use temper_ir::values::{Name, OpaqueId};
 use temper_kernel::commit::RefusedFor;
@@ -108,11 +107,18 @@ pub fn steady_of<R: EgressReplies>(
         Box::new(CedarAuthorizer::new(app, POLICY_WORK.value())),
         Authority::default(),
     ));
+    // The starts share one simulation request's steps, as its seeds do (S-READ-10), so the check holds admission's CPU
+    // as long as one request does however many starts the explorer gives; every start takes at least its first step.
+    let Count(budget) = STEPS_ONE_SIMULATION_RUNS.value();
+    let per_start = budget
+        .checked_div(u64::try_from(starts.len()).unwrap_or(u64::MAX))
+        .unwrap_or(budget)
+        .max(1);
     for start in starts {
         let Some(this_authorizer) = authorizer.take() else {
             return Ok(());
         };
-        let mut world = World::new(&shared, this_authorizer, STEPS_ONE_SIMULATION_RUNS.value().0, replies());
+        let mut world = World::new(&shared, this_authorizer, per_start, replies());
         let broke = run_from(&mut world, start, &caller);
         authorizer = world.into_policy();
         broke?;
@@ -120,8 +126,8 @@ pub fn steady_of<R: EgressReplies>(
     Ok(())
 }
 
-/// One run: the start's asked moves, then each armed timer fired until it has fired [`STEADY_FIRES`] times, none is
-/// armed, or the run's steps run out; a move a fire led to that the app's own rule refuses ends it.
+/// One run: the start's asked moves, then each armed timer fired until none is armed or the run's steps run out; a move
+/// a fire led to that the app's own rule refuses ends it.
 fn run_from<R: EgressReplies>(
     world: &mut World<'_, R>,
     start: &[Asked],
@@ -136,8 +142,7 @@ fn run_from<R: EgressReplies>(
         );
         asked.push(format!("{} {}", action.as_str(), record_name(set, record)));
     }
-    let most = STEADY_FIRES.value().0;
-    let mut fires: BTreeMap<(Name, OpaqueId, Name), u64> = BTreeMap::new();
+    let mut fires: u64 = 0;
     let mut read = 0;
     loop {
         for event in world.events.get(read..).unwrap_or_default() {
@@ -152,8 +157,7 @@ fn run_from<R: EgressReplies>(
                 continue;
             };
             if *cause == Cause::TimerFire {
-                let fired = fires.entry((set.clone(), id.clone(), action.clone())).or_default();
-                *fired = fired.saturating_add(1);
+                fires = fires.saturating_add(1);
             }
             // A start's own asked move the rule refuses is the rules step's to judge; what the fires led to is this one's.
             if *cause != Cause::Request
@@ -164,21 +168,14 @@ fn run_from<R: EgressReplies>(
                     action: action.clone(),
                     cause: label(*cause),
                     record: record_name(set, id),
-                    fires: fires.values().sum(),
+                    fires,
                     rule: rule.clone(),
                     sentence: sentence.0.trim().to_owned(),
                 });
             }
         }
         read = world.events.len();
-        let due = world
-            .armed()
-            .filter(|&(set, id, action, _)| {
-                let key = (set.clone(), id.clone(), action.clone());
-                fires.get(&key).copied().unwrap_or(0) < most
-            })
-            .map(|(.., due)| due)
-            .min();
+        let due = world.armed().map(|(.., due)| due).min();
         let Some(due) = due else {
             return Ok(());
         };

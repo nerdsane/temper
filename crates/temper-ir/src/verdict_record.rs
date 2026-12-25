@@ -42,7 +42,7 @@ pub const THIS_RELEASE: Versions = Versions {
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
 /// changes can't keep the old key: move `proof_checker` with this.
-pub const PROOF_CHECKER_TABLE: &str = "7c2ba60acd52e35f33315badf2463079e9b8d7a07d781f858fe0cff45a11aee6";
+pub const PROOF_CHECKER_TABLE: &str = "f33762a5aa882d9f7ee9f7c12ad861b27615ecc388556cec0776d38ade5e4e96";
 
 /// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
 /// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
@@ -55,6 +55,9 @@ pub const STORED_RECORDS: &str = "the evolution check against stored records";
 /// How the comparison's line in a verdict's basis, or its refusal, opens, then the version's hash in hex and a colon: for
 /// a person to read. What a node reads of it is the record's own `compared_with`.
 pub const COMPARED_WITH: &str = "the evolution check against stored records: compared with the version of hash ";
+
+/// How the name of every verdict's file in the store ends.
+pub const VERDICT_FILE_ENDING: &str = ".verdict";
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +77,7 @@ impl VerdictKey {
             reviewer,
             calibration,
         } = self.versions;
-        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{calibration}.verdict")
+        format!("{kernel}-{verifier}-{proof_checker}-{reviewer}-{calibration}{VERDICT_FILE_ENDING}")
     }
 }
 
@@ -443,7 +446,7 @@ impl VerdictRecord {
     /// tools, as a verdict on no rule asked no solver), and none of the seed program's lines, which no production
     /// crate reads by name (checks/85-suite-verdicts-are-admissions). A control actor decides the end of an admission
     /// on these alone ([`Self::is_admitting`] under its key, C-15), so this is what its request carries, and the
-    /// request stays within a few kilobytes however large the app or its refusal (one Axia port's whole verdict was 37
+    /// request stays within a few kilobytes however large the app or its refusal (one ported app's whole verdict was 37
     /// MB, past the 4 MB a message may hold, and an evolution step's refusal of many field changes can be as long).
     /// The whole record stays in the admission store, where every node that serves the bundle reads it, and the
     /// caller of the admission is told its whole refusal.

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
@@ -52,6 +52,10 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -123,7 +127,7 @@ fn person() -> Principal {
 
 /// The fixture through the one generator and the one loader, as an author's file is admitted.
 fn loaded(text: &str) -> Result<App, String> {
-    let written = generate_marked_part(text).map_err(|why| format!("the generator refused it: {why:?}"))?;
+    let written = text.to_string();
     let files = [BundleFile {
         path: "space.qnt".to_string(),
         text: written,

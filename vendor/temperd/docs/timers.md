@@ -22,7 +22,7 @@ The one rule most of this code protects: while an actor has a timer, the bucket 
 6. A node loads the actor. At or after the deadline, the library runs the timer when the handler slot is free, with the row chosen by a query in the transaction.
 7. The handler succeeds, and its commit deletes the row. An entry no longer needed goes on that run's ticket and is deleted after the ticket's check passes.
 
-Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min. With no retries left it gives up: the row stays, marked as given up and due now, and the next run of it is the actor's `on_give_up`, whose success deletes it. A failed `on_give_up` waits for the backoff and spends nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns. The exception is an actor whose run failed at its database's size cap, until a commit writes or its node loses the actor. There these three, its timers and a wake's load are one side, which takes turns with messages. After a turn of that side a waiting message goes first, ahead of a retry run or a due timer too. After a message's turn, whatever that side has waiting goes first.
+Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min. With no retries left it gives up: the row stays, marked as given up and due now, and the next run of it is the actor's `on_give_up`, whose success deletes it. A failed `on_give_up` waits for the backoff and spends nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
 
 The scanner holds `wake/scanner.json`, renewed every 20 s and expiring after 60 s. Every node reads it every 20 s, and the first to find it expired wins with a conditional write. Two scanners at once send duplicate wakes, which do no harm.
 
@@ -276,3 +276,9 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules or all sizes.
+
+A loaded deadline stays immediately actionable until its first due notice.
+A timer turn still repeats overdue notices at other wakeups. Reload and
+table updates rearm the notice. The busy-input regression crosses a deadline
+without an idle turn and checks that the next delay becomes positive after
+notification. Scanner election and retry times are unchanged.

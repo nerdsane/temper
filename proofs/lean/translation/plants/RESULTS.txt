@@ -1,9 +1,9 @@
 drop-an-action                         proof breaks at Translation/Moves.lean:86                refuted by Witness.DropAnAction
 drop-first-moves                       proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.DropFirstMoves
-ignores-effects                        proof breaks at Translation/TermsMatchValues.lean:65     refuted by Witness.IgnoresEffects
-effects-in-sequence                    proof breaks at Translation/TermsMatchValues.lean:65     refuted by Witness.EffectsInSequence
-and-becomes-or                         proof breaks at Translation/TermsMatchValues.lean:40     refuted by Witness.AndBecomesOr
-at-most-swapped                        proof breaks at Translation/TermsMatchValues.lean:31     refuted by Witness.AtMostSwapped
+ignores-effects                        proof breaks at Translation/TermsMatchValues.lean:154    refuted by Witness.IgnoresEffects
+effects-in-sequence                    proof breaks at Translation/TermsMatchValues.lean:154    refuted by Witness.EffectsInSequence
+and-becomes-or                         proof breaks at Translation/TermsMatchValues.lean:53     refuted by Witness.AndBecomesOr
+at-most-swapped                        proof breaks at Translation/TermsMatchValues.lean:38     refuted by Witness.AtMostSwapped
 assumes-the-rule-after                 proof breaks at Translation/SingleRecord.lean:26         refuted by Witness.AssumesTheRuleAfter
 helper-never-proved                    proof breaks at Translation/SingleRecord.lean:64         refuted by Witness.HelperNeverProved
 cross-drops-first-moves                proof breaks at Translation/CrossRecord.lean:101         refuted by Witness.CrossDropsFirstMoves
@@ -13,14 +13,14 @@ liveness-drops-give-up                 proof breaks at Translation/Liveness.lean
 liveness-asks-one-path                 proof breaks at Translation/Liveness.lean:484            refuted by Witness.LivenessAsksOnePath
 liveness-reads-every-record-as-one     proof breaks at Translation/Liveness.lean:717            refuted by Witness.LivenessReadsEveryRecordAsOne
 liveness-drops-arming                  proof breaks at Translation/Liveness.lean:395            refuted by Witness.LivenessDropsArming
-step-skips-the-guard                   proof breaks at Translation/TermsMatchValues.lean:156    refuted by Witness.StepSkipsTheGuard
-step-skips-source-statuses             proof breaks at Translation/TermsMatchValues.lean:246    refuted by Witness.StepSkipsSourceStatuses
+step-skips-the-guard                   proof breaks at Translation/TermsMatchValues.lean:374    refuted by Witness.StepSkipsTheGuard
+step-skips-source-statuses             proof breaks at Translation/TermsMatchValues.lean:464    refuted by Witness.StepSkipsSourceStatuses
 step-skips-first-moves                 proof breaks at Translation/StepRule.lean:28             refuted by Witness.StepSkipsFirstMoves
 step-swaps-before-and-after            proof breaks at Translation/StepRule.lean:48             refuted by Witness.StepSwapsBeforeAndAfter
-question-ignores-initial-values        proof breaks at Translation/TermsMatchValues.lean:230    refuted by Witness.QuestionIgnoresInitialValues
+question-ignores-initial-values        proof breaks at Translation/TermsMatchValues.lean:448    refuted by Witness.QuestionIgnoresInitialValues
 valid-means-some-value                 proof breaks at Translation/SingleRecord.lean:16         refuted by Witness.ValidMeansSomeValue
-an-arriving-move-may-stop              proof breaks at Translation/TermsMatchValues.lean:156    refuted by Witness.ArrivalMayStop
-question-ignores-the-request           proof breaks at Translation/TermsMatchValues.lean:129    refuted by Witness.RequestMayStop
+an-arriving-move-may-stop              proof breaks at Translation/TermsMatchValues.lean:374    refuted by Witness.ArrivalMayStop
+question-ignores-the-request           proof breaks at Translation/TermsMatchValues.lean:347    refuted by Witness.RequestMayStop
 rearming-needs-no-question             proof breaks at Translation/Liveness.lean:392            refuted by Witness.RearmingNeedsNoQuestion
 no-move-commits                        the real runs break at Translation/RealRuns.lean:32
 fairness-never-holds                   the real runs break at Translation/Concrete.lean:68

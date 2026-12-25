@@ -38,7 +38,7 @@
 //! route = "dst"
 //!
 //! A held app's work already under way pauses, and goes on once it is served (S-EVOLVE-15's PAUSE): with the pager set
-//! up, its door's deadline 30 s, the run quiet and each node booted again so its life finds the pager, the destination
+//! up, its ingress's deadline 30 s, the run quiet and each node booted again so its life finds the pager, the destination
 //! is set to answer a page's first call 12 s late, well past the hold's answer and inside that deadline, and its second
 //! at once. A person asks the page; once the destination hears its first call, the platform holds the pager, and the
 //! run goes on for a wait bound; then the platform serves it, and the run goes on until the page's run ends. It holds

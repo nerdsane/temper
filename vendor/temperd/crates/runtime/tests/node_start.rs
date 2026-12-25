@@ -204,6 +204,7 @@ impl Node {
                 limit_ms: None,
                 may_wait_for_room: true,
                 known_owner: None,
+                live: false,
             });
             let refused = loop {
                 match self.answers.remove(&id) {
@@ -239,6 +240,7 @@ impl Node {
             body,
             None,
             ANSWER.as_millis() as u64 / 2,
+            false,
         ));
         let deadline = time::monotonic() + ANSWER;
         loop {

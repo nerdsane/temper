@@ -15,7 +15,7 @@ use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
 use crate::scope::{ActorId, AppId, RunningScope};
 use crate::status::{ActorReport, MissesHeard, Placed};
-use crate::{MachineError, NodeRow, OnNode, Row, Txn};
+use crate::{InFiles, MachineError, NodeRow, OnNode, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
 /// delivered by two nodes or twice is one move.
@@ -726,6 +726,10 @@ impl Txn for NothingStored {
     fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
         self.wrote = true;
         Ok(())
+    }
+    /// It holds no row, so it has none to lose.
+    fn in_files(&self) -> Result<InFiles, MachineError> {
+        Ok(InFiles::AT_ONCE)
     }
 }
 

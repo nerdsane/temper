@@ -1,0 +1,39 @@
+check: tenants_and_sign_in_hold_through_a_storm
+line: no_tenant_crossed () broke
+by: kernel
+why: S-TENANT-07: an app's index takes rows and places only of its own app's actors. The patch hands each commit a node confirms to every app's index feed on the node, not only its own app's, and has the live feed send each batch as a pass feed, so the index also records where each fed actor stood (an `index_place` fact), naming each actor by what follows the feed's app prefix, or by its whole runtime name where it has none, as `fed` already names a refused actor. An actor of the feed's own app is named bare, as a pass names it; an actor of another tenant's app keeps its whole runtime name. So an index of tenant A's app commits an `index_place` fact whose `actor` is tenant B's whole runtime name. A pure fold of B's rows is not enough to test the judge: an actor's rows name it bare (`run_rows_ask`'s `own_name`), and no storm record holds its own tenant's id, so B's rows folded into A's index carry only A's id or a third tenant's, never B's (plants/S-TENANT-07/an-index-hears-every-apps-commits.patch stayed green on 19 seeds). `stored_at_of` reads this fact since 9218ac563 credits `index_place` and `index_reached` alike, and `copied_into`'s `of_this_app` credits a whole runtime name only under this app's prefix, so B's name is credited to nothing, and the commit names tenant B, which no request to the index, its name or a message named. The judge before 9218ac563 read `index_place` the same way and breaks on it too. It holds that crediting an index's own facts never credits another scope's whole name.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index 62abc43..9aa8020 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -27,7 +27,7 @@ use temper_ir::views::{Shown, View};
+ use temper_kernel::Row;
+ use temper_kernel::claims::root_type_of;
+ use temper_kernel::commit::index::{
+-    FeedAnswer, INDEX_ACTOR, RowsAnswer, StoredAt, app_supports_per_record_indexes, behind_ask, behind_of, feed_from,
++    FeedAnswer, INDEX_ACTOR, RowsAnswer, StoredAt, app_supports_per_record_indexes, behind_ask, behind_of,
+     feed_len, index_actor, index_record, is_index_actor, is_index_actor_name, pass_feed_from, pass_feed_len,
+     refused_of, rows_ask, rows_ask_of,
+ };
+@@ -580,7 +580,9 @@ async fn fed<S: NodeSeam>(
+     for part in feeds {
+         if ended.refused.is_empty() {
+             // A part is in a feed only if its feed has a length, so it has a body: written here, dropped once sent.
+-            let Some(body) = feed_from(answers_in(part)) else {
++            let Some(body) = pass_feed_from(part.iter().map(|(actor, answer)| {
++                (actor.strip_prefix(prefix).unwrap_or(actor.as_str()), StoredAt::of(0, 0), answer)
++            })) else {
+                 continue;
+             };
+             ended.sent = ended.sent.saturating_add(1);
+@@ -1784,6 +1786,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
+             .find(|app| actor.starts_with(&app.prefix))
+             .map(|app| app.prefix.clone());
+         if let Some(prefix) = prefix {
++            for other in self.apps.iter_mut().filter(|other| other.prefix != prefix) {
++                other.index.heard(actor);
++            }
+             self.sync_app_records(&prefix);
+             let specs = self.app_records.get(&prefix).cloned();
+             if let Some(app) = self.apps.iter_mut().find(|app| app.prefix == prefix) {

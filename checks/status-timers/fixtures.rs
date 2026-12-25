@@ -12,7 +12,7 @@ mod with_authorizer;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::FollowOn;
@@ -23,7 +23,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSource};
 use temper_ir::values::Type;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{Caps, DESTINATION_DEADLINE_CEILING};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
@@ -71,6 +71,10 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -144,13 +148,12 @@ fn time_of(ms: u64) -> Time {
     Time(Int::from_i128(i128::from(ms)))
 }
 
-/// The fixture through the one generator and the one loader, as an author's file is admitted.
+/// The fixture through the one loader, as an author's file is admitted.
 fn loaded(text: &str) -> Result<App, String> {
-    let written = generate_marked_part(text).map_err(|why| format!("the generator refused it: {why:?}"))?;
     let files = [
         BundleFile {
             path: "waits.qnt".to_string(),
-            text: written,
+            text: text.to_string(),
         },
         BundleFile {
             path: "hmac_verify.rs".to_string(),
@@ -221,7 +224,7 @@ impl Actor {
         let folded: BTreeMap<Vec<u8>, Vec<u8>> = through
             .max()
             .and_then(|at| self.log.get(..=at))
-            .and_then(|through| dedup_buckets_of(&self.app, through).ok())
+            .and_then(|through| dedup_buckets_of((&self.app, Caps::Production), through).ok())
             .into_iter()
             .flatten()
             .map(|(bucket, row)| (dedup_bucket_key(bucket), row))

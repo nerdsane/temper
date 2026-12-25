@@ -393,6 +393,15 @@ pub const POINTER_ASK_LASTS: Limit<Milliseconds> = Limit::new(
     Reason::Resource("an ask out is a message held at the actor, and asking again sooner piles them up there"),
 );
 
+/// How long a node gathers, by app, the trims that waited for a stored file before it says them, at the first such trim
+/// after it (t-v2-delete-starts-a-file). The release with the gate is the one moment that shows how many rows the trim
+/// before it was losing; release B removes the line, and this with it.
+pub const TRIMS_SAID_EVERY: Limit<Milliseconds> = Limit::new(
+    "how long a node gathers the trims that waited for a stored file before it says them",
+    Milliseconds(3_600_000),
+    Reason::Resource("a line a trim is 10,000 to 13,000 a day on Rita's node; one an hour an app is a person's read"),
+);
+
 /// How long a node waits after a deploy with converters before it asks each actor of the app to convert, so the
 /// deploy's own answer goes first.
 pub const CONVERSION_PASS_AFTER: Limit<Milliseconds> = Limit::new(
@@ -401,9 +410,10 @@ pub const CONVERSION_PASS_AFTER: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-EVOLVE-03: a record no one moves converts too, after the deploy's answer"),
 );
 
-/// How long a due timer of a held app waits before it looks again whether the app is served (S-EVOLVE-15). Each look
-/// writes the timer's row again and asks its node to read the pointer once, so the first look after the release fires
-/// it.
+/// How long a due timer of a held app waits before it looks again whether the app is served (S-EVOLVE-15), when its
+/// arming keeps nothing the serve's commit could set it again from: one a checkpoint of form 2 or before kept, or one
+/// of log schema 5. Every other waits for the serve's commit, which sets it again with no look. Each look writes the
+/// timer's row again and asks its node to read the pointer once, so the first look after the release fires it.
 pub const HELD_LOOK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait before a held app's due timer looks again whether the app is served",
     Milliseconds(5_000),
@@ -467,12 +477,12 @@ pub const INDEX_INLINE_VALUE_BYTES: Limit<Bytes> = Limit::new(
 );
 
 /// Most out-of-line hydrated rows one page of a list may return before stopping with a continuation cursor
-/// (S-READ-04). Matches `READ_LOADS_AT_ONCE` so one un-selected list page never wakes more record actors than a
-/// node's read-load budget.
+/// (S-READ-04). Each hydrated row is an ask of its record actor, as each actor an index's feed asks is
+/// (`INDEX_FEED_ACTORS`), so one un-selected list page asks no more actors at once than one feed does.
 pub const INDEX_HYDRATE_ACTORS: Limit<Count> = Limit::new(
     "hydrated record actors read for one list answer",
     Count(64),
-    Reason::Resource("matches the node read-load budget of 64 actors at once when hydrating out-of-line fields"),
+    Reason::Resource("each actor asked is one transaction in flight on its holder, and the page is one request"),
 );
 
 /// Most index entries one page walk may inspect when answering a non-selective list or text search (S-READ-04).
@@ -517,18 +527,12 @@ pub const SIMULATION_RUNS_WITHIN: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a run holds one CPU of the node and its caller's connection thread until it ends"),
 );
 
-/// The steps one simulation request's runs take in all, which its `steps` divides among its seeds (S-READ-10).
+/// The steps one simulation request's runs take in all, which its `steps` divides among its seeds (S-READ-10), and the steps
+/// the steady-input check takes in all, divided among its starts.
 pub const STEPS_ONE_SIMULATION_RUNS: Limit<Count> = Limit::new(
     "steps one simulation request's runs take in all",
     Count(100_000),
     Reason::Resource("its runs hold one CPU of the node until they end, and a count, not the clock, stops them alike"),
-);
-
-/// How many times the steady-input check fires each armed timer of one start before admission (t-temper-v2-steady-input-dst).
-pub const STEADY_FIRES: Limit<Count> = Limit::new(
-    "fires of each armed timer on one steady-input start",
-    Count(40),
-    Reason::Resource("each fire is a kernel step and a module run on admission's CPU; the task asked 30 to 50"),
 );
 
 /// How often a node looks whether a program it runs has exited.
@@ -712,23 +716,6 @@ pub const MODULE_TOOL_SAID_CHARACTERS: Limit<Count> = Limit::new(
     "characters of what a module's tools said, in its verdict",
     Count(2_000),
     Reason::Attack("a module whose errors fill a verdict record, which every node reads"),
-);
-
-/// The most times admission runs Verus over one module (S-MODULE-08, decision 197 (a)): each run past the first gives it
-/// at least one more stand-in of core's or alloc's it declared, and a module's calls of theirs are all named by the first
-/// run but those of what the stand-ins themselves take and give.
-pub const MODULE_VERUS_RUNS: Limit<Count> = Limit::new(
-    "runs of Verus over one module, each with more stand-ins of core's and alloc's",
-    Count(8),
-    Reason::Resource("each a whole run of Verus, where the first names every call the source makes of core and alloc"),
-);
-
-/// The most lines of what Verus said that admission reads as one stand-in it declares for an item of core's or alloc's
-/// (S-MODULE-08): its attributes, its signature and its bounds, up to the `;` that ends it.
-pub const STAND_IN_LINES: Limit<Count> = Limit::new(
-    "lines of one stand-in Verus declares for an item of core's or alloc's",
-    Count(32),
-    Reason::Resource("one declaration as Verus prints it: its attributes, its signature and its bounds"),
 );
 
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
@@ -1047,9 +1034,9 @@ pub const REAL_APP_SECOND_STEP_WITHIN: Limit<Milliseconds> = Limit::new(
 
 // B-04's budgets, calibrated once on the reference machine so that an app's stands for under six seconds at a fixture's
 // rates, of which proof's stand for four. `proofs/budget/calibration.txt` holds what they were worked out from, and
-// `checks/82-proof-budget` holds them to it. Raising one needs Sesh's approval, which he gave for those that only limit
-// how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
-// still needs to be fast" (decision 100).
+// `checks/82-proof-budget` holds them to it. Raising one needs approval, given in decision 100 for those that only limit
+// how long the search and the checker run, so long as the checker stays fast. An app's proof totals scale with its rules past their floor here, and a
+// question that proves k rules at once gets k rules' budgets, by approval: calibration 5.
 
 /// What one rule's proofs may cost in cvc5's own resource count.
 pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
@@ -1058,11 +1045,12 @@ pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a budget per rule, so that one hard rule can't starve the rest"),
 );
 
-/// What all of an app's proofs may cost in cvc5's own resource count.
+/// What all of an app's proofs may cost in cvc5's own resource count, at least: an app of more rules than a rule's
+/// share gets a rule's budget for each, as with each per-app total here (`ProofBudget::for_app_of` in admission).
 pub const CVC5_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
     "cvc5 resource units over a whole app",
     Count(450_000),
-    Reason::Spec("B-04: a budget per app, which does not scale with its rules"),
+    Reason::Spec("B-04: a budget per app, which scales with its rules past this (approved, calibration 5)"),
 );
 
 /// What each start of cvc5 is charged, since its start takes time that it does not count.
@@ -1079,7 +1067,7 @@ pub const Z3_UNITS_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a budget per rule, in each named solver's units"),
 );
 
-/// What all of an app's second opinions may cost in Z3's own resource count.
+/// What all of an app's second opinions may cost in Z3's own resource count, at least.
 pub const Z3_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
     "z3 resource units over a whole app",
     Count(500_000),
@@ -1100,7 +1088,7 @@ pub const CHECKER_STEPS_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: proof-checker steps, per rule"),
 );
 
-/// How many commands of proofs the small checker may run for one app.
+/// How many commands of proofs the small checker may run for one app, at least.
 pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
     "proof-checker steps over a whole app",
     Count(75_000),
@@ -1115,7 +1103,7 @@ pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
 );
 
 /// How many seeds past the set admission may run, one at a time, for a bundle whose set passed but did not reach every
-/// kind of fault it must, until its runs reach them (Sesh, decision 202). Each must pass too.
+/// kind of fault it must, until its runs reach them (decision 202). Each must pass too.
 pub const SEEDS_PAST_THE_SET: Limit<Count> = Limit::new(
     "seeds a bundle may run past the set, for a kind of fault the set did not reach",
     Count(8),
@@ -1137,19 +1125,11 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per app"),
 );
 
-/// How many inputs the solver proposes for each action past a rule's search budget: a second search of the rule tries
-/// each proposal in turn, so this many searches at most follow a first that stopped on that budget (S-VERIFY-04).
-pub const PROPOSED_INPUTS_PER_ACTION: Limit<Count> = Limit::new(
-    "inputs the solver proposes for an action past a rule's search budget",
-    Count(8),
-    Reason::Spec("S-VERIFY-04: a second search tries a fixed count of inputs the solver proposes"),
-);
-
 /// Which calibration these budgets are, which a verdict's key names. It holds nothing back, and it is here
 /// since the numbers it names are, and it moves with them.
 pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
-    Count(4),
+    Count(5),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 )
 .fixed("it names a version of the budgets, which is no ceiling a run can cross");
@@ -1169,7 +1149,7 @@ pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(7),
+    Count(8),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 )
 .fixed("it names a version of the proof checker, which is no ceiling a run can cross");
@@ -1181,7 +1161,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// `checks/44-admission-no-modes` holds the whole table's hash to the key.
 pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
     "rows in the rule table of this release's proof checker",
-    Count(154),
+    Count(155),
     Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
 )
 .fixed("it counts the rows the proof checker has, a fact of the release and no ceiling");
@@ -1343,6 +1323,31 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// How many buckets an actor's log keeps the dedup entries or receipts past its checkpoint in, one row each
+/// (`dedup::bucket_of`): at 80,000 keys in the window, about 80 to a row, so a lookup reads one row of a few KiB and
+/// never the whole index. On 4 December a record with 82,933 dedup entries made a 12.35 MB checkpoint that every move
+/// decoded, 674 ms each. A row past 1,002 bytes takes an overflow page of its own besides its table page's part, so the
+/// rows cost up to about a page each beyond their bytes: 4 MiB at production's count, a 64th of `ACTOR_DATABASE`. The
+/// small-cap profile divides the count with the database, so that stays a 64th. At production's count, a small-cap
+/// platform log taking a write every five minutes met its cap of 1,024 pages holding 1.53 MB of rows, nearly all of
+/// them its 1,024 bucket rows (`checks/49-fact-log-at-its-cap`, 23 Dec).
+pub const DEDUP_BUCKETS: Limit<Count> = Limit::new(
+    "the dedup buckets an actor's log keeps its entries past its checkpoint in",
+    Count(1024),
+    Reason::Resource("a lookup reads one bucket's row, of a few KiB at 80,000 keys in the window"),
+);
+
+/// The parts of its database's cap an actor's size is told in (t-v2-storage-size-warning): its node writes a line of
+/// its pages at its start if it holds one part already, and again each time its pages first pass the next, so an
+/// operator sees a log grow toward its cap in 16 lines, a 16th of production's `ACTOR_DATABASE` (16 MiB) apart, before a
+/// write fails at it (a tenant's log stood at 4,103 of its 65,536 pages on 23 Dec, and nothing said so).
+pub const SIZE_TOLD_IN_PARTS: Limit<Count> = Limit::new(
+    "the parts of its database's cap an actor's size is told in",
+    Count(16),
+    Reason::Resource("a line at each 16th of an actor's database names a log growing well before its cap"),
+)
+.fixed("its parts are of the cap, which the profile already divides");
+
 /// The most moves one page of a record's history holds, however many its caller asks for.
 pub const HISTORY_PAGE: Limit<Count> = Limit::new(
     "the moves one page of a record's history holds",
@@ -1413,46 +1418,16 @@ const _: [(); 1] = [(); if ROWS_PART.value().0.saturating_mul(2) == ASK_BODY.val
     0
 }];
 
-/// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
+/// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04), and one
+/// batch of an index's pass, its asks again too. An actor a pass asks is often one no node holds, so each ask may load
+/// it from the store; a request at the node's edge loads its actor before any of them (`Message::live`), so a pass's
+/// batch never holds a user's read or write behind its loads (one app, 10 December: before that, a pass's batch of
+/// 64 cold loads held the lane for minutes, and single reads behind it timed out as 503s).
 pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
-    "actors one feed of an index asks and hands at once",
+    "actors one feed of an index, or one batch of its pass, asks and hands at once",
     Count(64),
     Reason::Resource("each actor asked is one transaction in flight on its holder, and the feed is one request"),
 );
-
-/// How many actors one batch of an index's pass asks for their rows at once, its asks again too (S-READ-04). An actor a
-/// pass asks is often one no node holds, so each ask may load it from the store, and a node loads on the runtime's four
-/// restore threads in the order asked, its traffic's loads among them: at two, a pass holds at most half of them, and a
-/// user's read or write always finds one free (a production app, 10 December: a pass's batch of 64 cold loads held the
-/// lane for minutes, and single reads behind it timed out as 503s). The live feed asks actors its commits just woke,
-/// already loaded, and keeps `INDEX_FEED_ACTORS`.
-pub const INDEX_PASS_ACTORS: Limit<Count> = Limit::new(
-    "actors one batch of an index's pass asks at once",
-    Count(2),
-    Reason::Resource("half the runtime's four restore threads, so a node's traffic always has the other half"),
-)
-.fixed("it is half the runtime's restore threads, which the small-cap profile does not scale");
-
-/// How many actors a node holds loaded at once only to answer its own reads of them: a look at an app's older life and
-/// an index's pass. An actor loaded for such a read is let go once the read is answered, and the rest of the node's
-/// loaded room is its traffic's (a production node, 30 November: such loads held about 1,900 actors a minute for the idle period).
-pub const READ_LOADS_AT_ONCE: Limit<Count> = Limit::new(
-    "actors a node holds loaded only for its own reads",
-    Count(64),
-    Reason::Resource("one index batch in flight, under 1% of the 10,000 loaded cap"),
-);
-
-const _: [(); 1] = [(); if READ_LOADS_AT_ONCE.value().0 == INDEX_FEED_ACTORS.value().0 {
-    1
-} else {
-    0
-}];
-
-const _: [(); 1] = [(); if INDEX_HYDRATE_ACTORS.value().0 == READ_LOADS_AT_ONCE.value().0 {
-    1
-} else {
-    0
-}];
 
 /// How long after a node's holding of an app's index begins its first pass over the app's actors for the index begins
 /// (S-READ-04): a holding that begins with a node's start reads the store for what it serves, and a pass's listing of the
@@ -1506,7 +1481,7 @@ pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
 /// How many commits an actor's log holds after its latest checkpoint before the next is due, whatever their entries and
 /// bytes (S-LOG-10, `checkpoint_due`). Every move folds the commits after the latest checkpoint (`LogSoFar::read`), so
 /// their number is what a move costs beyond the checkpoint itself. Bounded by ratios alone, a large checkpoint let the
-/// log run to ten times it: on 4 December a MemberActivityDay record's 3.1 MB checkpoint was followed by 30,633
+/// log run to ten times it: on 4 December a record's 3.1 MB checkpoint was followed by 30,633
 /// commits, each move folded them all, its moves fell behind one call a second, and every ask of it answered 503.
 pub const CHECKPOINT_AFTER_COMMITS: Limit<Count> = Limit::new(
     "commits an actor's log holds after its latest checkpoint before its next is due",
@@ -1714,12 +1689,13 @@ pub const fn is_a_whole_commit_id(length: u64) -> bool {
 }
 
 /// The largest file a blob field's declared `BlobSizeLimit` may allow, and the default ceiling when a blob field
-/// declares no tighter budget (S-READ-08, C-04). Matches `CHECKPOINT_ROOM` (128 MiB): fits well within S3/R2's
-/// single-PUT object limit, transfers within `BLOB_UPLOAD_WITHIN`, and bounds one node's local spool disk.
+/// declares no tighter budget (S-READ-08, C-04). A node puts a file on the store in one PUT, and an object store takes
+/// one object of at most this in a single PUT: S3 says 5 GB, read here as decimal, the smaller reading, and R2 says
+/// 5 GiB less 5 MiB (5,363,466,240 bytes). Uploads and reads both stream, so no node's memory sets this.
 pub const BLOB_SIZE_CEILING: Limit<Bytes> = Limit::new(
     "maximum size of one stored blob",
-    Bytes(134_217_728),
-    Reason::Resource("fits one object-store PUT, transfers within deadline, and bounds local spool disk"),
+    Bytes(5_000_000_000),
+    Reason::Resource("an object store takes at most 5 GB in one PUT (S3 5 GB, R2 5 GiB less 5 MiB)"),
 );
 
 const _: [(); 1] = [(); if BLOB_SIZE_CEILING.value().0 > REQUEST_BODY.value().0 {
@@ -1727,21 +1703,6 @@ const _: [(); 1] = [(); if BLOB_SIZE_CEILING.value().0 > REQUEST_BODY.value().0 
 } else {
     0
 }];
-
-/// The largest HTTP reply a node's object-store client reads for a blob file GET (S-READ-08): `BLOB_SIZE_CEILING`
-/// plus `REQUEST_HEAD` for the store's HTTP response headers.
-pub const FILE_READ_REPLY: Limit<Bytes> = Limit::new(
-    "HTTP response payload carrying a read-back object",
-    Bytes(134_283_264),
-    Reason::Resource("holds one file at BLOB_SIZE_CEILING plus its object-store HTTP response headers"),
-);
-
-const _: [(); 1] =
-    [(); if FILE_READ_REPLY.value().0 == BLOB_SIZE_CEILING.value().0.saturating_add(REQUEST_HEAD.value().0) {
-        1
-    } else {
-        0
-    }];
 
 /// Maximum byte window served in one open-ended `Range: bytes=start-` `206 Partial Content` reply on `GET /$value`
 /// (S-READ-08, RFC 9110 section 14.2): bounds per-request RAM and object-store bandwidth when browsers probe large
@@ -1768,10 +1729,38 @@ pub const UPLOAD_STREAM_CHUNK: Limit<Bytes> = Limit::new(
 )
 .fixed("it is one streaming buffer size, not a ceiling a caller crosses");
 
-/// The longest a listener lets one streamed file upload run from head to EOF (S-DOOR-06, S-READ-08); each read step
-/// still waits at most `REQUEST_READ_WITHIN` for progress.
-pub const BLOB_UPLOAD_WITHIN: Limit<Milliseconds> = Limit::new(
-    "the whole time a listener gives one streamed file upload",
+/// The fewest bytes a streamed file upload must deliver in each `REQUEST_READ_WITHIN` it runs (S-DOOR-06, S-READ-08):
+/// a progress rule, not a deadline, so an upload over a slow link takes as long as its size needs. It stops a sender
+/// that trickles a few bytes inside each read's wait to hold a listener connection for good, which a wait on each
+/// read alone lets through. One streaming buffer each 30 s is about 17 kbit/s, under the slowest mobile data link
+/// still carrying uploads, so a working link never falls under it and a trickler must send a whole buffer a window.
+pub const UPLOAD_LEAST_PROGRESS: Limit<Bytes> = Limit::new(
+    "the fewest bytes a streamed upload delivers each read window",
+    Bytes(65_536),
+    Reason::Attack("an upload that trickles a few bytes each read window to hold a listener connection for good"),
+)
+.fixed("it is a floor on progress, not a ceiling a caller crosses");
+
+/// Default lifetime of a single-file upload grant minted by `POST /$value` (S-READ-08): five minutes to begin the
+/// `PUT /$value` request (once accepted at the head, streaming is governed by `UPLOAD_LEAST_PROGRESS`).
+pub const UPLOAD_GRANT_DEFAULT_WINDOW: Limit<Milliseconds> = Limit::new(
+    "default window to start an upload without asking a custom expiry",
     Milliseconds(300_000),
-    Reason::Attack("a slow upload sent a chunk every few seconds to hold a listener connection for good"),
+    Reason::Spec("S-READ-08: an upload credential is scoped to one id with a short expiry before the PUT begins"),
+);
+
+/// Maximum lifetime a caller may ask for a single-file upload grant minted by `POST /$value` (S-READ-08): fifteen
+/// minutes bounds exposure if a single-file upload URL or credential is leaked to a browser or external uploader.
+pub const UPLOAD_GRANT_EXPIRY_LIMIT: Limit<Milliseconds> = Limit::new(
+    "longest caller-requested lifetime of a single-file upload credential",
+    Milliseconds(900_000),
+    Reason::Attack("a leaked single-file upload bearer credential handed to a browser must expire promptly"),
+);
+
+/// How long a browser may cache an `OPTIONS /$value` CORS preflight reply (`Access-Control-Max-Age`, S-DOOR-06): ten
+/// minutes matches common browser preflight caps while bounding stale preflight exposure after an origin change.
+pub const UPLOAD_PREFLIGHT_CACHE: Limit<Milliseconds> = Limit::new(
+    "cache lifetime of an upload CORS preflight reply",
+    Milliseconds(600_000),
+    Reason::Spec("S-DOOR-06: bounds how long a browser caches an upload CORS preflight response"),
 );

@@ -10,7 +10,7 @@
 //! - **A timer of its status.** A timer that waits while its record is in one status, alone among the type's timers on
 //!   that status, is armed exactly where a move on the record enters the status and cancelled exactly where one leaves
 //!   it (`status_plans`), and a move that keeps the record in the status leaves its arming be. Its fire is let through
-//!   whenever the record is in the status: every condition of its move holds, and the door permits it to any caller
+//!   whenever the record is in the status: every condition of its move holds, and the authorizer permits it to any caller
 //!   with no capped credential that some permit of a move could name by its kind, as the caller who armed it is, under a
 //!   timer's cause. It always leaves the status. Once let through it commits: it writes only fields of its own record no
 //!   unique key holds, asks for nothing after its commit, takes no input and reads only what never stops a step, the
@@ -23,9 +23,9 @@
 //! So a record at a stage short of `leads_to` stays in one status with its timer armed until a move takes it higher,
 //! and if no other move does, the timer comes due and its fire does, by the kernel's fact that a due timer fires or its
 //! give-up is journaled (`DueTimerFiresOrGiveUpIsJournaled`). With finitely many stages, `leads_to` holds. What this
-//! leaves to that fact and to the door, and so to the receipt: a give-up, which spends the arming and moves nothing; a
+//! leaves to that fact and to the authorizer, and so to the receipt: a give-up, which spends the arming and moves nothing; a
 //! held app, whose timers wait; a timer added by an evolution, which arms no record already in its status; and the
-//! door's and the step's limits on one request's values and work, past which a fire is refused. A rule whose progress
+//! authorizer's and the step's limits on one request's values and work, past which a fire is refused. A rule whose progress
 //! hangs on anything else (a caller acting, a status two timers wait in, a fire that can be refused or stay) asks a
 //! question that can be satisfied, and stays unproven.
 
@@ -50,7 +50,7 @@ use super::super::truth_text::{all_of, any_of, as_texts, not_text};
 use super::{Asking, NoQuestion, OneMove, Reading, RuleObligation, Texts, breaking, kind_of, moves_of, question};
 
 /// What each record liveness rule asks of the chain of stages its record's status timers carry it along: the questions
-/// of the facts that would break it, then the door's question of each timer's fire.
+/// of the facts that would break it, then the authorizer's question of each timer's fire.
 pub fn progress_obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
     let depth = DepthLeft::whole(RECURSION);
     let mut side = OnSortedTerms::new(app);
@@ -195,11 +195,11 @@ fn drivers_of<'m, 'a>(
 /// (`timer_changes`).
 const LONGEST_WAIT: i128 = 0x7fff_ffff_ffff_ffff;
 
-/// Does a move of this action, once its conditions hold and the door lets it through, commit? The step and the commit
+/// Does a move of this action, once its conditions hold and the authorizer lets it through, commit? The step and the commit
 /// refuse a move for more than its conditions, and only what the solver's terms say of a fire is asked: so a fire that
 /// drives a chain writes only fields of its own record that no unique key of the type holds (no claim, child or make),
 /// asks for nothing after its commit, takes no input (a fire carries none, and a key the server fills, such as stored
-/// bytes, is missing from it), and reads only what never stops a step (no other table, which the door must also let it
+/// bytes, is missing from it), and reads only what never stops a step (no other table, which the authorizer must also let it
 /// read, and no division, list item, map entry, time or text the terms leave unsaid); and each status timer of its
 /// type waits a constant count of milliseconds, so arming the one whose status it enters gives a time.
 fn commits_once_let_through(app: &App, chain: &Chain<'_>, action: &Action) -> bool {
@@ -377,6 +377,8 @@ fn carried_on<'a>(
     }
     let mut broken = Vec::new();
     let mut moves_on: Vec<Vec<String>> = alloc::vec![Vec::new(); short];
+    // What only names a text is assumed, never asked: a name is anything until its condition says what it is.
+    let mut namings = Vec::new();
     for driver in drivers {
         let fire = driver.fire;
         reading.side.reading_of(fire.action, fire.own);
@@ -389,10 +391,16 @@ fn carried_on<'a>(
         let after = said_of(reading, chain, &fire.moved.next, &row_after, &id, depth)?;
         let was_in = was.statuses.get(driver.at).ok_or(NoQuestion::ReadsWhatHasNoForm)?;
         let is_in = after.statuses.get(driver.at).ok_or(NoQuestion::ReadsWhatHasNoForm)?;
+        let (named, asked): (Vec<String>, Vec<String>) = fire
+            .conditions
+            .iter()
+            .cloned()
+            .partition(|condition| reading.side.only_names(condition));
         let mut assumed = fired.clone();
         assumed.push(was_in.clone());
+        assumed.extend(named.iter().cloned());
         // Its fire is let through wherever the record is in its status, and leaves it.
-        broken.extend(breaking::<OnSortedTerms<'_>>(&[], &assumed, &fire.conditions));
+        broken.extend(breaking::<OnSortedTerms<'_>>(&[], &assumed, &asked));
         broken.extend(breaking::<OnSortedTerms<'_>>(
             &fire.conditions,
             &assumed,
@@ -400,15 +408,17 @@ fn carried_on<'a>(
         ));
         for (at, moved_on) in moves_on.iter_mut().enumerate() {
             let mut parts = alloc::vec![was_in.clone()];
-            parts.extend(fire.conditions.iter().cloned());
+            parts.extend(asked.iter().cloned());
             parts.push(higher(&after.stages, at));
             moved_on.push(all_of(&as_texts(&parts)));
         }
+        namings.extend(named);
     }
     // At each stage short of `leads_to`, the record is in the status of a timer whose fire takes it higher.
     for (at, moved_on) in moves_on.iter().enumerate() {
         let mut assumed = fired.clone();
         assumed.push(at_stage(&was.stages, at)?);
+        assumed.extend(namings.iter().cloned());
         broken.extend(breaking::<OnSortedTerms<'_>>(
             &[],
             &assumed,

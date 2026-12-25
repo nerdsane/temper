@@ -51,17 +51,19 @@ mod checkpoint;
 pub(crate) use checkpoint::CheckpointForm;
 use checkpoint::Inline;
 pub use checkpoint::{
-    WRITES_CHECKPOINTS, WRITES_DEDUP_BUCKETS, checkpoint_again, checkpoint_of, checkpoint_position,
-    dedup_bucket_entries, dedup_bucket_row, dedup_buckets_after, dedup_buckets_of,
+    checkpoint_again, checkpoint_of, checkpoint_position, dedup_bucket_entries, dedup_bucket_row, dedup_buckets_after,
+    dedup_buckets_of,
 };
 mod delivery;
 pub(crate) use delivery::GrantCopy;
 pub mod index;
+mod trim;
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::marker::PhantomData;
@@ -99,7 +101,7 @@ use crate::claims::{
     claim_id, gives_up, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{
-    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
+    DedupEntry, Mark, bucket_of, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
 };
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
@@ -256,14 +258,14 @@ pub struct MoveRequest {
     pub stored_bytes: Option<Blob>,
     /// The roles its caller, an agent acting for a person, was hired for, from its credential (S-AUTH-08): the move is
     /// permitted only by a statement naming one of them that its person holds. It goes on no follow-on, fire or
-    /// delivery, so the cap is checked at the door only. None is no cap.
+    /// delivery, so the cap is checked at the authorizer only. None is no cap.
     pub only_roles: Option<Vec<Name>>,
     /// Whether its cause may change an app itself (S-AUTH-02): a request's, as its credential verified; a follow-on's,
     /// its commit's.
     pub standing: CauseStanding,
-    /// The input as it was asked, when a person named by subject in it is in no `User` input of the bundle the door
-    /// read: each such `{"subject": ...}` stands as the id the door turns that person into, as a `User` input's does.
-    /// A repeat is matched by it (S-COMMIT-03), so a retry whose subject the door turns otherwise, as across a deploy
+    /// The input as it was asked, when a person named by subject in it is in no `User` input of the bundle the authorizer
+    /// read: each such `{"subject": ...}` stands as the id the authorizer turns that person into, as a `User` input's does.
+    /// A repeat is matched by it (S-COMMIT-03), so a retry whose subject the authorizer turns otherwise, as across a deploy
     /// that retypes the input, is the same write. No caller gives it.
     pub asked: Option<Vec<(String, Value)>>,
 }
@@ -790,7 +792,7 @@ impl From<Refusal> for RefusedFor {
 
 /*@
 /// Whether a caller refused for this hears how far its log has come: not when the policy stopped it or couldn't
-/// decide, since that says nothing but what the policy says (Sesh, decision 99).
+/// decide, since that says nothing but what the policy says (decision 99).
 pub open spec fn says_how_far(reason: RefusedFor) -> bool {
     !(reason is PolicyRefused || reason is EngineError)
 }
@@ -798,7 +800,7 @@ pub open spec fn says_how_far(reason: RefusedFor) -> bool {
 
 impl RefusedFor {
     /// Does a caller refused for this hear how far its log has come? Not when the policy stopped it or couldn't decide:
-    /// that says nothing but what the policy says (Sesh, decision 99).
+    /// that says nothing but what the policy says (decision 99).
     pub(crate) const fn says_how_far_its_log_is(&self) -> bool /*@ named says @*/
     /*@ ensures says == says_how_far(*self), @*/ {
         !matches!(self, Self::PolicyRefused | Self::EngineError { .. })
@@ -1660,8 +1662,11 @@ struct LogSoFar {
     /// keep their own (S-WORK-01). An arming a row of log schema 5 left names no record, and keeps that version's
     /// meaning of one per name until it fires, gives up or a cancel of its timer ends it.
     timers: BTreeMap<(Option<(Name, OpaqueId)>, Name), ArmedTimer>,
-    /// The dedup index: each key's last commit (S-COMMIT-03).
-    seen: BTreeMap<CommitKey, DedupEntry>,
+    /// The dedup index: each key's last commit (S-COMMIT-03). Shared by the fold a machine holds and each copy it hands a
+    /// run (`HeldFold::handed_out`), which only looks keys up in it, so handing one out copies none of it: on a production node on
+    /// 11 December copying and dropping it on every run was about 5% of a node's samples. A fold adds to it in place,
+    /// copying it first only while a run's copy still shares it.
+    seen: Arc<BTreeMap<CommitKey, DedupEntry>>,
     /// The chain head at each dedup entry's commit, as the checkpoint this fold started from kept it (S-LOG-07).
     heads: BTreeMap<u64, Vec<u8>>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1695,7 +1700,7 @@ struct LogSoFar {
 }
 
 /// The fold of a record actor's log as of its end, which its machine keeps between runs so a move or a read folds only
-/// what was appended since, not the checkpoint and every commit after it again: on 6 December World("platform") on
+/// what was appended since, not the checkpoint and every commit after it again: on 6 December a platform actor on
 /// a production node decoded a 14.3 MB checkpoint and 59 MB of commits on each fold, at least twice a move, and its moves took
 /// 3-16 s. It is the log's end only while the row before `next_position` is still the one whose chain head it names and
 /// no row follows: a run whose transaction did not commit, or a log changed by anything else, fails that and is folded
@@ -1706,12 +1711,19 @@ struct HeldFold {
     head: Option<Vec<u8>>,
 }
 
+/// What a single read can use in this transaction.
+enum ReadSource<'a> {
+    InvalidId(Option<u64>),
+    Held(&'a ReadRequest, &'a HeldFold),
+    Tail(&'a ReadRequest, &'a [CommitRecord]),
+}
+
 impl HeldFold {
-    /// This fold, if it is still the end of the log this transaction sees.
-    fn still_the_end(self, txn: &mut impl Txn) -> Result<Option<Self>, MachineError> {
+    /// Whether this fold is still the end of the log this transaction sees.
+    fn still_the_end(&self, txn: &mut impl Txn) -> Result<bool, MachineError> {
         let next = self.log.next_position;
         let head = Self::head_before(next, txn)?;
-        Ok((head == self.head && commit_row_at(next, txn)?.is_none()).then_some(self))
+        Ok(head == self.head && commit_row_at(next, txn)?.is_none())
     }
 
     /// The chain head of the commit before this position, none before a log's first.
@@ -1741,7 +1753,34 @@ impl HeldFold {
 /// Where a machine holds its fold between runs. A run takes it out and puts it back, so a run that reads the log behind
 /// a shared reference (a read, a snapshot) keeps it too; nothing else holds it meanwhile, since a machine runs one
 /// handler at a time.
-struct FoldSlot(core::cell::Cell<Option<HeldFold>>);
+struct FoldSlot(core::cell::Cell<Option<Fold>>);
+
+/// Only a complete fold can decide a move, prove absence or become a checkpoint. After a restart a read may
+/// have folded just the suffix that wrote its record. That suffix can answer other reads of records it wrote.
+enum Fold {
+    Whole(HeldFold),
+    Suffix(HeldFold),
+}
+
+impl Fold {
+    fn whole(self) -> Option<HeldFold> {
+        match self {
+            Self::Whole(held) => Some(held),
+            Self::Suffix(_) => None,
+        }
+    }
+
+    fn for_read(&self, request: &ReadRequest) -> Option<&HeldFold> {
+        match self {
+            Self::Whole(held) => Some(held),
+            Self::Suffix(held) => held
+                .log
+                .wrote
+                .contains_key(&(request.record.clone(), request.id.clone()))
+                .then_some(held),
+        }
+    }
+}
 
 impl core::fmt::Debug for FoldSlot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1757,6 +1796,44 @@ struct ArmedTimer {
     armed_at: u64,
     /// The key that commit stored for this fire.
     key: CommitKey,
+    /// What its fire is made of, as that commit kept it, so the serve of its held app sets its row again from the fold
+    /// alone, with no read of a commit a checkpoint may have taken out (S-EVOLVE-15). None for an arming of log schema
+    /// 5, which named no record, and for one a checkpoint of form 2 or before kept, which a held app looks at again.
+    fire: Option<ArmedFire>,
+}
+
+/// An arming's input and who its commit's move was made as, which its fire is made of (`fire_of`).
+#[derive(Clone)]
+struct ArmedFire {
+    input: BTreeMap<Name, Value>,
+    made_as: MadeAs,
+}
+
+/// Who a commit's move was made as, which each timer it arms fires as.
+#[derive(Clone)]
+struct MadeAs {
+    principal: Principal,
+    trace_context: Vec<u8>,
+    standing: CauseStanding,
+}
+
+impl MadeAs {
+    /// As its commit keeps it (`of_commit`), so a fold of the log and the move itself hold one arming the same.
+    fn of(request: &MoveRequest) -> Self {
+        Self {
+            principal: request.principal.clone(),
+            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
+            standing: request.standing,
+        }
+    }
+
+    fn of_commit(commit: &CommitRecord) -> Self {
+        Self {
+            principal: commit.principal.clone(),
+            trace_context: commit.trace_context.clone(),
+            standing: commit.standing,
+        }
+    }
 }
 
 /// One record's active outside-work slot (S-WORK-07): either a module call or an outside effect, whichever came first in
@@ -1866,7 +1943,9 @@ impl LogSoFar {
         let changes = timer_changes(&commit.follow_ons)
             .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
         self.spend_arming(commit.fired.as_ref().zip(commit.caused_by));
-        let armed = (commit.position, commit.moved.as_ref());
+        let arms = changes.iter().any(|change| matches!(change, TimerChange::Set { .. }));
+        let made_as = arms.then(|| MadeAs::of_commit(commit));
+        let armed = (commit.position, commit.moved.as_ref(), made_as.as_ref());
         self.follow_timers(&changes, &commit.follow_ons, armed, &commit.follow_on_keys)?;
         let copies = matches!(commit.cause, CommitCause::Kernel(KernelCause::Index { .. }));
         for written in &commit.written {
@@ -1891,7 +1970,7 @@ impl LogSoFar {
                 .insert((record.clone(), id.clone()), (commit.bundle.clone(), named));
             self.wrote.insert((record, id), commit.position);
         }
-        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
+        Arc::make_mut(&mut self.seen).insert(commit.key.clone(), DedupEntry::of(commit)?);
         let time = seam_ms(&commit.commit_time).unwrap_or(0);
         let ended_effects = self.effects.fold(commit, time);
         let ended_calls = self.calls.fold(commit, time);
@@ -2035,12 +2114,12 @@ impl LogSoFar {
     /// step. An arming replaces only that record's arming of its timer. A cancel ends that record's. Either ends the
     /// arming of its timer a row of log schema 5 left, whose meaning is one per name, as a later arming or cancel of
     /// that name did under schema 5; comes back with the timers of each of those it ended, whose seam rows are named by
-    /// the timer alone.
+    /// the timer alone. A record's arming keeps what its fire is made of, from who the commit's move was made as.
     fn follow_timers(
         &mut self,
         changes: &[TimerChange<'_>],
         follow_ons: &[Planned<Value>],
-        (armed_at, record): (u64, Option<&(Name, OpaqueId)>),
+        (armed_at, record, made_as): (u64, Option<&(Name, OpaqueId)>, Option<&MadeAs>),
         keys: &[CommitKey],
     ) -> Result<Vec<Name>, MachineError> {
         let mut unnamed_ended = Vec::new();
@@ -2050,7 +2129,7 @@ impl LogSoFar {
             .filter(|(_, one)| matches!(one, Planned::ArmTimer { .. } | Planned::CancelTimer { .. }));
         for (change, (step, _)) in changes.iter().zip(steps) {
             match change {
-                TimerChange::Set { timer, due, .. } => {
+                TimerChange::Set { timer, due, input, .. } => {
                     let Some(key) = keys.get(step).cloned() else {
                         return Err(MachineError(format!(
                             "the commit at {armed_at} arms a timer with no key"
@@ -2061,8 +2140,17 @@ impl LogSoFar {
                     if record.is_some() && self.timers.remove(&(None, (*timer).clone())).is_some() {
                         unnamed_ended.push((*timer).clone());
                     }
-                    self.timers
-                        .insert((record.cloned(), (*timer).clone()), ArmedTimer { due, armed_at, key });
+                    let fire = record.and(made_as).map(|made_as| ArmedFire {
+                        input: (*input).clone(),
+                        made_as: made_as.clone(),
+                    });
+                    let armed = ArmedTimer {
+                        due,
+                        armed_at,
+                        key,
+                        fire,
+                    };
+                    self.timers.insert((record.cloned(), (*timer).clone()), armed);
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(&(record.cloned(), (*timer).clone()));
@@ -2078,10 +2166,16 @@ impl LogSoFar {
     /// The entry of this key that still answers a move at this time, if one does: the fold's, from the commits since its
     /// checkpoint or the entries a checkpoint kept, else its dedup bucket's row's, so a move reads one row and never
     /// the whole index.
-    fn answering(&self, key: &CommitKey, now: &Time, txn: &mut impl Txn) -> Result<Option<DedupEntry>, MachineError> {
+    fn answering(
+        &self,
+        key: &CommitKey,
+        now: &Time,
+        caps: Caps,
+        txn: &mut impl Txn,
+    ) -> Result<Option<DedupEntry>, MachineError> {
         let entry = match self.seen.get(key) {
             Some(entry) => Some(entry.clone()),
-            None => checkpoint::bucket_entry(key, txn)?.map(|(entry, _)| entry),
+            None => checkpoint::bucket_entry(key, caps, txn)?.map(|(entry, _)| entry),
         };
         let Some(entry) = entry else {
             return Ok(None);
@@ -2126,15 +2220,45 @@ impl LogSoFar {
             record: record.clone(),
             id: id.clone(),
             position: self.last_position()?,
-            fields: self.records.record(record, id)?.clone(),
+            fields: self.records.record(record, id)?,
         })
     }
 
     /// Every record of this type at the last position, but the one this names.
     fn others_of_type(&self, table: &Name, own_type: &Name, own: &OpaqueId) -> Vec<StoredRecord> {
-        let ids = self.records.ids_of(table);
-        let others = ids.filter(|id| table != own_type || *id != own);
-        others.filter_map(|id| self.stored(table, id)).collect()
+        let others = self.records.records_of(table, |id| table != own_type || id != own);
+        self.stored_each(table, others)
+    }
+
+    /// Every record of this type whose last commit is after `since`, or every one when it names no position, each read
+    /// only once chosen. A record whose last commit the fold does not know is among them: no answer leaves out a record
+    /// it cannot place.
+    fn of_type_since(&self, table: &Name, since: Option<u64>) -> Vec<StoredRecord> {
+        let changed = |id: &OpaqueId| {
+            since.is_none_or(|since| {
+                let key = (table.clone(), id.clone());
+                self.wrote.get(&key).is_none_or(|at| *at > since)
+            })
+        };
+        self.stored_each(table, self.records.records_of(table, changed))
+    }
+
+    /// These records of this type, each as [`Self::stored`] gives it.
+    fn stored_each<'a>(
+        &self,
+        table: &Name,
+        records: impl Iterator<Item = (&'a OpaqueId, BTreeMap<Name, Value>)>,
+    ) -> Vec<StoredRecord> {
+        let Some(position) = self.last_position() else {
+            return Vec::new();
+        };
+        let each = records.map(|(id, fields)| StoredRecord {
+            record: table.clone(),
+            id: id.clone(),
+            position,
+            fields,
+        });
+        each.collect()
     }
 }
 
@@ -2320,11 +2444,38 @@ pub fn fire_key(armed_at: u64, timer: &Name) -> String {
 /// The seam's row of this timer as this request's record arms it: the timer, then the authorizer's name of the record, so
 /// siblings in one actor each have a row of their own (S-WORK-01). A timer's name holds no `/` (`Name::parse`).
 fn seam_row(timer: &Name, request: &MoveRequest) -> String {
-    format!(
-        "{}/{}",
-        timer.as_str(),
-        actor_name(&request.set, request.record.as_str())
-    )
+    seam_row_on(timer, &request.set, &request.record)
+}
+
+/// A seam timer row a commit sets or cancels: its name, with its deadline and fire, or none for a cancel.
+type TimerRow = (String, Option<(u64, Vec<u8>)>);
+
+/// A commit's timer rows, to the seam in order: each set at its deadline with its fire, or cancelled.
+fn put_timer_rows(timer_rows: Vec<TimerRow>, txn: &mut impl Txn) -> Result<(), MachineError> {
+    for (timer, armed) in timer_rows {
+        let Some((ref deadline_ms, fires)) = armed else {
+            txn.cancel_timer(timer.as_str())?;
+            continue;
+        };
+        txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    }
+    Ok(())
+}
+
+/// The seam row of a timer armed by a move on this record.
+fn seam_row_on(timer: &Name, set: &Name, record: &OpaqueId) -> String {
+    format!("{}/{}", timer.as_str(), actor_name(set, record.as_str()))
+}
+
+/// What a held app's due timer does (S-EVOLVE-15, `MoveMachine::held_back`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldBack {
+    /// It is the kernel's own wake-up, no timer of the app's, and fires.
+    Fires,
+    /// Its row goes until the serve's commit sets it again, or for good if its arming is live no more.
+    UntilServed,
+    /// It looks again later whether the app is served, its arming keeping nothing to set it again from.
+    LooksAgain,
 }
 
 /// The timer a seam row is of: its name up to the first `/`, or all of it for a row an arming of log schema 5 set.
@@ -2427,6 +2578,8 @@ pub struct MoveMachine {
     /// Its node holds its app held (S-EVOLVE-15), as the pointer it last followed says: a caller's move is refused, and
     /// none of its work starts, takes its next step or sends until the app is served.
     pub(crate) held: bool,
+    /// Its node's pointer stands retired (S-TENANT-09): no caller move (not even an import) and no timer or wake-up runs.
+    pub(crate) retired: bool,
 }
 
 impl PolicySide for UnderPolicy {
@@ -2476,6 +2629,7 @@ impl MoveMachine {
             caps: Caps::Production,
             missed: Vec::new(),
             held: false,
+            retired: false,
         }
     }
 
@@ -2542,7 +2696,7 @@ impl MoveMachine {
     }
 
     /// What this request can be told before its step, on nothing of any record: what it asks is no move of this app, or
-    /// the policy doesn't let its caller make it (Sesh, decision 99, S-POLICY-06). Whatever it is told here it is told
+    /// the policy doesn't let its caller make it (decision 99, S-POLICY-06). Whatever it is told here it is told
     /// whatever its record has come to. Otherwise, this is the move. A machine no host has handed an authorizer has no statements
     /// to ask, and goes on to the end of its step, which moves nothing.
     fn policy_first(
@@ -2791,17 +2945,62 @@ impl MoveMachine {
         &self.serving
     }
 
-    /// A due timer of an app held (S-EVOLVE-15) goes back for another look later and fires nothing. Its arming stays
-    /// live, and only the commit that spends it fires it, so the first look after the release fires it once. The
-    /// kernel's own wake-ups are no timer of the app's and go on, so a claim still settles, and what waits while the app
-    /// is held is looked at again until it is served (`on_wake`). This says whether the timer went back.
-    pub(crate) fn held_back(timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        if timer.name == WAKE_TIMER || ClaimWake::from_payload(&timer.payload)?.is_some() {
-            return Ok(false);
+    /// A due timer of an app held (S-EVOLVE-15) fires nothing. Its arming stays live, and only the commit that spends it
+    /// fires it, so it fires once after the release. Its row goes, as a fired row the handler does not set again does,
+    /// and the serve's commit sets it again from what the fold keeps of its arming (`serve_timers`). An arming that
+    /// keeps nothing to set it from, as one a checkpoint of form 2 or before kept, goes back for another look
+    /// `HELD_LOOK_AGAIN` later instead. A row whose arming is live no more fires nothing, as `on_timer` finds, and goes.
+    /// The kernel's own wake-ups are no timer of the app's and go on, so a claim still settles, and what waits while the
+    /// app is held is looked at again until it is served (`on_wake`).
+    pub(crate) fn held_back(&self, timer: &DueTimer, txn: &mut impl Txn) -> Result<HeldBack, MachineError> {
+        if Self::kernels_own(timer)? {
+            return Ok(HeldBack::Fires);
+        }
+        let request = MoveRequest::from_bytes(&timer.payload)?;
+        let log = self.log_so_far(txn)?;
+        let arming = log.live_arming(&timer_of_row(&timer.name)?, &request);
+        if arming.is_none_or(|armed| armed.fire.is_some()) {
+            return Ok(HeldBack::UntilServed);
+        }
+        Self::look_again(timer, txn)
+    }
+
+    /// A held app's due timer, on a node that holds no bundle to read its actor's log under, goes back for another
+    /// look later, as one whose arming keeps nothing to set it again from does.
+    pub(crate) fn look_again(timer: &DueTimer, txn: &mut impl Txn) -> Result<HeldBack, MachineError> {
+        if Self::kernels_own(timer)? {
+            return Ok(HeldBack::Fires);
         }
         let deadline_ms = txn.now().saturating_add(HELD_LOOK_AGAIN.value().0);
         txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries())?;
-        Ok(true)
+        Ok(HeldBack::LooksAgain)
+    }
+
+    /// Whether a due timer is one of the kernel's own wake-ups, no timer of the app's.
+    pub(crate) fn kernels_own(timer: &DueTimer) -> Result<bool, MachineError> {
+        Ok(timer.name == WAKE_TIMER || ClaimWake::from_payload(&timer.payload)?.is_some())
+    }
+
+    /// The serve's commit (S-EVOLVE-15): every arming the log keeps live, with what its fire is made of, set again at
+    /// its due time, or at once if that has passed, so a timer that came due while its app was held fires now, with no
+    /// look at whether the app is served. Setting an arming's row again replaces it, so one that never came due is set
+    /// as it was. Its fire is made under the served bundle, which declares each timer the held one did, as an evolution
+    /// keeps every timer and action (`temper-check`'s evolution check).
+    fn serve_timers(&self, log: &LogSoFar, now_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let mut timer_rows = Vec::new();
+        for ((moved, timer), armed) in &log.timers {
+            let (Some((set, record)), Some(fire)) = (moved, &armed.fire) else {
+                continue;
+            };
+            let due_ms = seam_ms(&armed.due)
+                .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.as_str())))?;
+            let fires = self.fire_of(timer, &fire.input, (armed.armed_at, record, &fire.made_as))?;
+            timer_rows.push((
+                seam_row_on(timer, set, record),
+                Some((due_ms.max(now_ms), fires.to_bytes()?)),
+            ));
+        }
+        put_timer_rows(timer_rows, txn)
     }
 
     pub(crate) const fn loaded(&self) -> &LoadedBundle {
@@ -2966,10 +3165,10 @@ impl MoveMachine {
         // commits nothing (S-COMMIT-02), whatever its record holds; but for an importer's import, so an import under way
         // finishes. The import is known by its action alone: the bundle's import action, which the app's policy permits
         // to its importer (S-COMMIT-04), is enough until a grant record names the hold's importer, which replaces this
-        // (t-v2-hold-checked-where-work-starts; v2-kernel, a Forum post (2)). A move of any other cause is
+        // (t-v2-hold-checked-where-work-starts). A move of any other cause is
         // no caller's: a timer's waits at its host (`waits_while_held`), and a module run's answer waits with the run
         // (`run_effect_ask`).
-        if self.held && cause == Cause::Request && declared.sources != Sources::Imported {
+        if (self.retired || (self.held && declared.sources != Sources::Imported)) && cause == Cause::Request {
             return Err(RefusedFor::AppHeld);
         }
         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
@@ -3019,7 +3218,7 @@ impl MoveMachine {
         &self,
         timer: &Name,
         input: &BTreeMap<Name, Value>,
-        (armed_at, armed_by): (u64, &MoveRequest),
+        (armed_at, record, armed_by): (u64, &OpaqueId, &MadeAs),
     ) -> Result<MoveRequest, MachineError> {
         let Some(declared) = self.table.app().timer(timer) else {
             return Err(MachineError(format!("{} is not a declared timer", timer.as_str())));
@@ -3027,7 +3226,7 @@ impl MoveMachine {
         Ok(MoveRequest {
             set: declared.record.clone(),
             action: declared.fires.clone(),
-            record: armed_by.record.clone(),
+            record: record.clone(),
             input: input
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
@@ -3049,13 +3248,14 @@ impl MoveMachine {
         log: &LogSoFar,
         request: &MoveRequest,
         now: &Time,
+        caps: Caps,
         txn: &mut impl Txn,
     ) -> Result<Option<MoveReply>, MachineError> {
         // What is no key is no commit's, so it repeats none.
         let Ok(key) = request.commit_key(CommitCause::Move(Cause::Request)) else {
             return Ok(None);
         };
-        let Some(entry) = log.answering(&key, now, txn)? else {
+        let Some(entry) = log.answering(&key, now, caps, txn)? else {
             return Ok(None);
         };
         let digest = move_digest(request)?;
@@ -3064,7 +3264,7 @@ impl MoveMachine {
     }
 
     /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log
-    /// or its record: only who may make the move hears that (Sesh, decision 99).
+    /// or its record: only who may make the move hears that (decision 99).
     fn refused_first(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> Option<RefusedFor> {
         self.policy_first(request, Cause::Request, now, log).err()
     }
@@ -3078,7 +3278,7 @@ impl MoveMachine {
         now: &Time,
         txn: &mut impl Txn,
     ) -> Result<Option<MoveReply>, MachineError> {
-        let repeat = Self::repeat_of(log, request, now, txn)?;
+        let repeat = Self::repeat_of(log, request, now, self.caps, txn)?;
         Ok(repeat.filter(|reply| {
             !matches!(reply, MoveReply::Refused { .. }) || self.refused_first(request, now, log).is_none()
         }))
@@ -3154,9 +3354,18 @@ impl MoveMachine {
                 now: &now,
             };
             let app = self.table.app();
-            let mut each = app.records.iter().flat_map(|declared| {
-                let ids: Vec<OpaqueId> = log.records.ids_of(&declared.name).cloned().collect();
-                ids.into_iter().filter_map(|id| log.stored(&declared.name, &id))
+            // Each record as `stored` gives it, in one walk of each type's rows: no position, no records.
+            let held = &log.records;
+            let mut each = log.last_position().into_iter().flat_map(|position| {
+                app.records.iter().flat_map(move |declared| {
+                    let records = held.records_of(&declared.name, |_| true);
+                    records.map(move |(id, fields)| StoredRecord {
+                        record: declared.name.clone(),
+                        id: id.clone(),
+                        position,
+                        fields,
+                    })
+                })
             });
             let withheld = each.any(|stored| {
                 let fields = stored.fields.len();
@@ -3267,7 +3476,7 @@ impl MoveMachine {
     /// A caller's write. A write with no key is refused, then a repeat of a committed key by its own caller is answered
     /// from its entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only
     /// then does the write run. What says something of the log or the record past that goes only to who may make the
-    /// move, which the policy says first (Sesh, decision 99). Comes back with its reply and the last position of the
+    /// move, which the policy says first (decision 99). Comes back with its reply and the last position of the
     /// log it was decided on, if it may say that.
     fn run_write(
         &mut self,
@@ -3292,7 +3501,7 @@ impl MoveMachine {
             let reason = RefusedFor::NoKey;
             return Ok((MoveReply::Refused { reason }, told));
         }
-        let repeat = match Self::repeat_of(&log, request, &now, txn) {
+        let repeat = match Self::repeat_of(&log, request, &now, self.caps, txn) {
             Ok(repeat) => repeat,
             // The lookup itself failed, so this try can say nothing of an earlier one under its key (DST findings 185).
             Err(why) => return Ok((MoveReply::BeforeItsKey { why: why.0 }, None)),
@@ -3534,7 +3743,8 @@ impl MoveMachine {
                 let keys: Vec<CommitKey> = steps
                     .map(|(step, _)| follow_on_key(&sender, &stored.key, position, step))
                     .collect();
-                let armed = (position, stored.moved.as_ref());
+                let made_as = MadeAs::of(request);
+                let armed = (position, stored.moved.as_ref(), Some(&made_as));
                 let unnamed_ended = log.follow_timers(&changes, moved.follow_ons(), armed, &keys)?;
                 for change in &changes {
                     match change {
@@ -3544,7 +3754,8 @@ impl MoveMachine {
                             input,
                             ..
                         } => {
-                            let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
+                            let armed_by = (position, &request.record, &made_as);
+                            let fires = self.fire_of(timer, input, armed_by)?.to_bytes()?;
                             timer_rows.push((seam_row(timer, request), Some((*deadline_ms, fires))));
                         }
                         TimerChange::Cancel { timer } => timer_rows.push((seam_row(timer, request), None)),
@@ -3590,13 +3801,7 @@ impl MoveMachine {
             self.told.push(told);
         }
         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
-        for (timer, armed) in timer_rows {
-            let Some((ref deadline_ms, fires)) = armed else {
-                txn.cancel_timer(timer.as_str())?;
-                continue;
-            };
-            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
-        }
+        put_timer_rows(timer_rows, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
@@ -4256,6 +4461,9 @@ impl MoveMachine {
     /// While an effect waits, it wakes again, so a holder that stops still leaves something for a takeover to see
     /// (S-WORK-01).
     fn on_wake(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if self.retired {
+            return set_wake(None, txn);
+        }
         let log = self.log_so_far(txn)?;
         // While its app is held (S-EVOLVE-15) no intent or message goes: each waits in the log, and the actor wakes
         // again as it does behind an effect, so each goes once the app is served.
@@ -4276,27 +4484,23 @@ impl MoveMachine {
         set_wake(Some(next), txn)
     }
 
-    /// One read, of the log as this transaction sees it, which it leaves as it found it, and these are the end of that
-    /// log: from them if they hold its record, and otherwise from a fold of every row, so absent comes only from a fold
-    /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one authorizer,
-    /// decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads comes from
-    /// what decided that and what the app declares (S-POLICY-06). That a record isn't there, and how far its log has
-    /// come, goes only to a caller the policy would let read one (Sesh, decision 99).
-    fn run_read(
+    /// Read from the log when no current fold is available, or a converter needs a private copy.
+    fn read_from_tail(
         &self,
-        asked: Result<&ReadRequest, Option<u64>>,
+        request: &ReadRequest,
         tail: &[CommitRecord],
         txn: &mut impl Txn,
-    ) -> Result<Vec<u8>, MachineError> {
-        // An id no record can have: nothing holds it, at wherever its caller read the log to, if it did.
-        let request = match asked {
-            Ok(request) => request,
-            Err(position) => return ReadReply::Absent { position }.to_bytes(None),
-        };
+    ) -> Result<(LogSoFar, Time), MachineError> {
         // A bundle with converters reads each record as they map it, and only the whole fold knows what it was written
-        // under. Any other bundle reads the end of the log.
+        // under. Any other bundle reads the end of the log: its tail, or back to the commit that last wrote the record.
         let log = if self.table.app().converters.is_empty() {
-            LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)?
+            match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
+                Some(log) => Some(log),
+                None => {
+                    let since = commits_since_written(&request.record, &request.id, txn)?;
+                    LogSoFar::of_one_record(self.table.app(), &since, &request.record, &request.id)?
+                }
+            }
         } else {
             None
         };
@@ -4308,6 +4512,21 @@ impl MoveMachine {
         if let Some(converted) = self.conversions(log.next_position, &log, &now)? {
             log.records = converted.moved().next_records().clone();
         }
+        Ok((log, now))
+    }
+
+    /// A record leaves only through the one authorizer, decided for this caller on the value this fold holds (S-READ-01).
+    /// An absent record and the log's position go only to a caller the policy would let read one (decision 99).
+    fn run_read(&self, source: ReadSource<'_>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut folded = None;
+        let (request, log, now) = match source {
+            ReadSource::InvalidId(position) => return ReadReply::Absent { position }.to_bytes(None),
+            ReadSource::Held(request, held) => (request, &held.log, held.log.commit_time(txn.now())),
+            ReadSource::Tail(request, tail) => {
+                let (log, now) = self.read_from_tail(request, tail, txn)?;
+                (request, &*folded.insert(log), now)
+            }
+        };
         let at = ReadAt {
             cause: Cause::Request,
             now: &now,
@@ -4344,11 +4563,31 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            let head = match log.last_position() {
-                Some(last) => Some(head_at(last, txn)?),
-                None => None,
+            let head = match (source, log.last_position()) {
+                (ReadSource::Held(_, held), _) => held.head.clone(),
+                (_, Some(last)) => head_at(last, txn)?,
+                (_, None) => None,
             };
-            put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
+            put_bytes(head.as_deref().unwrap_or_default(), &mut answer)?;
+            if let Some(log) = folded
+                && head.is_some()
+                && self.table.app().converters.is_empty()
+                && !self.runs_the_index()
+            {
+                // A checkpoint miss already installed the whole fold. Otherwise keep only the records and
+                // their positions, never a decision, a dedup table or the suffix's pending work.
+                let slot = &self.held_fold.0;
+                slot.set(slot.take().or_else(|| {
+                    let log = LogSoFar {
+                        records: log.records,
+                        wrote: log.wrote,
+                        last_time: log.last_time,
+                        next_position: log.next_position,
+                        ..LogSoFar::default()
+                    };
+                    Some(Fold::Suffix(HeldFold { log, head }))
+                }));
+            }
         }
         // A record found names the bundle it was read under, whose declared starts gave each field it never held.
         if matches!(reply, ReadReply::Found(_)) {
@@ -4458,7 +4697,7 @@ impl MoveMachine {
             | MoveReply::BeforeItsKey { .. } => {
                 let key = asked.commit_key(CommitCause::Move(Cause::Request)).ok();
                 return naming_its_head(
-                    self.table.app(),
+                    (self.table.app(), self.caps),
                     (&reply, key.as_ref()),
                     reply.to_bytes(decided_on)?,
                     txn,
@@ -4535,17 +4774,29 @@ impl MoveMachine {
         if self.runs_the_index() {
             return LogSoFar::read(self.table.app(), txn);
         }
-        let held = match self.held_fold.0.take() {
-            Some(held) => held.still_the_end(txn)?,
-            None => None,
-        };
-        let held = match held {
-            Some(held) => held,
-            None => HeldFold::read(self.table.app(), txn)?,
+        let held = match self.held_fold.0.take().and_then(Fold::whole) {
+            Some(held) if held.still_the_end(txn)? => held,
+            _ => HeldFold::read(self.table.app(), txn)?,
         };
         let log = held.handed_out(self.table.app());
-        self.held_fold.0.set(Some(held));
+        self.held_fold.0.set(Some(Fold::Whole(held)));
         Ok(log)
+    }
+
+    /// A burst of reads shares the actor's fold, never a caller's decision. Check its head and the absence of a
+    /// following row in this transaction before borrowing it. A rollback or a later append invalidates it.
+    fn read_record(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if self.table.app().converters.is_empty()
+            && !self.runs_the_index()
+            && let Some(fold) = self.held_fold.0.take()
+            && let Some(held) = fold.for_read(request)
+            && held.still_the_end(txn)?
+        {
+            let answer = self.run_read(ReadSource::Held(request, held), txn);
+            self.held_fold.0.set(Some(fold));
+            return answer;
+        }
+        self.run_read(ReadSource::Tail(request, &commits_of_the_tail(txn)?), txn)
     }
 
     /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's commit keeps its
@@ -4612,7 +4863,7 @@ impl MoveMachine {
         cause: CommitCause,
         (position, previous_hash): (u64, Option<Vec<u8>>),
         stored: Stored,
-        checkpoints: Option<(&App, Caps, &mut Option<HeldFold>)>,
+        checkpoints: Option<(&App, Caps, &mut Option<Fold>)>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<Missed>), MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
@@ -4637,11 +4888,26 @@ impl MoveMachine {
             None => head_before(position, txn)?,
         };
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
+        // A record actor's commits before its latest checkpoint go once a file holds them (`trim`).
+        if checkpoints.is_some() {
+            trim::when_held(txn)?;
+        }
         let due = match checkpoints {
             Some((app, caps, held)) => checkpoint_due_at(app, caps, &commit, held, txn)?,
             None => Ok(None),
         };
-        let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
+        let (mut missed, mut checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
+        // The checkpoints before a checkpoint go, and the commits before it once a file holds them all; when they wait,
+        // its node is told how many the trim before this gate would have taken out (`trim`, t-v2-delete-starts-a-file).
+        if let Some(kept) = &mut checkpoint
+            && let Some(wait) = trim::at_checkpoint(position, txn)?
+        {
+            kept.waits_on = Some(wait.on);
+            missed = (wait.rows > 0).then_some(Missed::TrimWaited {
+                position,
+                rows: wait.rows,
+            });
+        }
         txn.put(&log_key(position), &commit.to_row()?)?;
         store_rows_of(position, checkpoint.as_ref(), txn)?;
         Ok((reply, missed))
@@ -4674,7 +4940,7 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
         let key = request.commit_key(cause)?;
-        if let Some(entry) = log.answering(&key, &commit_time, txn)? {
+        if let Some(entry) = log.answering(&key, &commit_time, self.caps, txn)? {
             return Ok(entry.receipt(Mark::Replayed));
         }
         let is_serve = matches!(cause, CommitCause::Kernel(KernelCause::Hold { .. })) && !self.held;
@@ -4684,6 +4950,9 @@ impl MoveMachine {
         let reply = self.append_own(&request, cause, log.next_position, stored, txn)?;
         if wake_now {
             set_wake(Some(now), txn)?;
+        }
+        if is_serve {
+            self.serve_timers(&log, now, txn)?;
         }
         Ok(reply)
     }
@@ -4821,7 +5090,7 @@ impl MoveMachine {
 /// the receipt its first answer gave, or else its dedup bucket's row keeps it under `key`, the key the move was asked
 /// under; a head in none is a broken store, and the handler fails rather than name none.
 fn naming_its_head(
-    app: &App,
+    (app, caps): (&App, Caps),
     (reply, key): (&MoveReply, Option<&CommitKey>),
     mut answer: Vec<u8>,
     txn: &mut impl Txn,
@@ -4835,7 +5104,7 @@ fn naming_its_head(
             },
         };
         if let (None, Some(key)) = (&kept, key) {
-            let bucket = checkpoint::bucket_entry(key, txn)?;
+            let bucket = checkpoint::bucket_entry(key, caps, txn)?;
             kept = bucket
                 .filter(|(entry, _)| entry.position == position)
                 .map(|(_, head)| head);
@@ -4883,10 +5152,23 @@ pub(crate) fn commits_of_the_tail(txn: &mut impl Txn) -> Result<Vec<CommitRecord
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
-/// Every commit of this actor's log, as the transaction sees it.
-pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
-    let rows = commit_rows(txn)?;
-    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+/// The commits at the end of this actor's log from the last that wrote this record, as far back as the log holds them
+/// (a checkpoint takes out the commits before it), read from the end back so no commit before that one is decoded; none
+/// if none it holds wrote it. A machine started to read, as a node starts an idle actor for each read, takes these when
+/// the tail did not write the record, and not the checkpoint and every commit after it: on a 550-record actor that fold
+/// was three quarters of such a read's time (`checks/49-large-actor-read`).
+fn commits_since_written(record: &Name, id: &OpaqueId, txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let mut since = Vec::new();
+    for (_, row) in commit_rows(txn)?.iter().rev() {
+        let commit = CommitRecord::from_row(row)?;
+        let wrote = commit.written.iter().any(|one| one.record == *record && one.id == *id);
+        since.push(commit);
+        if wrote {
+            since.reverse();
+            return Ok(since);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// The chain head at this position: this commit's, about to be appended, or the one its log row gives.
@@ -4906,23 +5188,16 @@ fn checkpoint_due_at(
     app: &App,
     caps: Caps,
     commit: &CommitRecord,
-    held: &mut Option<HeldFold>,
+    held: &mut Option<Fold>,
     txn: &mut impl Txn,
 ) -> Result<Result<Option<Kept>, Missed>, MachineError> {
-    let kept = held.take();
-    if !checkpoint::WRITES_CHECKPOINTS {
-        return Ok(Ok(None));
-    }
-    let kept = match kept {
-        Some(kept) => kept.still_the_end(txn)?,
-        None => None,
-    };
-    let mut log = match kept {
-        Some(HeldFold { mut log, .. }) => {
+    let mut log = match held.take().and_then(Fold::whole) {
+        Some(kept) if kept.still_the_end(txn)? => {
+            let mut log = kept.log;
             log.wake_due = log.next_outside_wake(app);
             log
         }
-        None => LogSoFar::read(app, txn)?,
+        _ => LogSoFar::read(app, txn)?,
     };
     // The commit as its row reads back, which is what a later fold of the log reads, so the fold kept is that fold.
     let row = commit.to_row()?;
@@ -4938,38 +5213,75 @@ fn checkpoint_due_at(
         None,
     ) {
         let head = Some(chain_head(&commit.previous_hash, &row));
-        *held = Some(HeldFold { log, head });
+        *held = Some(Fold::Whole(HeldFold { log, head }));
         return Ok(Ok(None));
     }
-    let checkpoint = log.checkpoint_row(&commit.commit_time, Inline::ours(), |position| {
+    let checkpoint = log.checkpoint_row(&commit.commit_time, Inline::None, |position| {
         head_at_or_of(commit, position, txn)
     })?;
     // Each bucket an entry since the checkpoint before falls in is written whole, from its row now and those entries.
     let mut existing = BTreeMap::new();
-    if checkpoint::WRITES_DEDUP_BUCKETS {
-        for bucket in log.buckets_touched(&commit.commit_time)? {
-            existing.insert(bucket, txn.get(&dedup_bucket_key(bucket))?);
-        }
+    for bucket in log.buckets_touched(&commit.commit_time, caps)? {
+        existing.insert(bucket, txn.get(&dedup_bucket_key(bucket))?);
     }
-    let buckets = if checkpoint::WRITES_DEDUP_BUCKETS {
-        log.bucket_rows(
-            &commit.commit_time,
-            |position| head_at_or_of(commit, position, txn),
-            |bucket| Ok(existing.remove(&bucket).flatten()),
-        )?
-    } else {
-        Ok(Vec::new())
-    };
+    let buckets = log.bucket_rows(
+        &commit.commit_time,
+        caps,
+        |position| head_at_or_of(commit, position, txn),
+        |bucket| Ok(existing.remove(&bucket).flatten()),
+    )?;
     // A dedup entry whose head is in no row is no reason to refuse the move: it commits, with no checkpoint and
-    // nothing taken out, and the next commit due one tries again (focus a Forum post; reported in
-    // t-v2-checkpoint-miss-reported).
+    // nothing taken out, and the next commit due one tries again (t-v2-checkpoint-miss-reported).
     let position = commit.position;
-    let kept = checkpoint.and_then(|checkpoint| buckets.map(|buckets| Kept { checkpoint, buckets }));
+    let kept = checkpoint.and_then(|checkpoint| {
+        buckets.map(|buckets| Kept {
+            checkpoint,
+            buckets,
+            waits_on: None,
+        })
+    });
     let kept = kept.map_err(|head_at| Missed::CheckpointSkipped { position, head_at });
-    if kept.is_ok() {
-        index::taken_out_before(position, txn)?;
-    }
     Ok(kept.map(Some))
+}
+
+/// A log of facts' receipt of a key's first commit, which a later write under that key is held to while it is inside
+/// the window (S-COMMIT-03): kept in the key's dedup bucket (`dedup::bucket_of`) once a checkpoint takes the commit
+/// out, as a record actor keeps its dedup entries, so no checkpoint holds them all. Each log keeps its own, in bucket
+/// rows of its own form. This release reads them and writes none.
+pub(crate) trait FactsReceipt: Sized {
+    /// The first byte of each of this log's bucket rows, so a row of another is refused and never read as one of these:
+    /// a tag, written as a byte literal as the IR's tags are, and no limit.
+    fn bucket_form() -> u8;
+    fn read(reader: &mut Reader<'_>) -> Result<(CommitKey, Self), MachineError>;
+}
+
+/// Every receipt a log of facts' bucket row holds, by its key; a row of another form, or one that doesn't read whole,
+/// is refused.
+fn facts_bucket_receipts<R: FactsReceipt>(row: &[u8]) -> Result<BTreeMap<CommitKey, R>, MachineError> {
+    let mut reader = Reader::over(row);
+    if reader.byte()? != R::bucket_form() {
+        return Err(malformed("a log of facts' dedup bucket's form").into());
+    }
+    let mut receipts = BTreeMap::new();
+    for _ in 0..reader.number()? {
+        let (key, receipt) = R::read(&mut reader)?;
+        receipts.insert(key, receipt);
+    }
+    reader.finished()?;
+    Ok(receipts)
+}
+
+/// The receipt this key's dedup bucket's row keeps of it, if the row is there and holds it: one row read, whatever the
+/// window holds. `caps` is the profile the log's node runs under, which its buckets were written under.
+pub(crate) fn facts_bucket_receipt<R: FactsReceipt>(
+    key: &CommitKey,
+    caps: Caps,
+    txn: &mut impl Txn,
+) -> Result<Option<R>, MachineError> {
+    let Some(row) = txn.get(&dedup_bucket_key(bucket_of(key, caps)?))? else {
+        return Ok(None);
+    };
+    Ok(facts_bucket_receipts::<R>(&row)?.remove(key))
 }
 
 /// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which
@@ -5147,20 +5459,22 @@ impl ActorMachine for MoveMachine {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
                 self.run_read(
-                    Ok(&ReadRequest {
-                        record,
-                        id,
-                        principal,
-                        under: 0,
-                    }),
-                    &tail,
+                    ReadSource::Tail(
+                        &ReadRequest {
+                            record,
+                            id,
+                            principal,
+                            under: 0,
+                        },
+                        &tail,
+                    ),
                     txn,
                 )
             }
             // An id no record can have is absent, once the log it is absent from has read.
             Err(_) => self
                 .log_so_far(txn)
-                .and_then(|log| self.run_read(Err(log.last_position()), &[], txn)),
+                .and_then(|log| self.run_read(ReadSource::InvalidId(log.last_position()), txn)),
         };
         self.read_at_start = match read {
             Err(why) => {
@@ -5220,11 +5534,8 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
-            Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
-            Some(b'r') => {
-                let tail = commits_of_the_tail(txn)?;
-                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
-            }
+            Some(b'r') if names_an_invalid_id(request) => self.run_read(ReadSource::InvalidId(None), txn),
+            Some(b'r') => self.read_record(&ReadRequest::from_bytes(request)?, txn),
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b's') => self.run_snapshot(&SnapshotAsk::from_bytes(request)?, txn),
             Some(b'G') => self.run_range(request, txn),
@@ -5237,7 +5548,12 @@ impl ActorMachine for MoveMachine {
                 let asked = KernelMove::from_bytes(request)?;
                 let key = kernel_move_key(&asked);
                 let reply = self.run_kernel_move(asked, txn)?;
-                naming_its_head(self.table.app(), (&reply, Some(&key)), reply.to_bytes(None)?, txn)
+                naming_its_head(
+                    (self.table.app(), self.caps),
+                    (&reply, Some(&key)),
+                    reply.to_bytes(None)?,
+                    txn,
+                )
             }
             Some(b'u') => Ok(self
                 .decide_claim(&ClaimRequest::from_bytes(request)?, txn)?
@@ -5254,7 +5570,7 @@ impl ActorMachine for MoveMachine {
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
                 let key = asked.request.commit_key(CommitCause::Move(Cause::Request)).ok();
                 naming_its_head(
-                    self.table.app(),
+                    (self.table.app(), self.caps),
                     (&reply, key.as_ref()),
                     reply.to_bytes(decided_on)?,
                     txn,
@@ -5278,7 +5594,7 @@ impl ActorMachine for MoveMachine {
             Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
             // Its app's index (S-READ-04): an actor's rows for a feed, a feed or a pass's, which of a pass's actors are
             // behind, a list and the changes after a position.
-            Some(b'I') => self.run_rows_ask(txn),
+            Some(b'I') => self.run_rows_ask(request, txn),
             Some(b'F' | b'S') => self.run_feed(request, txn),
             Some(b'B') => self.run_behind(request, txn),
             Some(b'L' | b'M') => self.run_list(request, txn),

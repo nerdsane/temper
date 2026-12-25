@@ -13,7 +13,7 @@ mod compiled;
 
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use compiled::{Compiler, Read};
-use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path, trusted_lines};
+use temper_admission::modules::{build_file, built_module_path, trusted_lines};
 use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
 use temper_check::checker::basis::TRUSTED_BASE;
@@ -858,24 +858,6 @@ fn nothing_else_builds(found: &Found, broken: &mut Vec<String>) {
     }
 }
 
-/// Every built-in rebuilt from source in a clean store must come to what ships.
-fn built_ins_are_their_source(found: &Found, broken: &mut Vec<String>) -> Result<(), String> {
-    for one in BUILT_IN_MODULES {
-        let contract = (one.contract)();
-        let store = format!("built-in-{}", contract.name.as_str());
-        found.builder(&store).prove_and_build(&contract, one.source)?;
-        let rebuilt = sha256(&built_bytes(&store, found, &contract)?).hex();
-        if rebuilt != one.shipped {
-            broken.push(format!(
-                "the built-in {} rebuilt from source is {rebuilt}, and what ships is {}",
-                contract.name.as_str(),
-                one.shipped
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// The repository holds no compiled module, and what serves links no compiler or builder of one.
 fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
     let listed = Command::new("git").args(["ls-files", "-z"]).output().map_err(|why| format!("git: {why}"))?;
@@ -1300,7 +1282,6 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     every_float_function_builds(found, compiler, broken)?;
     the_host_gives_nothing(found, compiler, broken)?;
     nothing_else_builds(found, broken);
-    built_ins_are_their_source(found, broken)?;
     none_in_the_tree(broken)
 }
 

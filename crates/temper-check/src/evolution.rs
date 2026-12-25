@@ -27,6 +27,7 @@ pub enum Strands {
     TypeNotDeclared,
     StateNotDeclared { status: Name },
     FieldDoesNotFit { field: Name },
+    FieldNotStarted { field: Name },
     NamesAMissingAction { action: Name },
 }
 
@@ -75,6 +76,10 @@ impl Strand {
             ),
             Strands::FieldDoesNotFit { field } => format!(
                 "{record}'s {}: its stored values would not be of its type here, so those records go to Quarantine: give the field an initial value, or add a converter on {record} from the old version that sets it",
+                field.as_str()
+            ),
+            Strands::FieldNotStarted { field } => format!(
+                "{record}'s {}: this version adds it with no initial value, and no stored {record} holds it, so any move that reads it on one of them stops: give the field an initial value, or add a converter on {record} from the old version that sets it",
                 field.as_str()
             ),
             Strands::NamesAMissingAction { action } => format!(
@@ -172,14 +177,11 @@ fn strands_of(was: &Record, now: &Record, new: &App, old_hash: &[u8]) -> Vec<Str
         if field.name == now.status || converts(new, old_hash, &now.name, &field.name) {
             continue;
         }
-        let fits = match was.field(&field.name) {
-            Some(old) => old.ty == field.ty,
-            None => field.initial.is_some(),
-        };
-        if !fits {
-            found.push(Strands::FieldDoesNotFit {
-                field: field.name.clone(),
-            });
+        let named = field.name.clone();
+        match was.field(&field.name) {
+            Some(old) if old.ty != field.ty => found.push(Strands::FieldDoesNotFit { field: named }),
+            None if field.initial.is_none() => found.push(Strands::FieldNotStarted { field: named }),
+            Some(_) | None => {}
         }
     }
     found

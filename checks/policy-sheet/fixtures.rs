@@ -17,7 +17,7 @@ use temper_admission::solvers::Tools;
 use temper_admission::store::record_text;
 use temper_check::explorer::Budget;
 use temper_check::gate::{Judged, bundle_of_files, verdict_record_of};
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, Problem};
 use temper_check::sheet::{
     FromState, MoveCell, OffPathFindings, PolicySheet, ReadOf, SheetFacts, ToState, Transition, policy_sheet,
@@ -76,8 +76,7 @@ fn id(text: &str) -> OpaqueId {
 
 /// A spec's text, with its marked part written by the one generator, as an author's tool does.
 fn spec_of(path: &str) -> Result<String, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    generate_marked_part(&text).map_err(|refusal| format!("{path}: {refusal:?}"))
+    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
 }
 
 /// A bundle's files: a file that is a spec alone, or a directory holding one and its modules' sources.
@@ -628,7 +627,7 @@ fn callers_of(app: &App) -> Vec<RequestPrincipal> {
 
 /// Does this row of the sheet speak of this caller? An imported app is one app, and these callers are none of them.
 /// No caller here is known to be of a kind of agent, and a forbid on one holds for an agent whose kind is unknown.
-/// A permit to the app itself lets in no app here: this door serves no scope, so it knows no app as itself, and a
+/// A permit to the app itself lets in no app here: this authorizer serves no scope, so it knows no app as itself, and a
 /// forbid on the app itself holds for an app it cannot tell apart from it.
 fn speaks_of(who: &Who, decision: Decision, caller: &RequestPrincipal) -> bool {
     match who {
@@ -976,10 +975,7 @@ fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), 
     if !text.contains(HEARS_ANY) {
         return Err(format!("{SENDER} no longer holds the move this check changes"));
     }
-    // Its marked part written again by the loader's own generator, generate_marked_part, as the moves it is written
-    // from changed.
-    let changed = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
-    let refusing = generate_marked_part(&changed).map_err(|refusal| format!("{SENDER}, changed: {refusal:?}"))?;
+    let refusing = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
     let refused = verdict_with(refusing.as_bytes(), Vec::new(), &tools);
     let says = refused.refused_at.as_deref().unwrap_or_default();
     found.check(

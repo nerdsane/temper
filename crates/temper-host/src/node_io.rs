@@ -36,6 +36,11 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
     fn sleep(&self, ms: u64) -> Going<()>;
     /// Asks this actor this through the node, past the transaction's recheck, as the node asks for its own work.
     fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// [`Self::ask`] for a request at the node's edge, which waits on it, so the node may load its actor before the
+    /// actors of its own work. A node with no such order asks as for its own work.
+    fn ask_for_a_request(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
+        self.ask(actor, body)
+    }
     /// This work, going on where waiting holds up nothing else of the node's.
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
     /// Tells this record of the node's own work to its telemetry (S-OBSERVE-01): a typed view, whose fields are names and
@@ -103,4 +108,8 @@ pub trait InterceptIo: NodeIo {
     /// How this actor's latest wake here went, for telemetry, if the ask that took this time (`within`) is the one it is
     /// told under: none where the node keeps none of it, or told it under another ask.
     fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes>;
+    /// Puts this row on the node's board, for its next turn at its pointers to take up: the pointer the ingress asked an
+    /// app's control actor for (`crate::pointers::asked_at_ingress`). A node that does not put it there adopts nothing
+    /// from it, and its ingress asks again on its next read of an actor with no files.
+    fn tell_the_pointers(&self, _row: (Vec<u8>, Vec<u8>)) {}
 }

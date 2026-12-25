@@ -60,6 +60,30 @@ pub struct MachineError(pub String);
 /// One row: its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
 
+/// How far an actor's database is in files its store keeps outside the node, as one transaction sees it, by the store's
+/// own count of its commits (S-LOG-10; t-v2-delete-starts-a-file). A row that a commit through `stored` wrote is in one
+/// of those files as it stood then, so a commit may take it out of the log; a row a later commit wrote may be in none
+/// yet, since a file holds only the newest version of each page and the commits made while one uploads share the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InFiles {
+    /// The store's last commit before this transaction's own.
+    pub last: u64,
+    /// The commit through which the files this holder stored hold the database: 0 until its first is stored.
+    pub stored: u64,
+}
+
+impl InFiles {
+    /// A store that has nothing outside the node to lose, as memory has: every commit counts as in a file once made, so
+    /// a checkpoint takes the log before it out at once.
+    pub const AT_ONCE: Self = Self { last: 0, stored: 0 };
+
+    /// Whether every row a commit through `last` wrote is in a file.
+    #[must_use]
+    pub const fn holds(&self, last: u64) -> bool {
+        last <= self.stored
+    }
+}
+
 /// One transaction on one actor.
 pub trait Txn {
     /// The wall clock in milliseconds, which may be skewed against other nodes'.
@@ -93,6 +117,10 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+    /// How far this actor's database is in files outside the node, so a checkpoint takes out only the commits one holds
+    /// (S-LOG-10). Every transaction says, so none can leave it to a default that counts everything stored: a store
+    /// with nothing outside the node to lose says [`InFiles::AT_ONCE`].
+    fn in_files(&self) -> Result<InFiles, MachineError>;
 }
 
 /// A row of what one life of a node keeps for an app, by its kind alone. It names no app: the host writes the key from
@@ -286,6 +314,11 @@ pub trait ActorMachine {
     /// are, so its node reports it (S-CLUSTER-07). A machine whose commits keep no checkpoint misses none.
     fn take_missed(&mut self) -> Vec<status::Missed> {
         Vec::new()
+    }
+    /// What this machine's last control-actor run read and did, taken by the host right after `handle_on_node` so it
+    /// can emit a `control.run` span for read-only control asks as well as writes (S-OBSERVE-04).
+    fn take_control_told(&mut self) -> Option<control::ControlTold> {
+        None
     }
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
     /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit

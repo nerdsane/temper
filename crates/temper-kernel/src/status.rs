@@ -77,6 +77,11 @@ pub enum Missed {
     /// The commit at `position` was due a checkpoint and stored none, nor took anything out, since the dedup entry at
     /// `head_at` has its chain head in no row it could read and no checkpoint before it kept (S-LOG-10, S-LOG-07).
     CheckpointSkipped { position: u64, head_at: u64 },
+    /// The checkpoint the commit at `position` stored took out no commit before it, since no file its store keeps
+    /// outside the node held them all yet (S-LOG-10, t-v2-delete-starts-a-file): they wait for one. `rows` is how many
+    /// of them the trim before that gate took out here, while the newest was in no file, so at most this many were lost
+    /// to it. Its node says it by the actor's app alone and counts it for no actor.
+    TrimWaited { position: u64, rows: u64 },
 }
 
 impl Missed {
@@ -84,28 +89,37 @@ impl Missed {
     pub const fn word(self) -> &'static str {
         match self {
             Self::CheckpointSkipped { .. } => "checkpoint_skipped",
+            Self::TrimWaited { .. } => "trim_waited",
         }
     }
 
     /// Its one form, its kind's byte first, which a node is told it by with its commit, and nothing stores.
     pub fn to_bytes(self) -> Vec<u8> {
-        let Self::CheckpointSkipped { position, head_at } = self;
-        let mut out = alloc::vec![b'c'];
+        let (kind, position, second) = match self {
+            Self::CheckpointSkipped { position, head_at } => (b'c', position, head_at),
+            Self::TrimWaited { position, rows } => (b'w', position, rows),
+        };
+        let mut out = alloc::vec![kind];
         write_u64(position, &mut out);
-        write_u64(head_at, &mut out);
+        write_u64(second, &mut out);
         out
     }
 
     /// Reads that form back, or nothing from bytes of any other.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut reader = Reader::over(bytes);
-        reader.kind(b'c', "a missed checkpoint").ok()?;
-        let missed = Self::CheckpointSkipped {
-            position: reader.number().ok()?,
-            head_at: reader.number().ok()?,
-        };
+        let kind = reader.byte().ok()?;
+        let position = reader.number().ok()?;
+        let second = reader.number().ok()?;
         reader.finished().ok()?;
-        Some(missed)
+        match kind {
+            b'c' => Some(Self::CheckpointSkipped {
+                position,
+                head_at: second,
+            }),
+            b'w' => Some(Self::TrimWaited { position, rows: second }),
+            _ => None,
+        }
     }
 }
 

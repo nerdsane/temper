@@ -162,7 +162,7 @@ const AN_APP: &str = "checks/admission-binary/app.qnt";
 const WRITE_APP: &str = "checks/release-integrity/write_app.rs";
 const FIRST_STEP: &str = "parse and type-check into canonical IR";
 
-const TOOL_LOCK: &str = "crates/temper-admission/src/tool_lock.rs";
+const TOOL_LOCK: &str = "crates/temper-solvers/src/tool_lock.rs";
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 const ADVISORY_DB: &str = "https://github.com/RustSec/advisory-db";

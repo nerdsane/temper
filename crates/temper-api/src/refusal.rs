@@ -1,3 +1,4 @@
+use temper_ir::json::base64_of;
 use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::{Amount, Limit, Unit};
@@ -19,6 +20,7 @@ use crate::json::{object, quoted, written_list, written_object};
 pub enum Status {
     Done,
     Accepted,
+    NoContent,
     PartialContent,
     Elsewhere,
     Malformed,
@@ -42,6 +44,7 @@ impl Status {
         let word = match self {
             Self::Done => "200",
             Self::Accepted => "202",
+            Self::NoContent => "204",
             Self::PartialContent => "206",
             Self::Elsewhere => "307",
             Self::Malformed => "400",
@@ -66,7 +69,13 @@ const CONTENT_TYPE: &str = "content-type";
 const CONTENT_LENGTH: &str = "content-length";
 const CONTENT_RANGE: &str = "content-range";
 const ACCEPT_RANGES: &str = "accept-ranges";
+const REPR_DIGEST: &str = "repr-digest";
 const BYTES_UNIT: &str = "bytes";
+
+/// RFC 9530 `Repr-Digest` structured byte sequence (`sha-256=:<base64>:`) naming the complete representation's SHA-256.
+fn repr_digest(sha256: &[u8]) -> (String, String) {
+    (REPR_DIGEST.to_owned(), format!("sha-256=:{}:", base64_of(sha256)))
+}
 
 pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     ApiAnswer {
@@ -97,13 +106,14 @@ pub fn written_answer(status: u16, body: Vec<u8>) -> Option<ApiAnswer> {
 
 /// A record's file, as bytes of no type of their own, since what an upload said its type was is never kept (S-READ-08),
 /// under the position of the read that let it through, which an upload's If-Match names.
-pub fn file(bytes: Vec<u8>, position: u64) -> ApiAnswer {
+pub fn file(bytes: Vec<u8>, position: u64, sha256: &[u8]) -> ApiAnswer {
     ApiAnswer {
         status: Status::Done.http_status(),
         headers: vec![
             (CONTENT_TYPE.to_owned(), OCTETS.to_owned()),
             (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
             ("etag".to_owned(), format!("\"{position}\"")),
+            repr_digest(sha256),
         ],
         body: bytes,
     }
@@ -111,7 +121,7 @@ pub fn file(bytes: Vec<u8>, position: u64) -> ApiAnswer {
 
 /// Metadata-only `HEAD /$value` answer served directly from the record's committed blob header with zero store I/O
 /// (S-READ-08, RFC 9110 section 9.3.2).
-pub fn file_head(size: u64, position: u64) -> ApiAnswer {
+pub fn file_head(size: u64, position: u64, sha256: &[u8]) -> ApiAnswer {
     ApiAnswer {
         status: Status::Done.http_status(),
         headers: vec![
@@ -119,13 +129,22 @@ pub fn file_head(size: u64, position: u64) -> ApiAnswer {
             (CONTENT_LENGTH.to_owned(), size.to_string()),
             (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
             ("etag".to_owned(), format!("\"{position}\"")),
+            repr_digest(sha256),
         ],
         body: Vec::new(),
     }
 }
 
 /// A partial `206 Partial Content` slice of a record's file (S-READ-08, RFC 9110 section 14.2).
-pub fn file_partial(bytes: Vec<u8>, start: u64, end_inclusive: u64, total: u64, position: u64) -> ApiAnswer {
+/// `Repr-Digest` always names the complete representation's SHA-256 per RFC 9530 section 2.
+pub fn file_partial(
+    bytes: Vec<u8>,
+    start: u64,
+    end_inclusive: u64,
+    total: u64,
+    position: u64,
+    sha256: &[u8],
+) -> ApiAnswer {
     ApiAnswer {
         status: Status::PartialContent.http_status(),
         headers: vec![
@@ -136,6 +155,7 @@ pub fn file_partial(bytes: Vec<u8>, start: u64, end_inclusive: u64, total: u64, 
             ),
             (ACCEPT_RANGES.to_owned(), BYTES_UNIT.to_owned()),
             ("etag".to_owned(), format!("\"{position}\"")),
+            repr_digest(sha256),
         ],
         body: bytes,
     }

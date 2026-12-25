@@ -100,6 +100,8 @@ pub enum Notice {
     Durable {
         activation: Activation,
         txid: u64,
+        /// The commit the files through `txid` hold the database through ([`crate::core::Effect::Durable`]).
+        seq: u64,
     },
     /// Finish with [`Node::evict`] or [`Node::hand_off`].
     FinalStored(Activation),
@@ -428,10 +430,15 @@ impl Node {
                     observed_txid: txid,
                 }));
             }
-            StorageEffect::Durable { activation, txid } => {
+            StorageEffect::Durable {
+                activation,
+                txid,
+                seq,
+            } => {
                 out.push(Output::Storage(Notice::Durable {
                     activation: activation.clone(),
                     txid,
+                    seq,
                 }));
                 work.push_back(Work::Owner(OwnerEvent::Durable { activation, txid }));
             }

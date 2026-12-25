@@ -343,7 +343,10 @@ pub enum GuardRead {
 /// Is a guard's read of every other record its expressions can reach allowed, for this caller? A guard names a table
 /// and the value of a reference picks the row, which only the step knows, so this asks of every row the table holds
 /// but the move's own: a caller who may not read one row of a table the guard reads can't make the move. `stored`
-/// gives those rows.
+/// gives those rows. Each table's rows are asked of the authorizer as a list's are, through the authorizer it prepares for one
+/// caller's reads of one type at one time ([`UnderPolicy::for_list`]), which answers each row as the authorizer itself does
+/// but asks again only what can differ between rows: asked of the authorizer itself, every row of a table of hundreds asked
+/// the policy everything again, for each link that names it (t-v2-authorize-held-fold).
 pub(crate) fn guard_may_read(
     guard: &[Require],
     stored: impl Fn(&Name) -> Vec<StoredRecord>,
@@ -351,11 +354,16 @@ pub(crate) fn guard_may_read(
     at: ReadAt<'_>,
     under: Option<&UnderPolicy>,
 ) -> GuardRead {
+    let mut prepared: BTreeMap<Name, Option<UnderPolicy>> = BTreeMap::new();
     for link in guard {
         let reads = Reads::of(&link.condition);
         for table in &reads.tables {
+            let list = prepared
+                .entry(table.clone())
+                .or_insert_with(|| under.and_then(|under| under.for_list(table, caller, at)));
+            let authorizer = list.as_ref().or(under);
             for row in stored(table) {
-                let read = match AuthorizedRead::mint(row, caller, at, under) {
+                let read = match AuthorizedRead::mint(row, caller, at, authorizer) {
                     Minted::Read(read) => read,
                     Minted::Refused => return GuardRead::Refused,
                     Minted::Undecided { why } => return GuardRead::Undecided { why },

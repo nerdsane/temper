@@ -1,6 +1,6 @@
 # Red before green: a timer armed on log schema 6 fires once upgraded
 
-What `temper-v2 dst an_armed_timer_survives_an_upgrade --seed 0 --seeds 3` printed at c448f93a10 (arni/main at
+What `temper-v2 dst an_armed_timer_survives_an_upgrade --seed 0 --seeds 3` printed at c448f93a10 (main at
 7e3796e29c and this scenario, without the timers audit's preload fix 50da60b850), on the warm pool, 1 December 2026,
 job v2-roles-from-records-20261201T141818Z-96355 (task t-v2-b6-roles-from-records, a Forum post). Seeds 0
 to 2 all failed the same way, on the simulator's timers audit, before any read of the scenario's: the upgraded Clock's
@@ -16,7 +16,7 @@ scenario=an_armed_timer_survives_an_upgrade seed=2 commit=c448f93a1033391aa82e2a
 
 The red above no longer counts: the scenario's file changed after it, and now also fails a freeze made once its
 Clock's timer was due (frozen at or after wound plus ten minutes), when nothing was armed. What `temper-v2 dst
-an_armed_timer_survives_an_upgrade --seed 0 --seeds 3` printed at 41195edddc (arni/main at 7e3796e29c, this scenario with that
+an_armed_timer_survives_an_upgrade --seed 0 --seeds 3` printed at 41195edddc (main at 7e3796e29c, this scenario with that
 check, without the timers audit's preload fix 50da60b850), on the warm pool, 1 December 2026, job
 v2-roles-from-records-20261201T193423Z-17409. The freeze passed the new check, and seeds 0 to 2 failed as above, on
 the simulator's timers audit at the same transitions.

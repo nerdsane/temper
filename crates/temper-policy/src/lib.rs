@@ -233,7 +233,7 @@ impl Compiled {
         })
     }
 
-    /// The statements a capped principal's permit counts by (S-AUTH-08, focus-temper-v2, a Forum post): a
+    /// The statements a capped principal's permit counts by (S-AUTH-08): a
     /// role's permit for a role it claims, which only one its person holds satisfies, since a role's statement asks for
     /// the role; and an agent kind's, which holds only for a kind its binding lists. A permit to a caller's kind (any
     /// agent, any person), to an imported app, to a group or to the owners never counts for it. None is no cap.

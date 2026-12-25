@@ -4,5 +4,8 @@
 'Link.accepted_proofs_with_distinct_mean_the_rule_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.distinctLiterals_hold' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.eval_print' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Link.valid_of_split' depends on axioms: [propext, Quot.sound]
+'Link.single_record_conj_holds' depends on axioms: [propext]
+'Link.single_record_holds_with_proved_helper' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.Example.sameAmount_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Link.Billing.paid_is_never_negative' depends on axioms: [propext, Classical.choice, Quot.sound]

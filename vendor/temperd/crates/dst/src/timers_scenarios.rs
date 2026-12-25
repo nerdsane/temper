@@ -148,6 +148,7 @@ pub fn send_routed(c: &mut Cluster, node: u64, actor: &str, id: u64, program: Ve
         wait_ms: None,
         has_caller: true,
         retry_ms: None,
+        live: false,
     })
 }
 /// A message with this program reaches this node.
@@ -482,6 +483,7 @@ impl Client {
             wait_ms: None,
             has_caller,
             retry_ms,
+            live: false,
         }]
     }
 }

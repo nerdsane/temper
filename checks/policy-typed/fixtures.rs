@@ -242,7 +242,7 @@ fn partner() -> Who {
     Who::ImportedApp(name(PARTNER))
 }
 
-/// A permit whose condition reads its move's input, which the loader refuses. The door still reads the input under its
+/// A permit whose condition reads its move's input, which the loader refuses. The authorizer still reads the input under its
 /// own key.
 fn reads_the_input() -> Statement {
     let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
@@ -1130,7 +1130,7 @@ fn no_form_parts() -> Vec<(&'static str, Expr)> {
 }
 
 /// A statement whose condition holds a part Cedar has no form for is refused when its app is admitted, naming the record
-/// and the part, whatever it decides and whatever it is about: the door would answer every request that reaches it with
+/// and the part, whatever it decides and whatever it is about: the authorizer would answer every request that reaches it with
 /// an engine error, those another permit lets through among them, the owners' own.
 fn no_form_is_refused_at_admission(broken: &mut Vec<String>) {
     use Decision::{Forbid, Permit};
@@ -1221,10 +1221,10 @@ fn the_pay_statement_counts() -> Problem {
     }
 }
 
-/// The loader admits a condition exactly when the door has its form, however deep it nests, in its joins and in the
+/// The loader admits a condition exactly when the authorizer has its form, however deep it nests, in its joins and in the
 /// values it writes: one it admits is decided, one it refuses as too deep would end in an engine error, and each kind
 /// of nesting reaches the limit.
-fn admission_and_the_door_agree_on_depth(broken: &mut Vec<String>) {
+fn admission_and_the_authorizer_agree_on_depth(broken: &mut Vec<String>) {
     let by_request = || Expr::CausedBy(Cause::Request);
     let joins = |levels: usize| (0..levels).fold(by_request(), |inner, _| Expr::Many(ManyOp::And, vec![by_request(), inner]));
     let written = |levels: usize| {
@@ -1265,7 +1265,7 @@ fn admission_and_the_door_agree_on_depth(broken: &mut Vec<String>) {
 
 /// Each part of a statement Cedar has no form for errors the statement when it is reached, under a permit that
 /// matches, so it can never be skipped as if it did not apply. A part the loader refuses for another reason is among
-/// them, should an app reach the door some other way.
+/// them, should an app reach the authorizer some other way.
 fn no_form_is_never_skipped(broken: &mut Vec<String>) {
     let mut forms = vec![
         ("a binder", Expr::Bound(name("item"))),
@@ -1300,7 +1300,7 @@ fn main() -> ExitCode {
     the_loader(&mut broken);
     the_library(&mut broken);
     no_form_is_refused_at_admission(&mut broken);
-    admission_and_the_door_agree_on_depth(&mut broken);
+    admission_and_the_authorizer_agree_on_depth(&mut broken);
     moves_decide(&mut broken);
     reads_decide(&mut broken);
     reads_by_an_agents_kind(&mut broken);

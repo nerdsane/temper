@@ -11,10 +11,6 @@ name = "temper-admission"
 path = "src/bin/temper_admission.rs"
 
 [[bin]]
-name = "proof-gate"
-path = "src/bin/proof_gate/main.rs"
-
-[[bin]]
 name = "temper-mutants"
 path = "src/bin/temper_mutants.rs"
 
@@ -22,6 +18,7 @@ path = "src/bin/temper_mutants.rs"
 temper-check = { path = "../temper-check" }
 temper-ir = { path = "../temper-ir" }
 temper-io = { path = "../temper-io" }
+temper-solvers = { path = "../temper-solvers" }
 temper-step = { path = "../temper-step" }
 
 [lints]

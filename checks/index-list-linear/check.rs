@@ -47,6 +47,10 @@ struct MemTxn {
 }
 
 impl Txn for MemTxn {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -182,7 +186,7 @@ fn post_app() -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy {

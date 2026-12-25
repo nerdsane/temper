@@ -12,7 +12,7 @@ const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit
                      and the bundle's bytes in hex";
 /// A git repository: a directory on this machine, or one reached over HTTPS and copied whole into a new directory first.
 /// Which one it is, is how it was asked for: a remote comes with its credentials file and the new directory, and git
-/// reads it over HTTPS alone (Tensorlake Git, decision 190), so a locator that names anything else is refused by git.
+/// reads it over HTTPS alone (decision 190), so a locator that names anything else is refused by git.
 struct GitDirectory {
     git: String,
     /// For a remote repository: the git credentials file (`git credential-store`'s form) that holds a read-only token
@@ -57,7 +57,7 @@ impl GitDirectory {
 
 impl GitDirectory {
     /// The whole remote repository, copied into a new directory: every branch, at no depth. A fetch at depth 1 leaves
-    /// out trees a commit shares with its parent on Tensorlake Git, and it refuses a want by object id, so a commit is
+    /// out trees a commit shares with its parent on some git hosts, and they refuse a want by object id, so a commit is
     /// had only through a branch that holds it. Git checks each object against its id as it comes. Its credentials come
     /// from the operator's file, never an argument or the environment; it follows no redirect and speaks only HTTPS.
     fn copied(&self, url: &str, version: &str, (credentials, into): &(String, String)) -> Result<String, NotResolved> {

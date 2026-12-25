@@ -150,8 +150,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
              "start_upgraded": {("scenarios/upgrade/mod.rs",
                                  "a_cluster_upgraded_from_the_release_before_serves_its_apps"),
                                 # A timer armed on log schema 6 fires once upgraded (S-WORK-03, task
-                                # t-v2-b6-roles-from-records, Rita's yes to the timers audit's preload fix, Forum
-                                # a Forum post, 1 December).
+                                # t-v2-b6-roles-from-records, Rita's yes to the timers audit's preload fix, a
+                                # Forum post, 1 December).
                                 ("scenarios/armed_timer_upgrade/mod.rs", "an_armed_timer_survives_an_upgrade"),
                                 # Rows of log schema 6 (schema 5 held whole under t-v2-schema5-load-checkpoints-at-1)
                                 # upgraded to 7, each follow-on judged by its cause's standing (S-POLICY-09, task
@@ -301,8 +301,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
                                                 # A file read only by whom its app lets, a guard of the
-                                                # read authorizer (task t-v2-blob-bytes, focus's yes via v2-kernel, Forum
-                                                # a Forum post, 29 November).
+                                                # read authorizer (task t-v2-blob-bytes, focus's yes via v2-kernel, a
+                                                # Forum post, 29 November).
                                                 ("scenarios/files/unpermitted.rs",
                                                  "a_file_is_read_only_by_whom_its_app_lets"),
                                                 # A file brought in keeps its times and bytes by one move (task
@@ -311,8 +311,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/files/imported.rs",
                                                  "a_file_brought_in_keeps_its_times_and_bytes_by_one_move"),
                                                 # An unnamed upload skips Sources::Imported moves (task
-                                                # t-v2-unnamed-upload-skips-imported, v2-kernel's ruling, Forum
-                                                # a Forum post, 2 December).
+                                                # t-v2-unnamed-upload-skips-imported, v2-kernel's ruling, a
+                                                # Forum post, 2 December).
                                                 ("scenarios/files/unnamed_upload.rs",
                                                  "an_unnamed_upload_skips_import"),
                                                 # A record's node lists its files once (finding 286 P1(d),
@@ -328,8 +328,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # November 14:37 ET; Approved: Rita via hub 26 Nov 11:20 PM ET
                                                 # overnight mandate, Forum a Forum post).
                                                 ("scenarios/hooks/optional.rs", "an_absent_optional_part_is_none"),
-                                                # An app's description names its key doors' vault handles (task
-                                                # t-v2-openapi-vault-handles, focus-temper-v2, hub ask
+                                                # An app's description names its secrets' vault handles (task
+                                                # t-v2-openapi-vault-handles, focus-temper-v2, in
                                                 # a Forum post, 1 December).
                                                 ("scenarios/hooks/vault.rs", "an_apps_description_names_its_vault_handles"),
                                                 # Inbound verifying middleware (Stripe, Svix multi-key rotation, sealed-boundary probes,
@@ -344,8 +344,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # standing in for Sesh, hub chat, 25 November 01:28 ET).
                                                 ("scenarios/keys/mod.rs", "keys_follow_the_binding"),
                                                 # An agent moves only by the roles it was hired for (task
-                                                # t-v2-credential-caps-agent-moves, focus-temper-v2, Forum
-                                                # a Forum post, 1 December).
+                                                # t-v2-credential-caps-agent-moves, focus-temper-v2, a
+                                                # Forum post, 1 December).
                                                 ("scenarios/agent_cap/mod.rs", "an_agent_moves_only_by_the_roles_it_was_hired_for"),
                                                 # A capped agent's follow-on grant refused where it lands, the
                                                 # founders installed before the faults (S-AUTH-08, the F1 review's
@@ -356,16 +356,16 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # 00:42Z via the hub).
                                                 ("scenarios/app_scope/mod.rs", "a_pass_acts_only_in_its_app"),
                                                 # A role a record gives follows that record (S-WORK-09, S-POLICY-04,
-                                                # task t-v2-b6-roles-from-records, focus-temper-v2, Forum
-                                                # a Forum post, 1 December).
+                                                # task t-v2-b6-roles-from-records, focus-temper-v2, a
+                                                # Forum post, 1 December).
                                                 ("scenarios/roles_from_records/mod.rs", "a_role_follows_its_record"),
                                                 # Its crash before a grant's delivery, the founders installed before the
                                                 # faults (S-WORK-09, condition (a), a Forum post).
                                                 ("scenarios/roles_crash/mod.rs",
                                                  "a_give_survives_a_crash_before_its_delivery"),
                                                 # A bound pass's record gives no role it can't give directly, the
-                                                # founders installed before the faults (S-POLICY-09, F1, Forum
-                                                # a Forum post).
+                                                # founders installed before the faults (S-POLICY-09, F1, a
+                                                # Forum post).
                                                 ("scenarios/roles_bound_pass/mod.rs",
                                                  "a_bound_pass_gives_no_role_by_a_record"),
                                                 # A grant its cause may not give, refused where it lands, and a record's
@@ -415,7 +415,7 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The feed-in-parts scenario's (S-LOG-03, task t-v2-feed-in-parts,
                                                 # focus-temper-v2, Forum a Forum post).
                                                 ("scenarios/lists/in_parts.rs", "started")},
-             # The small-cap profile's schedules (t-v2-dst-small-caps, Rita's directive via hub a Forum post;
+             # The small-cap profile's schedules (t-v2-dst-small-caps, Rita's directive;
              # t-v2-blob-upload-streams, S-READ-08, focus-temper-v2 ruling on decision 207, 2 December: exercises
              # multi-chunk streaming past REQUEST_BODY under Caps::Small without touching temper-sim).
              "start_under_small_caps": {

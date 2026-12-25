@@ -19,7 +19,7 @@
 //! the moves already sent, which `temper_host::pointers` drives from outside any handler. A control actor tells its
 //! node what it finds, and reads back what the barrier has passed, each in a row of its own app, since a machine names
 //! a row by its kind and the host writes the key from the handle it minted for the move ([`NodeRow`]). Beyond one node
-//! the barrier waits on Sesh's answer (S-CLUSTER-01), so an answer here says only what this node knows.
+//! the barrier waits on the answer to S-CLUSTER-01, so an answer here says only what this node knows.
 //!
 //! A grant is one row of this log (S-POLICY-03). Who may change the app (propose, deploy, give or take a grant, read its
 //! proposals) is the policy of the version the pointer names, with the library's built-in statements under it, asked
@@ -27,11 +27,19 @@
 //! bundle it has no policy, and its maker, whom the platform records from the create-app commit, alone brings its first
 //! (B1). An erased person's id is the pseudonym the authorizer never gives out again (S-AUTH-01), so its row stays and no one
 //! acts as it.
+//!
+//! A release that keeps a checkpoint of this log by the rule every actor's log keeps (S-LOG-10) takes out the commits
+//! before it: the checkpoint holds every proposal, grant, pending decision and move of the pointer, and each key's first
+//! commit goes to that key's dedup bucket, as a record actor's entries do, kept while it is inside the window, which is
+//! as long as a write under that key is held to it (S-COMMIT-03). This release folds such a log from its checkpoint and
+//! reads those buckets, and writes neither.
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use temper_ir::encoding::{FromTag, Tag, write_u64};
 use temper_ir::errors::InputError;
@@ -44,22 +52,23 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::caller::{ANONYMOUS, CauseStanding};
-use crate::chain::{HeadNamed, head_named_after, naming_head_at};
+use crate::chain::{HeadNamed, chain_head, head_named_after, naming_head};
 use crate::commit::{
-    CommitKey, CommitRecord, GrantCopy, MessageEnded, MoveMachine, MoveRequest, RefusedFor, Serving, WrittenRecord,
-    append_fact_move, append_facts_under, commit_time_after, every_commit, kernel_request, kernel_set,
-    platform_principal,
+    CommitKey, CommitRecord, FactsReceipt, GrantCopy, MessageEnded, MoveMachine, MoveRequest, RefusedFor, Serving,
+    WrittenRecord, append_fact_move, append_facts_under, commit_time_after, facts_bucket_receipt, kernel_request,
+    kernel_set, platform_principal,
 };
-use crate::dedup::{fingerprint, move_digest};
+use crate::dedup::{fingerprint, move_digest, window_opens};
 use crate::facts::{BundleHash, CallerKey, Ended, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
 use crate::log::{
-    Reader, malformed, put_list, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
-    write_value,
+    Reader, SinceCheckpoint, commit_row_at, commit_rows_from, malformed, put_list, put_text, read_grantable,
+    read_optional, read_position, read_value, write_grantable, write_optional, write_value,
 };
 use crate::platform::field_in;
 use crate::policy::{
     Authority, Authorizer, AuthorizerFactory, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, holds_the_grants_of,
 };
+use crate::read_models::latest_checkpoint;
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::{FindsTables, LoadedBundle};
@@ -237,7 +246,46 @@ fn read_part(reader: &mut Reader<'_>) -> Result<AppPart, MachineError> {
     })
 }
 
+/// What one run of an app's control actor read and did, for its host to tell as a span (`control.run`, S-OBSERVE-04).
+/// Held on the machine until the host takes it right after `handle_on_node`, outside the transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlTold {
+    /// Which request ran (e.g. `"pointer"`, `"grants"`, `"deploy"`, `"grant_copy"`).
+    pub asked: &'static str,
+    /// How many commits this run decoded from the actor's log.
+    pub commits_decoded: u64,
+    /// The commits the log held after its latest checkpoint when the run began, all of them in a log that holds none,
+    /// which is what a run that reads the log afresh decodes (S-LOG-10).
+    pub log_commits: u64,
+    /// Whether this run reused the machine's kept control state without reading the whole log.
+    pub kept_hit: bool,
+}
+
 impl ControlRequest {
+    /// Short lowercase word naming this control request kind for telemetry views (S-DOOR-09).
+    #[must_use]
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Propose { .. } => "propose",
+            Self::EndAdmission { .. } => "end_admission",
+            Self::AdmissionOf { .. } => "admission_of",
+            Self::Deploy { .. } => "deploy",
+            Self::AnswerOf { .. } => "answer_of",
+            Self::Pointer => "pointer",
+            Self::Adopted => "adopted",
+            Self::Grants => "grants",
+            Self::RecordMaker { .. } => "record_maker",
+            Self::Give { .. } => "give",
+            Self::Take { .. } => "take",
+            Self::AskDecision { .. } => "ask_decision",
+            Self::MayRead { .. } => "may_read",
+            Self::MayPropose { .. } => "may_propose",
+            Self::ProposalOf { .. } => "proposal_of",
+            Self::ProposedUnder { .. } => "proposed_under",
+            Self::Change { .. } => "change",
+        }
+    }
+
     /// Whether this only reads the control actor's log and commits nothing: its pointer, its grants, a proposal's
     /// admission or a deploy's answer. The control actor's own dispatch splits by it (`Control::run`), and what a
     /// request asks of its actor is said by it too ([`crate::asks::Asks::of`]).
@@ -620,6 +668,9 @@ pub enum ControlReply {
     Pointer { bundle: String, position: u64 },
     /// The same, with the app held there (S-EVOLVE-15): its actors fire no timer until a later position serves it.
     Held { bundle: String, position: u64 },
+    /// The same, with the app deleted at this position (S-TENANT-09): its actors take no caller's move and fire no timer
+    /// again.
+    Retired { bundle: String, position: u64 },
     /// A pending decision by this id waits on what was asked, filed by this ask or an earlier one.
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
@@ -755,6 +806,11 @@ impl ControlReply {
                 put_text(bundle, &mut out)?;
                 write_u64(*position, &mut out);
             }
+            Self::Retired { bundle, position } => {
+                out.push(b't');
+                put_text(bundle, &mut out)?;
+                write_u64(*position, &mut out);
+            }
             Self::DecisionWaits { decision } => {
                 out.push(b'k');
                 write_u64(*decision, &mut out);
@@ -777,10 +833,13 @@ impl ControlReply {
         Ok(Self::read_naming_its_head(bytes)?.0)
     }
 
-    /// What the pointer names and the position of the log that named it, held there or not, if this reply says.
+    /// What the pointer names and the position of the log that named it, held or retired there or not, if this reply
+    /// says.
     pub fn pointer_named(&self) -> Option<(&str, u64)> {
         match self {
-            Self::Pointer { bundle, position } | Self::Held { bundle, position } => Some((bundle.as_str(), *position)),
+            Self::Pointer { bundle, position }
+            | Self::Held { bundle, position }
+            | Self::Retired { bundle, position } => Some((bundle.as_str(), *position)),
             Self::Proposed { .. }
             | Self::Admission { .. }
             | Self::Committed { .. }
@@ -828,6 +887,10 @@ impl ControlReply {
                 position: reader.number()?,
             },
             b'l' => Self::Held {
+                bundle: reader.text()?,
+                position: reader.number()?,
+            },
+            b't' => Self::Retired {
                 bundle: reader.text()?,
                 position: reader.number()?,
             },
@@ -898,6 +961,9 @@ const CHANGE: &str = "Change";
 /// What holds a change of the app this log decided, which the tenant's log makes (C1).
 pub(crate) const DECIDED: &str = "Decided";
 pub(crate) const WHAT: &str = "change";
+/// What marks a decided delete as the app's retirement there (S-TENANT-09), true: a field no release before the delete
+/// path wrote, so a delete decided without it, which retires nothing, never reads as one.
+pub(crate) const RETIRES: &str = "retires";
 /// What holds the person who made the app (S-POLICY-09).
 pub(crate) const MAKER: &str = "Maker";
 const GIVE: &str = "Give";
@@ -948,20 +1014,37 @@ fn text_of(fields: &BTreeMap<Name, Value>, field: &str) -> Option<String> {
 
 /// The written record of this type a commit holds, if it holds one.
 fn written_of<'a>(commit: &'a CommitRecord, record: &str) -> Option<&'a WrittenRecord> {
-    commit.written.iter().find(|one| one.record.as_str() == record)
+    written_in(&commit.written, record)
 }
 
-/// Each move of the pointer in this control actor's log, in the log's order.
-pub fn pointer_moves(log: &[CommitRecord]) -> Vec<PointerMove> {
-    let moved = log.iter().filter_map(|commit| {
-        let fields = &written_of(commit, POINTER)?.fields;
-        Some(PointerMove {
-            position: commit.position,
-            bundle: text_of(fields, BUNDLE)?,
-            parent: text_of(fields, PARENT)?,
-        })
-    });
-    moved.collect()
+/// The written record of this type among these, if there is one.
+fn written_in<'a>(written: &'a [WrittenRecord], record: &str) -> Option<&'a WrittenRecord> {
+    written.iter().find(|one| one.record.as_str() == record)
+}
+
+fn pointer_move(commit: &CommitRecord) -> Option<PointerMove> {
+    let fields = &written_of(commit, POINTER)?.fields;
+    Some(PointerMove {
+        position: commit.position,
+        bundle: text_of(fields, BUNDLE)?,
+        parent: text_of(fields, PARENT)?,
+    })
+}
+
+fn hold_in(commit: &CommitRecord) -> Option<(u64, bool)> {
+    let fields = &written_of(commit, HOLD)?.fields;
+    let held = fields.get(&name(ON_HOLD).ok()?) == Some(&Value::Bool(true));
+    Some((commit.position, held))
+}
+
+/// The position of this commit, if it is the app's delete its control actor decided and retired the app at
+/// (S-TENANT-09): a decided delete with its [`RETIRES`] mark, which only the delete path writes. A delete decided with
+/// no mark, as 93c13de47 and da97cd1b4 commit one, retires nothing, as it did in the release that wrote it.
+fn delete_in(commit: &CommitRecord) -> Option<u64> {
+    let fields = &written_of(commit, DECIDED)?.fields;
+    let delete = Value::Text(AppChange::Delete.name().as_str().into());
+    let retires = fields.get(&name(RETIRES).ok()?) == Some(&Value::Bool(true));
+    (retires && fields.get(&name(WHAT).ok()?) == Some(&delete)).then_some(commit.position)
 }
 
 /// One grant as a control actor's log holds it (S-POLICY-03): who holds it, what it gives, how far it reaches, and who
@@ -1092,7 +1175,7 @@ fn grant_row(at: u64, grant: &GrantAsked, taken: bool) -> Option<GrantRow> {
 }
 
 /// What the rows of a control actor's log say of who holds what, and who made the app.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 struct Held {
     /// Each grant given and not taken, an erased person's included.
     grants: Vec<Grant>,
@@ -1101,18 +1184,22 @@ struct Held {
 }
 
 impl Held {
+    fn fold_commit(&mut self, commit: &CommitRecord) {
+        if let Some(person) = written_of(commit, ERASED).and_then(|row| user_of(&row.fields, PERSON)) {
+            self.erased.insert(person);
+        }
+        if let Some(person) = written_of(commit, MAKER).and_then(|row| user_of(&row.fields, PERSON)) {
+            self.maker.get_or_insert(person);
+        }
+        if let Some(row) = written_of(commit, GRANT) {
+            self.apply(commit, row);
+        }
+    }
+
     fn of(log: &[CommitRecord]) -> Self {
         let mut held = Self::default();
         for commit in log {
-            if let Some(person) = written_of(commit, ERASED).and_then(|row| user_of(&row.fields, PERSON)) {
-                held.erased.insert(person);
-            }
-            if let Some(person) = written_of(commit, MAKER).and_then(|row| user_of(&row.fields, PERSON)) {
-                held.maker.get_or_insert(person);
-            }
-            if let Some(row) = written_of(commit, GRANT) {
-                held.apply(commit, row);
-            }
+            held.fold_commit(commit);
         }
         held
     }
@@ -1146,18 +1233,26 @@ impl Held {
         grants.retain(|one| !erased.contains(&one.holder));
         grants
     }
+
+    /// Each grant that counts, cloned without consuming this fold.
+    fn live_grants(&self) -> Vec<Grant> {
+        self.grants
+            .iter()
+            .filter(|one| !self.erased.contains(&one.holder))
+            .cloned()
+            .collect()
+    }
 }
 
 /// How the admission of the proposal at this position of a control actor's log stands, as the actor answers
 /// `AdmissionOf` under a holder of this epoch: none if the log holds no proposal there. A log a release before 27 Nov
 /// wrote may end a proposal held for the app's approver, which reads as refused, [`HELD_BEFORE`] its reason.
 pub fn admission_in(log: &[CommitRecord], proposal: u64, epoch: u64) -> Option<AdmissionOutcome> {
-    let next_position = log.last().map_or(0, |last| last.position.saturating_add(1));
-    let log = ControlLog {
-        commits: log.to_vec(),
-        next_position,
-    };
-    log.proposal(proposal, epoch).map(|asked| asked.outcome)
+    let mut folded = ControlLog::default();
+    for commit in log {
+        folded.proposals.fold_commit(commit);
+    }
+    folded.proposal(proposal, epoch).map(|asked| asked.outcome)
 }
 
 /// Each grant in force at the end of this control actor's log, in the order they were given: not taken, not held by
@@ -1168,6 +1263,12 @@ pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
         grants.retain(|one| !one.ended_at(&last.commit_time));
     }
     grants
+}
+
+/// The same of the control actor's log this store holds, folded from its latest checkpoint as a run folds it, so a log a
+/// checkpoint trimmed still counts the grants given before it.
+pub fn grants_held(txn: &mut impl Txn) -> Result<Vec<Grant>, MachineError> {
+    Ok(HeldControl::read(txn)?.0.grants_in_force())
 }
 
 /// What these grants, as a control actor's log holds them, give a move decided at this time (S-POLICY-04).
@@ -1192,25 +1293,27 @@ pub struct PendingDecision {
     pub record: OpaqueId,
 }
 
-/// Each pending decision that waits in this control actor's log, in the log's order. No move answers one yet, so each
-/// one filed waits (`docs/NOT-WIRED.md`).
-pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
-    let filed = log.iter().filter_map(|commit| {
-        let fields = &written_of(commit, PENDING_DECISION)?.fields;
-        let named = |field| name(&text_of(fields, field)?).ok();
-        let asked = match (named(ASKED_MOVE), named(ASKED_READ)) {
-            (Some(action), None) => Asked::Move { action },
-            (None, Some(record)) => Asked::Read { record },
-            _ => return None,
-        };
-        Some(PendingDecision {
-            id: commit.position,
-            caller: commit.principal.clone(),
-            asked,
-            record: OpaqueId::new(text_of(fields, ASKED_OF)?),
-        })
-    });
-    filed.collect()
+/// Each pending decision that waits in the control actor's log this store holds, in the log's order, folded from its
+/// latest checkpoint as a run folds it. No move answers one yet, so each one filed waits (`docs/NOT-WIRED.md`).
+pub fn pending_decisions(txn: &mut impl Txn) -> Result<Vec<PendingDecision>, MachineError> {
+    Ok(HeldControl::read(txn)?.0.log.pending)
+}
+
+/// The pending decision this commit files, if it files one.
+fn pending_in(commit: &CommitRecord) -> Option<PendingDecision> {
+    let fields = &written_of(commit, PENDING_DECISION)?.fields;
+    let named = |field| name(&text_of(fields, field)?).ok();
+    let asked = match (named(ASKED_MOVE), named(ASKED_READ)) {
+        (Some(action), None) => Asked::Move { action },
+        (None, Some(record)) => Asked::Read { record },
+        _ => return None,
+    };
+    Some(PendingDecision {
+        id: commit.position,
+        caller: commit.principal.clone(),
+        asked,
+        record: OpaqueId::new(text_of(fields, ASKED_OF)?),
+    })
 }
 
 /// A proposal, as the log holds it.
@@ -1221,31 +1324,334 @@ struct Proposal {
     source: Option<String>,
 }
 
-/// A control actor's log as the transaction sees it.
-struct ControlLog {
-    commits: Vec<CommitRecord>,
-    next_position: u64,
+/// The fields one row of a commit wrote.
+type Fields = BTreeMap<Name, Value>;
+
+/// What the rows of a control actor's log say of each proposal, by its id: the fields its first row wrote, those of its
+/// last if it was written more than once (its end), and who proposed it. A checkpoint keeps every one, as it keeps every
+/// record of an actor (S-LOG-10).
+#[derive(Clone, Debug, Default)]
+struct Proposals(BTreeMap<String, Proposed>);
+
+#[derive(Clone, Debug)]
+struct Proposed {
+    first: Fields,
+    end: Option<Fields>,
 }
 
-impl ControlLog {
-    fn read(txn: &mut impl Txn) -> Result<Self, MachineError> {
-        let commits = every_commit(txn)?;
-        let next_position = commits.last().map_or(0, |last| last.position.saturating_add(1));
-        Ok(Self { commits, next_position })
+impl Proposals {
+    fn fold_commit(&mut self, commit: &CommitRecord) {
+        let Some(row) = written_of(commit, PROPOSAL) else {
+            return;
+        };
+        match self.0.entry(row.id.to_string()) {
+            Entry::Vacant(first) => {
+                first.insert(Proposed {
+                    first: row.fields.clone(),
+                    end: None,
+                });
+            }
+            Entry::Occupied(mut known) => known.get_mut().end = Some(row.fields.clone()),
+        }
+    }
+}
+
+/// What a write under a commit's key is held to, kept as a record actor's dedup entry is (`dedup::DedupEntry`), so the
+/// log can take the commit out at a checkpoint and still answer it inside the window: the commit's position, time,
+/// action, principal, params digest and refusal, what it wrote, and the chain head at it, which an answer of it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Receipt {
+    position: u64,
+    time: Time,
+    action: Name,
+    principal: Principal,
+    params_digest: Vec<u8>,
+    refused: Option<RefusedFor>,
+    written: Vec<WrittenRecord>,
+    head: Vec<u8>,
+}
+
+impl Receipt {
+    fn of(commit: &CommitRecord, head: Vec<u8>) -> Self {
+        Self {
+            position: commit.position,
+            time: commit.commit_time.clone(),
+            action: commit.action.clone(),
+            principal: commit.principal.clone(),
+            params_digest: commit.params_digest.clone(),
+            refused: commit.refused.clone(),
+            written: commit.written.clone(),
+            head,
+        }
+    }
+
+    /// Whether a write at this time is still held to this receipt: its commit is inside the window then (S-COMMIT-03).
+    fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
+        Ok(self.time >= window_opens(now)?)
+    }
+}
+
+impl FactsReceipt for Receipt {
+    fn bucket_form() -> u8 {
+        b'\x03'
+    }
+
+    /// Reads a receipt as a release that keeps checkpoints writes it into its key's bucket row: the key, position,
+    /// time, action, principal, params digest, refusal, what it wrote, and the chain head at its commit.
+    fn read(reader: &mut Reader<'_>) -> Result<(CommitKey, Self), MachineError> {
+        let key = CommitKey::read(reader)?;
+        let receipt = Self {
+            position: reader.number()?,
+            time: reader.read()?,
+            action: reader.name()?,
+            principal: reader.read()?,
+            params_digest: reader.bytes()?,
+            refused: reader.optional(RefusedFor::read)?,
+            written: reader.many(|reader| {
+                Ok(WrittenRecord {
+                    record: reader.name()?,
+                    id: reader.id()?,
+                    fields: read_fields(reader)?,
+                })
+            })?,
+            head: reader.bytes()?,
+        };
+        Ok((key, receipt))
+    }
+}
+
+fn read_fields(reader: &mut Reader<'_>) -> Result<Fields, InputError> {
+    let Value::Record(fields) = read_value(reader)? else {
+        return Err(malformed("a row's fields"));
+    };
+    Ok(fields.into_entries().into_iter().collect())
+}
+
+/// A control actor's log as the transaction sees it, folded: what its moves and reads are decided from, so none reads its
+/// commits again, and a checkpoint can take them out (S-LOG-10).
+#[derive(Clone, Debug, Default)]
+struct ControlLog {
+    next_position: u64,
+    /// The time of its last commit, which a move is decided and commits at no earlier than.
+    last_time: Option<Time>,
+    proposals: Proposals,
+    /// The first commit under each key folded since the latest checkpoint, which a later write under that key is held to
+    /// while it is inside the window, as every actor's log holds its keys (S-COMMIT-03): a later commit under the key is
+    /// one made once it no longer was. A checkpoint moves them to their dedup buckets (`Control::receipt`).
+    receipts: BTreeMap<CommitKey, Receipt>,
+    /// Each pending decision filed, in the log's order. No move answers one yet, so each one filed waits.
+    pending: Vec<PendingDecision>,
+    /// Whether this fold started at a checkpoint the log holds, which only a release that keeps checkpoints writes. A
+    /// key is held to its first commit for the window only then (`ControlLog::holds_to`).
+    windowed: bool,
+}
+
+/// The form a control actor's checkpoint row is written in: its first byte, a tag and no limit.
+const fn control_checkpoint_form() -> u8 {
+    b'\x01'
+}
+
+/// The control actor's log folded, and derived head state, kept on its machine between runs, validated against the
+/// transaction's chain head and tail on every run (`still_the_end`). A warm read decodes zero commits; a write folds
+/// only the commit it appended, and starts again from the checkpoint it stored, if it stored one; a restart,
+/// rolled-back transaction, or external commit folds the log again from its latest checkpoint.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HeldControl {
+    log: ControlLog,
+    /// Raw bytes of commit `log.next_position - 1`, or `None` when `log.next_position == 0`. Every commit row binds the
+    /// prior hash chain (`previous_hash`, S-LOG-07), so byte equality here plus absence at `next_position` proves the
+    /// entire log matches without decoding a commit.
+    last_row: Option<Vec<u8>>,
+    /// Every pointer move in log order.
+    pointers: Vec<PointerMove>,
+    /// Position and value of the latest `Hold` fact, if any.
+    last_hold: Option<(u64, bool)>,
+    /// Position of the app's delete, if it was decided (S-TENANT-09).
+    deleted_at: Option<u64>,
+    /// Folded grants, erased users, and app maker.
+    held: Held,
+    /// The chain head at each move of the pointer, each hold and the delete, which a read of the pointer names after a
+    /// checkpoint has taken their commits out (S-LOG-07).
+    heads: BTreeMap<u64, Vec<u8>>,
+    /// What the log holds since its latest checkpoint, or since its first commit if it holds none: what a run that
+    /// reads the log afresh decodes.
+    since: SinceCheckpoint,
+}
+
+impl HeldControl {
+    /// Whether this kept state still matches the end of the log this transaction sees.
+    fn still_the_end(&self, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        let next = self.log.next_position;
+        let last = match next.checked_sub(1) {
+            Some(at) => commit_row_at(at, txn)?,
+            None => None,
+        };
+        Ok(last == self.last_row && commit_row_at(next, txn)?.is_none())
+    }
+
+    /// Reads and folds the control log from `txn`, from its latest checkpoint and every commit after it, returning the
+    /// kept state and how many commits were decoded.
+    fn read(txn: &mut impl Txn) -> Result<(Self, u64), MachineError> {
+        let mut state = Self::from_latest_checkpoint(txn)?;
+        let rows = commit_rows_from(state.log.next_position, txn)?;
+        let decoded = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+        for (_, row) in rows {
+            state.fold_row(row)?;
+        }
+        Ok((state, decoded))
+    }
+
+    /// What the log's latest checkpoint holds, with the row of the commit it was kept at, which the log keeps; or
+    /// nothing, for a log that holds no checkpoint, whose fold starts at its first row.
+    fn from_latest_checkpoint(txn: &mut impl Txn) -> Result<Self, MachineError> {
+        let Some(row) = latest_checkpoint(txn)? else {
+            return Ok(Self::default());
+        };
+        let mut state = Self::from_checkpoint(&row)?;
+        let at = state.log.next_position.saturating_sub(1);
+        // A checkpoint is stored with its commit, and only a later checkpoint takes that commit out.
+        let commit = commit_row_at(at, txn)?
+            .ok_or_else(|| MachineError(format!("the checkpoint at {at} is in a log that holds no commit there")))?;
+        state.last_row = Some(commit);
+        Ok(state)
+    }
+
+    fn fold_row(&mut self, row: Vec<u8>) -> Result<(), MachineError> {
+        let commit = CommitRecord::from_row(&row)?;
+        self.fold_commit(&commit, &row)?;
+        self.last_row = Some(row);
+        Ok(())
+    }
+
+    /// Folds one commit on, whose row as the log stores it is `row`.
+    fn fold_commit(&mut self, commit: &CommitRecord, row: &[u8]) -> Result<(), MachineError> {
+        let head = chain_head(&commit.previous_hash, row);
+        if let Some(moved) = pointer_move(commit) {
+            self.heads.insert(commit.position, head.clone());
+            self.pointers.push(moved);
+        }
+        if let Some(hold) = hold_in(commit) {
+            self.heads.insert(commit.position, head.clone());
+            self.last_hold = Some(hold);
+        }
+        if self.deleted_at.is_none()
+            && let Some(at) = delete_in(commit)
+        {
+            self.heads.insert(at, head.clone());
+            self.deleted_at = Some(at);
+        }
+        self.held.fold_commit(commit);
+        self.log.proposals.fold_commit(commit);
+        self.log.pending.extend(pending_in(commit));
+        // A key's first commit answers it while it is inside the window; a later commit under it is one made once the
+        // first no longer did, and answers it from then.
+        let answers = match self.log.receipts.get(&commit.key) {
+            Some(first) => self.log.holds_to(first, &commit.commit_time)?,
+            None => false,
+        };
+        if !answers {
+            self.log.receipts.insert(commit.key.clone(), Receipt::of(commit, head));
+        }
+        self.log.next_position = commit.position.saturating_add(1);
+        self.log.last_time = Some(commit.commit_time.clone());
+        count(&mut self.since, commit, row);
+        Ok(())
+    }
+
+    /// Absorbs any commit(s) appended by the handler in this transaction (0 for reads, 1 for writes).
+    fn absorb_appended(&mut self, txn: &mut impl Txn) -> Result<u64, MachineError> {
+        let mut decoded = 0_u64;
+        while let Some(row) = commit_row_at(self.log.next_position, txn)? {
+            self.fold_row(row)?;
+            decoded = decoded.saturating_add(1);
+        }
+        Ok(decoded)
+    }
+
+    /// Reads a control log's checkpoint row as a release that keeps checkpoints writes it at a commit: its form, the
+    /// position after that commit, the time of the last commit, every move of the pointer, the last hold, the delete,
+    /// the chain head at each of those, every grant, erased person and the maker, every proposal with who proposed it,
+    /// and every pending decision. Its receipts are in their dedup buckets. The row of the commit it was kept at is the
+    /// log's to give.
+    fn from_checkpoint(row: &[u8]) -> Result<Self, MachineError> {
+        let reading = "a control log's checkpoint";
+        let mut reader = Reader::over(row);
+        reader.kind(control_checkpoint_form(), reading)?;
+        let mut state = Self::default();
+        state.log.windowed = true;
+        state.log.next_position = reader.number()?;
+        if state.log.next_position == 0 {
+            return Err(malformed(reading).into());
+        }
+        state.log.last_time = reader.optional(Reader::read)?;
+        state.pointers = reader.many(|reader| {
+            Ok(PointerMove {
+                position: reader.number()?,
+                bundle: reader.text()?,
+                parent: reader.text()?,
+            })
+        })?;
+        state.last_hold = reader.optional(|reader| Ok((reader.number()?, reader.present()?)))?;
+        state.deleted_at = read_position(&mut reader)?;
+        for _ in 0..reader.number()? {
+            let at = reader.number()?;
+            state.heads.insert(at, reader.bytes()?);
+        }
+        for _ in 0..reader.number()? {
+            state.held.grants.push(Grant::read(&mut reader)?);
+        }
+        state.held.erased = reader.many(Reader::id)?.into_iter().collect();
+        state.held.maker = reader.optional(Reader::id)?;
+        for _ in 0..reader.number()? {
+            let id = reader.text()?;
+            let proposed = Proposed {
+                first: read_fields(&mut reader)?,
+                end: reader.optional(read_fields)?,
+            };
+            // Who proposed it, which the checkpoint keeps so it outlives the commit it took out; nothing here reads it.
+            let _by: Principal = reader.read()?;
+            state.log.proposals.0.insert(id, proposed);
+        }
+        state.log.pending = reader.many(|reader| {
+            Ok(PendingDecision {
+                id: reader.number()?,
+                caller: reader.read()?,
+                asked: Asked::read(reader)?,
+                record: reader.id()?,
+            })
+        })?;
+        reader.finished()?;
+        Ok(state)
+    }
+
+    /// The chain head at this position of the log: from its row, or, where a checkpoint took its commit out, the head
+    /// this kept of it or the one the receipt a run found of it keeps (`found`), which is the head an answer of it named
+    /// before (S-LOG-07).
+    fn head_named_at(
+        &self,
+        position: u64,
+        found: &BTreeMap<u64, Vec<u8>>,
+        txn: &mut impl Txn,
+    ) -> Result<Vec<u8>, MachineError> {
+        if let Some(head) = crate::chain::head_at(position, txn)? {
+            return Ok(head);
+        }
+        let kept = self.heads.get(&position).or_else(|| found.get(&position));
+        Ok(kept.cloned().unwrap_or_default())
     }
 
     /// What the pointer names at the end of this log, from what the app serves before anything is deployed. A hold or
     /// release since the last deploy stands where the pointer does, at its own position, so each node takes it up as it
     /// does a deploy, and a move written under it waits for a node that has (S-EVOLVE-15).
     fn head(&self, first: &Serving) -> Serving {
-        let mut head = pointer_moves(&self.commits).pop().map_or_else(
+        let mut head = self.pointers.last().map_or_else(
             || first.clone(),
             |last| Serving {
-                bundle: last.bundle,
+                bundle: last.bundle.clone(),
                 control_position: last.position,
             },
         );
-        if let Some((at, _)) = self.last_hold()
+        if let Some((at, _)) = self.last_hold
             && at > head.control_position
         {
             head.control_position = at;
@@ -1253,35 +1659,51 @@ impl ControlLog {
         head
     }
 
-    /// The position of the last hold or release of the app in this log, and whether it holds it (S-EVOLVE-15).
-    fn last_hold(&self) -> Option<(u64, bool)> {
-        let of_hold = |commit: &CommitRecord| {
-            let fields = &written_of(commit, HOLD)?.fields;
-            let held = fields.get(&name(ON_HOLD).ok()?) == Some(&Value::Bool(true));
-            Some((commit.position, held))
-        };
-        self.commits.iter().rev().find_map(of_hold)
+    /// Whether the app is held: its last hold was not released since (S-EVOLVE-15).
+    fn is_held(&self) -> bool {
+        self.last_hold.is_some_and(|(_, held)| held)
     }
 
-    /// Whether the app is held: its last hold was not released since (S-EVOLVE-15).
-    fn held(&self) -> bool {
-        self.last_hold().is_some_and(|(_, held)| held)
+    /// Live grants in force at the end of this log (excluding erased holders and grants expired by the last commit).
+    fn grants_in_force(&self) -> Vec<Grant> {
+        let mut grants = self.held.live_grants();
+        if let Some(last) = &self.log.last_time {
+            grants.retain(|one| !one.ended_at(last));
+        }
+        grants
+    }
+}
+
+/// Counts a commit folded since the latest checkpoint, as a record actor's log counts its own (`counted`).
+fn count(since: &mut SinceCheckpoint, commit: &CommitRecord, row: &[u8]) {
+    let entries = u64::try_from(commit.written.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    since.entries = since.entries.saturating_add(entries);
+    since.bytes = since.bytes.saturating_add(u64::try_from(row.len()).unwrap_or(u64::MAX));
+    since.commits = since.commits.saturating_add(1);
+}
+
+impl ControlLog {
+    /// Whether a write under a key at `now` is still held to this first commit under it. On a log that holds a
+    /// checkpoint, only inside the window (S-COMMIT-03): a release that keeps checkpoints takes commits out and keeps
+    /// their receipts in dedup buckets for the window alone. On a log that holds none, at any age, as the releases
+    /// before this one answer: they keep no window on this log, and callers re-send a fixed key after weeks and take
+    /// only its first answer (kernel a Forum post).
+    fn holds_to(&self, first: &Receipt, now: &Time) -> Result<bool, MachineError> {
+        Ok(!self.windowed || first.answers_at(now)?)
     }
 
     /// The proposal journaled at this position. Its admission ended if a row says so, and it began under a holder
     /// that is gone if no row says so and this is another holder: a start with no end, which ends unknown.
     fn proposal(&self, at: u64, epoch: u64) -> Option<Proposal> {
-        let id = at.to_string();
-        let of_it = |commit: &&CommitRecord| written_of(commit, PROPOSAL).is_some_and(|one| one.id.to_string() == id);
-        let mut rows = self.commits.iter().filter(of_it);
-        let first = rows.next()?;
-        let fields = &written_of(first, PROPOSAL)?.fields;
+        let proposed = self.proposals.0.get(&at.to_string())?;
+        let fields = &proposed.first;
         // Its end, or an answer to its hold journaled before 27 Nov, which admitted it.
-        let ended = rows.next_back().and_then(|commit| written_of(commit, PROPOSAL));
-        let outcome = match ended {
-            Some(end) => match text_of(&end.fields, REFUSED_WHY) {
+        let outcome = match &proposed.end {
+            Some(end) => match text_of(end, REFUSED_WHY) {
                 Some(why) => AdmissionOutcome::Refused { why },
-                None if end.fields.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Refused {
+                None if end.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Refused {
                     why: String::from(HELD_BEFORE),
                 },
                 None => AdmissionOutcome::Admitted,
@@ -1300,14 +1722,13 @@ impl ControlLog {
     /// The position of what a caller's key already made, if it made this very move: this kind of move, by this caller,
     /// writing these fields of this record. A key that made anything else is a conflict (S-COMMIT-03), and a repeat of it
     /// must not hear of a commit that is not the one it asks for.
+    /// `first` is the key's first commit, if a write under it now is still held to one.
     fn repeat_of(
-        &self,
-        key: &CallerKey,
+        first: Option<Receipt>,
         (action, principal): (&str, &Principal),
         (record, fields): (&str, &[(&str, &str)]),
     ) -> Result<Option<u64>, ControlRefusal> {
-        let key = CommitKey::of_caller(key);
-        let Some(first) = self.commits.iter().find(|commit| commit.key == key) else {
+        let Some(first) = first else {
             return Ok(None);
         };
         let same_fields = |written: &WrittenRecord| {
@@ -1316,7 +1737,7 @@ impl ControlLog {
         };
         let same = first.action.as_str() == action
             && first.principal == *principal
-            && written_of(first, record).is_some_and(same_fields);
+            && written_in(&first.written, record).is_some_and(same_fields);
         if same {
             Ok(Some(first.position))
         } else {
@@ -1448,7 +1869,8 @@ pub fn position_on_board(row: &[u8]) -> Option<u64> {
 
 /// What one request of a control actor reads and writes under.
 struct Control<'a, G, A> {
-    log: ControlLog,
+    state: &'a HeldControl,
+    log: &'a ControlLog,
     head: Serving,
     /// The app is held where the pointer names (S-EVOLVE-15).
     held: bool,
@@ -1462,9 +1884,31 @@ struct Control<'a, G, A> {
     follows: bool,
     /// What decides by the policy of the version the pointer names.
     asks: &'a A,
+    /// The chain head at each receipt this run found, by its commit's position, which an answer of that commit names
+    /// once a checkpoint has taken the commit out and the receipt is in its dedup bucket alone (S-LOG-07).
+    found: Cell<BTreeMap<u64, Vec<u8>>>,
 }
 
 impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
+    /// The first commit under this key, if a write under it at this time is still held to it, one inside the window:
+    /// among the receipts since the latest checkpoint, or else in its dedup bucket's row in this transaction.
+    fn receipt(&self, key: &CommitKey, now: &Time, txn: &mut impl Txn) -> Result<Option<Receipt>, MachineError> {
+        let first = match self.log.receipts.get(key) {
+            Some(first) => Some(first.clone()),
+            None => facts_bucket_receipt::<Receipt>(key, self.given.caps(), txn)?,
+        };
+        let Some(first) = first else {
+            return Ok(None);
+        };
+        if !self.log.holds_to(&first, now)? {
+            return Ok(None);
+        }
+        let mut found = self.found.take();
+        found.insert(first.position, first.head.clone());
+        self.found.set(found);
+        Ok(Some(first))
+    }
+
     /// The loaded bundle of this app: its own machine's when it serves that bundle, else what its node finds.
     fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
         match self.own {
@@ -1482,8 +1926,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         fact: Fact,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
-        let last_time = self.log.commits.last().map(|last| &last.commit_time);
-        let commit_time = commit_time_after(last_time, txn.now());
+        let commit_time = commit_time_after(self.log.last_time.as_ref(), txn.now());
         // `append_fact_move` leaves no follow-on, which a caller's request here assumes.
         append_fact_move(request, cause, &self.head, position, commit_time, &[fact], txn)
     }
@@ -1549,13 +1992,13 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         };
         let mut this_move = Vec::from([(BUNDLE, bundle), (PARENT, parent)]);
         this_move.extend(source.map(|source| (SOURCE, source)));
-        let repeat = self
-            .log
-            .repeat_of(&typed_key, (PROPOSE, principal), (PROPOSAL, &this_move));
+        let now = self.decided_at(txn);
+        let first = self.receipt(&CommitKey::of_caller(&typed_key), &now, txn)?;
+        let repeat = ControlLog::repeat_of(first, (PROPOSE, principal), (PROPOSAL, &this_move));
         if let Ok(Some(position)) = repeat {
             return Ok(ControlReply::Proposed { position });
         }
-        if let Err(reason) = self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
+        if let Err(reason) = self.may_change(AppChange::Propose, principal, &now) {
             return Ok(ControlReply::Refused { reason });
         }
         if let Err(reason) = repeat {
@@ -1629,8 +2072,9 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         };
         let asked = self.log.proposal(proposal, txn.epoch());
         let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
-        let repeat = self.log.repeat_of(
-            &typed_key,
+        let first = self.receipt(&CommitKey::of_caller(&typed_key), &self.decided_at(txn), txn)?;
+        let repeat = ControlLog::repeat_of(
+            first,
             (DEPLOY, principal),
             (POINTER, &[(BUNDLE, bundle_asked.as_str())]),
         );
@@ -1669,8 +2113,9 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
 
     /// Whether this caller may make this change of the app, decided at this time (S-POLICY-09): what the policy of the
     /// version the pointer names, with the library's built-in statements under it, permits it under this log's grants.
-    /// While the app serves no bundle it has no policy, and only its maker, or an agent acting for its maker (whose
-    /// grants it holds, decision 134), proposes and deploys its first bundle (B1); no one else changes anything.
+    /// While the app serves no bundle it has no policy: its maker, or an agent acting for its maker (whose grants it
+    /// holds, decision 134), proposes and deploys its first bundle (B1), and the platform may delete the undeployed app
+    /// (S-TENANT-09, matching the library's built-in `AppChange::Delete` statement); no one else changes anything.
     fn may_change(&self, change: AppChange, principal: &Principal, now: &Time) -> Result<(), ControlRefusal> {
         self.may_change_as(change, (principal, Cause::Request), now, false)
     }
@@ -1686,6 +2131,9 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         own_key: bool,
     ) -> Result<(), ControlRefusal> {
         let Some((table, serving_in)) = self.served()? else {
+            if change == AppChange::Delete && principal.kind() == CallerKind::Platform {
+                return Ok(());
+            }
             let first_bundle = matches!(change, AppChange::Propose | AppChange::Deploy);
             let maker = self.maker().filter(|maker| !self.is_erased(maker));
             let by_maker = maker.is_some_and(|maker| holds_the_grants_of(principal) == Some(&maker));
@@ -1711,11 +2159,11 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
 
     /// The person who made the app, as the platform recorded them from its create-app commit.
     fn maker(&self) -> Option<OpaqueId> {
-        Held::of(&self.log.commits).maker
+        self.state.held.maker.clone()
     }
 
     fn is_erased(&self, person: &OpaqueId) -> bool {
-        Held::of(&self.log.commits).erased.contains(person)
+        self.state.held.erased.contains(person)
     }
 
     /// A move a caller asks with these params, under the key it came with.
@@ -1733,42 +2181,54 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
 
     /// What a caller's key already comes to: its first receipt if it asks the same thing, and otherwise a refusal, or
     /// nothing if this key is new and will do (S-COMMIT-03).
-    fn made_under(&self, key: &str, principal: &Principal) -> bool {
-        CallerKey::parse(key).is_some_and(|typed| {
-            let key = CommitKey::of_caller(&typed);
-            self.log
-                .commits
-                .iter()
-                .any(|commit| commit.key == key && commit.principal == *principal)
-        })
+    fn made_under(
+        &self,
+        key: &str,
+        principal: &Principal,
+        now: &Time,
+        txn: &mut impl Txn,
+    ) -> Result<bool, MachineError> {
+        let Some(typed) = CallerKey::parse(key) else {
+            return Ok(false);
+        };
+        let made = self.receipt(&CommitKey::of_caller(&typed), now, txn)?;
+        Ok(made.is_some_and(|made| made.principal == *principal))
     }
 
     /// The latest proposal this principal journaled under one of these keys of its own
     /// ([`ControlRequest::ProposedUnder`]), or that it journaled none.
-    fn proposed_under(&self, principal: &Principal, keys: &[String]) -> ControlReply {
-        let keys: Vec<CommitKey> = keys
-            .iter()
-            .filter_map(|key| CallerKey::parse(key))
-            .map(|key| CommitKey::of_caller(&key))
-            .collect();
-        let own = self.log.commits.iter().filter(|commit| {
-            commit.action.as_str() == PROPOSE && commit.principal == *principal && keys.contains(&commit.key)
-        });
-        own.map(|commit| commit.position).max().map_or(
+    fn proposed_under(
+        &self,
+        principal: &Principal,
+        keys: &[String],
+        now: &Time,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let mut own = Vec::new();
+        for key in keys.iter().filter_map(|key| CallerKey::parse(key)) {
+            let made = self.receipt(&CommitKey::of_caller(&key), now, txn)?;
+            own.extend(made.filter(|made| made.action.as_str() == PROPOSE && made.principal == *principal));
+        }
+        Ok(own.into_iter().map(|made| made.position).max().map_or(
             ControlReply::Refused {
                 reason: ControlRefusal::NoSuchProposal,
             },
             |position| ControlReply::Proposed { position },
-        )
+        ))
     }
 
-    fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
+    fn known_key(
+        &self,
+        asked: &MoveRequest,
+        now: &Time,
+        txn: &mut impl Txn,
+    ) -> Result<Option<ControlReply>, MachineError> {
         let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
         let Some(typed_key) = CallerKey::parse(&asked.key) else {
             return refused(ControlRefusal::NoKey);
         };
         let key = CommitKey::of_caller(&typed_key);
-        let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
+        let Some(made) = self.receipt(&key, now, txn)? else {
             return Ok(None);
         };
         // The request its commit stores, so its digest is the one that commit holds.
@@ -1806,12 +2266,15 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         move_name: &Name,
         row: &str,
         fields: &BTreeMap<Name, Value>,
-        key: &str,
-    ) -> Option<ControlReply> {
+        (key, now): (&str, &Time),
+        txn: &mut impl Txn,
+    ) -> Result<Option<ControlReply>, MachineError> {
         let key = CommitKey::Kernel(String::from(key).into_bytes());
-        let made = self.log.commits.iter().find(|commit| commit.key == key)?;
-        let same = made.action == *move_name && written_of(made, row).is_some_and(|one| one.fields == *fields);
-        Some(if same {
+        let Some(made) = self.receipt(&key, now, txn)? else {
+            return Ok(None);
+        };
+        let same = made.action == *move_name && written_in(&made.written, row).is_some_and(|one| one.fields == *fields);
+        Ok(Some(if same {
             ControlReply::Committed {
                 position: made.position,
             }
@@ -1819,7 +2282,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             ControlReply::Refused {
                 reason: ControlRefusal::KeyConflict,
             }
-        })
+        }))
     }
 
     /// The platform records who made the app, from its create-app commit, once (S-POLICY-09, S-TENANT-09).
@@ -1841,7 +2304,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         };
         let (_, _, fields) = fact.parts()?;
         let move_name = name(RECORD_MAKER)?;
-        if let Some(known) = self.known_news(&move_name, MAKER, &fields, key) {
+        if let Some(known) = self.known_news(&move_name, MAKER, &fields, (key, &self.decided_at(txn)), txn)? {
             return Ok(known);
         }
         if self.is_erased(maker) {
@@ -1885,8 +2348,11 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         }
         let what = alloc::vec![(String::from(WHAT), Value::Text(change.name().as_str().into()))];
         let request = Self::asked(name(CHANGE)?, what, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
+        if let Some(known) = self.known_key(&request, &self.decided_at(txn), txn)? {
             return Ok(known);
+        }
+        if self.state.deleted_at.is_some() && change != AppChange::Delete {
+            return refused(ControlRefusal::Caller);
         }
         let own_key = change == AppChange::WriteVaultKey
             && principal.kind() == CallerKind::Person
@@ -1894,7 +2360,19 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if let Err(reason) = self.may_change_as(change, (principal, Cause::Request), &self.decided_at(txn), own_key) {
             return refused(reason);
         }
-        let fact = Fact::Decided { at: position, change };
+        // A retry of Delete after this control log retired the app (e.g., after a crash before the tenant log committed
+        // DeleteApp, under a fresh Idempotency-Key) converges on the original delete position so the caller can finish
+        // retiring the app on the tenant log (S-TENANT-09).
+        if let Some(deleted_at) = self.state.deleted_at {
+            return Ok(ControlReply::Committed { position: deleted_at });
+        }
+        // A delete decided here retires the app here, and says so ([`RETIRES`]).
+        let retires = change == AppChange::Delete;
+        let fact = Fact::Decided {
+            at: position,
+            change,
+            retires,
+        };
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1916,7 +2394,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             (String::from(ON_HOLD), Value::Bool(!release)),
         ];
         let request = Self::asked(name(CHANGE)?, what, principal, key)?;
-        let made = match self.known_key(&request)? {
+        let made = match self.known_key(&request, &self.decided_at(txn), txn)? {
             Some(ControlReply::Committed { position }) => position,
             Some(known) => return Ok(known),
             None => {
@@ -1985,7 +2463,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if grant.holder.as_str() == ANONYMOUS || !self.can_be_given(grant) {
             return Some(ControlRefusal::BadGrant);
         }
-        let live = grants_in(&self.log.commits);
+        let live = self.state.grants_in_force();
         let held = |one: &Grant| {
             one.holder == grant.holder
                 && one.gives == grant.gives
@@ -1998,7 +2476,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
 
     /// Why this grant can't be taken, if it can't, from a caller who may take it.
     fn refuses_taking(&self, grant: &GrantAsked) -> Option<ControlRefusal> {
-        let live = grants_in(&self.log.commits);
+        let live = self.state.grants_in_force();
         let holds = |one: &Grant| one.holder == grant.holder && one.gives == grant.gives && one.scope == grant.scope;
         (!live.iter().any(holds)).then_some(ControlRefusal::NoSuchGrant)
     }
@@ -2042,7 +2520,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         };
         let moved = name(if takes { TAKE } else { GIVE })?;
         let request = Self::asked(moved, Self::grant_params(&row)?, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
+        if let Some(known) = self.known_key(&request, &self.decided_at(txn), txn)? {
             return Ok(known);
         }
         let asker = (principal, Cause::Request);
@@ -2082,7 +2560,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         if copy.too_late(&now)? {
             return Ok(());
         }
-        let ended = if let Some(made) = self.log.commits.iter().find(|commit| commit.key == copy.key) {
+        let ended = if let Some(made) = self.receipt(&copy.key, &now, txn)? {
             made.refused
                 .clone()
                 .map_or(MessageEnded::Applied, |reason| MessageEnded::Refused { reason })
@@ -2144,7 +2622,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
             });
         }
         let same_caller = |one: &PendingDecision| one.caller.kind() == caller.kind() && one.caller.id() == caller.id();
-        let filed = pending_decisions(&self.log.commits);
+        let filed = &self.log.pending;
         let waiting = filed
             .iter()
             .find(|one| same_caller(one) && one.asked == *asked && one.record == *record);
@@ -2181,13 +2659,13 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
 
     /// What the grants of this log give a request decided at this time (S-POLICY-04).
     fn authority(&self, now: &Time) -> Authority {
-        authority_at(&grants_in(&self.log.commits), now)
+        authority_at(&self.state.grants_in_force(), now)
     }
 
     /// The time a request is decided at: the clock, and never before the log's last commit, which is the time a move
     /// commits at.
     fn decided_at(&self, txn: &impl Txn) -> Time {
-        commit_time_after(self.log.commits.last().map(|last| &last.commit_time), txn.now())
+        commit_time_after(self.log.last_time.as_ref(), txn.now())
     }
 
     /// Where the admission of the proposal at this position stands.
@@ -2241,8 +2719,7 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     /// Whether the barrier has answered, on this node, the deploy the pointer stands on at this position. If not, this
     /// says someone is waiting. A hold or release since stands at its own later position, which names that same deploy.
     fn answer_of(&self, at: u64, txn: &mut impl OnNode) -> ControlReply {
-        let moves = pointer_moves(&self.log.commits);
-        let Some(moved) = moves.into_iter().rev().find(|one| one.position <= at) else {
+        let Some(moved) = self.state.pointers.iter().rev().find(|one| one.position <= at) else {
             return ControlReply::Refused {
                 reason: ControlRefusal::NoSuchProposal,
             };
@@ -2257,15 +2734,20 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
         {
             return ControlReply::Answered {
                 position: deploy,
-                bundle: moved.bundle,
+                bundle: moved.bundle.clone(),
             };
         }
         txn.tell_node(NodeRow::Counts, &[]);
         ControlReply::Waiting { position: deploy }
     }
 
-    /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
+    /// What the pointer names. If that bundle has converters, a background pass follows it on this node. A deleted app's
+    /// pointer stands retired at its delete, and no pass follows it (S-TENANT-09).
     fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
+        if let Some(position) = self.state.deleted_at {
+            let bundle = self.head.bundle.clone();
+            return ControlReply::Retired { bundle, position };
+        }
         let position = self.head.control_position;
         let table = self.app.as_ref().and_then(|app| self.loaded_of(app, &self.head.bundle));
         let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
@@ -2288,6 +2770,19 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
     ) -> Result<ControlReply, MachineError> {
         if request.only_reads() {
             return self.read(request, txn);
+        }
+        // A deleted app takes no change after its delete, which alone is answered again under its key (S-TENANT-09).
+        let deleting = matches!(
+            request,
+            ControlRequest::Change {
+                change: AppChange::Delete,
+                ..
+            }
+        );
+        if self.state.deleted_at.is_some() && !deleting {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::Caller,
+            });
         }
         let key = request.callers_key().unwrap_or_default();
         match request {
@@ -2352,20 +2847,22 @@ impl<G: FindsTables, A: AuthorizesControl> Control<'_, G, A> {
                     Err(reason) => ControlReply::Refused { reason },
                 },
             ),
-            ControlRequest::ProposedUnder { principal, keys } => Ok(self.proposed_under(principal, keys)),
+            ControlRequest::ProposedUnder { principal, keys } => {
+                self.proposed_under(principal, keys, &self.decided_at(txn), txn)
+            }
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
             ControlRequest::Adopted => Ok(adopted_here(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
                 position: self.log.next_position,
-                grants: Held::of(&self.log.commits).live(),
+                grants: self.state.held.live_grants(),
             }),
             ControlRequest::MayRead { part, principal } => Ok(self.may_read(*part, principal, &self.decided_at(txn))),
             ControlRequest::MayPropose { principal, key } => Ok(if !may_change_the_app(principal) {
                 ControlReply::Refused {
                     reason: ControlRefusal::Caller,
                 }
-            } else if self.made_under(key, principal) {
+            } else if self.made_under(key, principal, &self.decided_at(txn), txn)? {
                 ControlReply::Permitted
             } else {
                 match self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
@@ -2486,6 +2983,14 @@ pub(crate) fn held_at(row: &[u8]) -> Option<u64> {
     Some(position)
 }
 
+/// The position a row of a node's board names its app deleted at, if the app is retired there (S-TENANT-09).
+pub(crate) fn retired_at(row: &[u8]) -> Option<u64> {
+    let Ok(ControlReply::Retired { position, .. }) = ControlReply::from_bytes(row) else {
+        return None;
+    };
+    Some(position)
+}
+
 /// One request of a control actor. Whatever it found, a node that follows this app's pointer hears of a position it has
 /// not adopted.
 pub(crate) fn run_control(
@@ -2494,35 +2999,85 @@ pub(crate) fn run_control(
     asks: &impl AuthorizesControl,
     request: &[u8],
     txn: &mut impl OnNode,
+    kept: &mut Option<HeldControl>,
+    told: &mut Option<ControlTold>,
 ) -> Result<Vec<u8>, MachineError> {
     let grant_copy = GrantCopy::of(request)?;
-    let log = ControlLog::read(txn)?;
-    let position = log.next_position;
-    let (head, held) = (log.head(&holds.first), log.held());
+    let (mut state, decoded_before, kept_hit) = match kept.take() {
+        Some(existing) if existing.still_the_end(txn)? => (existing, 0, true),
+        _ => {
+            let (fresh, decoded) = HeldControl::read(txn)?;
+            (fresh, decoded, false)
+        }
+    };
+    let position = state.log.next_position;
+    let log_commits = state.since.commits;
+    let (head, held) = (state.head(&holds.first), state.is_held());
     let app = match txn.running() {
         Some(RunningScope::Actor(actor)) => Some(actor.app()),
         Some(RunningScope::PlatformLog(_)) | None => None,
     };
-    let control = Control {
-        log,
-        head,
-        held,
-        holds,
-        given,
-        own,
-        app,
-        follows,
-        asks,
-    };
     // A grant's follow-on, as a copy of a message from one of the app's records: its answer goes back by a send, and
     // what the copy's sender hears of this run is nothing.
     if let Some(copy) = grant_copy {
-        control.receive_grant(position, &copy, txn)?;
+        {
+            let control = Control {
+                state: &state,
+                log: &state.log,
+                head,
+                held,
+                holds,
+                given,
+                own,
+                app,
+                follows,
+                asks,
+                found: Cell::default(),
+            };
+            control.receive_grant(position, &copy, txn)?;
+        }
+        let appended = state.absorb_appended(txn)?;
+        *kept = Some(state);
+        *told = Some(ControlTold {
+            asked: "grant_copy",
+            commits_decoded: decoded_before.saturating_add(appended),
+            log_commits,
+            kept_hit,
+        });
         return Ok(Vec::new());
     }
     let asked = ControlRequest::from_bytes(request)?;
-    let reply = control.run(position, &asked, txn)?;
-    let mut latest = control.head.control_position;
+    let (reply, head_pos, found) = {
+        let control = Control {
+            state: &state,
+            log: &state.log,
+            head,
+            held,
+            holds,
+            given,
+            own,
+            app,
+            follows,
+            asks,
+            found: Cell::default(),
+        };
+        let head_pos = control.head.control_position;
+        let reply = control.run(position, &asked, txn)?;
+        (reply, head_pos, control.found.take())
+    };
+    let appended = state.absorb_appended(txn)?;
+    let named = match position_it_reflects(&asked, &reply, position) {
+        Some(at) => Some((at, state.head_named_at(at, &found, txn)?)),
+        None => None,
+    };
+    *kept = Some(state);
+    *told = Some(ControlTold {
+        asked: asked.word(),
+        commits_decoded: decoded_before.saturating_add(appended),
+        log_commits,
+        kept_hit,
+    });
+    let mut latest = head_pos;
     if let ControlReply::Committed { position } = reply {
         latest = position;
     }
@@ -2530,8 +3085,8 @@ pub(crate) fn run_control(
         txn.tell_node(NodeRow::Wants, &latest.to_be_bytes());
     }
     let mut answer = reply.to_bytes()?;
-    if let Some(at) = position_it_reflects(&asked, &reply, position) {
-        naming_head_at(at, &mut answer, txn)?;
+    if let Some((at, head)) = named {
+        naming_head(at, &head, &mut answer)?;
     }
     Ok(answer)
 }
@@ -2548,9 +3103,12 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
             | ControlReply::Answered { position, .. }
             | ControlReply::Waiting { position }),
         ) => Some(position),
-        (_, &(ControlReply::Pointer { position, .. } | ControlReply::Held { position, .. })) if position > 0 => {
-            Some(position)
-        }
+        (
+            _,
+            &(ControlReply::Pointer { position, .. }
+            | ControlReply::Held { position, .. }
+            | ControlReply::Retired { position, .. }),
+        ) if position > 0 => Some(position),
         (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. }) => {
             next.checked_sub(1)
         }

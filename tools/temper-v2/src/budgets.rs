@@ -60,11 +60,13 @@ const NODE_CRATES: [&str; 14] = [
     "temper-step",
     "temper-ir",
 ];
-const ADMISSION_CRATES: [&str; 8] = [
+const ADMISSION_CRATES: [&str; 10] = [
     "temper-check",
     "temper-quint",
     "temper-quint-parser",
+    "temper-solvers",
     "temper-admission",
+    "temper-lean",
     "temper-bundle",
     "temper-source",
     "temper-sim-app",

@@ -1,8 +1,8 @@
-//! Every done answer (2xx) a node's door tells is made from a reply that door heard for that request (S-READ-02: each
+//! Every done answer (2xx) a node's ingress tells is made from a reply that ingress heard for that request (S-READ-02: each
 //! row of a list is as the app's index actor holds it; S-COMMIT-02: no failure is answered from an empty default). A
-//! request whose ask never ran, failed or may have run heard nothing of its actor, so its door can't say it was done:
+//! request whose ask never ran, failed or may have run heard nothing of its actor, so its ingress can't say it was done:
 //! a list told `200` with no rows then says that nothing matches, which no actor said. A list read from an index that
-//! is behind may hold fewer rows, and no answer alone tells the two apart, so this reads what the door heard
+//! is behind may hold fewer rows, and no answer alone tells the two apart, so this reads what the ingress heard
 //! (focus-temper-v2, a Forum post, for t-v2-door-2xx-from-a-heard-reply).
 //!
 //! check = "a_storm_holds_every_invariant"
@@ -19,14 +19,14 @@
 //!   enough: a request that asks again answers from what it heard last, and a list asked of no index, or whose ask of it
 //!   was not answered, had replies to its earlier asks of its tenant's log and its app's control actor all the same.
 //! - A list, or a page of changes, tells exactly the rows that reply holds, each by its actor, id and position, in the
-//!   reply's order: none, only if that reply holds none. An index that is behind may hold fewer rows, and the door tells
+//!   reply's order: none, only if that reply holds none. An index that is behind may hold fewer rows, and the ingress tells
 //!   those it heard.
 //! - A request to authorize is made from its app's pointer and from the last ask of each of its moves: that one was
 //!   answered with a reply that answers each move it asked. An ask with no such reply is no tie, and no break either
 //!   where its actor was asked each of its moves again after it and answered them. It says a move is allowed or refused
 //!   for no more moves than those replies decided. One a subject of its own refuses is refused before any actor is
 //!   asked, which names its place (`refusal.move`), so it is not counted.
-//! - A delivery to an inbound route told `ignored` is made from its key's version, and asked no record: the door says
+//! - A delivery to an inbound route told `ignored` is made from its key's version, and asked no record: the ingress says
 //!   so only before it asks one, so a delivery whose move was asked is never told that no move takes it.
 //! - A route that tells no done answer (an app's readable name, which sends its caller elsewhere, and what is not served
 //!   yet), and a path that names no route, tells none.
@@ -37,7 +37,7 @@
 //! - A node keeps what its tenants' logs said of a pair, a person or an app for its window (`NodeClaims`, decision 200),
 //!   and such an ask goes to no actor, so it is in no ask here. Each done answer but the release's own names an ask no
 //!   node keeps. A binding read back for the platform may be told from what its node kept, since its ask of the tenant's
-//!   log is the same as the door's own: it is then tied only to whose tenant its pair is, asked of the cluster's log,
+//!   log is the same as the ingress's own: it is then tied only to whose tenant its pair is, asked of the cluster's log,
 //!   and not to what it says of the binding. Where that ask went to the log, it is the last, and is judged.
 //! - An app made is told from its maker's record, whatever its caller's identity record, asked last, came to; and the
 //!   platform's status names each tenant whose apps it could not read (`unread_tenants`), so it is made from the
@@ -128,7 +128,8 @@ impl Of {
             | Route::Commits { .. }
             | Route::Move { .. }
             | Route::Create { .. }
-            | Route::Upload { .. } => Self::ARecord,
+            | Route::Upload { .. }
+            | Route::UploadGrant { .. } => Self::ARecord,
             // A delivery no move of its route takes is told so once its key's version is read, with no move asked.
             Route::Hook { .. } if said(answer, "outcome").as_deref() == Some("ignored") => Self::ADeliveryIgnored,
             Route::Hook { .. } => Self::ARecord,
@@ -144,10 +145,11 @@ impl Of {
             | Route::BindIssuer { .. }
             | Route::ChangeBinding { .. }
             | Route::ReadBinding { .. }
-            | Route::WriteVaultKey { .. } => Self::ALog,
+            | Route::WriteVaultKey { .. }
+            | Route::DeleteApp { .. } => Self::ALog,
             Route::Simulate { .. } => Self::TheAppSimulated,
             Route::Status { .. } | Route::AppStatus { .. } => Self::TheStatus,
-            Route::Named { .. } | Route::NotServedYet { .. } => Self::Nothing,
+            Route::Named { .. } | Route::NotServedYet { .. } | Route::UploadPreflight { .. } => Self::Nothing,
         }
     }
 
@@ -422,7 +424,7 @@ impl ADoneAnswerIsOfAHeardReply {
             let asks: Vec<&Heard> = asked.iter().filter_map(|at| heard.get(*at)).collect();
             tied(one, answer, &asks, &mut kept.judged).map_err(|why| {
                 broken(format!(
-                    "try {} at node {}'s front, {} {}, was told {}, which no reply its door heard for it says: {why}",
+                    "try {} at node {}'s front, {} {}, was told {}, which no reply its ingress heard for it says: {why}",
                     one.try_of, one.node, one.request.method, one.request.path, answer.status
                 ))
             })?;

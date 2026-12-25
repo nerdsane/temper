@@ -21,6 +21,7 @@ pub fn engine_settings() -> Result<Config, EngineRefused> {
 }
 
 pub const DEBUG_MESSAGE: &str = "debug-message";
+/// The egress adapter's one call function, as a component imports it.
 pub const EGRESS_CALL: &str = "egress-call";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

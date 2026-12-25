@@ -544,7 +544,7 @@ impl Drop for Nowhere {
 }
 
 /// Removes each `dst-binary-<pid>` whose process is gone: a run a signal ended never ran `Nowhere`'s `Drop`, and its
-/// copy stayed (113 of them, 5 GB, on one warm box). A live process's copy stays, and with no /proc to say, they all do.
+/// copy stayed (113 of them, 5 GB, on one build machine). A live process's copy stays, and with no /proc to say, they all do.
 fn remove_dead_binaries(state: &Path) {
     if !Path::new("/proc/self").exists() {
         return;

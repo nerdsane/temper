@@ -305,3 +305,21 @@ The row's commit gives 15.6 to 22.8 today, the same range as `main`, so nothing 
 - **The test wrapper `Recorder` stands in front of every test node's store, on both stores,** in place of the HTTP proxy. It acts on operations and not HTTP requests, and can carry out a write and give the node `Failed` instead of the store's answer. The proxy remains as `HttpRecorder` for the two tests that check the S3 adapter itself.
 - **`wipe-bucket` on Postgres empties the whole table,** leases included. On S3 it keeps the leases.
 - **The bank's script starts its own container** when given no URL, and not B's runner, which runs test files.
+
+### Serving nodes
+
+`Node::start_configured` accepts a `StoreChoice` separately from
+`NodeSettings`. The original constructors still use S3. Both choices
+share the request semaphore and the existing file and database budgets.
+
+For `temper-serve`, use `--store postgres --postgres-url-file <path>`
+instead of the S3 endpoint and keys. Keep `--bucket` as the vault namespace.
+The URL file contains one connection string. Use a dedicated database per
+cluster. This option selects an object store and does not migrate data.
+The default commit setting is local. Peer TLS remains required unless
+`--peer-plaintext` is specified without any node TLS files.
+`--incremental-vacuum` is independent of both choices.
+
+Run `scripts/postgres_tests.py --test node_listing --filter postgres` for
+the timed write and clean-disk restart test. Without the configured test
+database that case reports a skip.

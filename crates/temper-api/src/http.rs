@@ -411,11 +411,11 @@ pub fn framed_for(method: &str, answer: &ApiAnswer) -> Vec<u8> {
     for (name, value) in &answer.headers {
         out.extend_from_slice(format!("{name}: {value}{LINE_ENDS}").as_bytes());
     }
-    if !has_length {
+    if !has_length && answer.status != Status::NoContent.http_status() {
         out.extend_from_slice(format!("{LENGTH}: {}{LINE_ENDS}", answer.body.len()).as_bytes());
     }
     out.extend_from_slice(LINE_ENDS.as_bytes());
-    if method != "HEAD" {
+    if method != "HEAD" && answer.status != Status::NoContent.http_status() {
         out.extend_from_slice(&answer.body);
     }
     out

@@ -64,7 +64,7 @@ sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 
 # The lock's rows, one a line: name, version, sha256 and the file it is beside Verus as (its name, for the others).
 lock_rows() {
-    python3 -I - "$root/crates/temper-admission/src/tool_lock.rs" <<'EOF'
+    python3 -I - "$root/crates/temper-solvers/src/tool_lock.rs" <<'EOF'
 import re, sys
 text = open(sys.argv[1]).read()
 start = text.index("pub const LOCK")

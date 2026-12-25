@@ -12,7 +12,7 @@
 //! judged: N'. Of its own it holds only that the run reached what it tests: the log started past 0 before the read, the
 //! read was answered at a position at or past that start, and the log started past that position before the end.
 //!
-//! Why: with WRITES_CHECKPOINTS true (release 2, 261d728943) every record actor's log starts at its one checkpoint once
+//! Why: once record actors write checkpoints (261d728943), every record actor's log starts at its one checkpoint once
 //! a second checkpoint has taken out the commits before it, and the judge held a read only to a log from position 0, so
 //! such a read stayed waiting for good and was retried at every look: every_cap_holds_under_small_caps seed 69 went from
 //! 780 s at 9ca426d765 to past 2400 s, and S-LOG-03 judged none of those reads (focus, a Forum post,

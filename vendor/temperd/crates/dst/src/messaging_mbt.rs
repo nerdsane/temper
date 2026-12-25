@@ -464,6 +464,7 @@ impl World {
                         has_caller,
                         retry_ms: (driver.name == "sendWithBudget").then_some(BUDGET_MS),
                         local,
+                        live: false,
                     },
                 )?;
             }

@@ -1,4 +1,6 @@
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::limits::DepthLeft;
@@ -7,6 +9,9 @@ use temper_quint_parser::{
     OperatorDefinition, Pattern, QualifiedName, Selection, Signature, Spec, SumVariant, Type, TypeHead,
 };
 
+use crate::forms::{
+    annotated, move_value, moves_of, parent_of, record_of, resolve_input, status_timers_of, takes_a_view,
+};
 use crate::refusal::{Reason, Refusal};
 
 #[derive(Clone, Copy)]
@@ -31,12 +36,25 @@ pub enum TypeDeclared<'a> {
         variants: &'a [SumVariant<'a>],
     },
     Abstract,
+    /// Synthesized `Do` sum type of a record module's declared moves.
+    MoveSum,
+    /// Synthesized `View` record type of a record module's entity-group view.
+    RecordView,
 }
 
 #[derive(Clone, Copy)]
 pub struct Constructor<'a> {
     pub type_name: &'a str,
     pub variant: &'a SumVariant<'a>,
+}
+
+/// In-memory record declarations synthesized directly from authored forms (`Do`, `View`, `<table>_rows`).
+pub struct SynthesizedRecord<'a> {
+    pub id_type: String,
+    pub status_field: &'a str,
+    pub moves: Vec<(String, &'a Type<'a>)>,
+    pub has_children: bool,
+    pub view: Option<Vec<(usize, &'a str)>>,
 }
 
 pub struct Indexed<'a> {
@@ -52,6 +70,8 @@ pub struct Indexed<'a> {
     pub qualifiers: BTreeMap<&'a str, usize>,
     pub everything_of: Vec<usize>,
     pub members: BTreeMap<&'a str, usize>,
+    pub table_var: Option<String>,
+    pub synthesized: Option<SynthesizedRecord<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +84,9 @@ pub enum Found<'a> {
         module: usize,
         annotation: &'a Type<'a>,
     },
+    Table {
+        module: usize,
+    },
     Constant {
         module: usize,
         annotation: &'a Type<'a>,
@@ -71,6 +94,10 @@ pub enum Found<'a> {
     Constructor {
         module: usize,
         constructor: Constructor<'a>,
+    },
+    MoveConstructor {
+        module: usize,
+        payload: Option<&'a Type<'a>>,
     },
 }
 
@@ -168,10 +195,30 @@ impl<'a> Program<'a> {
                 annotation,
             });
         }
-        module.constructors.get(name).map(|constructor| Found::Constructor {
-            module: index,
-            constructor: *constructor,
-        })
+        if let Some(constructor) = module.constructors.get(name) {
+            return Some(Found::Constructor {
+                module: index,
+                constructor: *constructor,
+            });
+        }
+        if module.table_var.as_deref() == Some(name) {
+            return Some(Found::Table { module: index });
+        }
+        let synth = module.synthesized.as_ref()?;
+        if synth.moves.is_empty() && name == "NoMoveDeclared" {
+            return Some(Found::MoveConstructor {
+                module: index,
+                payload: None,
+            });
+        }
+        synth
+            .moves
+            .iter()
+            .find(|(label, _)| label == name)
+            .map(|(_, payload)| Found::MoveConstructor {
+                module: index,
+                payload: Some(payload),
+            })
     }
 
     pub fn find_type(&self, from: usize, name: &QualifiedName<'a>) -> Option<(usize, TypeDeclared<'a>)> {
@@ -182,13 +229,191 @@ impl<'a> Program<'a> {
         self.find_plain_by(from, name, |index, name| self.own_type(index, name))
     }
 
-    fn own_type(&self, index: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {
-        let declared = self.module(index)?.types.get(name)?;
-        Some((index, *declared))
+    pub fn own_type(&self, index: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {
+        let module = self.module(index)?;
+        if let Some(declared) = module.types.get(name) {
+            return Some((index, *declared));
+        }
+        let synth = module.synthesized.as_ref()?;
+        match name {
+            "Do" => Some((index, TypeDeclared::MoveSum)),
+            "View" if synth.view.is_some() => Some((index, TypeDeclared::RecordView)),
+            _ => None,
+        }
     }
 
     pub fn is_from_library(&self, index: usize) -> bool {
         self.module(index).is_some_and(|module| module.is_library)
+    }
+
+    /// Registers each authored record module's `<table>_rows` table variable name so shape checks
+    /// enforce table-read rules before full record synthesis.
+    pub fn index_tables(&mut self) {
+        for module in &mut self.modules {
+            if !module.is_library && record_of(module).is_some() {
+                module.table_var = Some(format!("{}_rows", module.name));
+            }
+        }
+    }
+
+    /// Synthesizes `Do`, `View`, and `<table>_rows` metadata directly in memory for every authored
+    /// record module, validating move names, move input annotations, status timers, and opening `initial`.
+    pub fn synthesize_records(&mut self, builtin: &dyn Fn(&str) -> bool) -> Result<(), Refusal> {
+        let mut built: Vec<(usize, SynthesizedRecord<'a>)> = Vec::new();
+        for (index, module) in self.modules.iter().enumerate() {
+            if module.is_library {
+                continue;
+            }
+            let Some((wire_name, status_field)) = record_of(module) else {
+                continue;
+            };
+            let Some(moves) = moves_of(module) else {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::NotLiteral,
+                    "moves",
+                ));
+            };
+            let Some(timers) = status_timers_of(module) else {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::NotLiteral,
+                    "status_timers",
+                ));
+            };
+            let has_children = !children_of(self, wire_name).is_empty();
+            let viewed_indices = viewed(self, index, module, wire_name);
+            let mut viewed_records: Vec<(usize, &'a str)> = Vec::with_capacity(viewed_indices.len());
+            for other_idx in viewed_indices {
+                let Some(other) = self.module(other_idx) else {
+                    continue;
+                };
+                let Some((other_wire, _)) = record_of(other) else {
+                    return Err(Refusal::at(
+                        other.text,
+                        other.module.span,
+                        Reason::MissingDeclaration,
+                        "record",
+                    ));
+                };
+                viewed_records.push((other_idx, other_wire));
+            }
+            let id_type = format!("{wire_name}Id");
+            let rows_var = format!("{}_rows", module.name);
+            if builtin(&rows_var) {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::RedefinesBuiltin,
+                    &rows_var,
+                ));
+            }
+            if is_value_taken(module, &rows_var) {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::RepeatedName,
+                    &rows_var,
+                ));
+            }
+            if module.types.contains_key("Do") {
+                return Err(Refusal::at(module.text, module.module.span, Reason::RepeatedName, "Do"));
+            }
+            let is_library_ctor = |name: &str| {
+                self.modules
+                    .iter()
+                    .any(|m| m.is_library && m.constructors.contains_key(name))
+            };
+            let mut takes_view = has_children;
+            let mut synth_moves: Vec<(String, &'a Type<'a>)> = Vec::with_capacity(moves.len());
+            for one in &moves {
+                if !one.name.chars().next().is_some_and(char::is_lowercase) {
+                    return Err(Refusal::at(module.text, one.span, Reason::MoveNotLowerCase, one.name));
+                }
+                let apply = format!("{}_apply", one.name);
+                let Some(definition) = module.definitions.get(apply.as_str()) else {
+                    return Err(Refusal::at(
+                        module.text,
+                        module.module.span,
+                        Reason::MissingDeclaration,
+                        &apply,
+                    ));
+                };
+                let Some((parameters, _)) = annotated(definition) else {
+                    return Err(Refusal::at(module.text, definition.span, Reason::NotFullyTyped, &apply));
+                };
+                let Some(input_ty) = parameters.iter().rev().nth(1).copied() else {
+                    return Err(Refusal::at(module.text, definition.span, Reason::ApplyNotAMove, &apply));
+                };
+                resolve_input(self, index, input_ty)?;
+                takes_view |= takes_a_view(definition);
+                if one.opening && !module.definitions.contains_key("initial") {
+                    return Err(Refusal::at(
+                        module.text,
+                        module.module.span,
+                        Reason::MissingDeclaration,
+                        "initial",
+                    ));
+                }
+                let label = move_value(one.name);
+                if builtin(&label) {
+                    return Err(Refusal::at(module.text, one.span, Reason::RedefinesBuiltin, &label));
+                }
+                if is_value_taken(module, &label)
+                    || is_library_ctor(&label)
+                    || synth_moves.iter().any(|(existing, _)| existing == &label)
+                {
+                    return Err(Refusal::at(module.text, one.span, Reason::RepeatedName, &label));
+                }
+                synth_moves.push((label, input_ty));
+            }
+            if moves.is_empty() && (is_value_taken(module, "NoMoveDeclared") || is_library_ctor("NoMoveDeclared")) {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::RepeatedName,
+                    "NoMoveDeclared",
+                ));
+            }
+            for timer in &timers {
+                let apply = format!("{}_apply", timer.fires);
+                if let Some(ty) = module
+                    .definitions
+                    .get(apply.as_str())
+                    .and_then(|definition| annotated(definition))
+                    .and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied())
+                {
+                    resolve_input(self, index, ty)?;
+                }
+            }
+            if takes_view && module.types.contains_key("View") {
+                return Err(Refusal::at(
+                    module.text,
+                    module.module.span,
+                    Reason::RepeatedName,
+                    "View",
+                ));
+            }
+            let view = takes_view.then_some(viewed_records);
+            built.push((
+                index,
+                SynthesizedRecord {
+                    id_type,
+                    status_field,
+                    moves: synth_moves,
+                    has_children,
+                    view,
+                },
+            ));
+        }
+        for (index, synth) in built {
+            if let Some(module) = self.modules.get_mut(index) {
+                module.synthesized = Some(synth);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -211,6 +436,8 @@ fn index_module<'a>(
         qualifiers: BTreeMap::new(),
         everything_of: Vec::new(),
         members: BTreeMap::new(),
+        table_var: None,
+        synthesized: None,
     };
     for declaration in &module.declarations {
         index_declaration(source, declaration, earlier, &mut indexed, builtin)?;
@@ -227,17 +454,11 @@ fn index_declaration<'a>(
 ) -> Result<(), Refusal> {
     let text = source.text;
     let span = declaration.span;
-    let taken = |into: &Indexed<'a>, name: &str| {
-        into.definitions.contains_key(name)
-            || into.variables.contains_key(name)
-            || into.constants.contains_key(name)
-            || into.constructors.contains_key(name)
-    };
     let value_name = |into: &Indexed<'a>, name: &str| -> Result<(), Refusal> {
         if builtin(name) {
             return Err(Refusal::at(text, span, Reason::RedefinesBuiltin, name));
         }
-        if taken(into, name) {
+        if is_value_taken(into, name) {
             return Err(Refusal::at(text, span, Reason::RepeatedName, name));
         }
         Ok(())
@@ -509,4 +730,47 @@ pub fn pattern_names<'a>(pattern: &Pattern<'a>) -> Vec<&'a str> {
         Pattern::Tuple(binders) => binders.iter().filter_map(binder_name).collect(),
         Pattern::Record(names) => names.iter().map(|name| name.text).collect(),
     }
+}
+
+fn is_value_taken(module: &Indexed<'_>, name: &str) -> bool {
+    module.definitions.contains_key(name)
+        || module.variables.contains_key(name)
+        || module.constants.contains_key(name)
+        || module.constructors.contains_key(name)
+}
+
+fn children_of(program: &Program<'_>, wire_name: &str) -> Vec<usize> {
+    program
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, module)| !module.is_library && parent_of(module) == Some(wire_name))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn imports(module: &Indexed<'_>, other: usize) -> bool {
+    let all = module.qualifiers.values().chain(module.members.values());
+    all.chain(&module.everything_of).any(|index| *index == other)
+}
+
+fn records_named<'p>(program: &'p Program<'_>, wire: &'p str) -> impl Iterator<Item = usize> + 'p {
+    program
+        .modules
+        .iter()
+        .enumerate()
+        .filter(move |(_, other)| !other.is_library && record_of(other).is_some_and(|(named, _)| named == wire))
+        .map(|(index, _)| index)
+}
+
+fn viewed(program: &Program<'_>, index: usize, module: &Indexed<'_>, wire_name: &str) -> Vec<usize> {
+    let mut seen = children_of(program, wire_name);
+    if seen.is_empty()
+        && let Some(parent) = parent_of(module)
+    {
+        seen = children_of(program, parent);
+        seen.extend(records_named(program, parent));
+    }
+    seen.retain(|&other| other == index || imports(module, other));
+    seen
 }

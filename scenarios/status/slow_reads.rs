@@ -1,10 +1,10 @@
 //! A new version of an app is live and taking writes within `WRITE_WITHIN_MS` (1 s) of its deploy's Committed, while the
 //! node's store is slow and a restarted node's fence for its older life still stands (S-EVOLVE-03: a node serves
-//! a deploy once it has read the pointer, and only the deploy's answer waits on the older life; Rita's bar, Steerflow cue
-//! a Forum post: "taking minutes or hours to update Arni Ops when it should be less than 1s"). On a production node, 1
-//! December 2026, Arni Ops' deploy at 03:06:50Z was answered 200 and never served: writes built under it got 503 "this
-//! node serves an older deploy" until the node was rolled back at 03:18:55Z, and on the kernel it went back to, Axia's
-//! and Arni Ops' deploys waited the same way (t-v2-deploy-accepted-never-served). One R2 request there takes about
+//! a deploy once it has read the pointer, and only the deploy's answer waits on the older life; Rita's bar:
+//! less than 1 s). On a production node, 1
+//! December 2026, one app's deploy at 03:06:50Z was answered 200 and never served: writes built under it got 503 "this
+//! node serves an older deploy" until the node was rolled back at 03:18:55Z, and on the kernel it went back to, that
+//! app's and another's deploys waited the same way (t-v2-deploy-accepted-never-served). One R2 request there takes about
 //! 120 ms (83 to 257 ms), but a node's read of its store waits behind its loads, and a turn at the node's pointers read
 //! up to 32 actors' standings for the look, two requests each, before it handed out any ask or swap: one turn took 152
 //! s, and a deploy waits on three turns (the ask, its reply, the swap).

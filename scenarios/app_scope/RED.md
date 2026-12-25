@@ -33,7 +33,7 @@ scenario=a_pass_acts_only_in_its_app seed=6 commit=e23bf6e376c4284e927a2ec1ffb91
 scenario=a_pass_acts_only_in_its_app seed=7 commit=e23bf6e376c4284e927a2ec1ffb91afc8674b063 assertion=transition 33081: a pass bound to here, acting for the tenant's person, giving the role owner in here, was told 200 {"position":7,"chain_head":"5859fe1196de79b84a611a2f785a935eddeff3691ff7ee15fccfd7fcac816664"}, where it should be refused 403
 
 What `temper-v2 dst an_app_permits_only_itself_as_the_app --seeds 3` printed at 36702c71bd, before a permit to
-`CallerApp` was narrowed to the app itself, on the warm pool (temper-v2-warm-7, job v2-storm-reach-1796149700-12581),
+`CallerApp` was narrowed to the app itself, on the warm pool (temper-v2-warm-7),
 1 December 2026. Seeds 0 to 2 all failed the same way: the door made for the seed's app permitted a bump by another
 app of its tenant, since `Who::Caller(App)` compiled to `principal is Platform::App`. That run ended at its first wrong
 answer; from 8d571eca12 the scenario makes all three asks, so a failure also names the app of another tenant let in.

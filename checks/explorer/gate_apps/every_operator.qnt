@@ -85,7 +85,7 @@ module gauge_record {
     follow: [],
   }
   val level_is_kept: bool = rule(every(gauge_record_rows, gauge => gauge.level >= 0), "A level is never below zero.")
-  val note_is_read: bool = rule(every(gauge_record_rows, gauge => gauge.marks.length() >= 0), "Marks are never below none.")
+  val note_is_read: bool = rule(every(gauge_record_rows, gauge => gauge.marks.foldl(0, (sum, mark) => sum + 1) >= 0), "Marks are never below none.")
   // temper:generated begin
   // temper:generated end
 }

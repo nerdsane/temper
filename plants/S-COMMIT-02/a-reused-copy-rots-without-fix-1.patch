@@ -90,8 +90,7 @@ index 32705c80e3..7bf8905ec2 100644
                  disk: disk.clone(),
                  dir: dir.to_owned(),
                  reading: false,
-@@ -470,7 +468,7 @@ impl Writer {
-         self.at_its_cap.set(false);
+@@ -470,6 +468,6 @@ impl Writer {
          self.connection
              .execute_batch("BEGIN IMMEDIATE")
 -            .map_err(|e| self.failed(e))?;

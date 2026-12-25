@@ -8,7 +8,7 @@
 use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, ProtocolStep, ReadId, Says, Sent};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::exec::SimActor;
-use temperd_dst::replay::{parse_file_key, read_rows_apart, rebuild_commit, rebuild_image};
+use temperd_dst::replay::{FileKey, parse_file_key, read_rows_apart, rebuild_commit, rebuild_image};
 use temperd_dst::{Cluster, Harm, IoId, Notice, Row, Step};
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
@@ -33,6 +33,11 @@ pub struct Recording {
     /// The streams a wake's frame came in on, which no node has answered yet. That answer says the wake
     /// got here, comes from no run, and its sender tells no caller of it, so it is nobody's reply.
     wakes_read: BTreeSet<u64>,
+    /// Each area's files, by actor prefix and epoch, each as it landed, read from the bucket then. Pruning deletes an
+    /// old epoch's files (t-v2-old-epoch-pruning), and a replaced holder's file may land in that area after, so what
+    /// the bucket holds now says nothing of that file's pages, nor of whether a put landed it: the files that landed
+    /// before it in its area do. This is how temperd's audit, which judges every delete, reads what landed.
+    areas: BTreeMap<(String, u64), BTreeMap<u64, Vec<u8>>>,
 }
 
 /// What shows only before a step runs: what is on its way, and the store as it stood.
@@ -51,19 +56,9 @@ pub struct Before {
 /// A bucket request this step applies.
 #[derive(Debug)]
 enum AtTheStore {
-    ReadsEpochRecord {
-        request: RequestId,
-        actor: String,
-    },
-    WritesEpochRecord {
-        actor: String,
-        was: Option<Owner>,
-    },
-    PutsFile {
-        request: RequestId,
-        key: String,
-        there: bool,
-    },
+    ReadsEpochRecord { request: RequestId, actor: String },
+    WritesEpochRecord { actor: String, was: Option<Owner> },
+    PutsFile { request: RequestId, key: String },
 }
 
 /// What a work reports in this step.
@@ -193,26 +188,35 @@ fn at_the_store<A: SimActor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> 
         (IoId::Storage(request), Operation::Put { key, .. }) => Some(AtTheStore::PutsFile {
             request,
             key: key.clone(),
-            there: cluster.stored_objects(key).next().is_some(),
         }),
         _ => None,
     }
 }
 
-/// What one area's files in the bucket add up to: the commit their own pages say they hold.
-fn commit_in_the_store<A: SimActor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
-    let prefix = format!("{actor_prefix}/e{epoch}/");
-    let files: BTreeMap<u64, Vec<u8>> = cluster
-        .stored_objects(&prefix)
-        .filter_map(|(key, bytes)| Some((parse_file_key(key)?.txid, bytes.to_vec())))
-        .collect();
-    rebuild_commit(&files).ok()?.map(|(_, commit)| commit)
+impl Recording {
+    /// Whether a put of the file at `key` landed it, and if so the commit its area's own pages say they hold, with it
+    /// kept beside the files that landed before it. Only its first landing does: a retry that lands it again is the
+    /// same file, whether it found it there or pruning had deleted it since.
+    fn landed<A: SimActor>(&mut self, cluster: &Cluster<A>, key: &str, file: &FileKey) -> Option<Option<u64>> {
+        let (_, bytes) = cluster.stored_objects(key).find(|(at, _)| *at == key)?;
+        let area = self.areas.entry((file.actor_prefix.clone(), file.epoch)).or_default();
+        if area.contains_key(&file.txid) {
+            return None;
+        }
+        area.insert(file.txid, bytes.to_vec());
+        Some(rebuild_commit(area).ok().flatten().map(|(_, commit)| commit))
+    }
 }
 
 /// A tool that starts an actor from an image writes straight to the bucket, as the holder of the first
 /// epoch would: it claims it, stores a snapshot as the area's first file, and leaves a record that names
 /// nobody, so the next claim takes the next epoch and restores from that file. It is no node.
-fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+fn outside_did<A: SimActor>(
+    operations: &[Operation],
+    cluster: &Cluster<A>,
+    recording: &mut Recording,
+    steps: &mut Vec<ProtocolStep>,
+) {
     let keys = || operations.iter().map(Operation::key);
     let Some(actor) = keys().find_map(|key| actor_named(key.strip_suffix("/owner.json")?, None, cluster)) else {
         return;
@@ -238,8 +242,8 @@ fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, step
         hold: hold.clone(),
         load: Load::New,
     });
-    for file in keys().filter_map(parse_file_key) {
-        let commit = commit_in_the_store(cluster, &file.actor_prefix, file.epoch);
+    for (key, file) in keys().filter_map(|key| Some((key, parse_file_key(key)?))) {
+        let commit = recording.landed(cluster, key, &file).flatten();
         steps.push(ProtocolStep::StageFile {
             hold: hold.clone(),
             file: file.txid,
@@ -265,11 +269,14 @@ fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, step
 }
 
 /// What a stored bucket holds before any node boots, for each actor with a record: its record, how many
-/// files each of its epochs' areas holds, and the rows its newest area's files rebuild to.
-pub fn preloaded<A: SimActor>(cluster: &Cluster<A>) -> Vec<(ProtocolStep, Vec<Row>)> {
+/// files each of its epochs' areas holds, and the rows its newest area's files rebuild to. The recording starts
+/// from these files, as landed before the run.
+pub fn preloaded<A: SimActor>(cluster: &Cluster<A>, recording: &mut Recording) -> Vec<(ProtocolStep, Vec<Row>)> {
     let mut areas: BTreeMap<String, BTreeMap<u64, BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
     for (key, bytes) in cluster.stored_objects("") {
         if let Some(file) = parse_file_key(key) {
+            let landed = recording.areas.entry((file.actor_prefix.clone(), file.epoch));
+            landed.or_default().insert(file.txid, bytes.to_vec());
             let area = areas
                 .entry(file.actor_prefix)
                 .or_default()
@@ -330,10 +337,10 @@ impl Recording {
     ) -> Vec<ProtocolStep> {
         let mut steps = vec![ProtocolStep::Transition];
         if let Some(store) = before.store {
-            Self::store_did(store, cluster, &mut steps);
+            self.store_did(store, cluster, &mut steps);
         }
         if let Step::Outside(operations) = taken {
-            outside_did(operations, cluster, &mut steps);
+            outside_did(operations, cluster, self, &mut steps);
         }
         let landed = cluster.landed.get(before.landed..).unwrap_or_default();
         for record in landed.iter().filter(|record| record.harm == Harm::DiskCorrupted) {
@@ -400,7 +407,7 @@ impl Recording {
         self.returned.retain(|(on, _), _| *on != node);
     }
 
-    fn store_did<A: SimActor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+    fn store_did<A: SimActor>(&mut self, store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
         match store {
             AtTheStore::ReadsEpochRecord { request, actor } => {
                 let found = cluster.owner_of(&actor).as_ref().map(found_of);
@@ -416,13 +423,14 @@ impl Recording {
                     steps.push(ProtocolStep::EpochWritten { actor, record });
                 }
             }
-            AtTheStore::PutsFile { request, key, there } => {
-                let landed = !there && cluster.stored_objects(&key).next().is_some();
+            AtTheStore::PutsFile { request, key } => {
                 let file = parse_file_key(&key);
                 let actor = file
                     .as_ref()
                     .and_then(|file| actor_named(&file.actor_prefix, None, cluster));
-                if let (true, Some(file), Some(actor)) = (landed, file, actor) {
+                if let (Some(file), Some(actor)) = (file, actor)
+                    && let Some(commit) = self.landed(cluster, &key, &file)
+                {
                     steps.push(ProtocolStep::StoreReceive {
                         hold: Hold {
                             holder: holder(request.process),
@@ -431,7 +439,7 @@ impl Recording {
                         },
                         file: file.txid,
                         snapshot: file.snapshot,
-                        commit: commit_in_the_store(cluster, &file.actor_prefix, file.epoch),
+                        commit,
                     });
                 }
             }
@@ -574,7 +582,7 @@ impl Recording {
                 ticket: *reply,
                 file: *txid,
             },
-            EngineOutput::Notice(Notice::Durable { activation, txid }) => ProtocolStep::Durable {
+            EngineOutput::Notice(Notice::Durable { activation, txid, .. }) => ProtocolStep::Durable {
                 hold: hold(activation),
                 file: *txid,
             },

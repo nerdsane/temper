@@ -1,6 +1,6 @@
 //! A node restarted while its execution is still loading adopts every app's deploy within `ADOPT_WITHIN_MS`
-//! (S-EVOLVE-03: the swap waits on no older life, only the answer does). On a production node at ed0e5d7af1 (30 November, 21:02Z
-//! on), 51 of 52 apps had no bundle at 21:05Z and a pointer turn took 124 s: a turn hands out its asks and puts only
+//! (S-EVOLVE-03: the swap waits on no older life, only the answer does). On a production node at ed0e5d7af1 (30 November,
+//! from 21:02Z), 51 of 52 apps had no bundle at 21:05Z and a pointer turn took 124 s: a turn hands out its asks and puts only
 //! after its reads, and while the execution is loading, each read of it waits `ASK_WITHIN_MS` (60 s) and comes back
 //! with nothing.
 //!
@@ -11,7 +11,7 @@
 //! older life and are asked their deploy's answer on every turn; app `ai`'s control actor answers its pointer from
 //! turn `2i + 1` on, as control actors come up one by one after a restart. App `r`'s deploy is sent again on every
 //! turn for a position its control actor does not yet name, so some app asks on every turn, as deploys sent again
-//! until confirmed did on a production node. App `d` adopts position 1 and then is deployed position 2, a swap, so its drain
+//! until confirmed did on that node. App `d` adopts position 1 and then is deployed position 2, a swap, so its drain
 //! must read what is open.
 //!
 //! Every app must adopt its latest position within `ADOPT_WITHIN_MS` of the restart: twice an execution read's wait,
@@ -61,11 +61,6 @@ impl Node {
             .insert(format!("{}/e1/1.snapshot", actor_prefix(actor)));
         self.keys.borrow_mut().insert(owner_key(actor));
         self.owners.borrow_mut().insert(owner_key(actor), false);
-    }
-
-    /// A load claims the actor in this life; the execution, still loading, stores no snapshot of it yet.
-    fn claimed(&self, actor: &str) {
-        self.owners.borrow_mut().insert(owner_key(actor), true);
     }
 
     fn waits_on_the_execution(&self) {
@@ -192,7 +187,6 @@ fn a_node_restarted_while_its_execution_loads_adopts_every_deploy_in_time() -> R
         turns
             .begin(&rows, &FactsOf(&node))
             .map_err(|error| format!("{error:?}"))?;
-        let mut loaded = Vec::new();
         while let Some(work) = turns.next_work() {
             match work {
                 NodeWork::Ask { actor, .. } => {
@@ -210,7 +204,6 @@ fn a_node_restarted_while_its_execution_loads_adopts_every_deploy_in_time() -> R
                     };
                     turns.heard(answer.map(reply).transpose()?);
                 }
-                NodeWork::LoadToRead { actor } => loaded.push(actor),
                 NodeWork::Put { key, value } => {
                     if let Some(app) = key.strip_prefix(b"barrier:".as_slice()) {
                         barriers.push(String::from_utf8_lossy(app).into_owned());
@@ -227,9 +220,6 @@ fn a_node_restarted_while_its_execution_loads_adopts_every_deploy_in_time() -> R
                     board.remove(&key);
                 }
             }
-        }
-        for actor in loaded {
-            node.claimed(&actor);
         }
         node.now_ms
             .set(node.now_ms.get().saturating_add(PointerTurns::every_ms()));

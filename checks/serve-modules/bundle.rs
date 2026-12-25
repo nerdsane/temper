@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::{env, fs};
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
-use temper_check::loader::{BundleFile, generate_marked_part};
+use temper_check::loader::BundleFile;
 
 fn run(arguments: &[String]) -> Result<String, String> {
     let [spec, out, sources @ ..] = arguments else {
@@ -17,7 +17,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
     };
     let read = |path: &str| fs::read_to_string(path).map_err(|why| format!("{path}: {why}"));
     let named = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-    let text = generate_marked_part(&read(spec)?).map_err(|why| format!("the generator refused {spec}: {why:?}"))?;
+    let text = read(spec)?;
     let mut files = vec![BundleFile { path: named(spec), text }];
     for source in sources {
         files.push(BundleFile {

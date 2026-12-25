@@ -19,18 +19,14 @@ mod agent_cap;
 mod app_scope;
 #[path = "../../../scenarios/armed_timer_upgrade/mod.rs"]
 mod armed_timer_upgrade;
-#[path = "../../../scenarios/at_cap/mod.rs"]
-mod at_cap;
 #[path = "../../../scenarios/authorize_turns/mod.rs"]
 mod authorize_turns;
 #[path = "../../../scenarios/bad_input/mod.rs"]
 mod bad_input;
 #[path = "../../../scenarios/cap_follow_on/mod.rs"]
 mod cap_follow_on;
-#[path = "../../../scenarios/cap_marks/mod.rs"]
-mod cap_marks;
-#[path = "../../../scenarios/cap_turns/mod.rs"]
-mod cap_turns;
+#[path = "../../../scenarios/cap_rolls_back/mod.rs"]
+mod cap_rolls_back;
 mod client;
 #[path = "../../../scenarios/clock/mod.rs"]
 mod clock;
@@ -168,9 +164,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(roles_refused::SCENARIOS)
         .chain(roles_in_order::SCENARIOS)
         .chain(upgrade_standing::SCENARIOS)
-        .chain(at_cap::SCENARIOS)
-        .chain(cap_marks::SCENARIOS)
-        .chain(cap_turns::SCENARIOS)
+        .chain(cap_rolls_back::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

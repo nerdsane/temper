@@ -1,5 +1,5 @@
 //! A credential says the roles it may move by, where its binding requires it (S-AUTH-08, decision 134 narrowed; task
-//! t-v2-credential-caps-agent-moves, focus-temper-v2, a Forum post, a Forum post, a Forum post
+//! t-v2-credential-caps-agent-moves, focus-temper-v2, Forum posts
 //! and a Forum post). An agent acting for a person holds that person's roles (decision 134), so a pass limited to
 //! some of them must be capped by its credential. The platform sets a binding's cap, whole
 //! (`POST /tenants/<id>/issuers/cap`): that one is required, and the roles a credential may claim, a list kept apart
@@ -40,7 +40,7 @@
 //!   uncapped person may; one claiming `owner`,
 //!   which the empty list doesn't hold, and one with no claim are refused `cap_claim`.
 //!
-//! A node's door answers a binding's read, and decides a move under the grants it last heard, from what it heard for up
+//! A node's authorizer answers a binding's read, and decides a move under the grants it last heard, from what it heard for up
 //! to `GRANTS_ASK_AGAIN` on its own clock (decisions 178 and 200), so after each cap is set and after each grant the run
 //! lets that window and twice the widest skew pass, under the faults while they are on, before it asks again.
 //!
@@ -611,7 +611,7 @@ fn authorize(app: &str, id: &str, action: &str, input: &str) -> String {
     format!(r#"{{"app":"{app}","moves":[{{"set":"Counter","id":"{id}","action":"{action}","input":{input}}}]}}"#)
 }
 
-/// The window a node's door may answer from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN` and twice the
+/// The window a node's authorizer may answer from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN` and twice the
 /// widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

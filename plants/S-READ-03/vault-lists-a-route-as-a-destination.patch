@@ -8,9 +8,9 @@ index 8f3d603..ed6b112 100644
 --- a/crates/temper-api/src/described.rs
 +++ b/crates/temper-api/src/described.rs
 @@ -566,10 +566,7 @@ fn vault_handles(app: &App) -> Json {
-         for door in &app.doors {
-             match door {
-                 Door::Route(route) if route.verifier.key == handle.name => {
+         for integration in &app.integrations {
+             match integration {
+                 Integration::Route(route) if route.verifier.key == handle.name => {
 -                    let fields = vec![
 -                        ("route", text(route.name.as_str())),
 -                        ("path", text(route.path.as_str())),
@@ -18,4 +18,4 @@ index 8f3d603..ed6b112 100644
 +                    let fields = vec![("destination", text(route.name.as_str()))];
                      entries.push((&handle.name, Some(&route.name), fields));
                  }
-                 Door::Destination(destination) if destination.keys.contains(&handle.name) => {
+                 Integration::Destination(destination) if destination.keys.contains(&handle.name) => {

@@ -57,6 +57,10 @@ struct MemTxn {
 }
 
 impl Txn for MemTxn {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -190,7 +194,7 @@ fn build_app(extra_fields: &[(&str, Type)], statements: Vec<Statement>) -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy {
@@ -245,7 +249,7 @@ fn commit_and_rows(
     let rows = actor
         .handle(&rows_ask(), &mut actor_txn)
         .map_err(|why| format!("rows_ask {record_id}: {why:?}"))?;
-    // Include server stamps written on commit by reading back via a permissive door.
+    // Include server stamps written on commit by reading back via a permissive authorizer.
     let mut permissive = app.clone();
     permissive.policy.statements.push(Statement {
         decision: Decision::Permit,

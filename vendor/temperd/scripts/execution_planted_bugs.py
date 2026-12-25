@@ -359,6 +359,7 @@ BUGS = [
                             work,
                             seq: saved.seq,
                             log_frames: saved.log_frames,
+                            pages: saved.pages,
                         },
                         Err(error) => Done::CommitFailed { work, error },
                     };
@@ -369,6 +370,7 @@ BUGS = [
                         work,
                         seq: saved.seq,
                         log_frames: saved.log_frames,
+                        pages: saved.pages,
                     },
                     Err(error) => Done::CommitFailed { work, error },
                 };

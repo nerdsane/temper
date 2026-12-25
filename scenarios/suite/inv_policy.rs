@@ -30,7 +30,14 @@
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each. A repeat it heard
 //!   (`Replayed { position }`) says where its write committed, which may come before that look: it is judged under the
-//!   state the log's commits before that position left, and no other (S-COMMIT-03).
+//!   state the log's commits before that position left, and no other (S-COMMIT-03). A log a node serves from its
+//!   latest checkpoint, its rows before it taken out (S-LOG-10: on main in the commit that writes the checkpoint, under
+//!   release A's gate once a stored file holds them, and after a restore), is read as this node's walk of it saw it:
+//!   where the rows now overlap the commits that walk judged, each the same, or start just past them, at a checkpoint
+//!   at their first, the commits it judged before their first stand before them (`whole_log`, `walk_goes_on`);
+//!   anything else is read as served, the records before it standing at nothing, as before this reading, so nothing is
+//!   judged under a state it could not have had. How far a log had come is a position, never a count of the rows a
+//!   node serves.
 //! - A timer's fire runs as the identity its arming stored (S-AUTH-07): a fire whose row names another principal than
 //!   the commit that armed it breaks it. Every commit, a fire's too, is held to the table as its own row names it.
 //!
@@ -100,7 +107,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::apps::{self, Loaded};
-use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
+use super::invariant::{
+    Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId, checkpoints_of, walk_goes_on,
+};
 use super::unread::Changed;
 
 use temper_ir::kinds::App;
@@ -1092,7 +1101,7 @@ const PAGER: Table = Table {
     ],
 };
 
-/// The pager whose door waits longer (scenarios/migrate/originates.rs' paused run): the pager's statements, its own
+/// The pager whose authorizer waits longer (scenarios/migrate/originates.rs' paused run): the pager's statements, its own
 /// bundle.
 const PAGER_WAITING_LONGER: Table = Table {
     name: "pager waiting longer",
@@ -4417,7 +4426,7 @@ struct Kept {
     bundles: Option<Vec<Bundle>>,
     /// What each node's log of each actor has been judged at, by position: a position a node filled again with another
     /// commit is judged again.
-    judged: BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>,
+    judged: Judged,
     /// Each node's log of an actor whose read failed, or which lay on a disk a fault changed, with why: read again on
     /// that node at every later look until it reads.
     unread: BTreeMap<(u64, String), String>,
@@ -4426,11 +4435,12 @@ struct Kept {
     waiting: BTreeMap<String, String>,
     /// How many of the client's finished asks have been looked at.
     looked: usize,
-    /// How long each actor's log was at the last look, as the longest a node served it: what a move asked after that
-    /// look found, at the least.
+    /// How far each actor's log had come at the last look, the position past its last commit as the furthest a node
+    /// served it: what a move asked after that look found, at the least. A position and not a count of rows, since a
+    /// log trimmed at a checkpoint serves fewer rows than it has commits.
     lengths: BTreeMap<String, usize>,
-    /// For each ask the client sent, by its id, how long its actor's log was at the last look before any look saw it:
-    /// many go on at once, and they finish in the order their ends are heard, not the order sent.
+    /// For each ask the client sent, by its id, how far its actor's log had come at the last look before any look saw
+    /// it: many go on at once, and they finish in the order their ends are heard, not the order sent.
     floors: BTreeMap<u64, usize>,
     /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
     /// later look, and at the run's end it must have been.
@@ -4439,6 +4449,9 @@ struct Kept {
     /// bundle's table, each a verdict of the table asked.
     asked: (u64, u64),
 }
+
+/// What each node's log of each actor has been judged at, by position.
+type Judged = BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>;
 
 /// Why a look couldn't hold something to its table.
 enum Unjudged {
@@ -4602,9 +4615,10 @@ impl PolicyHolds {
             if owns.contains(&(node, actor.clone())) {
                 read_now.insert(actor.clone());
             }
-            let longest = lengths.entry(actor.clone()).or_insert(0);
-            *longest = (*longest).max(log.len());
             let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
+            let longest = lengths.entry(actor.clone()).or_insert(0);
+            *longest = (*longest).max(end_of(&log));
+            let log = whole_log(seen, judged, (node, &actor), log);
             let at = judged.entry((node, actor.clone())).or_default();
             match judge_log(seen, bundles, (node, &actor), &log, (at, &mut *commits_asked)) {
                 Ok(()) => {}
@@ -4625,7 +4639,7 @@ impl PolicyHolds {
                     heard.len()
                 ));
             };
-            match judge_heard(seen, bundles, one, (floor, &mut *answers_asked)) {
+            match judge_heard(seen, (bundles, judged), one, (floor, &mut *answers_asked)) {
                 Ok(()) => {}
                 Err(Unjudged::NotYet(why)) => {
                     pending.insert(at, why);
@@ -4720,6 +4734,47 @@ fn judge_log(
         }
     }
     Ok(())
+}
+
+/// The position past this log's last commit: how far it has come, however many of its rows a node still serves.
+fn end_of(log: &[CommitRecord]) -> usize {
+    log.last()
+        .and_then(|last| usize::try_from(last.position).ok())
+        .map_or(0, |last| last.saturating_add(1))
+}
+
+/// This log as this node's walk of it has seen it, from where that walk began. A node serves a record actor's log from
+/// its latest checkpoint once the rows before it are taken out (S-LOG-10: on main in the commit that writes
+/// `checkpoint/P`, under release A's gate once a stored file holds them, and from the checkpoint after a restore), so a
+/// log can start at P past 0. Where the walk goes on (`walk_goes_on`: the log now overlaps the commits this node's
+/// walk judged, each the same, or starts just past them, at a checkpoint at its first), the commits this node judged
+/// before its first stand before it, each already held to its table. Anything else is the log as served, as before:
+/// stricter, never looser. Nothing here is judged again under another state.
+fn whole_log(
+    seen: &dyn Sees,
+    judged: &Judged,
+    (node, actor): (u64, &str),
+    log: Vec<CommitRecord>,
+) -> Vec<CommitRecord> {
+    let walked: Vec<&CommitRecord> = judged
+        .get(&(node, actor.to_owned()))
+        .map(|at| at.values().collect())
+        .unwrap_or_default();
+    let goes_on = walk_goes_on(
+        (&walked, &log),
+        (
+            |one: &&CommitRecord| Some(one.position),
+            |one: &CommitRecord| Some(one.position),
+        ),
+        |walked, now| *walked == now,
+        || checkpoints_of(seen, (node, actor), log.first()),
+    );
+    let Some((kept, from)) = goes_on else {
+        return log;
+    };
+    let mut whole: Vec<CommitRecord> = walked.into_iter().take(kept).cloned().collect();
+    whole.extend(log.into_iter().skip(from));
+    whole
 }
 
 /// Each record these commits wrote, as the last of them to write it left it.
@@ -4927,7 +4982,7 @@ fn states_since(
     if floor == 0 {
         states.push(State::Absent);
     }
-    for (at, commit) in log.iter().enumerate() {
+    for commit in log {
         for written in commit
             .written
             .iter()
@@ -4935,7 +4990,8 @@ fn states_since(
         {
             fields = Some(written.fields.clone());
         }
-        if at.saturating_add(1) >= floor {
+        let past = usize::try_from(commit.position).map_or(usize::MAX, |at| at.saturating_add(1));
+        if past >= floor {
             let state = state_of(app, &name, fields.as_ref())?;
             if !states.contains(&state) {
                 states.push(state);
@@ -4984,28 +5040,32 @@ fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal) -> Result<Vec<BTree
     Ok(vec![BTreeSet::new(), given])
 }
 
-/// The longest log of this actor that a node holding a place for it serves: `Err` where one of them doesn't read, or
-/// sits on a disk a fault changed.
-fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String> {
-    let mut longest = vec![];
+/// The log of this actor that has come furthest of those a node holding a place for it serves, as that node's walk of
+/// it saw it (`whole_log`): `Err` where one of them doesn't read, or sits on a disk a fault changed.
+fn longest_log(seen: &dyn Sees, judged: &Judged, actor: &str) -> Result<Vec<CommitRecord>, String> {
+    let mut longest: Option<(u64, Vec<CommitRecord>)> = None;
     for node in seen.nodes() {
         if !seen.held(node).iter().any(|one| one == actor) {
             continue;
         }
-        if let Some(log) = seen.served_log(node, actor)?
-            && log.len() > longest.len()
-        {
-            longest = log.into_iter().map(|(_, commit)| commit).collect();
+        if let Some(log) = seen.served_log(node, actor)? {
+            let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
+            if longest
+                .as_ref()
+                .is_none_or(|(_, longest)| end_of(&log) > end_of(longest))
+            {
+                longest = Some((node, log));
+            }
         }
     }
-    Ok(longest)
+    Ok(longest.map_or_else(Vec::new, |(node, log)| whole_log(seen, judged, (node, actor), log)))
 }
 
 /// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
 /// refuses, a policy refusal of one it permits, and what a refusal names.
 fn judge_heard(
     seen: &dyn Sees,
-    bundles: &[Bundle],
+    (bundles, judged): (&[Bundle], &Judged),
     heard: &Heard,
     (floor, asked): (usize, &mut u64),
 ) -> Result<(), Unjudged> {
@@ -5070,7 +5130,7 @@ fn judge_heard(
         vec![BTreeSet::new()]
     };
     let states = if on_state {
-        let log = longest_log(seen, &heard.actor).map_err(Unjudged::NotYet)?;
+        let log = longest_log(seen, judged, &heard.actor).map_err(Unjudged::NotYet)?;
         // A log no node shows now, of an actor the client's ask found standing or moved, isn't the record's history:
         // it waits for a look that shows it.
         if log.is_empty() && (floor > 0 || matches!(answer, MoveReply::Applied { .. } | MoveReply::Replayed { .. })) {
@@ -5080,7 +5140,12 @@ fn judge_heard(
             // A repeat was decided where its write committed, which may come before the client's last look: the state
             // the commits before that position left, and no later one (S-COMMIT-03).
             MoveReply::Replayed { position } => {
-                let Some(before) = usize::try_from(*position).ok().and_then(|position| log.get(..position)) else {
+                let from_zero = log.first().is_none_or(|first| first.position == 0);
+                let Some(before) = usize::try_from(*position)
+                    .ok()
+                    .filter(|_| from_zero)
+                    .and_then(|position| log.get(..position))
+                else {
                     return Err(Unjudged::NotYet(format!(
                         "no node shows {}'s log as far as {position}, where its repeat committed",
                         heard.actor

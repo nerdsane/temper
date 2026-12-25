@@ -45,8 +45,8 @@
 //! route = "dst"
 //!
 //! The fence a restarted node waits out before its first deploy answer (`temper_ir::limits::
-//! older_life_uploads_land_within_ms`, 240 s from its life's start) holds that answer alone. Rita's bar (cue
-//! a Forum post): a new version is live and taking writes within 1 s of its commit, and two of Arni Ops' outages
+//! older_life_uploads_land_within_ms`, 240 s from its life's start) holds that answer alone. Rita's
+//! bar: a new version is live and taking writes within 1 s of its commit, and two of one app's outages
 //! on 30 November were adoption waiting on the older life. Two checks share one run. Each sets up the same app and one
 //! counter, kills every node and boots the control actor's alone, and two leases later,
 //! well inside the fence, deploys the second version. The deploy's answer must say `nodes_confirmed: false`, so the

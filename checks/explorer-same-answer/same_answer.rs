@@ -27,7 +27,7 @@ use std::process::ExitCode;
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState};
 use temper_check::explorer::bounds::{instance_for, sends_no_rule_reaches};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
@@ -159,7 +159,6 @@ fn main() -> ExitCode {
 
 fn app_of(path: &Path) -> Result<App, String> {
     let text = fs::read_to_string(path).map_err(|why| why.to_string())?;
-    let text = generate_marked_part(&text).map_err(|why| format!("{why:?}"))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
     let files = [BundleFile { path: name, text }];
     let ceilings = Ceilings {

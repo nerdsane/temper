@@ -32,12 +32,13 @@ use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
 
-use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
-use crate::generate::{marked_part, move_value};
+use crate::forms::{
+    ResolvedInput, annotated, constructor_of, field_of, list_items, move_value, moves_of, record_of, resolve_input,
+    text_of, texts_of, value_of,
+};
 use crate::lower::{AGENT_KINDS, Env, Held, Lowered, Lowering, Shape};
 use crate::program::{Found, Indexed, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
-use crate::shape::in_marked_part;
 
 type Ir = temper_ir::kinds::expr::Expr;
 type IrType = temper_ir::values::Type;
@@ -484,11 +485,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok(());
         };
-        let marked = marked_part(module.text, module.module.span)?;
         for declaration in &module.module.declarations {
-            if in_marked_part(declaration, marked) {
-                continue;
-            }
             if let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(
                 definition,
             )) = &declaration.kind
@@ -628,7 +625,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         match declared {
-            TypeDeclared::Abstract => self.refuse_named(at, span, Reason::TypeNotInTheIr, named),
+            TypeDeclared::Abstract | TypeDeclared::MoveSum | TypeDeclared::RecordView => {
+                self.refuse_named(at, span, Reason::TypeNotInTheIr, named)
+            }
             TypeDeclared::Alias { head, aliased } => {
                 let held: BTreeMap<&'a str, IrType> = head
                     .parameters
@@ -1201,16 +1200,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn ir_type_of_input(&self, index: usize, ty: &'a Type<'a>) -> Result<IrType, Refusal> {
-        if let TypeKind::Named(name) = &ty.kind
-            && name.last().text == "NoInput"
-        {
+        if matches!(resolve_input(self.program(), index, ty)?, ResolvedInput::Empty) {
             return Ok(IrType::Bool);
         }
         let lowered = self.ir_type(index, ty, &BTreeMap::new(), DepthLeft::of(RECURSION))?;
         if matches!(lowered, IrType::Record(_)) {
             Ok(lowered)
         } else {
-            self.refuse(index, ty.span, Reason::TypeNotInTheIr)
+            self.refuse(index, ty.span, Reason::MoveInputNotARecord)
         }
     }
 
@@ -2344,12 +2341,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok(Vec::new());
         };
-        let marked = marked_part(module.text, module.module.span)?;
         let mut rules = Vec::new();
         for declaration in &module.module.declarations {
-            if in_marked_part(declaration, marked) {
-                continue;
-            }
             let temper_quint_parser::DeclarationKind::Definition(temper_quint_parser::Definition::Operator(definition)) =
                 &declaration.kind
             else {

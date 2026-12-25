@@ -545,7 +545,7 @@ fn told(run: &mut Run, by: &By, (path, key): (&str, &str), body: &str) -> Result
     run.at_a_front(To::Any, None, request)
 }
 
-/// The window a node's door may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew, let
+/// The window a node's authorizer may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew, let
 /// pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

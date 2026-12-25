@@ -19,16 +19,17 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::effects::{EgressCall, EgressCalling, EgressSeen, attempt_hears, ended, status_hears};
 use temper_ir::kinds::App;
 use temper_ir::limits::{
-    ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_ACTORS,
-    INDEX_PASS_AFTER_START, INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
+    ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
+    INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::views::{Shown, View};
 use temper_kernel::Row;
 use temper_kernel::claims::root_type_of;
 use temper_kernel::commit::index::{
-    INDEX_ACTOR, RowsAnswer, StoredAt, app_supports_per_record_indexes, behind_ask, behind_of, feed_of, index_actor,
-    index_record, is_index_actor, is_index_actor_name, pass_feed_of, rows_ask,
+    FeedAnswer, INDEX_ACTOR, RowsAnswer, StoredAt, app_supports_per_record_indexes, behind_ask, behind_of, feed_from,
+    feed_len, index_actor, index_record, is_index_actor, is_index_actor_name, pass_feed_from, pass_feed_len,
+    refused_of, rows_ask, rows_ask_of,
 };
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
@@ -399,6 +400,9 @@ struct IndexFeed<S> {
     waited: BTreeMap<String, Milliseconds>,
     /// The index's own wait since the last feed it did not take, and when it ends, while no feed has got through since.
     index_waited: Option<(Milliseconds, u64)>,
+    /// Each actor's position its rows that last got through to the index reached: the next batch asks it only for its
+    /// records written after that ([`rows_ask_of`]), and its whole rows if the index refuses those.
+    fed_at: BTreeMap<String, u64>,
     /// The wait under way for the soonest of these to end.
     waiting: Option<WaitingAside>,
 }
@@ -416,6 +420,7 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
             aside: BTreeMap::new(),
             waited: BTreeMap::new(),
             index_waited: None,
+            fed_at: BTreeMap::new(),
             waiting: None,
         }
     }
@@ -450,6 +455,10 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
                     self.heard.remove(actor);
                 }
                 self.asking.clone_from(&batch);
+                let since: BTreeMap<String, u64> = batch
+                    .iter()
+                    .filter_map(|actor| self.fed_at.get(actor).map(|at| (actor.clone(), *at)))
+                    .collect();
                 let (seam, prefix, index, only_record) = (
                     self.seam.clone(),
                     self.prefix.clone(),
@@ -457,7 +466,7 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
                     self.only_record.clone(),
                 );
                 self.going = Some(Box::pin(async move {
-                    fed(&seam, &prefix, &index, only_record.as_ref(), batch).await
+                    fed(&seam, &prefix, &index, only_record.as_ref(), batch, &since).await
                 }));
                 continue;
             }
@@ -484,8 +493,16 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
             Some(true) => self.index_waited = None,
             None => {}
         }
+        for (actor, at) in &ended.reached {
+            self.fed_at.insert(actor.clone(), *at);
+        }
         for actor in asked {
-            if ended.refused.contains(&actor) {
+            if ended.stale.contains(&actor) {
+                // The index refused its rows since where this feed last took it, so it reflects the actor somewhere
+                // else: its whole rows go in the next batch.
+                self.fed_at.remove(&actor);
+                self.heard.insert(actor, ());
+            } else if ended.refused.contains(&actor) {
                 self.heard.insert(actor, ());
             } else if ended.failed.contains(&actor) {
                 let wait = ask_again_after(self.waited.get(&actor).copied());
@@ -543,27 +560,44 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
 /// One batch of an index's feed: each actor asked for its rows at once (`rows_of`), filtered to `only_record` when
 /// feeding a per-record-type index, and what they answered handed to the index in feeds that fit in an ask
 /// ([`feeds_within`]), one after another until the index does not take one. An actor that answered no rows has none
-/// here to give (another node holds it, and that node feeds it).
+/// here to give (another node holds it, and that node feeds it). Each actor is asked only for its records of
+/// `only_record`, and for those written after where its rows last got through (`since`), if they did; what the index
+/// takes says how far each actor's rows reached it, and what it refuses which actors it wants whole (`Fed::stale`).
 async fn fed<S: NodeSeam>(
     seam: &S,
     prefix: &str,
     index: &str,
     only_record: Option<&Name>,
     batch: Vec<String>,
+    since: &BTreeMap<String, u64>,
 ) -> Fed<String> {
-    let (raw, mut ended) = rows_of(seam, &batch, String::clone).await;
+    let ask = |actor: &String| rows_ask_of(only_record, since.get(actor).copied()).unwrap_or_else(|_| rows_ask());
+    let (raw, mut ended) = rows_of(seam, &batch, String::clone, ask).await;
     // Empty filtered answers stay on per-record feeds so same-root commits with zero child rows advance the child
     // index's reached position (`X-Temper-Min-Position`, S-LOG-03).
-    let answers = prepare_answers(&read_answers(&raw), only_record, seam.caps());
-    let feed =
-        |answers: &[(String, Vec<u8>)]| feed_of(&answers.iter().map(|(_, answer)| answer.clone()).collect::<Vec<_>>());
-    let feeds = feeds_within(&answers, &feed, &mut ended, seam.caps());
+    let read = read_answers(&raw);
+    let answers = prepare_answers(&read, only_record, seam.caps());
+    let feeds = feeds_within(&answers, &|part| feed_len(answers_in(part)), &mut ended, seam.caps());
     tell_too_long(seam, prefix, index, &ended.too_long);
-    for (body, part) in feeds {
+    for part in feeds {
         if ended.refused.is_empty() {
+            // A part is in a feed only if its feed has a length, so it has a body: written here, dropped once sent.
+            let Some(body) = feed_from(answers_in(part)) else {
+                continue;
+            };
             ended.sent = ended.sent.saturating_add(1);
-            if seam.ask(index, body).await.is_ok() {
+            if let Ok(reply) = seam.ask(index, body).await {
                 ended.through = ended.through.saturating_add(1);
+                let stale = refused_of(&reply);
+                for (actor, answer) in part {
+                    // The index names an actor it refused by its bare name, as its rows carry it.
+                    let bare = actor.strip_prefix(prefix).unwrap_or(actor);
+                    match answer.reached() {
+                        _ if stale.iter().any(|refused| refused == bare) => ended.stale.push(actor.clone()),
+                        Some(at) => ended.reached.push((actor.clone(), at)),
+                        None => {}
+                    }
+                }
                 continue;
             }
         }
@@ -588,13 +622,31 @@ fn ask_again_after(waited: Option<Milliseconds>) -> Milliseconds {
 /// carry, each to wait by its own failures, and the latter with how many bytes their rows came to (`too_long`); the
 /// actors whose rows were in a
 /// feed the index did not take, or in one not sent after it, the index's to wait on and its caller's to ask again; and
-/// how many feeds were sent, and how many got through.
+/// how many feeds were sent, and how many got through. Of what got through: each actor whose rows ended there and the
+/// position they reached (`reached`), and each whose rows since a position the index refused (`stale`).
 struct Fed<T> {
     failed: Vec<T>,
     too_long: Vec<(T, u64)>,
     refused: Vec<T>,
     sent: u64,
     through: u64,
+    reached: Vec<(T, u64)>,
+    stale: Vec<T>,
+}
+
+impl<T> Fed<T> {
+    /// A batch nothing has come of yet.
+    const fn begun() -> Self {
+        Self {
+            failed: Vec::new(),
+            too_long: Vec::new(),
+            refused: Vec::new(),
+            sent: 0,
+            through: 0,
+            reached: Vec::new(),
+            stale: Vec::new(),
+        }
+    }
 }
 
 impl<T> Fed<T> {
@@ -604,23 +656,18 @@ impl<T> Fed<T> {
     }
 }
 
-/// Each of these actors asked for its rows at once, by its name (`name`): raw answers and the batch so far, with each
-/// whose ask found no answer. Call [`read_answers`] and then [`prepare_answers`] to filter by record type and split
-/// answers longer than `ROWS_PART` into parts.
+/// Each of these actors asked for its rows at once, by its name (`name`) and its ask (`ask`): raw answers and the batch
+/// so far, with each whose ask found no answer. Call [`read_answers`] and then [`prepare_answers`] to filter by record
+/// type and split answers longer than `ROWS_PART` into parts.
 async fn rows_of<S: NodeSeam, T: Clone>(
     seam: &S,
     actors: &[T],
     name: impl Fn(&T) -> String,
+    ask: impl Fn(&T) -> Vec<u8>,
 ) -> (Vec<(T, Vec<u8>)>, Fed<T>) {
-    let names: Vec<String> = actors.iter().map(name).collect();
-    let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
-    let mut ended = Fed {
-        failed: Vec::new(),
-        too_long: Vec::new(),
-        refused: Vec::new(),
-        sent: 0,
-        through: 0,
-    };
+    let names: Vec<(String, Vec<u8>)> = actors.iter().map(|actor| (name(actor), ask(actor))).collect();
+    let asks: Vec<Asking<'_>> = names.iter().map(|(name, ask)| seam.ask(name, ask.clone())).collect();
+    let mut ended = Fed::begun();
     let mut answers = Vec::new();
     for (actor, said) in actors.iter().zip(all_of(asks).await) {
         match said {
@@ -642,49 +689,64 @@ fn read_answers<T>(raw: &[(T, Vec<u8>)]) -> Vec<ReadAnswer<'_, T>> {
 }
 
 /// Read answers kept to `only_record` (if set), any longer than `ROWS_PART` split into parts so `feeds_within` packs
-/// them within `ASK_BODY` ([`RowsAnswer::kept`]). An answer that is not rows goes as it came to an app-wide feed, and
+/// them within `ASK_BODY` ([`RowsAnswer::parts`]), each borrowing its answer as it came, so a batch holds its rows once
+/// however many feeds and indexes it feeds them to. An answer that is not rows goes as it came to an app-wide feed, and
 /// to no per-record one.
-fn prepare_answers<'a, T: Clone + 'a>(
-    read: impl IntoIterator<Item = &'a ReadAnswer<'a, T>>,
+fn prepare_answers<'r, 'a: 'r, T: Clone + 'a>(
+    read: impl IntoIterator<Item = &'r ReadAnswer<'a, T>>,
     only_record: Option<&Name>,
     caps: Caps,
-) -> Vec<(T, Vec<u8>)> {
+) -> Vec<(T, FeedAnswer<'a>)> {
     let mut answers = Vec::new();
     for (actor, answer, rows) in read {
-        let parts = match rows {
-            Some(rows) => rows.kept(only_record, caps),
-            None if only_record.is_none() => vec![answer.to_vec()],
-            None => continue,
-        };
-        answers.extend(parts.into_iter().map(|one| ((*actor).clone(), one)));
+        match rows {
+            Some(rows) => answers.extend(
+                rows.parts(only_record, caps)
+                    .into_iter()
+                    .map(|part| ((*actor).clone(), FeedAnswer::Rows(part))),
+            ),
+            None if only_record.is_none() => answers.push(((*actor).clone(), FeedAnswer::AsItCame(answer))),
+            None => {}
+        }
     }
     answers
 }
 
-/// A feed's body, and the answers it holds, each by its actor.
-type FeedOf<'a, T> = (Vec<u8>, &'a [(T, Vec<u8>)]);
+/// The answers of some of a batch's actors, without their actors: what a feed of them is made from.
+fn answers_in<'s, 'a, T>(part: &'s [(T, FeedAnswer<'a>)]) -> impl Iterator<Item = &'s FeedAnswer<'a>> + Clone {
+    part.iter().map(|(_, answer)| answer)
+}
 
-/// These answers made into feeds (`feed`), each with the answers it holds, each within what one ask carries
-/// (`ASK_BODY`): all of them in one if it fits, else split in halves until each part fits, halving at once where the
-/// answers' own bytes are past it. A single answer whose feed no ask can carry is in none: an actor's reply to its rows
+/// The answers of some of a pass's actors, each with its actor and where its files stood: what a pass's feed of them
+/// is made from.
+fn passed_in<'s, 'a>(
+    part: &'s [((String, StoredAt), FeedAnswer<'a>)],
+) -> impl Iterator<Item = (&'s str, StoredAt, &'s FeedAnswer<'a>)> + Clone {
+    part.iter().map(|((actor, at), answer)| (actor.as_str(), *at, answer))
+}
+
+/// These answers split into the runs that each make one feed within what one ask carries (`ASK_BODY`), by how many
+/// bytes each run's feed would be (`feed_len`), found without writing it: all of them in one if it fits, else split in
+/// halves until each run fits, halving at once where the answers' own bytes are past it. A run whose feed takes none of
+/// its answers is in none. A single answer whose feed no ask can carry is in none either: an actor's reply to its rows
 /// ask has no cap of its own, so its rows can be past what any feed carries, and it is the batch's own failure
-/// (`too_long`), asked again on its own wait and never counted fed.
-fn feeds_within<'a, T: Clone>(
-    answers: &'a [(T, Vec<u8>)],
-    feed: &impl Fn(&[(T, Vec<u8>)]) -> Option<Vec<u8>>,
+/// (`too_long`), asked again on its own wait and never counted fed. Each run's feed is written only when it is sent.
+fn feeds_within<'s, 'a, T: Clone>(
+    answers: &'s [(T, FeedAnswer<'a>)],
+    feed_len: &impl Fn(&[(T, FeedAnswer<'a>)]) -> Option<usize>,
     ended: &mut Fed<T>,
     caps: Caps,
-) -> Vec<FeedOf<'a, T>> {
+) -> Vec<&'s [(T, FeedAnswer<'a>)]> {
     let most = usize::try_from(ASK_BODY.under(caps).value().0).unwrap_or(usize::MAX);
     let (mut feeds, mut parts) = (Vec::new(), vec![answers]);
     while let Some(part) = parts.pop() {
         let bytes = part
             .iter()
-            .map(|(_, answer)| answer.len())
+            .map(|(_, answer)| answer.encoded_len())
             .fold(0, usize::saturating_add);
-        match (bytes <= most).then(|| feed(part)) {
+        match (bytes <= most).then(|| feed_len(part)) {
             Some(None) => {}
-            Some(Some(body)) if body.len() <= most => feeds.push((body, part)),
+            Some(Some(len)) if len <= most => feeds.push(part),
             _ if part.len() > 1 => {
                 let (one, other) = part.split_at(part.len() / 2);
                 parts.push(other);
@@ -787,7 +849,7 @@ struct PassTarget {
 /// again on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an
 /// actor by its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the
 /// index's wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on
-/// beside the pass's batches, a batch (`INDEX_PASS_ACTORS`) at a time, the soonest by its own wait first, each begun as
+/// beside the pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as
 /// the last ends once the soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the
 /// next pass, which lists every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after
 /// the wait of up to 10 s for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's
@@ -817,8 +879,8 @@ async fn catch_up<S: NodeSeam>(seam: S, target: PassTarget) {
     let control = format!("{prefix}{CONTROL_ACTOR}");
     let bare_index = OpaqueId::new(index.strip_prefix(&prefix).unwrap_or(&index).to_owned());
     let page = usize::try_from(INDEX_PASS_PAGE.under(seam.caps()).value().0).unwrap_or(usize::MAX);
-    let batch = usize::try_from(INDEX_PASS_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
-    // An index's passes are its app's, and what they share is kept under that app's scope. A name the egress adapter reads as no
+    let batch = usize::try_from(INDEX_FEED_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
+    // An index's passes are its app's, and what they share is kept under that app's scope. A name the ingress reads as no
     // app's never passes, and is not begun again either, as the board serves it.
     let Some(app) = seam.app_of(&index) else {
         return core::future::pending().await;
@@ -1043,24 +1105,28 @@ impl<S: NodeSeam> Pass<'_, S> {
     /// since. Then each actor of the batch is set to be asked again, or done, by what it came to ([`Self::came_to`]).
     async fn fed(&self, asked: &[(String, StoredAt)]) -> Fed<(String, StoredAt)> {
         let prefix = self.app.app_key_prefix();
-        let (raw, mut ended) = rows_of(self.seam, asked, |(actor, _)| format!("{prefix}{actor}")).await;
+        let (raw, mut ended) = rows_of(
+            self.seam,
+            asked,
+            |(actor, _)| format!("{prefix}{actor}"),
+            |_| rows_ask(),
+        )
+        .await;
         let read = read_answers(&raw);
         let answers = prepare_answers(&read, self.only_record, self.seam.caps());
-        let feed = |answers: &[((String, StoredAt), Vec<u8>)]| {
-            let answers: Vec<(String, StoredAt, Vec<u8>)> = answers
-                .iter()
-                .map(|((actor, at), answer)| (actor.clone(), *at, answer.clone()))
-                .collect();
-            pass_feed_of(&answers)
-        };
-        let feeds = feeds_within(&answers, &feed, &mut ended, self.seam.caps());
+        let feeds = feeds_within(
+            &answers,
+            &|part| pass_feed_len(passed_in(part)),
+            &mut ended,
+            self.seam.caps(),
+        );
         let too_long: Vec<(&str, u64)> = ended
             .too_long
             .iter()
             .map(|((actor, _), bytes)| (actor.as_str(), *bytes))
             .collect();
         tell_too_long(self.seam, self.prefix, self.index, &too_long);
-        for (body, part) in feeds {
+        for part in feeds {
             // An actor's rows in parts may span feeds: once a feed holding a part of it is refused, no later feed
             // holding another is sent, or its last part could set its place in the index while an earlier part is
             // missing, and the next pass would take it for caught up. Such a feed's actors are refused, as a feed not
@@ -1069,6 +1135,10 @@ impl<S: NodeSeam> Pass<'_, S> {
                 ended.refused.extend(part.iter().map(|(actor, _)| actor.clone()));
                 continue;
             }
+            // A part is in a feed only if its feed has a length, so it has a body: written here, dropped once sent.
+            let Some(body) = pass_feed_from(passed_in(part)) else {
+                continue;
+            };
             self.takes_its_turn().await;
             let through = self.seam.ask(self.index, body).await.is_ok();
             let now = self.seam.mono_ms();
@@ -1085,7 +1155,7 @@ impl<S: NodeSeam> Pass<'_, S> {
         }
         self.came_to(asked, &ended);
         if !raw.is_empty() && !self.mirrors.is_empty() {
-            self.mirror_batch(&prefix, &read, &feed).await;
+            self.mirror_batch(&prefix, &read).await;
         }
         ended
     }
@@ -1093,12 +1163,7 @@ impl<S: NodeSeam> Pass<'_, S> {
     /// Best-effort mirror of already-fetched `ActorRows` to sibling index actors sharing the same actors, advancing
     /// their `stored_at` so two passes never ping-pong on idle actors. Each sibling tracks its own backoff in
     /// `mirror_waited`; failures never delay or affect this pass.
-    async fn mirror_batch(
-        &self,
-        prefix: &str,
-        read: &[ReadAnswer<'_, (String, StoredAt)>],
-        feed: &impl Fn(&[((String, StoredAt), Vec<u8>)]) -> Option<Vec<u8>>,
-    ) {
+    async fn mirror_batch(&self, prefix: &str, read: &[ReadAnswer<'_, (String, StoredAt)>]) {
         let caps = self.seam.caps();
         for target in self.mirrors {
             let now = self.seam.mono_ms();
@@ -1114,14 +1179,8 @@ impl<S: NodeSeam> Pass<'_, S> {
                 continue;
             }
             let answers = prepare_answers(matched, target.only_record.as_ref(), caps);
-            let mut scratch = Fed {
-                failed: Vec::new(),
-                too_long: Vec::new(),
-                refused: Vec::new(),
-                sent: 0,
-                through: 0,
-            };
-            let feeds = feeds_within(&answers, feed, &mut scratch, caps);
+            let mut scratch = Fed::begun();
+            let feeds = feeds_within(&answers, &|part| pass_feed_len(passed_in(part)), &mut scratch, caps);
             let too_long: Vec<(&str, u64)> = scratch
                 .too_long
                 .iter()
@@ -1129,7 +1188,11 @@ impl<S: NodeSeam> Pass<'_, S> {
                 .collect();
             tell_too_long(self.seam, self.prefix, &target.index, &too_long);
             let mut failed = false;
-            for (body, _) in feeds {
+            for part in feeds {
+                // Written only to send, as the pass's own feeds are.
+                let Some(body) = pass_feed_from(passed_in(part)) else {
+                    continue;
+                };
                 if self.seam.ask(&target.index, body).await.is_err() {
                     failed = true;
                     break;
@@ -1220,12 +1283,12 @@ impl<S: NodeSeam> Pass<'_, S> {
 
     /// One batch of asks again: the actors whose own wait and the index's have ended by `now`, the one whose own wait
     /// ended soonest first, so an actor due before the index's wait ended is never held behind those due after it, up to a
-    /// batch of them (`INDEX_PASS_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told as a
+    /// batch of them (`INDEX_FEED_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told as a
     /// view (S-OBSERVE-01): how many it asked again, how many feeds it sent and got through, how many actors' rows
     /// no feed could carry, and how many are left to ask again, none of them under way, so a round that fed nothing and
     /// caught up on its asks again says so.
     async fn again(&self, now: u64) {
-        let batch = usize::try_from(INDEX_PASS_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
+        let batch = usize::try_from(INDEX_FEED_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
         let mut due: Vec<(u64, String, StoredAt)> = self.asks(|asks| {
             let index_ends = asks.index_waited.map_or(0, |(_, ends)| ends);
             asks.again
@@ -1300,6 +1363,9 @@ pub struct OutsideWork<S> {
     /// `<prefix>index-<Record>`), with the epoch of the index's holding here that began them, if a take-up did.
     passes: BTreeMap<String, (Option<u64>, Passing)>,
     passing_over: Option<S>,
+    /// App key prefixes whose board pointer stands retired (`ControlReply::Retired`, S-TENANT-09): outside work and
+    /// index passes for them are dropped immediately and never restarted.
+    retired: BTreeSet<String>,
 }
 
 /// How a node's outside work finds an app it was not started with (DST findings 184), or a bundle of an app it has work
@@ -1355,6 +1421,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             records_bundle: BTreeMap::new(),
             passes: BTreeMap::new(),
             passing_over: None,
+            retired: BTreeSet::new(),
         }
     }
 
@@ -1542,8 +1609,17 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// app's actors here serve, as they follow it before each run (`temper_kernel::served`), and so the one its work runs
     /// under from its next commit here ([`Self::heard`]). Its node tells it before each commit it hears.
     pub fn pointed(&mut self, board: &[Row]) {
+        for prefix in crate::status::retired_on_board(board) {
+            if self.retired.insert(prefix.clone()) {
+                self.apps.retain(|work| work.prefix != prefix);
+                self.passes.retain(|key, _| !key.starts_with(prefix.as_str()));
+                self.app_records.remove(&prefix);
+                self.records_bundle.remove(&prefix);
+            }
+        }
         self.serving = crate::status::served_on_board(board)
             .into_iter()
+            .filter(|app| !self.retired.contains(&app.actors))
             .map(|app| (app.actors, app.serving.bundle))
             .collect();
     }
@@ -1556,6 +1632,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             return;
         }
         for prefix in prefixes {
+            if self.retired.contains(&prefix) {
+                continue;
+            }
             self.sync_app_records(&prefix);
             let Some(seam) = self.passing_over.clone() else {
                 return;
@@ -1637,6 +1716,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix()) else {
             return;
         };
+        if self.retired.contains(&prefix) {
+            return;
+        }
         self.sync_app_records(&prefix);
         if self.passes.get(actor).is_some_and(|(began, _)| *began == Some(epoch)) {
             return;
@@ -1715,6 +1797,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// nothing run; and then, followed by the bundle this life loaded last, a bundle a deploy only checked it could load
     /// (a deploy refused, `Conflict`) ran in its stead, and a rollback to the bundle the node was started with did not.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
+        if self.retired.iter().any(|prefix| actor.starts_with(prefix.as_str())) {
+            return;
+        }
         self.took_up(actor, epoch);
         self.follow_the_pointer(actor);
         let prefix = self
@@ -2003,6 +2088,7 @@ fn tell_egress(
 ) {
     let method = method.and_then(|method| Name::parse(method.word()).ok());
     let error = seen.error.and_then(|kind| Name::parse(kind).ok());
+    let refused_for = seen.refused.and_then(|(cause, _)| Name::parse(cause).ok());
     let status = seen.status.map(u64::from);
     let said = status.map(Shown::Number).or(error.as_ref().map(Shown::Name));
     let mut fields: Vec<_> = [
@@ -2017,6 +2103,11 @@ fn tell_egress(
         seen.body_bytes
             .map(|size| ("http.response.body.size", Shown::Number(size))),
         error.as_ref().map(|error| ("error.type", Shown::Name(error))),
+        refused_for
+            .as_ref()
+            .map(|cause| ("temper.egress.refused_for", Shown::Name(cause))),
+        seen.refused
+            .map(|(_, hop)| ("temper.egress.refused_hop", Shown::Number(u64::from(hop)))),
         Some(("success", Shown::Flag(seen.error.is_none()))),
     ]
     .into_iter()
@@ -2249,7 +2340,7 @@ impl TakenUp {
     /// Each of these indexes, of the apps the board serves, taken up since it was last heard, by the name the runtime
     /// holds it under, with its epoch, looked up by its own scope; this turn's waker is the one told from now on.
     /// An index taken up before its app's pointer is on the board stays kept until it is: the app is not served before
-    /// then, so its index's pass starts when it is served (focus, 23 Nov, a Forum post).
+    /// then, so its index's pass starts when it is served.
     pub fn heard(&self, turn: &Context<'_>, served: &[ScopeHandle<ActorScope>]) -> Vec<(String, u64)> {
         let (taken, waker) = &mut *self.locked();
         if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
@@ -2294,7 +2385,12 @@ impl TakenUp {
 /// each it was started with and holds from its start (`started_with`), which no pointer need name, as serve's `--app`
 /// with no `--stores` (review rv-b6ae8fde55).
 pub fn apps_served_here(board: &[Row], started_with: &[String]) -> Vec<String> {
-    let mut served: Vec<String> = started_with.to_vec();
+    let retired = crate::status::retired_on_board(board);
+    let mut served: Vec<String> = started_with
+        .iter()
+        .filter(|prefix| !retired.contains(prefix))
+        .cloned()
+        .collect();
     for app in crate::status::served_on_board(board) {
         if !served.contains(&app.actors) {
             served.push(app.actors);

@@ -38,6 +38,11 @@ const HOT_BURST_SPAN: usize = 3;
 const PRINCIPAL_COUNT: usize = 4;
 /// One request in this many has parameters its schema refuses.
 const INVALID_ONE_IN: usize = 10;
+/// One pick in this many, among actions that fit and of which some call a module or the outside world, goes to one of
+/// those. Admission refuses a module app whose seeds ran no module call (`SeedStepError::NoModuleCall`), and a uniform
+/// pick over a wide table seldom lands on one: v2-control's 463 actions gave one module call across 8 seeds, and none
+/// after a one-line edit (14 Dec 2026). A table with no such action draws no more from the seed than before.
+const CALLING_ONE_IN: usize = 2;
 /// How deep a value goes, so a type that holds itself ends.
 const DEEPEST: u32 = 4;
 
@@ -325,6 +330,16 @@ impl TableAsks {
         }
     }
 
+    /// One of these actions, the seed choosing: now and then one that calls a module or the outside world, when one
+    /// is among them ([`CALLING_ONE_IN`]).
+    fn pick(actions: &[&Action], rng: &mut Schedule) -> Action {
+        let calling: Vec<&Action> = actions.iter().copied().filter(|action| calls(action)).collect();
+        if !calling.is_empty() && rng.choose(CALLING_ONE_IN) == 0 {
+            return calling[rng.choose(calling.len())].clone();
+        }
+        actions[rng.choose(actions.len())].clone()
+    }
+
     fn fitting_actions(&self, of: &Name, status: &Option<Name>) -> Vec<&Action> {
         self.app
             .actions
@@ -348,7 +363,7 @@ impl TableAsks {
         if let Some((of, place, status, left)) = self.hot_burst.take() {
             let fitting = self.fitting_actions(&of, &status);
             if !fitting.is_empty() {
-                let action = fitting[rng.choose(fitting.len())].clone();
+                let action = Self::pick(&fitting, rng);
                 if left > 1 {
                     self.hot_burst = Some((of, place.clone(), status, left - 1));
                 }
@@ -361,7 +376,7 @@ impl TableAsks {
         {
             let fitting = self.fitting_actions(&of, &status);
             if !fitting.is_empty() {
-                let action = fitting[rng.choose(fitting.len())].clone();
+                let action = Self::pick(&fitting, rng);
                 if rng.choose(HOT_BURST_ONE_IN) == 0 {
                     let burst = HOT_BURST_BASE + rng.choose(HOT_BURST_SPAN);
                     if burst > 1 {
@@ -390,7 +405,7 @@ impl TableAsks {
                 })
                 .collect();
             if !first_moves.is_empty() {
-                let action = first_moves[rng.choose(first_moves.len())].clone();
+                let action = Self::pick(&first_moves, rng);
                 self.next_record += 1;
                 let id = format!("{}-{}", action.record.as_str().to_lowercase(), self.next_record);
                 self.roots.entry(action.record.clone()).or_default().push(id.clone());
@@ -398,7 +413,8 @@ impl TableAsks {
                 return (action, (actor, OpaqueId::new(id)));
             }
         }
-        let action = self.app.actions[rng.choose(self.app.actions.len())].clone();
+        let every: Vec<&Action> = self.app.actions.iter().collect();
+        let action = Self::pick(&every, rng);
         let place = self.place_for(&action, rng);
         (action, place)
     }
@@ -527,6 +543,14 @@ impl TableAsks {
             id: OpaqueId::new(id),
         }
     }
+}
+
+/// This action calls a module or the outside world after its commit.
+fn calls(action: &Action) -> bool {
+    action
+        .follow_ons
+        .iter()
+        .any(|follow_on| matches!(follow_on, FollowOn::ModuleCall { .. } | FollowOn::OutsideCall { .. }))
 }
 
 /// Distinct people and agents acting for them, so concurrent multi-agent conflicts are exercised, plus app/anonymous.

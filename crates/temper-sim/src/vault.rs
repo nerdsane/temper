@@ -95,10 +95,11 @@ impl NodeVault {
         Box::pin(async move { vault.put_file(&object, &bytes).await.is_ok() })
     }
 
-    /// This vault reading a file off the store, as serve's shell runs `Vault::file`: none if the store could not be read.
-    pub fn fetching(&self, object: String) -> OnTheStore<Option<Option<Vec<u8>>>> {
+    /// This vault reading a file of the size its record names off the store, through `Vault::file`, which reads it a
+    /// part at a time as serve's shell sends it: none if the store could not be read.
+    pub fn fetching(&self, object: String, size: u64) -> OnTheStore<Option<Option<Vec<u8>>>> {
         let vault = Arc::clone(&self.0);
-        Box::pin(async move { vault.file(&object).await.ok() })
+        Box::pin(async move { vault.file(&object, size).await.ok() })
     }
 
     /// Whether a delivery to an inbound route verifies under its sealed verifying module and the route's keys at

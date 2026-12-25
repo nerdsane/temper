@@ -161,6 +161,10 @@ pub fn person(called: &str) -> Principal {
 struct Rows(BTreeMap<Vec<u8>, Vec<u8>>);
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }

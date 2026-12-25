@@ -3419,6 +3419,7 @@ dependencies = [
  "temper-check",
  "temper-io",
  "temper-ir",
+ "temper-solvers",
  "temper-step",
 ]
 
@@ -3486,6 +3487,17 @@ dependencies = [
  "chacha20poly1305",
  "p256",
  "temper-ir",
+ "temper-step",
+]
+
+[[package]]
+name = "temper-lean"
+version = "0.1.0"
+dependencies = [
+ "temper-check",
+ "temper-io",
+ "temper-ir",
+ "temper-solvers",
  "temper-step",
 ]
 
@@ -3634,6 +3646,16 @@ dependencies = [
  "temper-policy",
  "temper-step",
  "temper-wasm",
+]
+
+[[package]]
+name = "temper-solvers"
+version = "0.1.0"
+dependencies = [
+ "temper-check",
+ "temper-io",
+ "temper-ir",
+ "temper-step",
 ]
 
 [[package]]

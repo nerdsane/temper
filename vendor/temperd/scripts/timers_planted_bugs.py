@@ -141,17 +141,17 @@ BUGS = [
         (RUN, "if row.retries_left == 0 {", "if false {"),
     ]),
     (RULES, "retry-not-first", "RETRY_NOT_FIRST: a message goes ahead of a retry run", [
-        (CORE, "        } else if let Some(firing) = s.retry.take() {\n", "        } else if !s.mailbox.is_empty() && s.retry.is_some() {\n            None\n        } else if let Some(firing) = s.retry.take() {\n"),
+        (CORE, "let library = if let Some(firing) = s.retry.take() {", "let library = if s.mailbox.is_empty() && s.retry.is_some() {\n            s.retry.take().map(LibraryRun::Retry)\n        } else if !s.mailbox.is_empty() {\n            None\n        } else if let Some(firing) = s.retry.take() {"),
     ]),
     (RULES, "no-backoff", "NO_BACKOFF: a retry does not wait", [
         (RUN, "let deadline = now.wall_ms.saturating_add(wait);", "let deadline = now.wall_ms.saturating_add(wait * 0);"),
     ]),
     (RULES, "timers-first", "TIMERS_FIRST: a timer never gives way to a message", [
-        (CORE, "(false, true) if last_turn == Turn::Timer => RunKind::Message,\n", "(false, true) if last_turn == Turn::Timer && false => RunKind::Message,\n"),
+        (CORE, "(false, true) if s.last_turn == Turn::Timer => RunKind::Message,\n", "(false, true) if s.last_turn == Turn::Timer && false => RunKind::Message,\n"),
     ]),
     (RULES, "messages-first", "MESSAGES_FIRST: a message never gives way to a timer", [
-        (CORE, "                (false, true) if last_turn == Turn::Timer => RunKind::Message,\n",
-         "                (false, true) if last_turn == Turn::Timer || true => RunKind::Message,\n"),
+        (CORE, "                (false, true) if s.last_turn == Turn::Timer => RunKind::Message,\n",
+         "                (false, true) if s.last_turn == Turn::Timer || true => RunKind::Message,\n"),
     ]),
     (RULES, "scanner-never-replaced", "SCANNER_NEVER_REPLACED: an expired record is never taken", [
         (TIMERS, "Ok(record) if record.expires_ms > now.wall_ms => {", "Ok(_) => {"),

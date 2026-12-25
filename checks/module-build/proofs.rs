@@ -9,7 +9,7 @@ mod common;
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use temper_admission::gate::{verdict_of_a_proposal, verdict_under_the_stand_in};
 use temper_admission::review::{NOT_A_REVIEW, StandInReviewer};
-use temper_admission::modules::{BUILT_IN_MODULES, ModuleBuilder, build_file, proof_file};
+use temper_admission::modules::{ModuleBuilder, build_file, proof_file};
 use temper_admission::solvers::Tools;
 use temper_check::gate::{
     MODULES, ModuleStepFailed, ModuleSteps, ModuleTools, RULE_VERDICTS, bundle_of_files, verdict_with_modules,
@@ -242,14 +242,6 @@ fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<
     the_place_is_not_read(&mut builder, broken);
     the_kit_is_proved(&mut builder, broken);
     through_the_gate(found, solvers, broken);
-    if !BUILT_IN_MODULES.is_empty() {
-        for one in BUILT_IN_MODULES {
-            let contract = (one.contract)();
-            if let Err(why) = builder.prove_and_build(&contract, one.source) {
-                broken.push(format!("the built-in {} did not prove: {why}", contract.name.as_str()));
-            }
-        }
-    }
 }
 
 const NO_CONSTRAINT: &str = "";
@@ -368,7 +360,7 @@ fn through_the_gate(found: &Found, solvers: &str, broken: &mut Vec<String>) {
     match StandInReviewer::also_passing(&listed) {
         Ok(reviewer) => {
             let modules: &mut dyn ModuleTools = &mut builder;
-            let judges = (modules, reviewer, None);
+            let judges = (modules, reviewer);
             let passed = verdict_under_the_stand_in(&whole, (Vec::new(), &tools), judges);
             let labelled = passed.review.answers.iter().all(|answer| answer.reviewer.starts_with(NOT_A_REVIEW));
             if !passed.is_admitting() || passed.review.answers.is_empty() || !labelled {

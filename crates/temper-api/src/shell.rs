@@ -11,12 +11,16 @@ use temper_kernel::control::ControlRequest;
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
-use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, changes_in_commit, commit_ask};
+use temper_kernel::platform::{
+    PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
+};
 use temper_kernel::seal::Nonce;
 use temper_kernel::status::NodeReport;
 
 use crate::refusal::unavailable;
-use crate::{Admitting, Api, ApiAnswer, ApiRequest, AskedFor, Asking, NodeAsk, NodeHeard, Turn, UploadRead};
+use crate::{
+    Admitting, Api, ApiAnswer, ApiRequest, AskedFor, Asking, FileOpened, NodeAsk, NodeHeard, Turn, UploadRead,
+};
 
 /// What the node is asked of one delivery: whether, under its deployed bundle's verifying middleware and the route's
 /// vault keys at their tenant-log versions, the delivery verifies (S-DOOR-05, decision 224). Key values never leave
@@ -73,7 +77,7 @@ pub trait ShellsNode {
     fn now_ms(&self) -> u64;
     fn nonce(&self) -> Nonce;
     fn wait_ms(&self, ms: u64) -> impl Future<Output = ()>;
-    /// Asks this of this actor through the node's door, for what the route says it is for (`Asking::asked_for`), which the
+    /// Asks this of this actor through the node's ingress, for what the route says it is for (`Asking::asked_for`), which the
     /// node decides nothing by.
     fn ask(&self, actor: &str, body: &[u8], asked_for: AskedFor) -> impl Future<Output = AskEnded>;
     /// Asks these reads of their actors for the route, all answered in their order. Each is asked as `ask` asks it, one
@@ -99,19 +103,19 @@ pub trait ShellsNode {
     /// Puts a file's bytes on the store under this name, through the node's one store client, the vault's: whether they
     /// are there (S-READ-08).
     fn store_file(&self, object: &str, bytes: &[u8]) -> impl Future<Output = bool>;
-    /// What the store holds under this file's name, through that client: none if the store could not be read.
-    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>>;
+    /// What the store holds under this file's name, of the size the record names, through that client: none if the
+    /// store could not be read.
+    fn file(&self, object: &str, size: u64) -> impl Future<Output = Option<Option<Vec<u8>>>>;
     /// A single inclusive byte range `[start, end_inclusive]` of the object on the store, paired with the store's
-    /// reported total object size when available (S-READ-08, RFC 9110). Default reads via [`Self::file`] and slices
-    /// in memory; `temper-serve` overrides this to send a real object-store `Range` request.
+    /// reported total object size when available (S-READ-08, RFC 9110), read via [`Self::file`] and sliced in memory.
     fn file_range(
         &self,
         object: &str,
-        start: u64,
-        end_inclusive: u64,
+        (start, end_inclusive): (u64, u64),
+        size: u64,
     ) -> impl Future<Output = Option<Option<(Vec<u8>, Option<u64>)>>> {
         async move {
-            match self.file(object).await {
+            match self.file(object, size).await {
                 None => None,
                 Some(None) => Some(None),
                 Some(Some(full)) => {
@@ -123,6 +127,21 @@ pub trait ShellsNode {
                 }
             }
         }
+    }
+    /// Whether this node sends a file read's body itself, a part at a time off the store, after the answer's head, so
+    /// it never holds a whole file (S-READ-08). A front that holds each answer whole reads files by [`Self::file`].
+    fn streams_files(&self) -> bool {
+        false
+    }
+    /// Opens the file's bytes on the store, all of them or the inclusive range asked, of the size and hash the record
+    /// names, and holds them open for the answer's body; only a node that [`Self::streams_files`] is asked this.
+    fn open_file(
+        &self,
+        _object: &str,
+        _range: Option<(u64, u64)>,
+        _named: (u64, &[u8]),
+    ) -> impl Future<Output = FileOpened> {
+        core::future::ready(FileOpened::Unread)
     }
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
@@ -155,8 +174,8 @@ pub trait ShellsNode {
     fn ask_ahead(&self, _actor: &str, _body: &[u8]) {}
     /// The pointer this node has adopted for the app of this control actor, as that actor's reply to a pointer ask
     /// gave it, or none before the node has adopted one. A served request reads it here, not by an ask of the control
-    /// actor: that ask waited on the actor's ownership check, a round trip to the store, on every request (y2qt and
-    /// a production node, 4 Dec: 55-110 ms each).
+    /// actor: that ask waited on the actor's ownership check, a round trip to the store, on every request (55-110 ms each
+    /// on production nodes).
     fn adopted_pointer(&self, control: &str) -> Option<Vec<u8>>;
     /// This reply was heard to this ask of this actor, sent at `asked_ms` on the node's monotonic clock, for this life of
     /// the node's `NodeClaims` to keep, its window counted from that send, or to end what it kept, as it says.
@@ -177,11 +196,13 @@ pub trait ShellsNode {
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
-    let mut turn = api.begin(request, node.now_ms(), &node.nonce());
+    let began_ms = node.now_ms();
+    let mut turn = api.begin(request, began_ms, &node.nonce());
     let mut before_last_ask = None;
     loop {
         match turn {
             Turn::Done(mut answer) => {
+                api.apply_upload_cors(request, began_ms, &mut answer);
                 if request.method == "HEAD" {
                     if !answer
                         .headers
@@ -261,12 +282,19 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                 let stored = node.store_file(&storing.object, &request.body).await;
                 turn = api.stored(storing, stored, node.now_ms());
             }
+            Turn::Fetch(fetching) if node.streams_files() => {
+                let opened = node
+                    .open_file(&fetching.object, fetching.range(), fetching.named())
+                    .await;
+                turn = api.opened(fetching, opened);
+            }
             Turn::Fetch(fetching) => {
-                if let Some((start, end_inclusive)) = fetching.range() {
-                    let got = node.file_range(&fetching.object, start, end_inclusive).await;
+                let (size, _) = fetching.named();
+                if let Some(range) = fetching.range() {
+                    let got = node.file_range(&fetching.object, range, size).await;
                     turn = api.fetched_range(fetching, got);
                 } else {
-                    let got = node.file(&fetching.object).await;
+                    let got = node.file(&fetching.object, size).await;
                     turn = api.fetched(fetching, got);
                 }
             }
@@ -302,19 +330,26 @@ pub fn is_of_a_move(body: &[u8]) -> bool {
 }
 
 pub async fn carried_out(node: &impl ShellsNode, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
-    if PlatformRequest::from_bytes(asked).is_err() {
+    let Ok(request) = PlatformRequest::from_bytes(asked) else {
         return true;
-    }
+    };
     let Ok(PlatformReply::Applied { position, .. }) = PlatformReply::from_bytes(reply) else {
         return true;
     };
     if !node.keeps_a_vault() {
         return !may_seal(asked);
     }
-    let Ok(ask) = commit_ask(position) else {
+    // The commit's key finds it once a checkpoint took it out, on a log that keeps them. A log of the release before
+    // this one takes the position alone and refuses the key as an input it does not take, and is asked again so.
+    let Some(mut commit) = read_commit(node, log, position, Some(request.key)).await else {
         return false;
     };
-    let commit = node.ask_the_log(log, &ask).await;
+    if commit.ended().reply().is_some_and(refuses_its_inputs) {
+        let Some(again) = read_commit(node, log, position, None).await else {
+            return false;
+        };
+        commit = again;
+    }
     let Some(changes) = commit.ended().reply().and_then(changes_in_commit) else {
         return false;
     };
@@ -326,8 +361,31 @@ pub async fn carried_out(node: &impl ShellsNode, log: &str, asked: &[u8], reply:
     true
 }
 
+/// What the log answers a read of the commit at this position, asked under this key if one is named.
+async fn read_commit(node: &impl ShellsNode, log: &str, position: u64, key: Option<u64>) -> Option<AskEnded> {
+    let ask = commit_ask(position, key).ok()?;
+    Some(node.ask_the_log(log, &ask).await)
+}
+
+/// Whether this answer refuses the inputs it was asked with, as a log of the release before this one refuses a read of
+/// a commit that names its key.
+fn refuses_its_inputs(reply: &[u8]) -> bool {
+    matches!(
+        PlatformReply::from_bytes(reply),
+        Ok(PlatformReply::Refused {
+            reason: PlatformRefusal::BadInput { .. },
+            ..
+        })
+    )
+}
+
 fn may_seal(asked: &[u8]) -> bool {
-    PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
+    PlatformRequest::from_bytes(asked).is_ok_and(|request| {
+        matches!(
+            request.action,
+            PlatformAction::WriteVaultKey | PlatformAction::DeleteVaultKey
+        )
+    })
 }
 
 pub fn verdict_for(node: &impl ShellsNode, asked: &Admitting) -> Option<VerdictRecord> {

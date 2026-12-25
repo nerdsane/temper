@@ -17,7 +17,7 @@ use std::cell::RefCell;
 
 use temper_api::FindsBundles;
 use temper_check::gate::{bundle_hash, bundle_of_files};
-use temper_check::loader::{BundleFile, PARENT, generate_marked_part, load};
+use temper_check::loader::{BundleFile, PARENT, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
@@ -351,7 +351,7 @@ pub fn filer_bringing_in() -> Result<Loaded, String> {
 }
 
 /// The large filer (scenarios/files/stream.rs): the filer with no `BlobSizeLimit` on `Doc` (so `Doc` uses the default
-/// `BLOB_SIZE_CEILING`, as Katagami apps such as Australia, together do) and an explicit 256 KiB `BlobSizeLimit` on
+/// `BLOB_SIZE_CEILING`, as deployed apps do) and an explicit 256 KiB `BlobSizeLimit` on
 /// `Note` (4x `REQUEST_BODY.under(Caps::Small)`, so streaming past `REQUEST_BODY` and refusing past `BlobSizeLimit`
 /// are both tested under `Caps::Small`, task t-v2-blob-upload-streams).
 pub fn large_filer() -> Result<Loaded, String> {
@@ -365,7 +365,7 @@ pub fn large_filer() -> Result<Loaded, String> {
 }
 
 /// The counter with its `bump` permitted to the app itself too (`CallerApp`), for work with no person behind it (S-AUTH-07).
-/// app_scope's an_app_permits_only_itself_as_the_app asks its door of that permit.
+/// app_scope's an_app_permits_only_itself_as_the_app asks its authorizer of that permit.
 pub fn counter_bumped_by_the_app() -> Result<Loaded, String> {
     const PEOPLE: &str = r#"{ decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start", "bump", "stop"] }), when: Always },"#;
     const THE_APP: &str = r#"
@@ -421,11 +421,9 @@ fn edited_beside(
     edit: impl Fn(&str) -> Option<String>,
 ) -> Result<Loaded, String> {
     let text = edit(text).ok_or_else(|| format!("{path}'s text has no line the edit looks for"))?;
-    let written =
-        generate_marked_part(&text).map_err(|why| format!("the generator refused the edited {path}: {why:?}"))?;
     let mut files = vec![BundleFile {
         path: path.to_owned(),
-        text: written,
+        text,
     }];
     files.extend(sources.iter().map(|(source, text)| BundleFile {
         path: (*source).to_owned(),
@@ -470,7 +468,7 @@ pub fn pager() -> Result<Loaded, String> {
 }
 
 /// The pager with its text edited by `edit`, as [`edited`] makes it, beside its module's source, which the edit leaves as
-/// it is, so the artefact [`pager`] holds for it stays its own. For a scenario whose pager needs a door the pager's lacks,
+/// it is, so the artefact [`pager`] holds for it stays its own. For a scenario whose pager needs an authorizer the pager's lacks,
 /// such as a longer deadline.
 pub fn pager_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
     let base = pager()?;
@@ -481,10 +479,10 @@ pub fn pager_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, Str
     })
 }
 
-/// The pager whose door to keeper.declared.example waits 30 s instead of 5 s, for the held run's pause
+/// The pager whose authorizer to keeper.declared.example waits 30 s instead of 5 s, for the held run's pause
 /// (scenarios/migrate/originates.rs): a hold was answered up to 6.4 s after the first call was heard (job
 /// v2-k1-timers-held-20261201T220749Z-8173), and a call answered 3.5 s late inside the pager's 5 s, which counts from
-/// before the call connects, ended unanswered (job v2-k1-timers-held-20261201T220750Z-9669), so no first reply fits
+/// before the call connects, ended unanswered, so no first reply fits
 /// between the hold's answer and that deadline. The policy invariant judges its commits as its own table.
 pub fn pager_waiting_longer() -> Result<Loaded, String> {
     const KEEPER_DEADLINE: &str = "deadline: seconds(5)";
@@ -701,10 +699,9 @@ fn loaded_over(
     sources: &[(&str, &str)],
     (verdict, compiled): (&str, &[(&str, &str)]),
 ) -> Result<Loaded, String> {
-    let written = generate_marked_part(text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let mut files = vec![BundleFile {
         path: path.to_owned(),
-        text: written,
+        text: text.to_owned(),
     }];
     files.extend(sources.iter().map(|(source, text)| BundleFile {
         path: (*source).to_owned(),
@@ -819,7 +816,7 @@ pub fn journal_as(at: &str, place: &str, bundle: &str, (name, text): (&str, &str
 }
 
 /// Every file admission journaled on this bundle in this app's place in the store at `at`, taken out of that store, as a
-/// door that can't read the store finds none of them: each its name and its text, to journal again ([`journal_as`]).
+/// authorizer that can't read the store finds none of them: each its name and its text, to journal again ([`journal_as`]).
 pub fn withdrawn(at: &str, place: &str, bundle: &str) -> Vec<(String, String)> {
     JOURNALED.with_borrow_mut(|journaled| {
         let (gone, kept): (Vec<Journal>, Vec<Journal>) = journaled

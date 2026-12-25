@@ -90,7 +90,7 @@ it.
 
 At main c02f57aea5 (and at 875bf247af, the rule B fix of DST-FINDINGS 229 merged with it, the same trace 21f63f885e94f0d5
 twice at each) commits storm seed 116 is this class by another judge: a judge's read of Counter-n1's log on node 1 met
-a disk I/O error, that copy is never read again before the run's end, and `door_holds` says the writes it holds were
+a disk I/O error, that copy is never read again before the run's end, and `authz_holds` says the writes it holds were
 never asked of the door. Held for Sesh with seeds 30, 48 and 50 (v2-baseline's line, 22 Nov; the class's question is
 Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class. Rita's
 guarded rule (hub chat, 23 Nov 2026, Track A) clears a kept copy only when its node unloaded it because its storage
@@ -101,7 +101,7 @@ another node holds the actor at a later epoch; 116 stays under it too, as a cras
 while it was releasing Counter-n1 (epoch 1, boot 1), and node 2 holds it at epoch 2 (a probe of each ownership effect on
 box n72s5tzgs3xsumqot8qmy, 23 Nov). Whether a crash counts as a stop is Rita's question (focus, Forum a Forum post).
 
-scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: authz_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 At the simulator's due-timer fix (an ordinary clock move never passes a due timer: sim-due-timers 0b40e960ac), whose step draw moves every trace, storm seed 116 is this class again by another judge: the control actor's copy on node 2 does not read after the storm's disk faults (77 `DiskCorrupted` and 23 `LostWithDisk` among node 2's harms, all before step 68,064), it is never read again before the run's end, and `a_log_has_no_gap` says what it holds was never judged (v2-wake's trace on box j26j1ky2mohiesxqqep7a, 24 Nov).
 
@@ -440,7 +440,7 @@ A timed run of it on a scratch build whose setup took up to six tries (7294eed5a
 run/logs/dstp-B/seed-44-timed-7294eed5a.log in the records, stops at 34 minutes, when the workspace was needed) shows
 where that run's time went, and it is no loop: 34 minutes all in setup, one or two of five nodes up, 35,804 s simulated,
 587 asks heard, and each 40,000 looks of the judge slower than the last (114, 269, 424 and 584 s), since the invariants
-judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
+judge every heard ask at every look: authz_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
 
@@ -1003,8 +1003,8 @@ check: llvm-cov counted it 0 in the coverage of the combo's nine at cf08ce56e3 (
 `resolve` beside it counted 5. checks/44-serve-app-source, the one check that runs temper-source, names local
 directories only, so `remote` is never set. Its refusals (a ref that is not a whole commit id, no redirect, HTTPS only,
 each object checked) are unproven until a check serves a pinned ref from a remote over HTTPS. It is main's, as the
-code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, Forum
-a Forum post, 22 Nov).
+code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, a
+Forum post, 22 Nov).
 
 ## A start that fails on its bundle is claimed on every ask (DST-FINDINGS 281; v2-hotpath's)
 
@@ -1026,8 +1026,8 @@ scenario=a_failed_start_costs_nothing_per_ask seed=7 commit=cfeb92d18e3b030dbb85
 The front polled a request's shell after the process it went to had ended, so its caller could be shown an answer. The
 judge is `a_request_is_answered_in_its_nodes_life` (inv_answered_in_life.rs), a suite invariant that names no SPEC ID.
 What `temper-v2 dst <scenario> --seed 0 --seeds 4` printed for seeds 0 to 2 at 909580b6d6, the judge with the front
-unfixed, on the warm pool (job v2-status-stall-20261201T060813Z-9749), 1 December 2026. Each exited 1. At that commit the
-judge fails 196 of the 352 runs of every scenario on seeds 0 to 3 (job v2-status-stall-20261201T061250Z-3099):
+unfixed, on the warm pool, 1 December 2026. Each exited 1. At that commit the
+judge fails 196 of the 352 runs of every scenario on seeds 0 to 3:
 
 scenario=a_storm_holds_every_invariant seed=0 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 13930: a_request_is_answered_in_its_nodes_life () broke: try 150 at node 1's front, POST /apps/9cc59f2d4527bf5fc9a37d2ddbcaf51a/tdata/Runner('r0')/App.send_run, was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
 scenario=a_storm_holds_every_invariant seed=1 commit=909580b6d6cd7c5bd9d76aa0f015c6b2b9edd029 assertion=transition 11494: a_request_is_answered_in_its_nodes_life () broke: try 110 at node 2's front, GET /apps/d4be8763d294d810ce2944d9aa2793d/tdata/Page('r2'), was answered 503 after its node's process ended: it went to process Some(1) of the node, and None was up when it was answered
@@ -1047,8 +1047,8 @@ by subject is (`Authenticator::ask_of_subject`: a give's holder, a record's `Use
 under a standing it kept (decision 200), the try asks no verifying, so its first ask of a standing was that lookup, and
 the judge held the move, rightly made for the caller, to the person the body named. The judge's false positive, ruled a
 judge red by focus-temper-v2 (a Forum post). What `temper-v2 dst a_bound_pass_gives_no_role_by_a_record
---seed 0 --seeds 8` printed at 861d079797, arni/main baea115b39 with only that scenario's file and its main.rs lines
-(byte for byte F1's red, a5e475b0ae), on the warm pool (job v2-roles-from-records-20261201T084827Z-61872), 1 December
+--seed 0 --seeds 8` printed at 861d079797, main baea115b39 with only that scenario's file and its main.rs lines
+(byte for byte F1's red, a5e475b0ae), on the warm pool, 1 December
 2026. Seeds 0, 1, 2, 4, 5 and 6 broke it; seeds 3 and 7 failed first on the scenario's own S-POLICY-09 assertion, F1's:
 
 scenario=a_bound_pass_gives_no_role_by_a_record seed=0 commit=861d0797970aed06cb9d94010c48cf58c9ddace7 assertion=transition 21138: a_move_records_its_caller (S-AUTH-01, S-AUTH-08) broke: try 182's shell asked add of teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Founder-by-a-pass as one whose credential's subject person-0-of-eaca29d548843eae4646f3be4859ff31 was verified as {("teaca29d548843eae4646f3be4859ff31-platform", OpaqueId(ef99b8f92b1a1864282a3a7d1b94a2e051620bd91b5309fbc21b8110a520ea68, 64))}, acts as Principal { kind: AgentForPerson, id: OpaqueId(306757c063f089496ab978659c6fc33b583cd27b5ce79bc2489e988ed274297f, 64), acting_for: Some(OpaqueId(a1ee79ea3232594e3884c999dabb668c1c0bb026654acbf09e6c80ab11fd57e1, 64)), agent_kind: Some(Name("fixer")) }

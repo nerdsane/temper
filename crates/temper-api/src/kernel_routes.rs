@@ -33,6 +33,7 @@ use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURC
 
 const GET: &str = "GET";
 const POST: &str = "POST";
+const DELETE: &str = "DELETE";
 
 /// What most routes share: a read of nothing, with no options, headers or outcomes of its own.
 const BASE: KernelRoute = KernelRoute {
@@ -271,12 +272,34 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         ..BASE
     },
     KernelRoute {
+        method: DELETE,
+        path: "/apps/{app}/vault/{handle}",
+        operation: "delete_vault_key",
+        principal: "a person, under a binding that signs people in",
+        takes_key: true,
+        body: RouteBody::Nothing,
+        headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
+        outcomes: VAULT_WRITE_OUTCOMES,
+        ..BASE
+    },
+    KernelRoute {
         method: POST,
         path: "/tenants/{tenant}/apps/{app}/vault/{handle}",
         operation: "platform_write_vault_key",
         principal: "the platform",
         takes_key: true,
         body: RouteBody::Bytes,
+        headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
+        outcomes: VAULT_WRITE_OUTCOMES,
+        ..BASE
+    },
+    KernelRoute {
+        method: DELETE,
+        path: "/tenants/{tenant}/apps/{app}/vault/{handle}",
+        operation: "platform_delete_vault_key",
+        principal: "the platform",
+        takes_key: true,
+        body: RouteBody::Nothing,
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
         outcomes: VAULT_WRITE_OUTCOMES,
         ..BASE
@@ -347,6 +370,23 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
     granting("/tenants/{tenant}/apps/{app}/grants/take", "platform_take_grant", true),
     holding("/tenants/{tenant}/apps/{app}/hold", "platform_hold_app"),
     holding("/tenants/{tenant}/apps/{app}/serve", "platform_serve_app"),
+    KernelRoute {
+        method: DELETE,
+        path: "/tenants/{tenant}/apps/{app}",
+        operation: "platform_delete_app",
+        principal: "the platform, which the library's built-in statements permit",
+        takes_key: true,
+        body: RouteBody::Nothing,
+        outcomes: &[
+            "position",
+            "key_conflict",
+            "not_allowed",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
+        ..BASE
+    },
     KernelRoute {
         method: POST,
         path: "/apps/{app}/decisions",

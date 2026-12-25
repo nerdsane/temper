@@ -1,7 +1,7 @@
 //! A list shows a field a later version added, on a record no move has touched since, as a single read of that record
 //! shows it: the field's declared start under the bundle the app serves (S-READ-02, with S-EVOLVE-02's start). On
-//! staging, 1 December 2026, Arni Ops' Targets list showed `watchers` and `cleared` blank on a Target untouched since
-//! the deploy that added them, where a read of the Target by its id showed their starts (t-unikon-list-blank-new-fields):
+//! staging, 1 December 2026, an app's list of Targets showed `watchers` and `cleared` blank on a Target untouched since
+//! the deploy that added them, where a read of the Target by its id showed their starts:
 //! an index's copy holds what the record's actor sent it, and the index's list read it as it stood, so a field the copy
 //! never held read as none, and a copy sent again under one version kept that version's start through the next.
 //!

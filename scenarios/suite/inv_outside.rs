@@ -108,6 +108,11 @@
 //! - a calling module's run counting as one effect of its record; the backoff and its jitter; the deadline each
 //!   destination declares.
 //!
+//! Each node's log is folded as that node's walk of it saw it (`Folds`): where a node took out the commits before a
+//! checkpoint (S-LOG-10) and its commits now go on from those folded at its last look (`walk_goes_on`), those before
+//! their first are folded before them, so an effect asked before the trim is read with what is journaled of it after;
+//! any other log is folded as served, from its first commit.
+//!
 //! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
 //! breaks the invariant that kept it. At the run's end both read each asked actor's log as the bucket's files rebuild it
 //! too, so a log no look read is judged. A row that does not decode, or a bucket that does not rebuild at a step that needs
@@ -189,7 +194,7 @@ use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
 use temper_step::interpret::reads_and_writes::{calls_out, outside_destinations};
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId, checkpoints_of, walk_goes_on};
 use super::unread::Unread;
 
 /// S-COMMIT-03's dedup window, thirty days, inside which every attempt of an effect starts (S-WORK-07): the spec's
@@ -663,35 +668,64 @@ enum Clause {
     Egress12,
 }
 
-/// What [`fold`] made of each node's log at the last look that folded it, by its node and actor: the commits it folded,
-/// the app it folded them by, and what came of it. A fold reads nothing but its log's node, actor and commits, the app
-/// and the clause, which is one judge's own, so the same commits by the same app fold to the same, and a look folds
-/// again only a log whose commits are not those (`commits_of` hands back the kept ones, the same allocation, which this
-/// keeps alive, for rows as they were) or whose app is another.
+/// What [`fold`] made of each node's log at the last look that folded it, by its node and actor: the commits it was
+/// served, the app it folded them by, the log it folded, and what came of it. A fold reads nothing but its log's node,
+/// actor and commits, the app and the clause, which is one judge's own, so the same commits by the same app fold to the
+/// same, and a look folds again only a log whose commits are not those (`commits_of` hands back the kept ones, the same
+/// allocation, which this keeps alive, for rows as they were) or whose app is another. The log it folds is the one
+/// this node's walk of it saw: where the commits now go on from those it folded last (`walk_goes_on`: they overlap,
+/// each the same, or start just past them, at a checkpoint at their first, as a node serves its log once it took out
+/// the commits before its checkpoint, S-LOG-10), those before their first stand before them, so an effect asked before
+/// a trim and journaled after it is read with its ask; anything else is folded as served.
 #[derive(Debug, Default)]
 struct Folds(RefCell<BTreeMap<(u64, String), Fold>>);
 
-/// One log's last fold: the commits it folded, the app it folded them by, and what came of it.
-type Fold = (Rc<Vec<CommitRecord>>, App, Result<Rc<Folded>, String>);
+/// One log's last fold: the commits it was served, the app it folded them by, the commits it folded, and what came of
+/// it.
+type Fold = (
+    Rc<Vec<CommitRecord>>,
+    App,
+    Rc<Vec<CommitRecord>>,
+    Result<Rc<Folded>, String>,
+);
 
 impl Folds {
-    /// This node's log folded by this app, as [`fold`] folds it.
-    fn of(&self, log: &Log, app: &App, clause: Clause) -> Result<Rc<Folded>, String> {
-        let Some(node) = log.node else {
+    /// This node's log folded by this app, as [`fold`] folds it, from where this node's walk of it began.
+    fn of(&self, seen: &dyn Sees, log: &Log, app: &App, clause: Clause) -> Result<Rc<Folded>, String> {
+        let (Some(node), Ok(mut kept)) = (log.node, self.0.try_borrow_mut()) else {
             return fold(log, app, clause).map(Rc::new);
         };
         let key = (node, log.actor.clone());
-        if let Ok(kept) = self.0.try_borrow()
-            && let Some((commits, by, folded)) = kept.get(&key)
-            && Rc::ptr_eq(commits, &log.commits)
-            && by == app
-        {
-            return folded.clone();
-        }
-        let folded = fold(log, app, clause).map(Rc::new);
-        if let Ok(mut kept) = self.0.try_borrow_mut() {
-            kept.insert(key, (Rc::clone(&log.commits), app.clone(), folded.clone()));
-        }
+        let walked = match kept.get(&key) {
+            Some((commits, by, _, folded)) if Rc::ptr_eq(commits, &log.commits) && by == app => return folded.clone(),
+            Some((_, _, walked, _)) => Some(Rc::clone(walked)),
+            None => None,
+        };
+        let at = |one: &CommitRecord| Some(one.position);
+        let goes_on = walked.as_ref().and_then(|walked| {
+            walk_goes_on(
+                (walked.as_slice(), log.commits.as_slice()),
+                (at, at),
+                |walked, now| walked == now,
+                || checkpoints_of(seen, (node, &log.actor), log.commits.first()),
+            )
+        });
+        let commits = match (walked, goes_on) {
+            (Some(walked), Some((kept, from))) if kept > from => {
+                let before = walked.iter().take(kept.saturating_sub(from));
+                Rc::new(before.chain(log.commits.iter()).cloned().collect())
+            }
+            _ => Rc::clone(&log.commits),
+        };
+        // A fold reads a log's node, actor and commits, never its rows.
+        let whole = Log {
+            node: log.node,
+            actor: log.actor.clone(),
+            commits: Rc::clone(&commits),
+            rows: vec![],
+        };
+        let folded = fold(&whole, app, clause).map(Rc::new);
+        kept.insert(key, (Rc::clone(&log.commits), app.clone(), commits, folded.clone()));
         folded
     }
 }
@@ -1245,7 +1279,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         for (log, app) in &logs {
             let folded = self
                 .folds
-                .of(log, app, Clause::Work07)
+                .of(seen, log, app, Clause::Work07)
                 .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             seen_starts(&mut so_far, &folded);
@@ -1415,7 +1449,10 @@ impl Invariant for EffectsRunAfterTheCommit {
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         for (log, app) in &logs {
-            let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            let folded = self
+                .folds
+                .of(seen, log, app, Clause::Work07)
+                .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             so_far.counts.outcomes = so_far
                 .counts
@@ -1578,7 +1615,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         for (log, app) in &logs {
             let folded = self
                 .folds
-                .of(log, app, Clause::Egress12)
+                .of(seen, log, app, Clause::Egress12)
                 .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Egress12).map_err(|what| broken(name, what))?;
         }
@@ -1619,7 +1656,11 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let mut folds = vec![];
         for (log, app) in &logs {
-            folds.push(fold(log, app, Clause::Egress12).map_err(|what| broken(name, what))?);
+            folds.push(
+                self.folds
+                    .of(seen, log, app, Clause::Egress12)
+                    .map_err(|what| broken(name, what))?,
+            );
         }
         for actor in seen.actors() {
             let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
@@ -1635,7 +1676,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                 })?
                 .unwrap_or_default();
             let log = bucket_log(actor, &rows).map_err(|what| broken(name, what))?;
-            folds.push(fold(&log, app, Clause::Egress12).map_err(|what| broken(name, what))?);
+            folds.push(Rc::new(
+                fold(&log, app, Clause::Egress12).map_err(|what| broken(name, what))?,
+            ));
         }
         for folded in &folds {
             keep_effects(&mut so_far.effects, folded, Clause::Egress12).map_err(|what| broken(name, what))?;

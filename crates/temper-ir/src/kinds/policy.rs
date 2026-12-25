@@ -218,8 +218,8 @@ impl Clone for Grantable {
 /*~ } ~*/
 //@ } // verus!
 
-/// The statements every app's door holds besides its own: the platform's changes and reads of what the kernel keeps
-/// (S-POLICY-02). The door and the prover of a rule about the policy both read them here, so they are one list.
+/// The statements every app's authorizer holds besides its own: the platform's changes and reads of what the kernel keeps
+/// (S-POLICY-02). The authorizer and the prover of a rule about the policy both read them here, so they are one list.
 pub fn built_in_statements() -> Vec<Statement> {
     let the_platform = |what| Statement {
         decision: Decision::Permit,

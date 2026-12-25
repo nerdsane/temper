@@ -44,7 +44,7 @@
 //! the run's end: a read left unjudged is a gap in what S-LOG-03 holds, never a pass. Rows a checkpoint took out before
 //! any look read them (a handler held the log's database open at every look between) leave such a gap, and are
 //! counted so. (Focus, a Forum post and the 30 Nov ruling (b) on release 2's gate, for
-//! t-v2-judge-decodes-only-new-rows: with WRITES_CHECKPOINTS true, at 261d728943, every record actor's log came to start
+//! t-v2-judge-decodes-only-new-rows: once record actors wrote checkpoints, at 261d728943, every record actor's log came to start
 //! past 0, and this judge, which held a read only to a log from 0, kept each such read waiting for good, copied and
 //! decoded its log from 0 again at every look, and passed it uncounted at the end: every_cap_holds_under_small_caps
 //! seed 69 went from 780 s to past 2400 s.)

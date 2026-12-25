@@ -16,7 +16,7 @@
 //! - the second person is still refused the owner's paper.
 //!
 //! Each request is sent again while it is told 503 or nothing, under the faults while they are on, and after them if
-//! nothing came, a window a node's door may answer from what it last heard apart.
+//! nothing came, a window a node's authorizer may answer from what it last heard apart.
 //!
 //! check = "a_bound_pass_gives_no_role_by_a_record"
 //! covers = ["S-POLICY-09"]
@@ -397,7 +397,7 @@ impl PassIssuer {
     }
 }
 
-/// The window a node's door may decide under the grants and bindings it last heard: `GRANTS_ASK_AGAIN` and twice the
+/// The window a node's authorizer may decide under the grants and bindings it last heard: `GRANTS_ASK_AGAIN` and twice the
 /// widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

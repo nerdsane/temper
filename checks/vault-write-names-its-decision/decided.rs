@@ -53,6 +53,10 @@ impl Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         NOW
     }

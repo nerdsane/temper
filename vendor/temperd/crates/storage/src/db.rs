@@ -14,7 +14,7 @@
 //! the same files as plain bytes. Production passes SQLite's default and `std::fs`.
 //! Tests pass an in-memory disk.
 use crate::{
-    Config,
+    Config, Vacuum,
     failure::{Failure, FailureKind},
     ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
     wal::Wal,
@@ -55,6 +55,42 @@ const SCHEMA: &str = "BEGIN;
     );
     INSERT OR IGNORE INTO _temperd_wake VALUES (1, NULL, 1);
     COMMIT;";
+
+/// One row of `sqlite_master`: its type, its name, its table's name and the statement that made it.
+type SchemaRow = (String, String, String, Option<String>);
+
+/// A row of temperd's own in a database's schema that `SCHEMA` does not make, if there is one: what this process never
+/// wrote, as a byte a disk changed in `sqlite_master` makes it. A statement SQLite parses still differs (`key` read as
+/// `kdy`), and SQLite calls nothing corrupt then (belfry seed 8, t-v2-temperd-schema-damage). Each row of temperd's own
+/// is one `SCHEMA` makes, for only `SCHEMA` makes them and its actors may not touch them (`permitted`). A row may be
+/// missing: a database from before a table existed gains it at its open. The actor's own tables are its own, and are
+/// not compared.
+pub fn foreign_schema(c: &Connection) -> rusqlite::Result<Option<String>> {
+    let made = Connection::open_in_memory()?;
+    made.execute_batch(SCHEMA)?;
+    let own = schema_rows(&made)?;
+    Ok(schema_rows(c)?
+        .into_iter()
+        .find(|row| reserved(row) && !own.contains(row))
+        .map(|(kind, name, _, sql)| {
+            format!("its schema holds {kind} {name} as {sql:?}, which temperd never makes")
+        }))
+}
+
+/// Every row of `sqlite_master`.
+fn schema_rows(c: &Connection) -> rusqlite::Result<BTreeSet<SchemaRow>> {
+    let mut query = c.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master")?;
+    let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    rows.collect()
+}
+
+/// Whether a row of `sqlite_master` names temperd's own, by its name or its table's.
+fn reserved((_, name, table, _): &SchemaRow) -> bool {
+    [name, table]
+        .iter()
+        .any(|name| name.to_ascii_lowercase().starts_with(RESERVED))
+}
+
 /// SQL that would stop the capturer seeing commits, or change what it relies on.
 const FORBIDDEN_PRAGMAS: &[&str] = &[
     "journal_mode",
@@ -89,12 +125,24 @@ fn note_log_frames(_: &rusqlite::hooks::Wal, frames: c_int) -> rusqlite::Result<
 pub trait LocalFiles: fmt::Debug + Send + Sync {
     /// A file's bytes. Empty if it does not exist.
     fn read(&self, path: &str) -> Vec<u8>;
+    /// Read a log, distinguishing absence from I/O failure. Legacy adapters
+    /// retain their original read semantics until they override this method.
+    fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        Ok(Some(self.read(path)))
+    }
     /// `len` bytes of a file from `offset`, or fewer where it ends.
     fn read_range(&self, path: &str, offset: usize, len: usize) -> Vec<u8> {
         let bytes = self.read(path);
         bytes
             .get(offset..)
             .map_or_else(Vec::new, |rest| rest[..rest.len().min(len)].to_vec())
+    }
+    /// As [`Self::read_range`], with a read the disk refused told apart from a file that ends there or is not there.
+    fn try_read_range(&self, path: &str, offset: usize, len: usize) -> Result<Vec<u8>> {
+        let bytes = self.try_read(path)?.unwrap_or_default();
+        Ok(bytes
+            .get(offset..)
+            .map_or_else(Vec::new, |rest| rest[..rest.len().min(len)].to_vec()))
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result;
     fn create_dir_all(&self, path: &str) -> Result;
@@ -110,23 +158,36 @@ impl LocalFiles for RealFiles {
     fn read(&self, path: &str) -> Vec<u8> {
         fs::read(path).unwrap_or_default()
     }
+    fn try_read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Failure::new(
+                FailureKind::DiskRefused,
+                format!("reading {path}: {e}"),
+            )),
+        }
+    }
     fn read_range(&self, path: &str, offset: usize, len: usize) -> Vec<u8> {
-        use std::io::{Read, Seek, SeekFrom};
-        let Ok(mut file) = fs::File::open(path) else {
-            return vec![];
+        self.try_read_range(path, offset, len).unwrap_or_default()
+    }
+    fn try_read_range(&self, path: &str, offset: usize, len: usize) -> Result<Vec<u8>> {
+        use std::io::{ErrorKind, Read, Seek, SeekFrom};
+        let refused = |e| Failure::new(FailureKind::DiskRefused, format!("reading {path}: {e}"));
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(refused(e)),
         };
         // Sized once from what the file holds there, so a read of a long log does not grow its buffer by doubling.
         let held = file
             .metadata()
             .map_or(0, |meta| meta.len().saturating_sub(offset as u64));
         let mut bytes = Vec::with_capacity(usize::try_from(held.min(len as u64)).unwrap_or(0));
-        let read = file
-            .seek(SeekFrom::Start(offset as u64))
-            .and_then(|_| file.take(len as u64).read_to_end(&mut bytes));
-        if read.is_err() {
-            bytes.clear();
-        }
-        bytes
+        file.seek(SeekFrom::Start(offset as u64))
+            .and_then(|_| file.take(len as u64).read_to_end(&mut bytes))
+            .map_err(refused)?;
+        Ok(bytes)
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result {
         fs::write(path, bytes).map_err(text)
@@ -169,6 +230,14 @@ pub struct Capture {
     pub seq: u64,
 }
 
+/// How many pages an actor's database holds, free pages included, and the most a transaction may grow it to: what its
+/// node reports of its size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pages {
+    pub held: u64,
+    pub cap: u64,
+}
+
 /// The connection handlers use.
 pub struct Writer {
     connection: Connection,
@@ -179,8 +248,10 @@ pub struct Writer {
     /// The most pages a transaction may grow the database to: `Config::max_db_bytes`, or its size when it was opened
     /// if that was more.
     page_limit: u64,
-    /// `Self::within_its_cap` rolled back the latest handler's transaction.
-    at_its_cap: Cell<bool>,
+    /// The database's pages, free ones included, as of the last commit that wrote, or its open.
+    pages: u64,
+    /// Whether a writing commit gives free pages back, on a database made with pointer maps.
+    vacuum: bool,
     /// The newest committed sequence number.
     seq: u64,
     /// Frames in the log as of the last commit.
@@ -278,6 +349,17 @@ impl ActorDb {
         files: &[ChangeFile],
         config: &Config,
     ) -> Result<Self> {
+        Self::install_with_vacuum(disk, dir, files, config, Vacuum::Off)
+    }
+    /// Install with explicit space reclamation. Only a new database gets
+    /// pointer maps. A restored image keeps its layout and checksum.
+    pub fn install_with_vacuum(
+        disk: &LocalDisk,
+        dir: &str,
+        files: &[ChangeFile],
+        config: &Config,
+        vacuum: Vacuum,
+    ) -> Result<Self> {
         disk.files.remove_all(dir)?;
         disk.files.create_dir_all(dir)?;
         let mut installed = None;
@@ -286,7 +368,7 @@ impl ActorDb {
             disk.files.write(&Self::path(dir), &image)?;
             installed = Some(image);
         }
-        let mut db = Self::open(disk, dir, config)?;
+        let mut db = Self::open(disk, dir, config, vacuum, files.is_empty())?;
         // What the files make the database is what every later page is held to, from the first snapshot on.
         if let Some(image) = installed {
             let (db_pages, pages) = image_pages(&image);
@@ -313,15 +395,31 @@ impl ActorDb {
         config: &Config,
         kept: Option<PageSums>,
     ) -> Result<Self> {
+        Self::reopen_with_vacuum(disk, dir, config, kept, Vacuum::Off)
+    }
+    /// Reuse an existing file without changing its auto-vacuum mode.
+    pub fn reopen_with_vacuum(
+        disk: &LocalDisk,
+        dir: &str,
+        config: &Config,
+        kept: Option<PageSums>,
+        vacuum: Vacuum,
+    ) -> Result<Self> {
         disk.files.create_dir_all(dir)?;
-        let mut db = Self::open(disk, dir, config)?;
-        let wal = db.capturer.read_wal();
+        let mut db = Self::open(disk, dir, config, vacuum, false)?;
+        let wal = db.capturer.read_wal()?;
         db.capturer.salts = wal.salts;
         db.capturer.captured = wal.committed();
         db.capturer.sums = kept;
         Ok(db)
     }
-    fn open(disk: &LocalDisk, dir: &str, config: &Config) -> Result<Self> {
+    fn open(
+        disk: &LocalDisk,
+        dir: &str,
+        config: &Config,
+        vacuum: Vacuum,
+        fresh: bool,
+    ) -> Result<Self> {
         let path = Self::path(dir);
         // A database whose files SQLite reads as corrupt fails its open as damage, as a read of it would.
         let damage = Damage::default();
@@ -330,17 +428,41 @@ impl ActorDb {
         writer
             .pragma_update(None, "page_size", PAGE_SIZE as i64)
             .map_err(failed)?;
-        let mode: String = writer
-            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
-            .map_err(failed)?;
-        if mode != "wal" {
-            return Err(format!("could not enter WAL mode: {mode}").into());
+        if fresh && vacuum == Vacuum::Incremental {
+            writer
+                .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+                .map_err(failed)?;
+        }
+        let vacuum = vacuum == Vacuum::Incremental
+            && writer
+                .pragma_query_value(None, "auto_vacuum", |r| r.get::<_, u32>(0))
+                .map_err(failed)?
+                == 2;
+        {
+            // SQLite returns the mode before it commits the switch. Step to DONE
+            // so a late write or sync error cannot leave us in rollback mode.
+            let mut switch = writer.prepare("PRAGMA journal_mode=WAL").map_err(failed)?;
+            let mut rows = switch.query([]).map_err(failed)?;
+            let mode: String = rows
+                .next()
+                .map_err(failed)?
+                .ok_or("no journal mode")?
+                .get(0)
+                .map_err(failed)?;
+            if rows.next().map_err(failed)?.is_some() || mode != "wal" {
+                return Err(format!("could not enter WAL mode: {mode}").into());
+            }
+        }
+        // So does one whose schema is not temperd's own, before `SCHEMA` makes any table it lacks.
+        if let Some(what) = foreign_schema(&writer).map_err(failed)? {
+            return Err(damage.found(what));
         }
         writer.execute_batch(SCHEMA).map_err(failed)?;
         let seq = writer
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
             .map_err(failed)? as u64;
-        let page_limit = pages_in(config.max_db_bytes).max(page_count(&writer).map_err(failed)?);
+        let pages = page_count(&writer).map_err(failed)?;
+        let page_limit = pages_in(config.max_db_bytes).max(pages);
         let guarded = Arc::new(AtomicBool::new(false));
         let flag = guarded.clone();
         writer.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
@@ -352,8 +474,8 @@ impl ActorDb {
         }));
         let log = format!("{path}-wal");
         let log_frames = Wal::parse(&Wal::counted_bytes(|at, len| {
-            disk.files.read_range(&log, at, len)
-        }))
+            disk.files.try_read_range(&log, at, len)
+        })?)
         .committed() as u64;
         writer.wal_hook(Some(note_log_frames));
         let written = Written::read(&writer, timer_query(&writer).map_err(failed)?, &damage)?;
@@ -380,7 +502,8 @@ impl ActorDb {
                 open: false,
                 wrote: false,
                 page_limit,
-                at_its_cap: Cell::new(false),
+                pages,
+                vacuum,
                 seq,
                 log_frames,
                 log_may_be_reset: false,
@@ -465,6 +588,14 @@ impl Writer {
     pub const fn log_frames(&self) -> u64 {
         self.log_frames
     }
+    /// The database's pages as of the last commit that wrote, and the most a transaction may grow it to.
+    #[must_use]
+    pub const fn pages(&self) -> Pages {
+        Pages {
+            held: self.pages,
+            cap: self.page_limit,
+        }
+    }
     /// A handler that wrote has rolled back since the last commit SQLite counted, so the log may have been reset.
     #[must_use]
     pub const fn log_may_be_reset(&self) -> bool {
@@ -477,8 +608,6 @@ impl Writer {
         if self.open {
             return Err("a handler is already running".into());
         }
-        // First, so that a run whose BEGIN fails isn't told the last one's cap.
-        self.at_its_cap.set(false);
         self.connection
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(|e| self.failed(e))?;
@@ -582,6 +711,16 @@ impl Writer {
                 self.connection
                     .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
                     .map_err(|e| self.failed(e))?;
+                if self.vacuum {
+                    // The pragma yields one row per page. Step it to completion
+                    // inside the writing transaction so capture sees one commit.
+                    let mut stmt = self
+                        .connection
+                        .prepare_cached("PRAGMA incremental_vacuum(16)")
+                        .map_err(|e| self.failed(e))?;
+                    let mut rows = stmt.query([]).map_err(|e| self.failed(e))?;
+                    while rows.next().map_err(|e| self.failed(e))?.is_some() {}
+                }
                 self.within_its_cap()?;
             }
             self.connection
@@ -593,6 +732,11 @@ impl Writer {
                 self.open = false;
                 self.written.keep();
                 self.seq += self.wrote as u64;
+                // Only a commit that wrote can change the count. One that can't be read keeps the last: it is told, and
+                // decides nothing.
+                if self.wrote {
+                    self.pages = page_count(&self.connection).unwrap_or(self.pages);
+                }
                 if let Some(frames) = LOG_FRAMES.take() {
                     self.log_frames = frames;
                     self.log_may_be_reset = false;
@@ -638,7 +782,6 @@ impl Writer {
         if pages <= self.page_limit {
             return Ok(());
         }
-        self.at_its_cap.set(true);
         self.connection
             .execute_batch("ROLLBACK")
             .map_err(|e| self.failed(e))?;
@@ -649,12 +792,6 @@ impl Writer {
                 self.page_limit
             ),
         ))
-    }
-    /// The latest handler's transaction was rolled back at the size cap. It holds from then until the next one begins,
-    /// so whoever rolls that handler back can still ask.
-    #[must_use]
-    pub fn at_its_cap(&self) -> bool {
-        self.at_its_cap.get()
     }
 }
 
@@ -688,12 +825,22 @@ impl Capturer {
         self.reader
             .execute_batch("BEGIN")
             .map_err(|e| self.damage.of_sqlite(e))?;
-        self.mark_seq = self
+        self.reading = true;
+        let pinned = self
             .reader
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
-            .map_err(|e| self.damage.of_sqlite(e))? as u64;
-        self.reading = true;
-        Ok(self.read_log())
+            .map_err(|e| self.damage.of_sqlite(e))
+            .and_then(|seq| self.log_bytes().map(|log| (seq, log)));
+        match pinned {
+            Ok((seq, log)) => {
+                self.mark_seq = seq as u64;
+                Ok(log)
+            }
+            Err(error) => {
+                self.release()?;
+                Err(error)
+            }
+        }
     }
     /// What `acquire` saw, held to what the writer, under the same lock, knows it committed: the commit number in the
     /// database, and, with no handler's transaction open, the log's committed frames, which SQLite counted at the last
@@ -761,7 +908,7 @@ impl Capturer {
             return Err("in LTX a file starting at TXID 1 is a snapshot".into());
         }
         self.damage.refused()?;
-        let bytes = self.read_log();
+        let bytes = self.log_bytes()?;
         let wal = Wal::parse(&bytes);
         // With frames still to copy, the read transaction holds the log: SQLite resets it under no frame it can see.
         // So a log that now parses to fewer committed frames, or under other salts, than it did as the read began was
@@ -780,18 +927,35 @@ impl Capturer {
         if frames.is_empty() && !snapshot {
             return Ok(None);
         }
+        let before = self.sums.as_ref().map_or(0, PageSums::pages);
+        let mut smallest = before;
         let mut pages = BTreeMap::new();
         for f in frames {
             let page = bytes[f.data_at..f.data_at + PAGE_SIZE].to_vec();
             pages.insert(f.page, page);
+            if f.commit_size != 0 {
+                // Every commit truncates the logical image, even when a later
+                // commit in this same pass grows it back.
+                smallest = smallest.min(f.commit_size);
+                if pages
+                    .last_key_value()
+                    .is_some_and(|(&n, _)| n > f.commit_size)
+                {
+                    pages.split_off(&(f.commit_size + 1));
+                }
+            }
+        }
+        if let Some(last) = frames.last() {
+            // LTX applies a single final resize. Explicitly clear any regrown
+            // holes it would otherwise inherit from the pre-shrink baseline.
+            for n in smallest..before.min(last.commit_size) {
+                if n + 1 != crate::ltx::LOCK_PAGE {
+                    pages.entry(n + 1).or_insert_with(|| vec![0; PAGE_SIZE]);
+                }
+            }
         }
         let file = if snapshot {
-            let image = self
-                .reader
-                .serialize(MAIN_DB)
-                .map_err(|e| self.damage.of_sqlite(e))?
-                .to_vec();
-            let (db_pages, whole) = image_pages(&image);
+            let (db_pages, whole) = self.snapshot_pages()?;
             let mut sums = PageSums::default();
             sums.apply(db_pages, &whole);
             // A snapshot is the one place the files so far meet the database itself. A page that differs was changed
@@ -823,15 +987,6 @@ impl Capturer {
                 .map(|f| f.commit_size)
                 .find(|&s| s != 0)
                 .ok_or("a change file with no database size")?;
-            // LTX cannot hold a page past the end. A database here cannot shrink: it has
-            // no auto-vacuum, and a handler runs in a transaction, where VACUUM fails.
-            // So such a page has no commit after it, and must not be dropped in silence.
-            if let Some(number) = pages.keys().next_back().filter(|n| **n > db_pages) {
-                return Err(format!(
-                    "page {number} is past the end of a database of {db_pages} pages"
-                )
-                .into());
-            }
             self.rewritten_from_the_file(&wal, frames)?;
             let sums = self
                 .sums
@@ -868,7 +1023,7 @@ impl Capturer {
         if !self.reading || self.captured < self.mark {
             return Ok(false);
         }
-        let wal = self.read_wal();
+        let wal = self.read_wal()?;
         if wal.salts != self.salts {
             return Ok(false);
         }
@@ -931,13 +1086,49 @@ impl Capturer {
     pub fn wal_path(&self) -> String {
         format!("{}-wal", ActorDb::path(&self.dir))
     }
-    fn read_wal(&self) -> Wal {
-        Wal::parse(&self.read_log())
+    /// sqlite3_serialize can zero a page whose read failed. Back up the pinned
+    /// read transaction first: SQLite's backup step propagates pager errors.
+    /// The copy goes as soon as its bytes are out, before they are split into pages, so a snapshot holds the database
+    /// twice at most, as it did before the backup. SQLite's `memdb` would share its bytes, but a commit there rewrites
+    /// the header's change counter, and a file's first page would no longer be the database's.
+    fn snapshot_pages(&self) -> Result<(u32, BTreeMap<u32, Vec<u8>>)> {
+        use rusqlite::backup::{Backup, StepResult};
+        use rusqlite::serialize::Data;
+        let failed = |e| self.damage.of_sqlite(e);
+        let cookie: i32 = self
+            .reader
+            .pragma_query_value(None, "schema_version", |r| r.get(0))
+            .map_err(failed)?;
+        let mut copy = Connection::open_in_memory().map_err(failed)?;
+        {
+            let backup = Backup::new(&self.reader, &mut copy).map_err(failed)?;
+            if !matches!(backup.step(-1).map_err(failed)?, StepResult::Done) {
+                return Err("SQLite snapshot backup did not finish".into());
+            }
+        }
+        // Backup increments the destination schema cookie to invalidate cached
+        // statements. LTX needs the source bytes, including this header field.
+        let image = match copy.serialize(MAIN_DB).map_err(failed)? {
+            Data::Owned(image) => Data::Owned(image),
+            Data::Shared(_) => return Err("SQLite lent the snapshot's bytes".into()),
+        };
+        drop(copy);
+        let (db_pages, mut pages) = image_pages(&image);
+        pages
+            .get_mut(&1)
+            .and_then(|first| first.get_mut(40..44))
+            .ok_or("short SQLite backup")?
+            .copy_from_slice(&cookie.to_be_bytes());
+        Ok((db_pages, pages))
     }
-    /// The log's bytes as far as its frames count (`Wal::counted_bytes`), not a file's tail of earlier generations.
-    fn read_log(&self) -> Vec<u8> {
+    /// The log's bytes as far as its frames count (`Wal::counted_bytes`), not a file's tail of earlier generations. A
+    /// read the disk refused fails, since read as no log it would say every frame had been copied.
+    fn log_bytes(&self) -> Result<Vec<u8>> {
         let path = self.wal_path();
-        Wal::counted_bytes(|at, len| self.disk.files.read_range(&path, at, len))
+        Wal::counted_bytes(|at, len| self.disk.files.try_read_range(&path, at, len))
+    }
+    fn read_wal(&self) -> Result<Wal> {
+        Ok(Wal::parse(&self.log_bytes()?))
     }
     /// The next `SCRUB_PAGES` pages of the database file, from where the last scrub stopped, held to what the files so
     /// far say each holds, as `rewritten_from_the_file` holds a page a commit rewrites: a byte changed where it lay in a

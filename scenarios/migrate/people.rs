@@ -1,20 +1,20 @@
 //! A V1 app's people come into V2 with its records (S-EVOLVE-05: the importer maps "each v1 subject to a v2 principal
 //! through a table the import's caller supplies"; S-AUTH-01's default: "an input, filter or key typed as a principal may
-//! be given as the subject, and the kernel turns it into the id at the door and never stores the subject, so such a
+//! be given as the subject, and the kernel turns it into the id at the ingress and never stores the subject, so such a
 //! field reads back as the id"). The importer outside the kernel knows each person who moved a V1 record only by the
 //! subject the app's issuer knows them by, and sends it in the import move's `User` input as `{"subject": "<s>"}`. Who
 //! may act on V2 is a grant: the platform gives each member their role and takes it from each removed member, as
-//! UniKon's GrantV2People does.
+//! a platform over the kernel does.
 //!
 //! The cards (scenarios/suite/apps/carried.qnt) are edited here to keep who last moved each card in V1 (`last_by`, a
 //! `User` the import move takes) and who finished it in V2 (`finished_by`, which the kernel's own `acting_for` sets), with
 //! a role, `member`, that alone may finish one. The app is set up through the front before the seed's faults, as
 //! imports.rs's is; then, with the faults on, through production's fronts:
-//! - the platform gives `member` to A, to B and to a guest G (`guest:<id>`, a subject of the same issuer, as UniKon's
+//! - the platform gives `member` to A, to B and to a guest G (`guest:<id>`, a subject of the same issuer, as a
 //!   guest pass names a visitor), and takes it back from B: B is a removed member;
 //! - the owner, as the importer, brings in four open cards, last moved in V1 by A, B, G and the owner, each named by
 //!   subject. None of A, B or G has ever made a request of V2: their ids come from no identity record;
-//! - the owner asks two imports the door must refuse: one naming a person under another tenant's issuer, and one under an
+//! - the owner asks two imports the ingress must refuse: one naming a person under another tenant's issuer, and one under an
 //!   issuer no tenant binds;
 //! - once a grant's window has passed (`GRANTS_ASK_AGAIN`, and twice the widest skew), A and G each finish their card,
 //!   and B asks to finish theirs;
@@ -25,7 +25,7 @@
 //!   `first_by` does, one naming A in a literal, one drawing A's id, one drawing A or D (never named before) by subject
 //!   under two seeds whose draws take each, three moves whose second names A and third names A under another issuer,
 //!   and two drawing from 63 and from 65 people nobody has named; brings in a card whose optional `first_by` names A by subject, as an option's one
-//!   form is its value's (S-IR-06); and asks imports the door must refuse: an optional `first_by` and a required
+//!   form is its value's (S-IR-06); and asks imports the ingress must refuse: an optional `first_by` and a required
 //!   `last_by` each naming A in the form `{"Some": {"subject": ...}}`, which no input takes, an issuer that is no text,
 //!   and a subject beside a field that is neither subject nor issuer;
 //! - A probes, in one request, signing three cards (a move whose guard holds only for the person it names), naming

@@ -670,7 +670,7 @@ pub(super) fn heard_committed(heard: &[Heard], control: &str, sent_at: usize, en
 
 /// A decided move, as its machine asks the authorizer of it: its app's table, the app and scope a host makes its authorizer of, the
 /// move production builds of its request, and the records its actor's log held at the position it was decided on.
-/// It asks through production's `HiredFor`, as `door_holds` does, so neither sees a defect inside `HiredFor`. No
+/// It asks through production's `HiredFor`, as `authz_holds` does, so neither sees a defect inside `HiredFor`. No
 /// scenario catches one yet either: for a record that stands, the write's ask reads the fields its first ask read, so
 /// with one write per move the two agree (focus-temper-v2's review, a Forum post, item 1).
 pub(super) struct Asked<'a> {
@@ -683,7 +683,7 @@ pub(super) struct Asked<'a> {
     stands: Option<BTreeMap<Name, Value>>,
     /// The position its commit would have filled.
     position: u64,
-    /// The roles its caller's credential capped it to, if any (S-AUTH-08), which the machine asks the door under.
+    /// The roles its caller's credential capped it to, if any (S-AUTH-08), which the machine asks the authorizer under.
     only_roles: Option<Vec<Name>>,
 }
 

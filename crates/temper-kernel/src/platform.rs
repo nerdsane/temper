@@ -34,6 +34,7 @@ use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Cause;
 pub use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::limits::Caps;
 use temper_ir::scope::TenantScope;
 pub use temper_ir::scope::{AppId, TenantId};
 use temper_ir::sorted::SortedMap;
@@ -41,24 +42,27 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 use crate::caller::CauseStanding;
-use crate::chain::{HeadNamed, head_named_after, naming_head_at};
+use crate::chain::{HeadNamed, chain_head, head_named_after, naming_head, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
-    kernel_set,
+    CommitKey, CommitRecord, FactsReceipt, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row,
+    commit_time_after, facts_bucket_receipt, kernel_set,
 };
-use crate::dedup::{DedupEntry, fingerprint, params_digest};
+use crate::dedup::{DedupEntry, fingerprint, params_digest, window_opens};
 use crate::effects::{put_input, read_input};
 use crate::facts::{
     AgentKinds, Audience, Binding, CallerKey, ClaimableRoles, Fact, IssuerUrl, KeySet, NodeCertificate, Person,
     ReadableName, Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
-use crate::log::{Reader, commit_rows, commit_rows_from, feed, log_key, put_option, put_text, read_value, write_value};
+use crate::log::{
+    Reader, commit_row_at, commit_rows_from, feed, log_key, put_option, put_text, read_value, write_value,
+};
 use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
 use crate::policy::AuthorizerFactory;
 pub use crate::presentation::is_a_key_set;
+use crate::read_models::latest_checkpoint;
 use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{FindsTables, ServedMachine};
 use crate::start::{NotRecovered, NothingStored, ReadAnswer, StartFailure, StartRead};
@@ -128,11 +132,17 @@ pub mod field {
     pub const VERSION: &str = "version";
     /// A position of this log, which a read of a commit names.
     pub const POSITION: &str = "position";
+    /// The key the commit a read of one commit names was asked under, by which its receipt finds it once a checkpoint
+    /// took it out (S-LOG-10).
+    pub const KEY: &str = "key";
     /// The position of the app's control actor's log whose move permitted this rename, delete or vault write
     /// (S-TENANT-09, S-DOOR-03), which the platform carries here.
     pub const DECIDED_AT: &str = "decided_at";
     /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
     pub const COMMIT: &str = "commit";
+    /// What a commit a checkpoint took out changed outside every actor, in place of its row: only ever none, since one
+    /// that changed something keeps its row while its receipt answers (S-LOG-10).
+    pub const OUTSIDE: &str = "outside";
     pub const NODE: &str = "node";
     pub const CERTIFICATE: &str = "certificate";
 }
@@ -176,6 +186,9 @@ pub enum PlatformAction {
     /// A person or the platform writes a vault key, by compare-and-set against the version it names (S-DOOR-03).
     /// The move names the key and never carries the value, which the vault seals once this commit names it.
     WriteVaultKey,
+    /// A person or the platform removes a vault key, by compare-and-set against the version it names (S-DOOR-03).
+    /// Commits [`OutsideChange::VaultRemoved`] so the key is no longer readable from the vault.
+    DeleteVaultKey,
     /// One commit of this log, so that a node can carry out what it changed outside every actor (S-LOG-04).
     ReadCommit,
     CreateApp,
@@ -199,7 +212,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -217,6 +230,7 @@ impl PlatformAction {
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
         Self::WriteVaultKey,
+        Self::DeleteVaultKey,
         Self::ReadCommit,
         Self::CreateApp,
         Self::RenameApp,
@@ -253,6 +267,7 @@ impl PlatformAction {
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
             Self::WriteVaultKey => "write_vault_key",
+            Self::DeleteVaultKey => "delete_vault_key",
             Self::ReadCommit => "read_commit",
             Self::CreateApp => "create_app",
             Self::RenameApp => "rename_app",
@@ -678,6 +693,7 @@ impl Log<'_> {
             | PlatformAction::RevokeIdentity
             | PlatformAction::ReadVaultEntry
             | PlatformAction::WriteVaultKey
+            | PlatformAction::DeleteVaultKey
             | PlatformAction::CreateApp
             | PlatformAction::RenameApp
             | PlatformAction::DeleteApp
@@ -700,42 +716,195 @@ impl Log<'_> {
 struct Facts {
     next_position: u64,
     last_time: Option<Time>,
-    /// The last of each fact its commits wrote.
-    records: BTreeMap<(Name, OpaqueId), Fields>,
+    /// The last of each fact its commits wrote, with the principal of the commit that wrote it: who bound an issuer,
+    /// made or renamed an app or set its agent kinds, kept so who did it outlives the commit a checkpoint takes out.
+    /// Nothing reads who yet.
+    records: BTreeMap<(Name, OpaqueId), (Fields, Principal)>,
     /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's, and
-    /// each at its version: the position of the commit that last sealed it.
-    vault: BTreeMap<VaultKey, u64>,
+    /// each at its version: the position of the commit that last sealed it, with that commit's principal, which nothing
+    /// reads yet either.
+    vault: BTreeMap<VaultKey, (u64, Principal)>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
-    /// The first commit under each key, which is what a later write under that key is held to.
-    receipts: BTreeMap<CommitKey, CommitRecord>,
-    /// Each commit's row as the log stores it, by its position, which is what a read of one commit answers with.
+    /// The first commit under each key folded since the latest checkpoint, which a later write under that key is held to
+    /// inside the window (S-COMMIT-03), as every actor's log holds its keys (`dedup::DedupEntry::answers_at`). A
+    /// release that keeps checkpoints moves them to their dedup buckets at each, where a key's lookup finds the rest
+    /// (`commit::FactsReceipt`).
+    receipts: BTreeMap<CommitKey, Receipt>,
+    /// The rows a read of one commit answers with, as the log stores them, by position: each commit's since the latest
+    /// checkpoint, and that checkpoint's own. A receipt keeps the row of a commit taken out that changed something
+    /// outside every actor, so what a repeat carries out it can still read.
     rows: BTreeMap<u64, Vec<u8>>,
     /// A delete-tenant committed here.
     gone: bool,
+    /// Whether this fold started at a checkpoint the log holds, which only a release that keeps checkpoints writes. A
+    /// key is held to its first commit for the window only then (`Facts::holds_to`).
+    windowed: bool,
+}
+
+/// The form a platform log's checkpoint row is written in: its first byte, a tag and no limit. This release reads one
+/// and writes none.
+const fn facts_checkpoint_form() -> u8 {
+    b'\x01'
+}
+
+/// What a repeat under a commit's key is told, kept as a record actor's dedup entry is (`dedup::DedupEntry`), so the
+/// log can take the commit out at a checkpoint and still answer it inside the window: the reply its first got, the
+/// chain head at its commit, and its row if it changed something outside every actor, which a node reads again to
+/// carry that out (`temper_api::shell::carried_out`). A node reads every commit it is told of so, a repeat's and one a
+/// later commit's checkpoint took out included: one whose receipt kept no row is read as changing nothing there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Receipt {
+    position: u64,
+    time: Time,
+    fingerprint: Vec<u8>,
+    head: Vec<u8>,
+    read: Vec<LogPosition>,
+    made: Fields,
+    row: Option<Vec<u8>>,
+}
+
+impl Receipt {
+    fn of(action: PlatformAction, commit: &CommitRecord, row: &[u8]) -> Result<Self, MachineError> {
+        Ok(Self {
+            position: commit.position,
+            time: commit.commit_time.clone(),
+            fingerprint: DedupEntry::of(commit)?.fingerprint,
+            head: chain_head(&commit.previous_hash, row),
+            read: commit.platform_positions.clone(),
+            made: made_by(action, commit),
+            row: (!commit.outside_changes()?.is_empty()).then(|| row.to_vec()),
+        })
+    }
+
+    /// Whether a repeat at this time still gets this receipt: its commit is inside the window then.
+    fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
+        Ok(self.time >= window_opens(now)?)
+    }
+}
+
+impl FactsReceipt for Receipt {
+    fn bucket_form() -> u8 {
+        b'\x02'
+    }
+
+    /// Reads a receipt as a release that keeps checkpoints writes it into its key's bucket row: the key, position,
+    /// time, fingerprint, head, the positions its decision read, what it made, and its row if it kept one.
+    fn read(reader: &mut Reader<'_>) -> Result<(CommitKey, Self), MachineError> {
+        let key = CommitKey::read(reader)?;
+        let receipt = Self {
+            position: reader.number()?,
+            time: reader.read()?,
+            fingerprint: reader.bytes()?,
+            head: reader.bytes()?,
+            read: LogPosition::read(reader)?,
+            made: read_fields(reader)?,
+            row: reader.optional(Reader::bytes)?,
+        };
+        Ok((key, receipt))
+    }
 }
 
 impl Facts {
-    /// Every row, in order, in this transaction. A row that does not read stops it, and nothing is said from the
-    /// rows before it.
+    /// The log in this transaction: from its latest checkpoint, if it holds one, and every row after, in order. A row
+    /// that does not read stops it, and nothing is said from the rows before it.
     fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
-        let mut facts = Self::default();
-        facts.fold_rows(commit_rows(txn)?)?;
+        let mut facts = Self::from_latest_checkpoint(txn)?;
+        facts.fold_rows(
+            commit_rows_from(facts.next_position, txn)?
+                .into_iter()
+                .map(|(_, row)| row),
+        )?;
         Ok(facts)
     }
 
     /// The log as this transaction sees it, from what an earlier request of this holder folded when the last row it
     /// folded is still the log's row there, so a request folds only the rows committed since and not the log's whole
-    /// history (on 4 December Rita's node's tenant log held 3,900 commits, folded again for every request). A log only
-    /// grows, and each row carries the chain's head, so that row being the same says every row before it is. Anything
-    /// else, or nothing kept, folds the whole log.
+    /// history (on 4 December a node's tenant log held 3,900 commits, folded again for every request). A log only
+    /// grows past its checkpoint, and each row carries the chain's head, so that row being the same says every row
+    /// before it is. Anything else, or nothing kept, folds the log from its latest checkpoint.
     fn folded_on(kept: Option<Self>, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = match kept {
             Some(kept) if kept.ends_the_log_of(txn)? => kept,
-            _ => Self::default(),
+            _ => Self::from_latest_checkpoint(txn)?,
         };
-        facts.fold_rows(commit_rows_from(facts.next_position, txn)?)?;
+        facts.fold_rows(
+            commit_rows_from(facts.next_position, txn)?
+                .into_iter()
+                .map(|(_, row)| row),
+        )?;
         Ok(facts)
+    }
+
+    /// What the log's latest checkpoint holds, and the row of the commit it was kept at, which the log keeps; or
+    /// nothing, for a log that holds no checkpoint, whose fold starts at its first row.
+    fn from_latest_checkpoint(txn: &mut impl Txn) -> Result<Self, MachineError> {
+        let Some(row) = latest_checkpoint(txn)? else {
+            return Ok(Self::default());
+        };
+        let mut facts = Self::from_checkpoint(&row)?;
+        let at = facts.next_position.saturating_sub(1);
+        // A checkpoint is stored with its commit, and only a later checkpoint takes that commit out.
+        let commit = commit_row_at(at, txn)?
+            .ok_or_else(|| MachineError(format!("the checkpoint at {at} is in a log that holds no commit there")))?;
+        facts.rows.insert(at, commit);
+        Ok(facts)
+    }
+
+    /// Reads a platform log's checkpoint row as a release that keeps checkpoints writes it at a commit: its form, the
+    /// position after that commit, the time of the last commit, whether the tenant is gone, every fact with the
+    /// principal of the commit that last wrote it, every vault key at its version with its sealer, and each app's keys.
+    /// Its receipts are in their dedup buckets.
+    fn from_checkpoint(row: &[u8]) -> Result<Self, MachineError> {
+        let reading = "a platform log's checkpoint";
+        let mut reader = Reader::over(row);
+        reader.kind(facts_checkpoint_form(), reading)?;
+        let next_position = reader.number()?;
+        if next_position == 0 {
+            return Err(InputError::Malformed { reading }.into());
+        }
+        let mut facts = Self {
+            next_position,
+            last_time: reader.optional(Reader::read)?,
+            gone: reader.present()?,
+            windowed: true,
+            ..Self::default()
+        };
+        for _ in 0..reader.number()? {
+            let kind = reader.name()?;
+            let id = reader.id()?;
+            let fields = read_fields(&mut reader)?;
+            facts.records.insert((kind, id), (fields, reader.read()?));
+        }
+        for _ in 0..reader.number()? {
+            let key = VaultKey::parse(&reader.text()?, KeyId::parse)?;
+            facts.vault.insert(key, (reader.number()?, reader.read()?));
+        }
+        for _ in 0..reader.number()? {
+            let app = reader.id()?;
+            let keys = reader.many(|reader| KeyId::parse(&reader.text()?))?;
+            facts.app_keys.insert(app, keys);
+        }
+        reader.finished()?;
+        Ok(facts)
+    }
+
+    /// The first commit under this key, as the receipts since the latest checkpoint keep it, or else its dedup bucket's
+    /// row in this transaction, under `caps`, the profile its node runs under, which its buckets were written under.
+    fn receipt(&self, key: &CommitKey, caps: Caps, txn: &mut impl Txn) -> Result<Option<Receipt>, MachineError> {
+        match self.receipts.get(key) {
+            Some(first) => Ok(Some(first.clone())),
+            None => facts_bucket_receipt(key, caps, txn),
+        }
+    }
+
+    /// Whether a write under a key at `now` is still held to this first commit under it. On a log that holds a
+    /// checkpoint, only inside the window (S-COMMIT-03): a release that keeps checkpoints takes commits out and keeps
+    /// their receipts in dedup buckets for the window alone. On a log that holds none, at any age, as the releases
+    /// before this one answer: they keep no window on this log, and callers re-send a fixed key after weeks and take
+    /// only its first answer (a repeated ClaimPair decided again is refused PairClaimed; kernel a Forum post).
+    fn holds_to(&self, first: &Receipt, now: &Time) -> Result<bool, MachineError> {
+        Ok(!self.windowed || first.answers_at(now)?)
     }
 
     /// Whether the last row this folded is the log's row at its position in this transaction.
@@ -743,12 +912,15 @@ impl Facts {
         let Some(last) = self.next_position.checked_sub(1) else {
             return Ok(true);
         };
-        Ok(txn.get(&log_key(last))?.as_ref() == self.rows.get(&last))
+        let Some(row) = self.rows.get(&last) else {
+            return Ok(false);
+        };
+        Ok(txn.get(&log_key(last))?.as_ref() == Some(row))
     }
 
-    fn fold_rows(&mut self, rows: Vec<crate::Row>) -> Result<(), MachineError> {
+    fn fold_rows(&mut self, rows: impl IntoIterator<Item = Vec<u8>>) -> Result<(), MachineError> {
         let facts = self;
-        for (_, row) in rows {
+        for row in rows {
             let commit = CommitRecord::from_row(&row)?;
             facts.next_position = commit
                 .position
@@ -768,16 +940,22 @@ impl Facts {
             let mut made = Vec::new();
             for journaled in commit.outside_changes()? {
                 if let OutsideChange::VaultSealed { key } = journaled.change() {
-                    facts.vault.insert(key.clone(), journaled.position());
+                    facts
+                        .vault
+                        .insert(key.clone(), (journaled.position(), commit.principal.clone()));
+                }
+                if let OutsideChange::VaultRemoved { key } = journaled.change() {
+                    facts.vault.remove(key);
                 }
                 if let OutsideChange::KeyMade { key } = journaled.change() {
                     made.push(key.clone());
                 }
             }
             for one in &commit.written {
-                facts
-                    .records
-                    .insert((one.record.clone(), one.id.clone()), one.fields.clone());
+                facts.records.insert(
+                    (one.record.clone(), one.id.clone()),
+                    (one.fields.clone(), commit.principal.clone()),
+                );
             }
             if action == PlatformAction::CreateApp
                 && let Some(app) = commit.written.first()
@@ -785,14 +963,25 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
+            // A key's first commit answers it while it is inside the window; a later commit under it is one made once
+            // the first no longer did, and answers it from then.
+            let answers = match facts.receipts.get(&commit.key) {
+                Some(first) => facts.holds_to(first, &commit.commit_time)?,
+                None => false,
+            };
+            if !answers {
+                let receipt = Receipt::of(action, &commit, &row)?;
+                facts.receipts.insert(commit.key.clone(), receipt);
+            }
             facts.rows.insert(commit.position, row);
-            facts.receipts.entry(commit.key.clone()).or_insert(commit);
         }
         Ok(())
     }
 
     fn fact(&self, kind: &str, id: &OpaqueId) -> Option<&Fields> {
-        self.records.get(&(Name::parse(kind).ok()?, id.clone()))
+        self.records
+            .get(&(Name::parse(kind).ok()?, id.clone()))
+            .map(|(fields, _)| fields)
     }
 
     fn binding(&self, pair: &IssuerAudience) -> Option<&Fields> {
@@ -805,7 +994,7 @@ impl Facts {
         self.records
             .iter()
             .filter(move |((of_kind, _), _)| Some(of_kind) == kind.as_ref())
-            .map(|((_, id), fields)| (id, fields))
+            .map(|((_, id), (fields, _))| (id, fields))
     }
 
     /// The position of the last commit, which is what a decision here read.
@@ -887,7 +1076,7 @@ impl<'a> Standing<'a> {
 /// tenant's log (`ReadAppToChange`), and a move's commit keeps it, so a grant its follow-on gives or takes is decided as
 /// its cause's own direct change would be (S-POLICY-09). A caller hired for only some roles (`only_roles`, S-AUTH-08)
 /// changes no app, directly or through what its moves set going, so it may not, whatever its binding's marks: the same
-/// rule the API's door applies to its direct changes, decided here for its follow-ons.
+/// rule the API's authorizer applies to its direct changes, decided here for its follow-ons.
 pub(crate) fn cause_standing(
     principal: &Principal,
     verified: bool,
@@ -935,7 +1124,8 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadCommit
         | PlatformAction::RenameApp
         | PlatformAction::DeleteApp
-        | PlatformAction::WriteVaultKey => platform,
+        | PlatformAction::WriteVaultKey
+        | PlatformAction::DeleteVaultKey => platform,
         PlatformAction::CreateApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::EraseUser => platform || person,
         PlatformAction::RecordVaultEntry => false,
@@ -1053,9 +1243,12 @@ fn platform_ask(action: PlatformAction, input: Vec<(String, Value)>) -> Result<V
 }
 
 /// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
-/// actor: only the platform may read it.
-pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
-    let input = alloc::vec![(String::from(field::POSITION), position_value(position))];
+/// actor: the commit at this position, and the key it was asked under if the ask names it, by which a log that took
+/// the commit out at a checkpoint still finds it. A log of the release before this one refuses a key as an input it
+/// does not take (`PlatformRefusal::BadInput`), and is asked by position alone. Only the platform may read it.
+pub fn commit_ask(position: u64, key: Option<u64>) -> Result<Vec<u8>, MachineError> {
+    let mut input = alloc::vec![(String::from(field::POSITION), position_value(position))];
+    input.extend(key.map(|key| (String::from(field::KEY), position_value(key))));
     platform_ask(PlatformAction::ReadCommit, input)
 }
 
@@ -1064,6 +1257,11 @@ pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
     let PlatformReply::Found { fact, .. } = PlatformReply::from_bytes(reply).ok()? else {
         return None;
     };
+    if let Some(Value::List(changes)) = field_in(&fact, field::OUTSIDE)
+        && changes.is_empty()
+    {
+        return Some(Vec::new());
+    }
     let Some(Value::Text(row)) = field_in(&fact, field::COMMIT) else {
         return None;
     };
@@ -1118,6 +1316,24 @@ impl Decided {
     }
 }
 
+/// The receipt under the key a read of one commit names, if this request is one and its key has one in this
+/// transaction: how a commit a checkpoint took out is found ([`commit_ask`]).
+fn receipt_named(
+    request: &PlatformRequest,
+    (facts, caps): (&Facts, Caps),
+    txn: &mut impl Txn,
+) -> Result<Option<Receipt>, MachineError> {
+    if request.action != PlatformAction::ReadCommit {
+        return Ok(None);
+    }
+    let named = request.input.iter().find(|(word, _)| word == field::KEY);
+    let key = named.and_then(|(_, key)| a_position(key).ok());
+    let Some(key) = key.and_then(|key| CallerKey::parse(&format!("{key}"))) else {
+        return Ok(None);
+    };
+    facts.receipt(&CommitKey::of_caller(&key), caps, txn)
+}
+
 /// One request on one log, with what a move's decision reads.
 struct Asked<'a> {
     request: &'a PlatformRequest,
@@ -1125,6 +1341,9 @@ struct Asked<'a> {
     facts: &'a Facts,
     who: Standing<'a>,
     epoch: u64,
+    /// The receipt under the key a read of one commit names, which finds a commit a checkpoint took out: none for
+    /// any other request (`receipt_named`).
+    named: Option<Receipt>,
 }
 
 impl Asked<'_> {
@@ -1488,7 +1707,7 @@ impl Asked<'_> {
     /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
         let (key, handle) = self.vault_key()?;
-        let Some(version) = self.facts.vault.get(&key) else {
+        let Some((version, _)) = self.facts.vault.get(&key) else {
             return Err(PlatformRefusal::NoSuch);
         };
         Ok(Decided::Found(fields_of([
@@ -1509,7 +1728,7 @@ impl Asked<'_> {
         a_position(decided_at)?;
         let expected = a_position(expected)?;
         let key = self.vault_key_named(app, user, handle)?;
-        let current = self.facts.vault.get(&key).copied().unwrap_or(0);
+        let current = self.facts.vault.get(&key).map_or(0, |(at, _)| *at);
         if current != expected {
             return Err(PlatformRefusal::StaleVersion { current });
         }
@@ -1520,12 +1739,51 @@ impl Asked<'_> {
         })
     }
 
+    /// Removal of a vault key by compare-and-set (S-DOOR-03): commits [`OutsideChange::VaultRemoved`] only if the key
+    /// is held at the version [`field::EXPECTED`] names, and says the removal commit's position as [`field::VERSION`].
+    /// A missing key is [`PlatformRefusal::NoSuch`], and a key at another version is [`PlatformRefusal::StaleVersion`].
+    fn delete_vault_key(&self) -> Result<Decided, PlatformRefusal> {
+        let ([app, handle, expected, decided_at], [user]) = taken_and_maybe(
+            self.request,
+            [field::APP, field::HANDLE, field::EXPECTED, field::DECIDED_AT],
+            [field::USER],
+        )?;
+        a_position(decided_at)?;
+        let expected = a_position(expected)?;
+        let key = self.vault_key_named(app, user, handle)?;
+        let Some(&(current, _)) = self.facts.vault.get(&key) else {
+            return Err(PlatformRefusal::NoSuch);
+        };
+        if current != expected {
+            return Err(PlatformRefusal::StaleVersion { current });
+        }
+        Ok(Decided::Moved {
+            writes: vec![Fact::Change(OutsideChange::VaultRemoved { key })],
+            also_read: None,
+            made: fields_of([(field::VERSION, position_value(self.facts.next_position))])?,
+        })
+    }
+
     /// One commit of this log, which holds what it changed outside every actor by name alone: its row as the log
     /// stores it, which is no encoding of this machine's own.
     fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
-        let [position] = taken(self.request, [field::POSITION])?;
+        // The key is optional: a node of the release before this one asks by position alone, and takes nothing else.
+        let ([position], [key]) = taken_and_maybe(self.request, [field::POSITION], [field::KEY])?;
         let position = a_position(position)?;
-        let row = self.facts.rows.get(&position).ok_or(PlatformRefusal::NoSuch)?;
+        key.map(a_position).transpose()?;
+        // Taken out at a checkpoint, the commit is found by its receipt under the key the read names, which keeps its
+        // row if it changed something outside every actor; one that kept none changed nothing there, which is all a
+        // node reads it for, and is told so (`changes_in_commit`). Asked by position alone, a commit taken out is
+        // NoSuch: its receipt is found by its key alone, so the asker learns nothing it can carry out, and its call ends
+        // MayHaveRun rather than carried out (`temper_api::shell::carried_out`).
+        let kept = self.named.as_ref().filter(|receipt| receipt.position == position);
+        let row = match (self.facts.rows.get(&position), kept) {
+            (Some(row), _) | (None, Some(Receipt { row: Some(row), .. })) => row,
+            (None, Some(Receipt { row: None, .. })) => {
+                return Ok(Decided::Found(fields_of([(field::OUTSIDE, Value::List(Vec::new()))])?));
+            }
+            (None, None) => return Err(PlatformRefusal::NoSuch),
+        };
         Ok(Decided::Found(fields_of([(
             field::COMMIT,
             Value::Text(hex_of(row).into()),
@@ -1738,6 +1996,7 @@ impl Asked<'_> {
             PlatformAction::RecordVaultEntry => Err(PlatformRefusal::NotAllowed),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::WriteVaultKey => self.write_vault_key(),
+            PlatformAction::DeleteVaultKey => self.delete_vault_key(),
             PlatformAction::ReadCommit => self.read_commit(),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
@@ -1758,8 +2017,8 @@ impl Asked<'_> {
 
 /// What a commit's move made, as its first delivery answered.
 fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
-    if action == PlatformAction::WriteVaultKey {
-        // A write's version is its commit's own position, which no field of it holds.
+    if matches!(action, PlatformAction::WriteVaultKey | PlatformAction::DeleteVaultKey) {
+        // A vault write or removal's version is its commit's own position, which no field of it holds.
         let version = word_name(field::VERSION).map(|name| (name, position_value(commit.position)));
         return version.into_iter().collect();
     }
@@ -1798,6 +2057,9 @@ pub struct PlatformMachine {
     apps: ServedMachine,
     /// The platform log as the last request here folded it, which the next request folds on from (`Facts::folded_on`).
     folded: Option<Facts>,
+    /// The profile of limits its node runs under, which a platform log keeps its checkpoint by (S-LOG-10): production's
+    /// until its node hands it in with a request (`handle_on_node`).
+    caps: Caps,
 }
 
 impl Default for PlatformMachine {
@@ -1808,6 +2070,7 @@ impl Default for PlatformMachine {
             read_by_start: StartRead { rows: 0, bytes: 0 },
             apps: ServedMachine::empty(),
             folded: None,
+            caps: Caps::Production,
         }
     }
 }
@@ -1828,6 +2091,7 @@ impl PlatformMachine {
             facts: &facts,
             who: Standing::of(request, &facts),
             epoch: txn.epoch(),
+            named: None,
         };
         // Past `may_go_on`, this goes straight to the one read a start asks. `decide`'s match also holds every move, and
         // a start must not even reach those (S-CLUSTER-02).
@@ -2009,6 +2273,7 @@ impl ActorMachine for PlatformMachine {
         authorizers: &impl AuthorizerFactory,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
+        self.caps = given.caps();
         self.of_an_app()?.handle_on_node(request, given, authorizers, txn)
     }
 
@@ -2045,23 +2310,41 @@ impl ActorMachine for PlatformMachine {
         let set = kernel_set()?;
         let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
-        if !request.action.only_reads()
-            && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
-        {
-            let digest = params_digest(&set, &record, &request.input)?;
-            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
-                PlatformReply::Applied {
-                    position: first.position,
-                    read: first.platform_positions.clone(),
-                    made: made_by(request.action, first),
-                }
-            } else {
-                PlatformReply::Refused {
-                    reason: PlatformRefusal::KeyConflict,
-                    read,
-                }
-            };
-            return reply.naming_its_head(txn);
+        let time = commit_time_after(facts.last_time.as_ref(), txn.now());
+        // A read commits nothing, so no key of one holds a receipt.
+        let first = if request.action.only_reads() {
+            None
+        } else {
+            facts.receipt(&CommitKey::of_caller(&typed_key), self.caps, txn)?
+        };
+        let repeat = match first {
+            Some(first) if facts.holds_to(&first, &time)? => {
+                let digest = params_digest(&set, &record, &request.input)?;
+                Some(
+                    if first.fingerprint == fingerprint(&word, &digest, &request.principal)? {
+                        let reply = PlatformReply::Applied {
+                            position: first.position,
+                            read: first.read.clone(),
+                            made: first.made.clone(),
+                        };
+                        // The head its receipt kept, though the log may have taken its commit out at a checkpoint since.
+                        let mut answer = reply.to_bytes()?;
+                        naming_head(first.position, &first.head, &mut answer)?;
+                        answer
+                    } else {
+                        let reply = PlatformReply::Refused {
+                            reason: PlatformRefusal::KeyConflict,
+                            read: read.clone(),
+                        };
+                        reply.to_bytes()?
+                    },
+                )
+            }
+            _ => None,
+        };
+        if let Some(answer) = repeat {
+            self.folded = Some(facts);
+            return Ok(answer);
         }
         let asked = Asked {
             request: &request,
@@ -2069,6 +2352,7 @@ impl ActorMachine for PlatformMachine {
             facts: &facts,
             who: Standing::of(&request, &facts),
             epoch: txn.epoch(),
+            named: receipt_named(&request, (&facts, self.caps), txn)?,
         };
         let standing = asked.who.cause_standing();
         let reply = match asked.decide() {
@@ -2094,7 +2378,6 @@ impl ActorMachine for PlatformMachine {
                     standing,
                     asked: None,
                 };
-                let time = commit_time_after(facts.last_time.as_ref(), txn.now());
                 // A platform log runs under no bundle and no control actor, so its commits name neither.
                 let serving = Serving {
                     bundle: String::new(),
@@ -2103,7 +2386,7 @@ impl ActorMachine for PlatformMachine {
                 let at = facts.next_position;
                 append_fact_move(&commit, Cause::Request, &serving, at, time, &writes, txn)?;
                 PlatformReply::Applied {
-                    position: facts.next_position,
+                    position: at,
                     read,
                     made,
                 }
@@ -2135,6 +2418,10 @@ impl ActorMachine for PlatformMachine {
 
     fn take_missed(&mut self) -> Vec<crate::status::Missed> {
         self.of_an_app().map(ActorMachine::take_missed).unwrap_or_default()
+    }
+
+    fn take_control_told(&mut self) -> Option<crate::control::ControlTold> {
+        self.of_an_app().and_then(ActorMachine::take_control_told)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {

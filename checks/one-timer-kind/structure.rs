@@ -6,7 +6,7 @@
 //!   the one that puts a row back at the due time its log holds.
 //! - The runtime's set and cancel: only the host's one mapping of the seam.
 //! - No timer in memory: nothing in these crates sleeps, starts a thread or spawns a task, so nothing can wait for
-//!   a time and then dispatch. The machine's fields are the fixtures' to hold, and the host keeps nothing but the
+//!   a time and then dispatch. The machine holds only the fields named here, and the host keeps nothing but the
 //!   machine, which its one line here says.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check could not
@@ -41,21 +41,46 @@ const WAITS: [&str; 6] = [
 ];
 const MACHINE_FILE: &str = "crates/temper-kernel/src/commit.rs";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
-/// The lines that may set or cancel a seam timer, wherever in that file they stand: the two that follow a commit's
-/// own `timer_changes`, the one that puts a row back at the due time its log holds, and the actor's one wake-up behind
-/// pending work (decision 99), the wake-up that asks a claim's holder again (decision 101), and the look again at a due
-/// timer of an app held (S-EVOLVE-15, task t-v2-unserved-app-holds-timers).
-const MACHINE_LINES: [&str; 6] = [
+/// The lines that may set or cancel a seam timer, wherever in that file they stand: the two that write a commit's
+/// own timer rows once it is appended, the one that puts a row back at the due time its log holds, and the actor's one
+/// wake-up behind pending work (decision 99) with its taking off once none waits (DST findings 187), the wake-up that
+/// asks a claim's holder again (decision 101), and the look again at a due timer of an app held (S-EVOLVE-15, task
+/// t-v2-unserved-app-holds-timers).
+const MACHINE_LINES: [&str; 7] = [
     "txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;",
-    "TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,",
-    "return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());",
-    "txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;",
+    "txn.cancel_timer(timer.as_str())?;",
+    "return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());",
+    "Some(deadline_ms) => txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries()),",
+    "None => txn.cancel_timer(WAKE_TIMER),",
     "txn.set_timer(&format!(\"claim-{at}\"), deadline_ms, fires, fire_retries())?;",
     "txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries())?;",
 ];
 const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",
     "self.ctx.cancel_timer(name).map_err(MachineError)",
+];
+/// How the machine's file starts the machine, and all the machine holds between runs, field by field as that file
+/// declares them. Sesh allowed the five after the first two (decision 99, "1 3 4 5 6 - yes"), and Rita the six after those
+/// (decision 229, item 9): the index actor's fold of its log, a record actor's fold of its log as of its end, the moves
+/// and misses its run told until the host takes them, the limits its node runs under, and whether its app is held. None
+/// of them keeps a timer: a fold holds what the log says was armed, a due timer stays a row the seam set, and nothing
+/// here waits for one. A further field, or another type for one, fails. A field's type is the kernel's to keep, so what
+/// one holds inside is read here only as far as its file says it.
+const MACHINE_STRUCT: &str = "pub struct MoveMachine {";
+const MACHINE_FIELDS: [&str; 13] = [
+    "table: LoadedBundle,",
+    "serving: Serving,",
+    "authorizer: Option<UnderPolicy>,",
+    "watch: Option<Box<dyn MoveWatch>>,",
+    "bundle_of: Option<BundleOf>,",
+    "read_at_start: Result<ReadAnswer, StartFailure>,",
+    "own_name: Option<String>,",
+    "index_view: Option<index::IndexView>,",
+    "held_fold: FoldSlot,",
+    "told: Vec<MoveTold>,",
+    "pub(crate) caps: Caps,",
+    "missed: Vec<Missed>,",
+    "pub(crate) held: bool,",
 ];
 /// All the host keeps of an actor between runs: the machine.
 const HOSTED_LINE: &str = "pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);";
@@ -105,6 +130,15 @@ fn check() -> Result<Vec<String>> {
             ));
         }
     }
+    let machine = fs::read_to_string(workspace.root.join(MACHINE_FILE)).map_err(|e| format!("{MACHINE_FILE}: {e}"))?;
+    let fields = machine_fields(&machine);
+    if fields != MACHINE_FIELDS {
+        broken.push(format!(
+            "{MACHINE_FILE}'s `{MACHINE_STRUCT}` holds {fields:?}, not the {} fields named here: a timer lives in no \
+             machine, so a field more, or another type for one, is a decision",
+            MACHINE_FIELDS.len()
+        ));
+    }
     let host = fs::read_to_string(workspace.root.join(HOST_FILE)).map_err(|e| format!("{HOST_FILE}: {e}"))?;
     if !host.lines().any(|line| line.trim() == HOSTED_LINE) {
         broken.push(format!(
@@ -119,6 +153,13 @@ fn check() -> Result<Vec<String>> {
         }
     }
     Ok(broken)
+}
+
+/// The fields the machine's file declares, each line as it reads, its comments left out: none if it starts no machine.
+fn machine_fields(text: &str) -> Vec<&str> {
+    let lines = text.lines().map(str::trim);
+    let body = lines.skip_while(|line| *line != MACHINE_STRUCT).skip(1).take_while(|line| *line != "}");
+    body.filter(|line| !line.is_empty() && !line.starts_with("//")).collect()
 }
 
 /// Every call of the paths above in these crates. A forced level stays whatever a crate says, and every other

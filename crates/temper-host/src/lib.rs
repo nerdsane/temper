@@ -10,15 +10,16 @@ use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll, Waker};
+use std::sync::Arc;
 
 use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{Caps, GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
-use temper_ir::views::{SpanId, TraceId};
+use temper_ir::views::{SpanId, TraceId, View};
 use temper_kernel::policy::AuthorizerFactory;
 use temper_kernel::seal::{KeyBytes, Nonce};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
+use temper_kernel::{ActorMachine, DueTimer, InFiles, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
 use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
@@ -111,8 +112,10 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
     fn stop_waking(&self, app: &ScopeHandle<AppScope>, start: &str);
 }
 
+/// Sink for typed spans emitted directly from a handler (such as `control.run`).
+pub type ViewSink = Arc<dyn Fn(&View<'_>) + Send + Sync>;
+
 /// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
-#[derive(Debug)]
 pub struct Given {
     bundles: NodeBundles,
     store: Option<BundleStore>,
@@ -120,6 +123,22 @@ pub struct Given {
     found: Option<FoundBundles>,
     /// The profile of limits the node runs under: production's, unless the simulator hands it its small-cap profile.
     caps: Caps,
+    /// Optional telemetry sink for typed spans emitted directly from a handler (such as `control.run`).
+    tell: Option<ViewSink>,
+    /// Per-node-life sequence counter giving each `control.run` span a distinct span id even within one millisecond.
+    control_runs: AtomicU64,
+}
+
+impl core::fmt::Debug for Given {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Given")
+            .field("bundles", &self.bundles)
+            .field("store", &self.store)
+            .field("grants", &self.grants)
+            .field("found", &self.found)
+            .field("caps", &self.caps)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Given {
@@ -136,6 +155,8 @@ impl From<NodeBundles> for Given {
             grants: None,
             found: Some(FoundBundles::default()),
             caps: Caps::Production,
+            tell: None,
+            control_runs: AtomicU64::new(0),
         }
     }
 }
@@ -172,6 +193,13 @@ impl Given {
     #[must_use]
     pub fn keeping_what_it_finds_in(mut self, found: FoundBundles) -> Self {
         self.found = Some(found);
+        self
+    }
+
+    /// From here on handler-level spans (such as `control.run`) are handed to this sink.
+    #[must_use]
+    pub fn telling_to(mut self, tell: ViewSink) -> Self {
+        self.tell = Some(tell);
         self
     }
 }
@@ -415,6 +443,14 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
+    /// What the runtime told this actor's slot of the files its holder stored on the bucket.
+    fn in_files(&self) -> Result<InFiles, MachineError> {
+        let told = self.ctx.in_files().map_err(MachineError)?;
+        Ok(InFiles {
+            last: told.last,
+            stored: told.stored,
+        })
+    }
 }
 
 /// What a start hook waits on: its machine knows what it serves under, or the node wakes it once what it waits for is
@@ -624,6 +660,9 @@ impl Txn for StartTxn<'_, '_> {
     fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
         Err(a_start_writes_nothing())
     }
+    fn in_files(&self) -> Result<InFiles, MachineError> {
+        self.txn.in_files()
+    }
 }
 
 /// Tells a machine what its node holds of its app, before it decides anything. A start and a request handler each do this, so what
@@ -733,9 +772,23 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         }
         let given = &AtItsTime(given, txn.now.mono_ms);
+        let before = Now::sample();
         let on_node = self
             .0
             .handle_on_node(&message, given, &CachedAuthorizers(given.0), &mut txn);
+        if let Some(control) = self.0.take_control_told()
+            && let Some(tell) = &given.0.tell
+        {
+            let after = Now::sample();
+            let handler_ms = after.mono_ms.saturating_sub(before.mono_ms);
+            let seq = given.0.control_runs.fetch_add(1, Ordering::Relaxed);
+            told::tell_control(
+                txn.ctx.actor(),
+                &control,
+                (before.wall_ms, after.wall_ms, handler_ms, seq),
+                |view| tell(view),
+            );
+        }
         let replied = match on_node {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),

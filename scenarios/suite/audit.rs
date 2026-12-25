@@ -98,7 +98,7 @@ use temper_kernel::platform::{PlatformReply, PlatformRequest};
 use temper_sim::{Event, Failure};
 
 use super::inv_no_gap::view_starts_at;
-use super::invariant::{CHECKPOINT_ROWS, Heard, Sees, Snapshot};
+use super::invariant::{CHECKPOINT_ROWS, Heard, Sees, Snapshot, TRIM_WAIT_ROWS};
 use super::storm::Run;
 use temper_kernel::asks::Asks;
 
@@ -142,7 +142,7 @@ fn taken_out_before(actor: &str, rows: &[Row], log: &BTreeMap<u64, Vec<u8>>) -> 
     let ends = [commit_at(log, first)?, commit_at(log, *log.keys().next_back()?)?];
     let checkpoints: Vec<Vec<u8>> = rows
         .iter()
-        .filter(|(key, _)| key.starts_with(CHECKPOINT_ROWS))
+        .filter(|(key, _)| key.starts_with(CHECKPOINT_ROWS) || key.starts_with(TRIM_WAIT_ROWS))
         .map(|(key, _)| key.clone())
         .collect();
     (view_starts_at(actor, &ends, &checkpoints) == Ok(first)).then_some(first)

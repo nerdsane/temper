@@ -1,6 +1,6 @@
 //! A role a record gives follows that record (S-POLICY-03's follow-on, S-WORK-09, S-POLICY-04). V1 gives some roles from
-//! records: Automaton Concept's founder is held by whoever a Founder record names while it is active, and Australia's
-//! family and friend the same way (Forum r_v2migr_roles_gap). On V2 such a record's moves give and take the role by the
+//! records: one app's founder is held by whoever a Founder record names while it is active, and another's family and
+//! friend the same way. On V2 such a record's moves give and take the role by the
 //! library's follow-on (`GiveGrant`, `TakeGrant`), each going on by the path its outcome takes, so a role added, removed
 //! or given back after the app moved over follows its record as it did on V1 (t-v2-b6-roles-from-records, focus-temper-v2,
 //! a Forum post).
@@ -328,7 +328,7 @@ fn told(run: &mut Run, by: &By, (path, key): (&str, &str), body: &str) -> Result
     run.at_a_front(To::Any, None, request)
 }
 
-/// The window a node's door may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew, let
+/// The window a node's authorizer may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew, let
 /// pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

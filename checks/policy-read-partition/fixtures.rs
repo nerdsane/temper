@@ -232,7 +232,7 @@ fn build_full_cedar_set(app: &App, of_nothing: bool) -> cedar::PolicySet {
             What::ChangesOfApp(change) => vec![format!("App::Action::\"ChangeOfApp:{}\"", change.name().as_str())],
         };
         let action_clause = format!("action in [{}]", actions.join(", "));
-        // A door with no scope knows no app as itself, so a permit to the app itself lets no app in there.
+        // An authorizer with no scope knows no app as itself, so a permit to the app itself lets no app in there.
         let knows_no_app_as_itself = stmt.who == Who::Caller(CallerKind::App) && stmt.decision == Decision::Permit;
         let when_clause = match (&stmt.condition, knows_no_app_as_itself) {
             (_, true) => " when { false }".to_owned(),

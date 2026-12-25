@@ -16,8 +16,8 @@
 //! sent again always meets a grant already applied (the B6 review's finding 4, a Forum post): fresh records
 //! are tried, with the run drained before each, until the control actor's log stands one higher than before the add (its
 //! grant committed) while the record's own log still reads its add alone (the answer not yet heard), and the bucket's
-//! files hold the grant (its run released, so no crash undoes it, wherever the control actor is held: F4, Forum
-//! a Forum post); then the record's current holder crashes and boots again. The record's next holder sends its
+//! files hold the grant (its run released, so no crash undoes it, wherever the control actor is held: F4, a
+//! Forum post); then the record's current holder crashes and boots again. The record's next holder sends its
 //! grant again, and the control actor must
 //! answer it from the commit it holds under the copy's key. A seed that places either crash on none of its tries fails
 //! as nothing tested. It holds the run to:
@@ -594,7 +594,7 @@ fn answered(answer: &ApiAnswer) -> bool {
     !front::unavailable(answer)
 }
 
-/// The window a node's door may decide under the grants it last heard, let pass with every node taking steps.
+/// The window a node's authorizer may decide under the grants it last heard, let pass with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN
         .value()

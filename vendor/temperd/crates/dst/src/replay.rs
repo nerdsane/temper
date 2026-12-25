@@ -695,34 +695,58 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
 /// `_temperd_kv` (v2's own patch, decision 188). Each read is through a new database, as `read_new_image`'s is, so a
 /// judge that reads mid-run may move SQLite's one random generator, as the audit's and the trace check's reads do.
 pub fn read_rows(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-    rows_of_image(image, false)
+    rows_of_image(image, false).map_err(|unread| unread.said)
+}
+/// Why an image's rows were not read: what was said, and whether SQLite called the image corrupt or not a database
+/// (`temperd_storage::written::corrupt`), as a byte a fault changed makes it (v2's own patch, t-v2-dst-corrupt-excuse),
+/// or its schema is not temperd's own (`temperd_storage::db::foreign_schema`, t-v2-temperd-schema-damage).
+#[derive(Debug)]
+pub struct Unread {
+    pub said: String,
+    pub corrupt: bool,
+}
+impl From<rusqlite::Error> for Unread {
+    fn from(error: rusqlite::Error) -> Self {
+        Self {
+            corrupt: temperd_storage::written::corrupt(&error),
+            said: error.to_string(),
+        }
+    }
 }
 /// As [`read_rows`], with a page cache that holds the whole image, so that reading it pushes no page of any other
 /// connection out of the page cache SQLite shares among the process's connections, and leaves none of them changed: an
 /// observer's read (v2's own patch, decision 217). The cache's size is given in pages, every page of the image and 16
 /// more, which SQLite takes as given (a size in KiB it divides by a page and its header, so that would hold fewer). The
 /// cache is the database's from its first statement on, and only the schema's own pages are read before it is set.
-pub fn read_rows_apart(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+pub fn read_rows_apart(image: Vec<u8>) -> std::result::Result<Vec<Row>, Unread> {
     rows_of_image(image, true)
 }
-fn rows_of_image(mut image: Vec<u8>, apart: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-    let text = |e: rusqlite::Error| e.to_string();
+fn rows_of_image(mut image: Vec<u8>, apart: bool) -> std::result::Result<Vec<Row>, Unread> {
     if image.len() < 100 {
-        return Err("a database image is too short".into());
+        return Err(Unread {
+            said: "a database image is too short".into(),
+            corrupt: false,
+        });
     }
     // The header marks the image as WAL mode. An in-memory database has no log.
     image[18] = 1;
     image[19] = 1;
-    let mut c = Connection::open_in_memory().map_err(text)?;
+    let mut c = Connection::open_in_memory()?;
     let size = image.len();
-    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
-        .map_err(text)?;
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)?;
     if apart {
         // In pages, as a positive cache_size reads: every page of the image, and a margin.
         let pages = i64::try_from(size.div_ceil(temperd_storage::ltx::PAGE_SIZE))
             .unwrap_or(i64::MAX)
             .saturating_add(16);
-        c.pragma_update(None, "cache_size", pages).map_err(text)?;
+        c.pragma_update(None, "cache_size", pages)?;
+    }
+    // A schema that is not temperd's own is what no temperd wrote, as a node's open finds it.
+    if let Some(said) = temperd_storage::db::foreign_schema(&c)? {
+        return Err(Unread {
+            said,
+            corrupt: true,
+        });
     }
     let table: Option<String> = c
         .query_row(
@@ -730,20 +754,15 @@ fn rows_of_image(mut image: Vec<u8>, apart: bool) -> Result<Vec<(Vec<u8>, Vec<u8
             [],
             |r| r.get(0),
         )
-        .optional()
-        .map_err(text)?;
+        .optional()?;
     if table.is_none() {
         return Ok(Vec::new());
     }
-    let mut query = c
-        .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
-        .map_err(text)?;
-    let rows = query
-        .query_map([], |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })
-        .map_err(text)?;
-    rows.map(|row| row.map_err(text)).collect()
+    let mut query = c.prepare("SELECT key, value FROM _temperd_kv ORDER BY key")?;
+    let rows = query.query_map([], |r| {
+        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+    })?;
+    rows.map(|row| row.map_err(Unread::from)).collect()
 }
 /// Every row these files of one epoch rebuild to, as [`read_rows`] reads them. `None` when there is no TXID 1
 /// (v2's own patch, decision 188).
@@ -840,5 +859,25 @@ mod tests {
             read_rows(none.serialize(MAIN_DB).unwrap().to_vec()).unwrap(),
             vec![]
         );
+    }
+
+    #[test]
+    fn an_image_whose_schema_a_flipped_bit_breaks_reads_as_corrupt() {
+        let mut image = image_with(&[(b"log/1", b"one")]);
+        // errands.qnt seed 8: a fault turned the space of "value BLOB" into "!" on a node's disk.
+        let at = image
+            .windows(10)
+            .position(|bytes| bytes == b"value BLOB")
+            .unwrap();
+        image[at + 5] ^= b' ' ^ b'!';
+        let unread = read_rows_apart(image).unwrap_err();
+        assert!(unread.corrupt, "{}", unread.said);
+        assert!(
+            unread.said.contains("malformed database schema"),
+            "{}",
+            unread.said
+        );
+        // A failure SQLite didn't answer as corruption is not one.
+        assert!(!read_rows_apart(vec![0; 10]).unwrap_err().corrupt);
     }
 }

@@ -47,7 +47,8 @@ pub fn placed(
 }
 
 /// Each app this node's program serves a bundle of, and what under: the pointer it adopted, as the reply that named it,
-/// which the board keeps under the app's own prefix. A row that doesn't read as a pointer says nothing.
+/// which the board keeps under the app's own prefix. A row that doesn't read as a pointer, or stands retired
+/// (`ControlReply::Retired`, S-TENANT-09), says nothing.
 #[must_use]
 pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
     board
@@ -55,6 +56,9 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
         .filter_map(|(key, value)| {
             let app = BoardApp::in_key(key, NodeRow::Pointer)?;
             let reply = ControlReply::from_bytes(value).ok()?;
+            if matches!(reply, ControlReply::Retired { .. }) {
+                return None;
+            }
             let (bundle, position) = reply.pointer_named()?;
             // Nothing is deployed at position zero: the app serves no bundle yet.
             if position == 0 {
@@ -68,6 +72,19 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
                 },
                 older_life: None,
             })
+        })
+        .collect()
+}
+
+/// Each app prefix whose pointer on this node's board stands retired (`ControlReply::Retired`, S-TENANT-09).
+#[must_use]
+pub fn retired_on_board(board: &[Row]) -> Vec<String> {
+    board
+        .iter()
+        .filter_map(|(key, value)| {
+            let app = BoardApp::in_key(key, NodeRow::Pointer)?;
+            let reply = ControlReply::from_bytes(value).ok()?;
+            matches!(reply, ControlReply::Retired { .. }).then(|| app.prefix().to_owned())
         })
         .collect()
 }

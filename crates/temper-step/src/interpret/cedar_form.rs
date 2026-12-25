@@ -220,8 +220,8 @@ pub const TOO_DEEP: &str = "a condition nested too deep";
 
 /// The first part of a statement's condition, outermost first, that Cedar is given no form for: one [`form_of`] gives
 /// none, a literal Cedar can't hold, or one nested past [`RECURSION`] levels as the policy's translation counts them.
-/// The door answers every request that reaches such a statement with an engine error, so admission refuses it, naming
-/// the part (S-POLICY-02); the door's translation counts as this does, so what this passes has its form there.
+/// The authorizer answers every request that reaches such a statement with an engine error, so admission refuses it, naming
+/// the part (S-POLICY-02); the authorizer's translation counts as this does, so what this passes has its form there.
 pub fn without_form(condition: &Expr) -> Option<&'static str> {
     form_without_form(&form_of(condition, DepthLeft::of(RECURSION)), DepthLeft::of(RECURSION))
 }
@@ -269,7 +269,7 @@ fn first_value<'v>(parts: impl IntoIterator<Item = &'v Value>, below: &Below) ->
         .find_map(|part| value_without_form(part, below.child()))
 }
 
-/// Whether Cedar holds a value written in a condition, as the door's translation writes it.
+/// Whether Cedar holds a value written in a condition, as the authorizer's translation writes it.
 fn value_without_form(value: &Value, depth: DepthLeft) -> Option<&'static str> {
     let Ok(below) = depth.deeper() else {
         return Some(TOO_DEEP);

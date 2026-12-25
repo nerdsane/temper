@@ -292,8 +292,6 @@ impl Real {
                     return Err(format!("the turn takes off {}", String::from_utf8_lossy(&key)));
                 }
             }
-            // The model's loads are its look's, which the code no longer has: a load from the code is no step of the walk's.
-            NodeWork::LoadToRead { actor } => return Err(format!("the turn loads {actor}")),
             NodeWork::Ask { asked, actor, body } => {
                 let pointer_ask = ControlRequest::Pointer.to_bytes().map_err(|why| format!("{why:?}"))?;
                 if actor != self.names[0] || body != pointer_ask {
@@ -504,7 +502,6 @@ fn pass_listing() -> Result<String, String> {
             match one {
                 NodeWork::Put { key, value } => real.board.put(&key, &value),
                 NodeWork::Remove { key } => real.board.remove(&key),
-                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Ask { .. } => real.turns.heard(Some(reply.clone())),
             }
         }
@@ -583,7 +580,6 @@ fn two_apps() -> Result<String, String> {
             match one {
                 NodeWork::Put { key, value } => board.put(&key, &value),
                 NodeWork::Remove { key } => board.remove(&key),
-                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Ask { actor, .. } => turns.heard((actor == y_name).then(|| reply.clone())),
             }
         }

@@ -42,6 +42,25 @@ pub fn journaled(store: &str, key: &VerdictKey) -> Option<(VerdictRecord, String
     (record.key == *key).then_some((record, path))
 }
 
+/// The file a proof kept in `directory` is in: named by its key's hash, so any checker's name makes a file name, and
+/// holding its key, so a file is only ever taken for the question it answers.
+fn kept_proof_file(directory: &str, key: &str) -> String {
+    format!("{directory}/{}", sha256(key.as_bytes()).hex())
+}
+
+/// The proof kept in `directory` under `key`, if its file is there and is text.
+pub fn read_kept_proof(directory: &str, key: &str) -> Option<String> {
+    read_bytes(&kept_proof_file(directory, key))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// Keeps a proof's text in `directory` under `key`, whole or not at all.
+pub fn write_kept_proof(directory: &str, key: &str, text: &str) -> Result<(), IoFailure> {
+    make_directories(directory)?;
+    write_durably(&kept_proof_file(directory, key), text)
+}
+
 /// Whether `<store>/<bundle>/<hash>.artefact` is present and holds hex whose decoded bytes hash to `hash`.
 pub fn artefact_whole(store: &str, bundle: &str, hash: &str) -> bool {
     let path = format!("{store}/{bundle}/{hash}.artefact");

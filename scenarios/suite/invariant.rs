@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
 use temper_kernel::MachineError;
+use temper_kernel::commit::index::{entries_of, is_index_actor};
 use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -36,6 +37,117 @@ pub fn checkpoint_key(position: u64) -> Vec<u8> {
     let mut key = CHECKPOINT_ROWS.to_vec();
     key.extend_from_slice(log_key(position).get(LOG_PREFIX.len()..).unwrap_or_default());
     key
+}
+
+/// The position a checkpoint row's key names: [`CHECKPOINT_ROWS`] and the digits a log key holds after its prefix.
+#[must_use]
+pub fn checkpoint_position(key: &[u8]) -> Option<u64> {
+    let digits = key.strip_prefix(CHECKPOINT_ROWS)?;
+    let position: u64 = core::str::from_utf8(digits).ok()?.parse().ok()?;
+    (checkpoint_key(position) == key).then_some(position)
+}
+
+/// What every key of a record actor's checkpoint wait starts with, its checkpoint's position following as a log key's
+/// does: the kernel's `read_models::TRIM_WAIT_PREFIX`, spelled here as [`CHECKPOINT_ROWS`] is. A checkpoint whose
+/// commits no file its holder stored holds yet keeps them, under its wait, until one does (S-LOG-10).
+pub const TRIM_WAIT_ROWS: &[u8] = b"trim-wait/";
+
+/// The key the wait of a record actor's checkpoint at this position is under: [`TRIM_WAIT_ROWS`] and the position's
+/// digits as production's `log_key` writes them.
+#[must_use]
+pub fn trim_wait_key(position: u64) -> Vec<u8> {
+    let mut key = TRIM_WAIT_ROWS.to_vec();
+    key.extend_from_slice(log_key(position).get(LOG_PREFIX.len()..).unwrap_or_default());
+    key
+}
+
+/// The keys of this node's checkpoint rows of this actor and of their waits, in one list (`Sees::checkpoints`, then
+/// `Sees::trim_waits`): what `view_starts_at` (inv_no_gap.rs) reads to say where a record actor's log starts. `None`
+/// when the node holds no such database, and how a read failed if one did.
+pub fn checkpoints_and_waits(seen: &dyn Sees, (node, actor): (u64, &str)) -> CheckpointKeys {
+    let Some(mut keys) = seen.checkpoints(node, actor)? else {
+        return Ok(None);
+    };
+    keys.extend(seen.trim_waits(node, actor)?.unwrap_or_default());
+    Ok(Some(keys))
+}
+
+/// The position a log row's key names, as production's `log_key` writes it.
+#[must_use]
+pub fn log_position(key: &[u8]) -> Option<u64> {
+    let digits = key.strip_prefix(LOG_PREFIX)?;
+    let position: u64 = core::str::from_utf8(digits).ok()?.parse().ok()?;
+    (log_key(position) == key).then_some(position)
+}
+
+/// The positions of the checkpoints that stand for the rows before this node's log of this actor, whose first commit is
+/// `first`: a record actor's checkpoint rows beside its log (`Sees::checkpoints`, none where that read fails), and an
+/// app's index's, whose checkpoints are its commits, the one its first commit names. A record actor's first commit F
+/// counts as one too where its log starts below its one checkpoint P whose wait keeps the commits between
+/// (inv_no_gap's `view_starts_at`; a_log_has_no_gap, which runs before every judge that reads this, holds F to a
+/// checkpoint it read).
+#[must_use]
+pub fn checkpoints_of(seen: &dyn Sees, (node, actor): (u64, &str), first: Option<&CommitRecord>) -> Vec<u64> {
+    if is_index_actor(mint_running(actor).ok().as_ref()) {
+        return first.and_then(|first| entries_of(first).1).into_iter().collect();
+    }
+    let Ok(Some(keys)) = checkpoints_and_waits(seen, (node, actor)) else {
+        return vec![];
+    };
+    let mut positions: Vec<u64> = keys.iter().filter_map(|key| checkpoint_position(key)).collect();
+    if let Some(first) = first
+        && super::inv_no_gap::view_starts_at(actor, core::slice::from_ref(first), &keys) == Ok(first.position)
+        && !positions.contains(&first.position)
+    {
+        positions.push(first.position);
+    }
+    positions
+}
+
+/// Whether a judge's walk of one node's log goes on from what it saw there at its last look: `walked`, the rows that
+/// walk saw, and `now`, the rows read now, each in position order (`at` reads a row's position, and `same` holds two
+/// rows the same only where their positions are too). A node takes out the rows before a checkpoint (S-LOG-10: on main
+/// in the very commit that writes `checkpoint/P`, `taken_out_before`, so its log then starts at P), so the rows now may
+/// start past those walked. The walk goes on where:
+/// - the rows now overlap those walked, each row both hold the same, and, where they start past the walk's first, a
+///   checkpoint at their first stands for the rows taken out since (`checkpoints`, read only then);
+/// - or the rows now start just past the last walked, at a checkpoint there (one commit took out every row walked).
+///
+/// Then it is `Some((kept, from))`: what the walk left of `walked[..kept]` stands, and `now[from..]` are rows it never
+/// saw. Anything else is `None`, and the walk starts again from the rows now, as at its first look: rows that start
+/// further on (a trim that took one row too many), a row whose content changed, rows before the walk's first, no
+/// checkpoint where one was due, a walk with a position missing, and a first look. A checkpoint below the rows' first
+/// is no cover: on main the checkpoint and its trim are one transaction, so a log trimmed as it should be starts at its
+/// checkpoint, and one that starts past it lost a row.
+pub fn walk_goes_on<W, N>(
+    (walked, now): (&[W], &[N]),
+    (at_walked, at_now): (impl Fn(&W) -> Option<u64>, impl Fn(&N) -> Option<u64>),
+    same: impl Fn(&W, &N) -> bool,
+    checkpoints: impl FnOnce() -> Vec<u64>,
+) -> Option<(usize, usize)> {
+    let first = at_now(now.first()?)?;
+    let (walked_first, walked_last) = (at_walked(walked.first()?)?, at_walked(walked.last()?)?);
+    // A walk that skipped a position is no walk of the log from its first: what it left is no state the log had.
+    let span = usize::try_from(walked_last.checked_sub(walked_first)?).ok()?;
+    if span.checked_add(1)? != walked.len() {
+        return None;
+    }
+    if first == walked_last.checked_add(1)? {
+        return checkpoints().contains(&first).then_some((walked.len(), 0));
+    }
+    if first > walked_last || first < walked_first {
+        return None;
+    }
+    if first > walked_first && !checkpoints().contains(&first) {
+        return None;
+    }
+    let from = walked.partition_point(|row| at_walked(row).is_some_and(|at| at < first));
+    let both = walked.get(from..)?;
+    if !both.iter().zip(now).all(|(walked, now)| same(walked, now)) {
+        return None;
+    }
+    let overlap = both.len().min(now.len());
+    Some((from.checked_add(overlap)?, overlap))
 }
 
 /// A node's log of one actor as it serves it: each row's key, and the commit the row holds.
@@ -258,6 +370,10 @@ pub trait Sees {
     /// [`CHECKPOINT_ROWS`]), read as `log_rows` reads the log: `None` if the node holds no such database now, and how the
     /// read failed if it failed. Added for t-v2-actor-db-cap: a judge of where a record actor's log starts needs them.
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread>;
+    /// The keys of the checkpoint waits this node's database of this actor holds (under [`TRIM_WAIT_ROWS`]), read as
+    /// `checkpoints` reads its checkpoint rows. A record actor's log may start below its checkpoint while that
+    /// checkpoint's wait keeps the commits between (inv_no_gap.rs).
+    fn trim_waits(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread>;
     /// This node's last copy of this actor is gone for good: its next claim cannot reuse it (`World::let_go_for_good`),
     /// so no read of that copy there is to come.
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
@@ -410,7 +526,7 @@ pub struct Heard {
     /// front last read it, which the shell stamps what it keeps of the answer with (none while the node is down).
     pub made_at: u64,
     pub made_mono: Option<u64>,
-    /// What its shell made it for, as the route that made it says (`temper_api::Asking::asked_for`): the door verifying
+    /// What its shell made it for, as the route that made it says (`temper_api::Asking::asked_for`): the ingress verifying
     /// its request's caller, who a person its request names by subject is, or the route's own work. The same ask of a
     /// person's standing serves the first two, so its bytes can't say which.
     pub asked_for: temper_api::AskedFor,
@@ -881,20 +997,31 @@ impl<'a> Observed<'a> {
     /// The keys of this node's checkpoint rows of this actor (`Sees::checkpoints`), read from its disk's files as its log
     /// is (`NodeView::rows_or_failure`), and a failed read said as `log_rows` says one. Added for t-v2-actor-db-cap.
     pub fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.keys_under((node, actor), CHECKPOINT_ROWS, "checkpoints")
+    }
+
+    /// The keys of this node's checkpoint waits of this actor (`Sees::trim_waits`), read as its checkpoint rows are.
+    pub fn trim_waits(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.keys_under((node, actor), TRIM_WAIT_ROWS, "checkpoint waits")
+    }
+
+    /// The keys of this node's rows of this actor under `prefix`, read from its disk's files as its log is
+    /// (`NodeView::rows_or_failure`), and a failed read said as `log_rows` says one, naming them as `what`.
+    fn keys_under(&self, (node, actor): (u64, &str), prefix: &[u8], what: &str) -> CheckpointKeys {
         let read = match self.view(node) {
-            Some(view) => view.rows_or_failure(actor, CHECKPOINT_ROWS),
+            Some(view) => view.rows_or_failure(actor, prefix),
             None => Ok(None),
         };
         let keys = |rows: Vec<temper_kernel::Row>| rows.into_iter().map(|(key, _)| key).collect();
         read.map(|rows| rows.map(keys)).map_err(|failed| match failed {
             ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
-                "{actor} on node {node}: its checkpoints do not read, its lock poisoned by a panic: {failure}"
+                "{actor} on node {node}: its {what} do not read, its lock poisoned by a panic: {failure}"
             )),
-            ReadFailure::Storage(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its checkpoints do not read: {failure}"
-            )),
+            ReadFailure::Storage(failure) => {
+                LogUnread::Failed(format!("{actor} on node {node}: its {what} do not read: {failure}"))
+            }
             ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its checkpoints read back what that node never wrote: {failure}"
+                "{actor} on node {node}: its {what} read back what that node never wrote: {failure}"
             )),
         })
     }
@@ -993,6 +1120,9 @@ impl Sees for Observed<'_> {
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
         Observed::checkpoints(self, node, actor)
     }
+    fn trim_waits(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        Observed::trim_waits(self, node, actor)
+    }
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
         self.world.let_go_for_good(node, actor)
     }
@@ -1068,6 +1198,8 @@ struct NodeSeen {
     reopened: BTreeMap<String, LogRows>,
     /// The keys of each such actor's checkpoint rows, as `Observed::checkpoints` read them (t-v2-actor-db-cap).
     checkpoints: BTreeMap<String, CheckpointKeys>,
+    /// The keys of each such actor's checkpoint waits, as `Observed::trim_waits` read them.
+    trim_waits: BTreeMap<String, CheckpointKeys>,
 }
 
 /// How a read of this node's log of this actor failed, as an invariant keeps it (`Sees::log_rows`).
@@ -1087,7 +1219,7 @@ fn log_unread(node: u64, actor: &str, failed: ReadFailure) -> LogUnread {
 
 /// How a read of one actor's checkpoint keys came out (`Observed::checkpoints`), named for clippy's type_complexity.
 /// Added for t-v2-actor-db-cap.
-type CheckpointKeys = Result<Option<Vec<Vec<u8>>>, LogUnread>;
+pub type CheckpointKeys = Result<Option<Vec<Vec<u8>>>, LogUnread>;
 
 /// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
 /// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
@@ -1259,6 +1391,14 @@ impl Snapshot {
                         (name, keys)
                     })
                     .collect();
+                let trim_waits = seen
+                    .held(id)
+                    .into_iter()
+                    .map(|name| {
+                        let keys = seen.trim_waits(id, &name);
+                        (name, keys)
+                    })
+                    .collect();
                 // Each log read once, as `served_log` reads it, and decoded as it decodes it.
                 let served: BTreeMap<String, ServedRows> = named(id)
                     .into_iter()
@@ -1285,6 +1425,7 @@ impl Snapshot {
                     rows,
                     reopened,
                     checkpoints,
+                    trim_waits,
                 }
             })
             .collect();
@@ -1409,6 +1550,11 @@ impl Sees for Snapshot {
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
         self.node(node)
             .and_then(|seen| seen.checkpoints.get(actor).cloned())
+            .unwrap_or(Ok(None))
+    }
+    fn trim_waits(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.node(node)
+            .and_then(|seen| seen.trim_waits.get(actor).cloned())
             .unwrap_or(Ok(None))
     }
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool {

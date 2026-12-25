@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, key_follows, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, forms_ascend, key_follows, read_byte, read_u64, reserved, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2482,7 +2482,7 @@ pub(crate) fn decode_ty_entries(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items = Vec::new();
+    let mut items = reserved(count, input, next);
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -2712,7 +2712,7 @@ pub(crate) fn decode_variant_entries(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<VariantEntry> = Vec::new();
+    let mut items: Vec<VariantEntry> = reserved(count, input, next);
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -2926,7 +2926,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items = Vec::<Value>::new();
+    let mut items = reserved(count, input, next);
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_values_form(items);
@@ -3111,7 +3111,7 @@ pub(crate) fn decode_value_set(input: &[u8], at: usize, depth: DepthLeft) -> Res
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<Value> = Vec::new();
+    let mut items: Vec<Value> = reserved(count, input, next);
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -3330,7 +3330,7 @@ pub(crate) fn decode_value_entries(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items = Vec::<(Name, Value)>::new();
+    let mut items = reserved(count, input, next);
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -3551,7 +3551,7 @@ pub(crate) fn decode_value_pairs(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<(Value, Value)> = Vec::new();
+    let mut items: Vec<(Value, Value)> = reserved(count, input, next);
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Target};
@@ -383,8 +383,7 @@ fn modules_of(text: &str) -> Result<(BTreeMap<Name, String>, String), String> {
 }
 
 fn read_spec(path: &Path, modules: &[String]) -> Result<Spec, String> {
-    let authored = fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))?;
-    let text = generate_marked_part(&authored).map_err(|why| format!("{}: {why:?}", path.display()))?;
+    let text = fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))?;
     let mut files = vec![BundleFile {
         path: "spec.qnt".to_string(),
         text: text.clone(),

@@ -1,8 +1,11 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_quint_parser::{Expr, ExprKind, OperatorDefinition, Signature, Type, TypeKind};
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_quint_parser::{Expr, ExprKind, OperatorDefinition, Row, Signature, Type, TypeKind};
 
-use crate::program::Indexed;
+use crate::program::{Indexed, Program, TypeDeclared};
+use crate::refusal::{Reason, Refusal};
 
 pub fn value_of<'a>(module: &Indexed<'a>, name: &str) -> Option<&'a Expr<'a>> {
     module
@@ -149,4 +152,128 @@ pub fn parent_of<'a>(module: &Indexed<'a>) -> Option<&'a str> {
         ("ChildOf", Some(parent)) => text_of(parent),
         _ => None,
     })
+}
+
+pub fn move_value(name: &str) -> String {
+    let mut made = String::from("Do");
+    let mut letters = name.chars();
+    if let Some(first) = letters.next() {
+        made.extend(first.to_uppercase());
+    }
+    made.push_str(letters.as_str());
+    made
+}
+
+pub(crate) enum ResolvedInput<'a> {
+    Empty,
+    Record { module: usize, row: &'a Row<'a> },
+}
+
+/// Resolves a move's input annotation to either the library's `NoInput` (`Empty`) or a closed record (`Record`),
+/// following aliases (`Alias`, `Bare`, and imported types) from each step's defining module.
+/// Cycles, unknown types, and non-record non-empty inputs are refused at the app's line.
+pub(crate) fn resolve_input<'a>(
+    program: &Program<'a>,
+    origin: usize,
+    ty: &'a Type<'a>,
+) -> Result<ResolvedInput<'a>, Refusal> {
+    let origin_text = program.module(origin).map_or("", |found| found.text);
+    let origin_span = ty.span;
+    let mut seen: Vec<(usize, &'a str)> = Vec::new();
+    let mut depth = DepthLeft::of(RECURSION);
+    let mut current_module = origin;
+    let mut current_ty = ty;
+    loop {
+        let below = depth
+            .deeper()
+            .map_err(|reached| Refusal::plain(origin_text, origin_span, Reason::Limit(reached)))?;
+        depth = below.child();
+        match &current_ty.kind {
+            TypeKind::Record(row) if row.rest.is_none() => {
+                return Ok(ResolvedInput::Record {
+                    module: current_module,
+                    row,
+                });
+            }
+            TypeKind::Named(named) => {
+                let Some((mut behind, mut declared)) = program.find_type(current_module, named) else {
+                    let text = program.module(current_module).map_or(origin_text, |found| found.text);
+                    return Err(Refusal::at(
+                        text,
+                        current_ty.span,
+                        Reason::UnknownType,
+                        named.last().text,
+                    ));
+                };
+                let mut target_name = named.last().text;
+                let mut step_module = current_module;
+                let mut step_span = current_ty.span;
+                loop {
+                    if program.is_from_library(behind) && target_name == "NoInput" {
+                        return Ok(ResolvedInput::Empty);
+                    }
+                    if seen.contains(&(behind, target_name)) {
+                        return Err(Refusal::at(origin_text, origin_span, Reason::Cyclic, target_name));
+                    }
+                    seen.push((behind, target_name));
+                    match declared {
+                        TypeDeclared::Alias { head, aliased } => {
+                            if !head.parameters.is_empty() {
+                                let text = program.module(step_module).map_or(origin_text, |found| found.text);
+                                return Err(Refusal::at(text, step_span, Reason::WrongArgumentCount, target_name));
+                            }
+                            current_module = behind;
+                            current_ty = aliased;
+                            break;
+                        }
+                        TypeDeclared::Bare { head, target } => {
+                            if !head.parameters.is_empty() {
+                                let text = program.module(step_module).map_or(origin_text, |found| found.text);
+                                return Err(Refusal::at(text, step_span, Reason::WrongArgumentCount, target_name));
+                            }
+                            let below = depth
+                                .deeper()
+                                .map_err(|reached| Refusal::plain(origin_text, origin_span, Reason::Limit(reached)))?;
+                            depth = below.child();
+                            let Some((next_behind, next_declared)) = program.find_plain_type(behind, target.text)
+                            else {
+                                let text = program.module(behind).map_or(origin_text, |found| found.text);
+                                return Err(Refusal::at(text, target.span, Reason::UnknownType, target.text));
+                            };
+                            step_module = behind;
+                            step_span = target.span;
+                            behind = next_behind;
+                            target_name = target.text;
+                            declared = next_declared;
+                        }
+                        TypeDeclared::Sum { .. }
+                        | TypeDeclared::Abstract
+                        | TypeDeclared::MoveSum
+                        | TypeDeclared::RecordView => {
+                            return Err(Refusal::at(
+                                origin_text,
+                                origin_span,
+                                Reason::MoveInputNotARecord,
+                                target_name,
+                            ));
+                        }
+                    }
+                }
+            }
+            TypeKind::Int
+            | TypeKind::Str
+            | TypeKind::Bool
+            | TypeKind::Variable(_)
+            | TypeKind::Set(_)
+            | TypeKind::List(_)
+            | TypeKind::Function { .. }
+            | TypeKind::Operator { .. }
+            | TypeKind::Unit
+            | TypeKind::Tuple(_)
+            | TypeKind::Record(_)
+            | TypeKind::Application { .. } => {
+                return Err(Refusal::plain(origin_text, origin_span, Reason::MoveInputNotARecord));
+            }
+        }
+    }
 }

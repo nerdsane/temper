@@ -6,7 +6,7 @@
 //! from links the skin (`checks/quint-skin/one_loader_graph.rs`), so this is the only way a node has to an app.
 
 use temper_admission::gate::verdict_on;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
@@ -52,13 +52,10 @@ module notes {
 
 /// What is wrong with what a node finds in the verdict that lets it load an app: each line one thing.
 pub fn served_is_what_the_loader_made(ceilings: &Ceilings) -> Vec<String> {
-    let text = match generate_marked_part(ADMITTED_TODAY) {
-        Ok(text) => text,
-        Err(refusal) => return vec![format!("an app the gate admits has no marked part to write: {refusal:?}")],
-    };
+    let text = ADMITTED_TODAY;
     let bundle = [BundleFile {
         path: "notes.qnt".to_string(),
-        text: text.clone(),
+        text: text.to_string(),
     }];
     let made = match load(&bundle, ceilings) {
         Ok(admitted) => admitted.ir,

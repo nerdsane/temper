@@ -206,7 +206,6 @@ fn run(answer_after: u64) -> Result<Run, String> {
                         wants(&mut board, 3);
                     }
                 }
-                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Put { key, value } => {
                     if key == format!("pointer:{APP}").into_bytes()
                         && let Ok(ControlReply::Pointer { position: moved, .. }) = ControlReply::from_bytes(&value)

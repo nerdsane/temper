@@ -28,7 +28,7 @@ use crate::commit::index::word as index_word;
 use crate::control::{
     ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLD, HOLDER,
     HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, ON_HOLD, OWNERSHIP, PARENT, PENDING_DECISION, PERSON,
-    POINTER, PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
+    POINTER, PROPOSAL, REFUSED_WHY, RETIRES, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -606,10 +606,12 @@ pub(crate) enum Fact {
         at: u64,
         person: OpaqueId,
     },
-    /// A change of the app its control actor's log decided at this position, which the tenant's log makes (C1).
+    /// A change of the app its control actor's log decided at this position, which the tenant's log makes (C1), and for
+    /// a delete, that it retires the app there (S-TENANT-09).
     Decided {
         at: u64,
         change: AppChange,
+        retires: bool,
     },
     /// Where an actor's files stood in the store when an index's pass caught it up (S-READ-04).
     IndexPlace {
@@ -773,11 +775,16 @@ impl Fact {
                 id_of_position(*at)?,
                 fields_of([(PERSON, Value::User(person.clone()))])?,
             ),
-            Self::Decided { at, change } => (
-                DECIDED,
-                id_of_position(*at)?,
-                fields_of([(WHAT, Value::Text(change.name().as_str().into()))])?,
-            ),
+            Self::Decided { at, change, retires } => {
+                let what = (WHAT, Value::Text(change.name().as_str().into()));
+                // A change that retires nothing keeps the row every release before wrote.
+                let fields = if *retires {
+                    fields_of([what, (RETIRES, Value::Bool(true))])?
+                } else {
+                    fields_of([what])?
+                };
+                (DECIDED, id_of_position(*at)?, fields)
+            }
             Self::IndexPlace { actor, epoch, txid } => (
                 index_word::PLACE,
                 actor.clone(),

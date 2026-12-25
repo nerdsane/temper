@@ -38,6 +38,7 @@ two_ways_in_and_both_are_shut         unsat   accepts  safety   one-actor      o
 either_clause_leaves_the_same_thing   unsat   accepts  safety   one-actor      only-the-kernel  proven
 adding_in_either_order_for_every_pair unsat   accepts  safety   one-actor      only-the-kernel  proven
 some_pair_alike_and_not               unsat   accepts  safety   one-actor      only-the-kernel  proven
+every_value_zero_or_switch_on         unsat   accepts  safety   one-actor      only-the-kernel  proven
 timer_rank_goes_down                  unsat   accepts  liveness one-actor      only-the-kernel  proven
 approval_waits_for_a_person           unsat   accepts  liveness one-actor      someone-acts     rejected:not-yet-proven
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced

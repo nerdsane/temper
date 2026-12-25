@@ -14,7 +14,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::HISTORY_WINDOW;
+use temper_ir::limits::{Amount, Caps, DEDUP_BUCKETS, HISTORY_WINDOW};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::integers::{add, subtract};
 
@@ -23,21 +23,16 @@ use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply,
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_list, put_text, write};
 
-/// How many buckets a record actor's dedup entries past its checkpoint are kept in, one row each: at 80,000 keys in the
-/// window, about 80 to a row, so a lookup reads one row of a few KiB and never the whole index (focus, Forum
-/// a Forum post). On 4 December a MemberActivityDay record's 82,933 entries made a 12.35 MB checkpoint that every
-/// move decoded, 674 ms each.
-pub const DEDUP_BUCKETS: u64 = 1024;
-
 /// The bucket this key's entry is kept in: the first eight bytes of the SHA-256 of its encoding, as a number, modulo
-/// [`DEDUP_BUCKETS`], so every build, platform and simulation puts it in the same one.
-pub fn bucket_of(key: &CommitKey) -> Result<u64, MachineError> {
+/// [`DEDUP_BUCKETS`] as the profile its node runs under has it, so every build, platform and simulation under one
+/// profile puts it in the same one.
+pub fn bucket_of(key: &CommitKey, caps: Caps) -> Result<u64, MachineError> {
     let mut fed = Vec::new();
     key.put(&mut fed)?;
     let digest = sha256(&fed).0;
     let first = digest.first_chunk::<8>().copied().unwrap_or_default();
     u64::from_be_bytes(first)
-        .checked_rem(DEDUP_BUCKETS)
+        .checked_rem(DEDUP_BUCKETS.under(caps).value().get())
         .ok_or_else(|| MachineError(String::from("no dedup buckets")))
 }
 

@@ -5,7 +5,7 @@
 //! app's control actor, committed under the follow-on's key, and the record goes on by its refused path.
 //!
 //! `5/standing.freeze` and `6/standing.freeze` are what a run of a seed left on the last build of log schema 5
-//! (7577e6f685) and on the last of log schema 6 (arni/main at 2c2e6de7bc), each made by a scratch generator over that
+//! (7577e6f685) and on the last of log schema 6 (main at 2c2e6de7bc), each made by a scratch generator over that
 //! build that never lands ("SCRATCH, never lands", scratch/standing-freeze-5 at be89cc6d31 and scratch/standing-freeze-6
 //! at 54cb586878): that build's own storm setup installs the suite's apps and the standing app (`standing.qnt`, beside
 //! this file, as each build was given it; any person may move its records and only a holder of the role `owner` may give
@@ -25,6 +25,9 @@
 //! the Clock was wound and the freeze made (`wound`, `frozen`), the run's places (`place`, which this reads nothing of)
 //! and what its setup made (`made`). Nothing here writes them. The schema-5 build kept a give's follow-on in its row and
 //! delivered none (its control actor took no grant copy), so its Giver's give was pending when it stopped as at schema 6.
+//! `6/standing.freeze`'s verdicts are stored at IR 20, as IR 20's release rewrote a node's stored verdicts from the IR 19
+//! that build wrote, by that release's own `temper-stores` (`restored_text`, at 43f872781), so that this build, which
+//! reads IR 21 and 20 (623560bf5), reads them; every other byte is the run's.
 //!
 //! Held: the schema-5 freeze, whole, under card t-v2-schema5-load-checkpoints-at-1. Its waiting call cannot be judged:
 //! a node that loads the schema-5 Caller checkpoints it at position 1 straight after the load, so its log as served
@@ -459,7 +462,7 @@ fn answered(answer: &ApiAnswer) -> bool {
     !front::unavailable(answer)
 }
 
-/// The window a node's door may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew,
+/// The window a node's authorizer may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew,
 /// let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

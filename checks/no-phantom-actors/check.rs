@@ -1,7 +1,7 @@
 //! `checks/49-no-phantom-actors` (S-CLUSTER-02, S-READ-04): a read of a record no one made leaves nothing behind, and an
 //! actor with no commit costs an index's passes one ask, not one every pass.
 //!
-//! The door: on a node that has yet to adopt its app's pointer, a read of an id no actor holds is answered at the door
+//! The ingress: on a node that has yet to adopt its app's pointer, a read of an id no actor holds is answered at the ingress
 //! under the pointer the app's control actor gives, and nothing hands it to the actor, whose take-up would store its first
 //! files (a production app, 10 December: each node life's first reads of missing ids left actors with files). A control
 //! actor that gives no pointer still leaves the read to the actor, as before, and so does a first move.
@@ -254,6 +254,10 @@ struct MemTxn {
 }
 
 impl Txn for MemTxn {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -459,7 +463,7 @@ fn post_app() -> App {
         rules: Vec::new(),
         timers: Vec::new(),
         imports: Vec::new(),
-        doors: Vec::new(),
+        integrations: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
         policy: Policy {

@@ -15,8 +15,12 @@
 # only limit how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it
 # but checker still needs to be fast" (decision 100). Version 4 moves proof's rows to 5 times, 800 ms to 4000, for a
 # rule its search can't finish that still goes to the prover: Sesh, shown a table, "all yes" (decision 109). B-04's
-# seconds are his to set from apps in use once the speed work lands.
-version 4
+# seconds are his to set from apps in use once the speed work lands. Version 5 keeps every row and scales proof's
+# per-app totals with an app's rules: an app gets a rule's budget for each of up to the explorer's share of 48 rules,
+# never less than the rows give, and a question that proves k rules at once gets k rules' budgets. Rita's yes
+# (a Forum post), to the per-app total B-04's Status left to Sesh. So the rows' six seconds hold for an app of up
+# to 4 rules; an app of n rules stands for n rules' shares of proof, at most 48 of them.
+version 5
 machine Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz, 16 CPUs, the workspace the build runs on
 measured 2026-11-08, cvc5 1.4.2, z3 4.15.4, this checker and explorer in a release build
 #    what      ms of the time    counted per ms  ms to start  a rule's share

@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
+use crate::told::ToldStep;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, GRANTS_ASK_AHEAD};
-use temper_ir::views::SpanId;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
@@ -119,8 +119,8 @@ impl GrantsHere {
     /// found none adopted or what was adopted no longer fresh ([`GRANTS_ASK_AHEAD`] since its ask), so an ask goes for
     /// it now, before its window ends, and the requests the node decides from then on are under what it answers: what it
     /// looks at ends. A node asked nothing asks nothing (S-WORK-04, decision 177); one asked keeps its window from running
-    /// out (S-POLICY-04), which before only the ask at the request handler did, so a request through another node's request handler, or whose
-    /// handler ran after the window ended, was refused before its key though nothing was written (r2-benchmark,
+    /// out (S-POLICY-04), which before only the ask at the ingress did, so a request through another node's ingress, or whose
+    /// handler ran after the window ended, was refused before its key though nothing was written (found on
     /// 21 November). At most one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes
     /// once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it wanted.
     fn wanted_now(&self, mono_ms: u64) -> bool {
@@ -221,9 +221,6 @@ pub struct FollowedGrants {
     /// has held it. Every clone of it shares it, so a commit one thread of a node's program
     /// hears reaches what another asks before a request.
     confirmed_here: Arc<AtomicBool>,
-    /// The request this following was last asked for at the door, by its span: a request asks its app's grants once,
-    /// before the first of its asks through the door, not before each (`first_for`).
-    asked_for: Mutex<Option<SpanId>>,
 }
 
 impl FollowedGrants {
@@ -234,7 +231,6 @@ impl FollowedGrants {
             held,
             next_ask_ms: AtomicU64::new(0),
             confirmed_here: Arc::new(AtomicBool::new(false)),
-            asked_for: Mutex::new(None),
         }
     }
 
@@ -255,24 +251,6 @@ impl FollowedGrants {
                 .is_ok()
     }
 
-    /// Whether the request with this span has not had this following asked before yet; from now on it has. A request
-    /// asks its app's grants once, before the first of its asks through the door, as the node asked before each request
-    /// until task t-v2-node-arniops-list-stall: a move asks its app's control actor for the pointer and then its record,
-    /// and an authorize asks each actor it names, and the node that holds the control actor asks it whatever the time
-    /// (review a Forum post). An ask with no request behind it is always a first. Two requests at once may each
-    /// take the other's place here, which asks once more, never once less.
-    fn first_for(&self, request: Option<SpanId>) -> bool {
-        let Some(request) = request else {
-            return true;
-        };
-        let mut last = self.asked_for.lock().unwrap_or_else(PoisonError::into_inner);
-        if *last == Some(request) {
-            return false;
-        }
-        *last = Some(request);
-        true
-    }
-
     /// What to ask that control actor, whatever the time, for a program that has heard its log has moved: the kernel's one
     /// way to ask ([`AdoptedGrants::ask`]).
     pub fn ask(&self) -> Option<Vec<u8>> {
@@ -281,7 +259,7 @@ impl FollowedGrants {
 
     /// This life of the node has heard the control actor's log confirm a commit, which only its holder hears. From now
     /// on [`FollowedGrants::before_a_request`] asks it before each request to its app, at that request's first ask through
-    /// the door.
+    /// the ingress.
     pub fn confirmed_here(&self) {
         self.confirmed_here.store(true, Ordering::Release);
     }
@@ -316,7 +294,6 @@ impl Clone for FollowedGrants {
             held: self.held.clone(),
             next_ask_ms: AtomicU64::new(0),
             confirmed_here: Arc::clone(&self.confirmed_here),
-            asked_for: Mutex::new(None),
         }
     }
 }
@@ -521,21 +498,25 @@ impl NodeGrants {
     /// What to ask before asking this actor anything for a caller, at this time on the node's clock: its own app's
     /// control actor, if anything, and never another app's, so one app's slow or unreachable control actor holds up no
     /// other app's request (S-POLICY-04: a node "asks that control actor again before deciding one", one of that app's;
-    /// S-TENANT-05; task t-v2-node-arniops-list-stall, where the production node's node asked every app it was started with before every
-    /// request, and each request to every app waited out Arni Ops' 65 s). Its app is asked at most once for a request,
-    /// at the first of its asks, `request` being that request's span (`FollowedGrants::first_for`; none, for an ask
-    /// with no request behind it). An app this life was started with is asked whatever the time once this life has
+    /// S-TENANT-05; a node once asked every app it was started with before every request, and each request to every
+    /// app waited out an app of ~28k actors' 65 s list). Its app is asked at most once for a request,
+    /// at the first of its asks, `request` being that request's step, which keeps what it has asked
+    /// ([`ToldStep::first_grants_ask`]; none, for an ask with no request behind it, which is always a first): a move asks
+    /// its app's control actor for the pointer and then its record, and an authorize asks each actor it names, and the
+    /// node that holds the control actor asks it whatever the time. An app this life was
+    /// started with is asked whatever the time once this life has
     /// confirmed a commit of its control actor, and otherwise once its time to ask again has come ([`FollowedGrants::before_a_request`]). An app this life found as it ran is asked if this life has
     /// heard nothing of it yet, or its time to ask again has come. An actor of such an app, but its control actor, gives
     /// the app its place here on the first ask of it in a life, so this node asks that control actor and the request
     /// waits for its answer (S-POLICY-04, S-CLUSTER-03). That fills this node's place alone: a machine of the app that
     /// another node holds decides under that node's.
     #[must_use]
-    pub fn before_asking(&self, actor: &RunningScope, now_ms: u64, request: Option<SpanId>) -> Option<GrantsAsk> {
+    pub fn before_asking(&self, actor: &RunningScope, now_ms: u64, request: Option<&ToldStep>) -> Option<GrantsAsk> {
         let app = app_of(actor)?;
         let prefix = app.app_key_prefix();
+        let first = || request.is_none_or(|step| step.first_grants_ask(&prefix));
         if let Some((app, followed)) = self.started.iter().find(|(one, _)| one.app_key_prefix() == prefix) {
-            if !followed.first_for(request) {
+            if !first() {
                 return None;
             }
             let (_, body) = asks_before_a_request([followed], std::iter::empty(), now_ms)
@@ -549,7 +530,7 @@ impl NodeGrants {
         let unheard = self.place(&app).adopted().is_none();
         let found = locked(&self.found);
         let one = &found.get(&app)?.followed;
-        if !one.first_for(request) {
+        if !first() {
             return None;
         }
         let (due, unheard): (Vec<&FollowedGrants>, Vec<&FollowedGrants>) = if unheard {

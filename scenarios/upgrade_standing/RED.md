@@ -1,6 +1,6 @@
 # Red before green: follow-ons of old rows give no role once upgraded
 
-What `temper-v2 dst follow_ons_of_old_rows_give_no_role --seed 0 --seeds 3` printed at c51c6a5495 (arni/main at
+What `temper-v2 dst follow_ons_of_old_rows_give_no_role --seed 0 --seeds 3` printed at c51c6a5495 (main at
 4eb5da746c, this scenario and the timers audit's preload fix, no F1), on the warm pool, 1 December 2026, job
 v2-roles-from-records-20261201T135735Z-37208 (task t-v2-b6-roles-from-records, focus's ruling a Forum post).
 The schema-6 freeze only: the schema-5 freeze is held whole under t-v2-schema5-load-checkpoints-at-1, as the
@@ -16,7 +16,7 @@ scenario=follow_ons_of_old_rows_give_no_role seed=2 commit=c51c6a549556005bf3675
 
 The red above no longer counts: the scenario's file changed after it (the judge now reads the record's and the control
 actor's logs as temperd's replay rebuilds them from the bucket, and fails a log that does not hold every position from
-0). What `temper-v2 dst follow_ons_of_old_rows_give_no_role --seed 0 --seeds 3` printed at f22acc42ee (arni/main at
+0). What `temper-v2 dst follow_ons_of_old_rows_give_no_role --seed 0 --seeds 3` printed at f22acc42ee (main at
 4eb5da746c, this scenario and the timers audit's preload fix, no F1), on the warm pool, 1 December 2026, job
 v2-roles-from-records-20261201T194320Z-96732. The schema-6 freeze only, as above. Seeds 0 to 2 all failed on the
 scenario's own assertion, at transitions 7206, 11821 and 12254: the Giver, the Caller and the Clock each read

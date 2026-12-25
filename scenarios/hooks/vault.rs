@@ -1,4 +1,4 @@
-//! An app's API description names the vault handle each of its key doors reads, and the door it reads it for, so a
+//! An app's API description names the vault handle each of its secrets reads, and the integration it reads it for, so a
 //! caller of the app's tenant that holds no grant in it learns which keys the app takes, by name, and nothing of them
 //! (S-READ-03: the description is generated from the admitted IR). Control and the site read it so as non-approvers:
 //! key sharing finds the handles a key may go to there, and a switch to v2 lists the handles to carry from it.
@@ -9,15 +9,15 @@
 //! waits app, whose four inbound routes each verify with a key of their own; the shared app, the waits app the setup
 //! installs beside them with a fifth route, `nudged`, declared after `poked`, verifying with `poked`'s key and served
 //! at a path unlike its name, with a capital, an empty segment and a trailing slash, `/Nudge//by-hand/`, and a key no
-//! door reads, `spare_key`; and the mixed app, the keyed app the setup installs beside them with a route, `bell`,
+//! integration reads, `spare_key`; and the mixed app, the keyed app the setup installs beside them with a route, `bell`,
 //! declared before `api` and served at `/ring`, that verifies with the key `api` is handed, so one handle is read by a
-//! route and a destination. Each description must hold a top-level `x-temper-vault`: one entry per key handle and door
+//! route and a destination. Each description must hold a top-level `x-temper-vault`: one entry per key handle and integration
 //! that reads it, `{"handle", "route", "path"}` for an inbound route's verifier key, with the route's name and its
 //! declared path exactly as the app declares it, never one made from its name nor one normalised, `{"handle",
-//! "destination"}` for an outgoing destination's, each door that reads a handle its own entry whatever kind the others
-//! are, and a handle no door reads as `{"handle"}` alone, with no other field (never a value, nor whether one is set),
-//! sorted by handle and then by the door's name, whatever order the app declares its doors in (focus-temper-v2, Forum
-//! a Forum post, and its ruling of adapter's design, a Forum post: control carries a V1 hook's secret only
+//! "destination"}` for an outgoing destination's, each integration that reads a handle its own entry whatever kind the others
+//! are, and a handle no integration reads as `{"handle"}` alone, with no other field (never a value, nor whether one is set),
+//! sorted by handle and then by the integration's name, whatever order the app declares its integrations in (focus-temper-v2, a
+//! Forum post, and its ruling of adapter's design, a Forum post: control carries a V1 hook's secret only
 //! to a route's handle, matched by the route's path, and refuses one a destination also reads, so a route must never
 //! read as a destination, its path must be the one it is served at, and no destination that shares its handle may go
 //! unlisted; and the Opus review of cff1e27072, a Forum post, points 1 and 2).
@@ -43,21 +43,21 @@ use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 
-/// The extension of an app's `openapi.json` that names its key doors.
+/// The extension of an app's `openapi.json` that names its secrets.
 const FIELD: &str = "x-temper-vault";
 /// How many times each description is read under the faults.
 const TRIES: usize = 3;
-/// The keyed app's key doors, as keyed.qnt declares them: its destination `api` hands `api_key` to `bearer`.
+/// The keyed app's secrets, as keyed.qnt declares them: its destination `api` hands `api_key` to `bearer`.
 const KEYED: &[(&str, Reader<&str>)] = &[("api_key", Reader::Destination("api"))];
-/// The waits app's key doors, as waits.qnt declares them: each inbound route verifies with its own key.
+/// The waits app's secrets, as waits.qnt declares them: each inbound route verifies with its own key.
 const WAITS: &[(&str, Reader<&str>)] = &[
     ("signing_key", Reader::Route("opened", "/opened")),
     ("stamping_key", Reader::Route("stamped", "/stamped")),
     ("token_key", Reader::Route("poked", "/poked")),
     ("unwritten_key", Reader::Route("unkeyed", "/unkeyed")),
 ];
-/// The shared app's key doors: the waits app's, with `token_key` read by `nudged` too, which sorts before `poked`
-/// though it is declared after it, and `spare_key`, which no door reads.
+/// The shared app's secrets: the waits app's, with `token_key` read by `nudged` too, which sorts before `poked`
+/// though it is declared after it, and `spare_key`, which no integration reads.
 const SHARED: &[(&str, Reader<&str>)] = &[
     ("signing_key", Reader::Route("opened", "/opened")),
     ("spare_key", Reader::Unread),
@@ -67,7 +67,7 @@ const SHARED: &[(&str, Reader<&str>)] = &[
     ("unwritten_key", Reader::Route("unkeyed", "/unkeyed")),
 ];
 
-/// The mixed app's key doors: the keyed app's, with `api_key` read by the route `bell` too, which sorts after `api`
+/// The mixed app's secrets: the keyed app's, with `api_key` read by the route `bell` too, which sorts after `api`
 /// though it is declared before it.
 const MIXED: &[(&str, Reader<&str>)] = &[
     ("api_key", Reader::Destination("api")),
@@ -81,7 +81,7 @@ enum Reader<S> {
     Route(S, S),
     /// An outgoing destination whose signing module is handed it.
     Destination(S),
-    /// No door: the handle is named alone.
+    /// No integration: the handle is named alone.
     Unread,
 }
 
@@ -151,11 +151,11 @@ fn mixed() -> Result<Loaded, String> {
     })
 }
 
-/// One app whose description is read: what it is, its id as the API named it, and the key doors it must name.
+/// One app whose description is read: what it is, its id as the API named it, and the secrets it must name.
 struct Described {
     what: &'static str,
     app: String,
-    doors: &'static [(&'static str, Reader<&'static str>)],
+    integrations: &'static [(&'static str, Reader<&'static str>)],
 }
 
 /// The first tenant's app at this place, as the API named it.
@@ -187,22 +187,22 @@ fn read_all(run: &mut Run, seed: u64) -> Result<(), Failure> {
         Described {
             what: "the keyed app",
             app: keyed,
-            doors: KEYED,
+            integrations: KEYED,
         },
         Described {
             what: "the waits app",
             app: waits,
-            doors: WAITS,
+            integrations: WAITS,
         },
         Described {
             what: "the shared app",
             app: shared,
-            doors: SHARED,
+            integrations: SHARED,
         },
         Described {
             what: "the mixed app",
             app: mixed,
-            doors: MIXED,
+            integrations: MIXED,
         },
     ];
     for one in &described {
@@ -252,9 +252,9 @@ fn read(run: &mut Run, made: &Made, app: &str) -> Result<Option<ApiAnswer>, Fail
     run.at_a_front(To::Any, None, request)
 }
 
-/// The description answered 200, and its `x-temper-vault` is exactly the app's key doors, sorted by handle and then
-/// by the door's name, each entry its handle and the route's name and path, or the destination's name, or its handle
-/// alone where no door reads it, and nothing more.
+/// The description answered 200, and its `x-temper-vault` is exactly the app's secrets, sorted by handle and then
+/// by the integration's name, each entry its handle and the route's name and path, or the destination's name, or its handle
+/// alone where no integration reads it, and nothing more.
 fn judged(run: &Run, one: &Described, answer: &ApiAnswer, when: &str) -> Result<(), Failure> {
     let body = String::from_utf8_lossy(&answer.body).into_owned();
     let wrong = |why: String| {
@@ -307,13 +307,13 @@ fn judged(run: &Run, one: &Described, answer: &ApiAnswer, when: &str) -> Result<
         };
         if parts.len() != named {
             return Err(wrong(format!(
-                "holds an entry of {FIELD} for {handle} with more than its handle and the door that reads it"
+                "holds an entry of {FIELD} for {handle} with more than its handle and the integration that reads it"
             )));
         }
         seen.push((handle, reader));
     }
     let want: Vec<(String, Reader<String>)> = one
-        .doors
+        .integrations
         .iter()
         .map(|(handle, reader)| ((*handle).to_owned(), reader.owned()))
         .collect();

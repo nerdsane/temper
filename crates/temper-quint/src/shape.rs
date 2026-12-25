@@ -8,7 +8,6 @@ use temper_quint_parser::{
 
 use crate::closed::{WRAPPER_ONLY, is_closed};
 use crate::forms::{moves_of, record_of, value_of};
-use crate::generate::Marked;
 use crate::program::{At, Found, Indexed, Program, is_bound, parameter_names, walk};
 use crate::refusal::{Reason, Refusal};
 
@@ -16,25 +15,12 @@ const OPAQUE_TYPES: [&str; 6] = ["Id", "ForeignId", "User", "Principal", "Cause"
 const LIBRARY_PATH: &str = "./temper";
 const LIBRARY_MODULE: &str = "temper";
 
-pub fn in_marked_part(declaration: &Declaration<'_>, marked: Option<Marked>) -> bool {
-    marked.is_some_and(|marked| marked.start <= declaration.span.start && declaration.span.end <= marked.end)
-}
-
-pub fn check_module(program: &Program<'_>, index: usize, marked: Option<Marked>) -> Result<(), Refusal> {
+pub fn check_module(program: &Program<'_>, index: usize) -> Result<(), Refusal> {
     let Some(module) = program.module(index) else {
         return Ok(());
     };
     let mut imports_library = false;
     for declaration in &module.module.declarations {
-        if in_marked_part(declaration, marked) {
-            continue;
-        }
-        if let Some(marked) = marked
-            && declaration.span.start < marked.end
-            && marked.start < declaration.span.end
-        {
-            return Err(Refusal::plain(module.text, declaration.span, Reason::MarkerMisplaced));
-        }
         imports_library |= check_declaration(program, index, module, declaration)?;
     }
     if !imports_library {
@@ -273,13 +259,14 @@ fn check_name(
     let named = name.last().text;
     let refuse = |reason: Reason| Err(Refusal::at(text, span, reason, named));
     match program.find_value(index, name) {
-        Some(Found::Variable { .. }) => {
+        Some(Found::Variable { .. } | Found::Table { .. }) => {
             if reads_tables && named.ends_with("_rows") {
                 Ok(())
             } else {
                 refuse(Reason::ReadsATable)
             }
         }
+        Some(Found::MoveConstructor { .. }) => Ok(()),
         Some(Found::Constant { .. }) => refuse(Reason::Constant),
         Some(Found::Constructor {
             module: behind,

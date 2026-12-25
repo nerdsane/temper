@@ -24,15 +24,17 @@ def blankValue : (t : ValueType) → t.Value
   | .text => ""
   | .status => ""
   | .recordId => 0
+  | .set _ => []
+  | .map _ _ => []
 
 /-- A row of empty values. A first move starts from its action's `initial` row, not from this. -/
 def blankRow : Row := fun field => blankValue field.type
 
 /-- What an expression evaluates to, given a row for each slot it may read. -/
-def Expr.eval {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slot t → t.Value
+def Expr.eval {Slot : Type} [bctx : BoundCtx] (view : Slot → Row) : {t : ValueType} → Expr Slot t → t.Value
   | _, .literal value => value
   | _, .read slot field => view slot field
-  | _, .equal a b => decide (a.eval view = b.eval view)
+  | _, .equal a b => ValueType.equiv _ (a.eval view) (b.eval view)
   | _, .lessThan a b => decide ((a.eval view : Int) < b.eval view)
   | _, .atMost a b => decide ((a.eval view : Int) ≤ b.eval view)
   | _, .plus a b => (a.eval view : Int) + b.eval view
@@ -43,12 +45,34 @@ def Expr.eval {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slo
   | _, .not a => !(a.eval view : Bool)
   | _, .ifThenElse condition a b =>
     if (condition.eval view : Bool) then a.eval view else b.eval view
+  | _, .times a b => (a.eval view : Int) * b.eval view
+  | _, .bound name k => KeyType.toValue (bctx.env name k)
+  | _, .emptySet _ => []
+  | _, .setContains (k := k) s x =>
+    letI := keyHasDecidableEq k
+    (s.eval view).contains (KeyType.ofValue (x.eval view))
+  | _, .setInsert s x => KeyType.ofValue (x.eval view) :: s.eval view
+  | _, .setRemove (k := k) s x =>
+    let target : k.Value := KeyType.ofValue (x.eval view)
+    (s.eval view).filter fun (e : k.Value) => !@decide (e = target) (keyHasDecidableEq k e target)
+  | _, .setFilter (k := k) s name pred =>
+    (s.eval view).filter fun x => @Expr.eval _ ⟨bctx.env.set name k x⟩ view _ pred
+  | _, .emptyMap _ _ => []
+  | _, .mapGet (k := k) (v := v) m x =>
+    letI := keyHasDecidableEq k
+    KeyType.toValue (((m.eval view).lookup (KeyType.ofValue (x.eval view))).getD (blankKeyValue v))
+  | _, .mapPut m x val =>
+    (KeyType.ofValue (x.eval view), KeyType.ofValue (val.eval view)) :: m.eval view
+  | _, .forAll (k := k) s name body =>
+    (s.eval view).all fun x => @Expr.eval _ ⟨bctx.env.set name k x⟩ view _ body
+  | _, .exists_ (k := k) s name body =>
+    (s.eval view).any fun x => @Expr.eval _ ⟨bctx.env.set name k x⟩ view _ body
 
 /-- Does evaluating this expression stop? It does on a count of milliseconds below zero, as
 `StepError::NegativeMilliseconds` does, and the move is then refused (`Refusal::CouldNotRun` for a guard and
 `Refusal::EffectCannotApply` for the rest). Only what Rust runs can stop: `and` and `or` skip what their
 first side settles, and `if` runs only the branch it picks. -/
-def Expr.stops {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Slot t → Bool
+def Expr.stops {Slot : Type} [bctx : BoundCtx] (view : Slot → Row) : {t : ValueType} → Expr Slot t → Bool
   | _, .literal _ => false
   | _, .read _ _ => false
   | _, .equal a b => a.stops view || b.stops view
@@ -64,6 +88,21 @@ def Expr.stops {Slot : Type} (view : Slot → Row) : {t : ValueType} → Expr Sl
   | _, .ifThenElse condition a b =>
     condition.stops view ||
       if (condition.eval view : Bool) then a.stops view else b.stops view
+  | _, .times a b => a.stops view || b.stops view
+  | _, .bound _ _ => false
+  | _, .emptySet _ => false
+  | _, .setContains s x => s.stops view || x.stops view
+  | _, .setInsert s x => s.stops view || x.stops view
+  | _, .setRemove s x => s.stops view || x.stops view
+  | _, .setFilter (k := k) s name pred =>
+    s.stops view || (s.eval view).any fun x => @Expr.stops _ ⟨bctx.env.set name k x⟩ view _ pred
+  | _, .emptyMap _ _ => false
+  | _, .mapGet m x => m.stops view || x.stops view
+  | _, .mapPut m x val => m.stops view || x.stops view || val.stops view
+  | _, .forAll (k := k) s name body =>
+    s.stops view || (s.eval view).any fun x => @Expr.stops _ ⟨bctx.env.set name k x⟩ view _ body
+  | _, .exists_ (k := k) s name body =>
+    s.stops view || (s.eval view).any fun x => @Expr.stops _ ⟨bctx.env.set name k x⟩ view _ body
 
 /-- What a guard or an effect sees. -/
 def moveView (record input context : Row) : MoveSlot → Row

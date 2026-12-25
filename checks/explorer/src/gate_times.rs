@@ -18,7 +18,7 @@ use temper_admission::tool_lock::compare_at;
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::explorer::Budget;
 use temper_check::explorer::report::Ending;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::Asking;
 use temper_ir::kinds::App;
@@ -66,11 +66,6 @@ fn files_of(path: &str) -> Result<Vec<BundleFile>, String> {
             continue;
         }
         let text = fs::read_to_string(&name).map_err(|e| format!("{}: {e}", name.display()))?;
-        let text = if is_spec {
-            generate_marked_part(&text).unwrap_or(text)
-        } else {
-            text
-        };
         files.push(BundleFile {
             path: name.display().to_string(),
             text,

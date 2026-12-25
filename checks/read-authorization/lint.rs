@@ -35,7 +35,7 @@ const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 /// temper-simulate runs in a process of its own (`temper-sim-app simulate`, C-15) and folds the actors' snapshots, which
 /// carry record data outside the minted authorizer as R1 of S-READ-01 allows; what it answers is what `read::mint` makes.
 /// `off_every_node` holds each of these to it: no crate the node's binary links may depend on one.
-const NOT_ON_A_NODE: [&str; 2] = ["temper-admission", "temper-simulate"];
+const NOT_ON_A_NODE: [&str; 4] = ["temper-admission", "temper-simulate", "temper-solvers", "temper-lean"];
 /// The crate whose binary is a node, from which every crate a node links is reached.
 const THE_NODE: &str = "temper-serve";
 /// The core crates, which hold what the machine is made of and serve nothing themselves.

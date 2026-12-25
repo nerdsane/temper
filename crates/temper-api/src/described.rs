@@ -35,7 +35,7 @@ pub const ASKED_MS_HEADER: &str = "x-temper-budget-ms";
 pub const TRACEPARENT_HEADER: &str = "traceparent";
 pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
 pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
-/// The extension of an app's description that names each key door's vault handle and the door that reads it.
+/// The extension of an app's description that names each secret's vault handle and the integration that reads it.
 pub const VAULT_EXTENSION: &str = "x-temper-vault";
 
 const OPENAPI_VERSION: &str = "3.0.3";
@@ -494,9 +494,15 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
             Some(octets()),
             content(JSON_TYPE, receipt.clone()),
         );
+        let grant = operation_of(
+            &format!("{set}_value_post"),
+            vec![id_parameter()],
+            Some(content(JSON_TYPE, object(vec![("type", text("object"))]))),
+            content(JSON_TYPE, object(vec![("type", text("object"))])),
+        );
         paths.push((
             format!("/tdata/{set}('{{id}}')/$value"),
-            object(vec![("get", read), ("put", upload)]),
+            object(vec![("get", read), ("put", upload), ("post", grant)]),
         ));
     }
     for action in requestable(app).filter(|action| action.record == record.name) {
@@ -627,8 +633,8 @@ pub fn kernel_openapi() -> Json {
             parameters.push(parameter(option, "query", false, string_schema()));
         }
         for header in route.headers {
-            // A pinned ref is text (`kind locator path id`, decision 190), not a number.
-            let schema = if *header == SOURCE_HEADER {
+            // A pinned ref (`kind locator path id`, decision 190) and a vault user scope id are text, not numbers.
+            let schema = if *header == SOURCE_HEADER || *header == VAULT_USER_HEADER {
                 string_schema()
             } else {
                 integer_schema()
@@ -661,6 +667,7 @@ fn method_word(method: &str) -> &'static str {
     match method {
         "get" => "get",
         "put" => "put",
+        "delete" => "delete",
         _ => "post",
     }
 }

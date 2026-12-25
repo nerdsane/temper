@@ -97,9 +97,7 @@ impl TakeUp {
         };
         match input {
             Input::Receive(message) => self.heard_of(&message.actor, execution),
-            Input::Load { actor } | Input::LoadToRead { actor } | Input::Wake { actor, .. } => {
-                self.heard_of(actor, execution)
-            }
+            Input::Load { actor } | Input::Wake { actor, .. } => self.heard_of(actor, execution),
             Input::Done(Done::Returned { work, .. }) => {
                 let Some(actor) = execution.work_owner(*work) else {
                     return;

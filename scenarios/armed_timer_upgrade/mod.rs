@@ -3,13 +3,16 @@
 //! due, started again under this build from what its bucket held, fires that timer once it is due, and once only.
 //!
 //! `6/clock.freeze` is the armed-timer case of the upgrade proof's schema-6 freeze (task t-v2-b6-roles-from-records:
-//! `upgrade_standing/6/standing.freeze`, left by a run of seed 1 on arni/main at 2c2e6de7bc, the last build of log
+//! `upgrade_standing/6/standing.freeze`, left by a run of seed 1 on main at 2c2e6de7bc, the last build of log
 //! schema 6, by the scratch generator scratch/standing-freeze-6 at 54cb586878, which never lands), with that freeze's
 //! two other cases taken out: their records' objects (each one's log, owner record and wake entries) and their case
 //! lines. What is left is every other object the bucket held, among them a Clock of the standing app
 //! (`../upgrade_standing/standing.qnt`, which the suite's policy judge knows by its table `STANDING`) wound by the
 //! tenant's owner, whose status timer `due`, ten minutes after the wind, is armed and stored as a wake entry; the
-//! files that build's admission journaled; and what its setup made. Nothing here writes them.
+//! files that build's admission journaled; and what its setup made. Nothing here writes them. The verdicts among those
+//! files are stored at IR 20, as IR 20's release rewrote a node's stored verdicts from the IR 19 that build wrote, by
+//! that release's own `temper-stores` (`restored_text`, at 43f872781), so that this build, which reads IR 21 and 20
+//! (623560bf5), reads them; every other byte is the run's.
 //!
 //! The run of any seed starts on that cluster (`Run::start_upgraded`, which preloads the bucket before any node
 //! boots), under this build, with the seed's faults on once its nodes boot. Time passes on every node until the timer
@@ -117,8 +120,8 @@ fn fired(run: &mut Run, app: &str, clock: &str, wound: u64) -> Result<(), Failur
 /// It guards against a pass that tested nothing, and it is judged here, after the reads: it does not stand for "the
 /// timer was restored by its wake", since the owner's reads load the Clock themselves. On seed 0 the Clock's first
 /// file landed during the reads, its wake's load cut by the faults, and on seeds 1 and 2 its wake put it before them;
-/// at the end the audit had 63, 30 and 21 changes, the Clock held each time (DST job
-/// v2-roles-from-records-20261201T232957Z-27257, arni/main 2874785a27).
+/// at the end the audit had 63, 30 and 21 changes, the Clock held each time (at
+/// main 2874785a27).
 fn the_audit_judged_it(run: &Run, place: Place, clock: &str) -> Result<(), Failure> {
     let (actor, world) = (place.record("Clock", clock), run.sim.world());
     let (changes, image) = (world.restorable_changes(), world.restorable_timers(&actor));
@@ -325,7 +328,7 @@ fn ended(answer: &ApiAnswer) -> bool {
     phase(answer, "Turned") || phase(answer, "Holding")
 }
 
-/// The window a node's door may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew,
+/// The window a node's authorizer may decide under the grants it last heard: `GRANTS_ASK_AGAIN` and twice the widest skew,
 /// let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

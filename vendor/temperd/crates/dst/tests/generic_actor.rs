@@ -239,6 +239,7 @@ fn a_kept_value_comes_back_when_the_message_ends() {
         wait_ms: None,
         has_caller: true,
         retry_ms: None,
+        live: false,
     })
     .unwrap();
     settle(&mut c, &[1, 2]);
@@ -290,6 +291,7 @@ fn another_actor_types_message_crosses_the_network_and_its_reply_comes_back() {
             wait_ms: None,
             has_caller: true,
             retry_ms: None,
+            live: false,
         })
         .unwrap();
         settle(c, &[1, 2]);

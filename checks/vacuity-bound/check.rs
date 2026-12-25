@@ -7,15 +7,19 @@
 //!    downstream unreached actions as dead.
 //! 3. The verdict's typed lists of the actions not shown and skipped read back from a journaled record as its search
 //!    lines name them, and a line that opens as theirs but does not read is refused.
-//! 4. For a set its first search did not finish, narrowed rounds show enabled an action that search skipped, and never
-//!    refuse one: an action no state enables stays not shown, and a dead action is refused by the first search alone.
+//! 4. For a set its first search did not finish, runs a solver plans, each replayed through the step, show enabled an
+//!    action that search skipped, and never refuse one: an action no state enables stays not shown, and a dead action
+//!    is refused by the first search alone, with or without solvers. With none, an action past the budget stays not
+//!    shown and is never called dead.
 use std::fs;
 use std::process::ExitCode;
 
 use temper_admission::explore_app::AppOnTheStep;
-use temper_admission::vacuity::vacuity_of;
+use temper_admission::solvers::Tools;
+use temper_admission::tool_lock::compare_at;
+use temper_admission::vacuity::{vacuity_of, vacuity_with};
 use temper_check::explorer::bounds::instance_for;
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_ir::errors::SeedStepError;
@@ -35,8 +39,7 @@ fn name(text: &str) -> Name {
 }
 
 fn load_qnt(path: &str) -> Result<App, String> {
-    let raw = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
-    let whole = generate_marked_part(&raw).map_err(|err| format!("{path}: generate_marked_part: {err:?}"))?;
+    let whole = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
     let files = [BundleFile {
         path: "spec.qnt".to_string(),
         text: whole,
@@ -49,7 +52,34 @@ fn load_qnt(path: &str) -> Result<App, String> {
         .map_err(|err| format!("{path}: load: {err:?}"))
 }
 
+/// The solvers in this directory, each compared with the lock's row for it, as admission runs them.
+fn tools_at(solvers: &str) -> Result<Tools, String> {
+    let tools = Tools {
+        cvc5: format!("{solvers}/cvc5"),
+        z3: format!("{solvers}/z3"),
+        ethos: String::new(),
+        logos: String::new(),
+        calculus: String::new(),
+        scratch: String::new(),
+    };
+    for (tool, path) in [("cvc5", &tools.cvc5), ("z3", &tools.z3)] {
+        compare_at(tool, path).map_err(|refusal| format!("{path}: {refusal}"))?;
+    }
+    Ok(tools)
+}
+
 fn main() -> ExitCode {
+    let tools = match std::env::args().nth(1).map(|solvers| tools_at(&solvers)) {
+        Some(Ok(tools)) => tools,
+        Some(Err(err)) => {
+            eprintln!("vacuity-bound: {err}");
+            return ExitCode::from(2);
+        }
+        None => {
+            eprintln!("vacuity-bound: usage: check <the solvers' directory>");
+            return ExitCode::from(2);
+        }
+    };
     let mut broken = false;
     let mut check = |what: &str, holds: bool, detail: String| {
         if holds {
@@ -259,17 +289,38 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match vacuity_of(&group_app) {
+    match vacuity_with(&group_app, Some(&tools)) {
         Ok(lines) => {
             let joined = lines.join("\n");
-            // Pass 1 stops on bulk's 32,768 assignments; a round on inputs narrowed to the budget shows it enabled.
+            // The search stops on bulk's 32,768 assignments; a run a solver plans, replayed through the step, shows it
+            // enabled.
             let all_shown = lines
                 .iter()
                 .any(|line| line.contains("and each of 3 actions is enabled"));
-            let narrowed = lines.iter().any(|line| line.contains("narrowed round 1"));
+            let planned = lines.iter().any(|line| {
+                line.starts_with("vacuity: shown enabled by runs a solver planned, each replayed through the step")
+                    && line.contains("bulk (")
+            });
             check(
-                "group-past-budget shows open, close and bulk enabled, bulk on inputs narrowed to the budget",
-                all_shown && narrowed,
+                "group-past-budget shows open, close and bulk enabled, bulk by a run a solver planned",
+                all_shown && planned,
+                joined,
+            );
+        }
+        Err(err) => check("group-past-budget vacuity_with succeeds", false, format!("{err:?}")),
+    }
+    // With no solver, bulk stays not shown, with its assignments, and open and close are shown by the search.
+    match vacuity_of(&group_app) {
+        Ok(lines) => {
+            let joined = lines.join("\n");
+            let not_shown: Vec<&String> = lines
+                .iter()
+                .filter(|line| line.starts_with("vacuity: vacuity not shown for "))
+                .collect();
+            check(
+                "group-past-budget with no solver keeps bulk alone not shown, never dead",
+                matches!(not_shown.as_slice(), [line] if line.starts_with("vacuity: vacuity not shown for bulk: ")
+                    && line.contains("32768 assignments")),
                 joined,
             );
         }
@@ -288,21 +339,32 @@ fn main() -> ExitCode {
     match vacuity_of(&read_inputs_app) {
         Ok(lines) => {
             let joined = lines.join("\n");
-            // fit is shown on inputs narrowed to the budget; the moves after it, past what that search finishes, stay
-            // not shown, each with its line, and none is called dead.
-            let fit_shown = !lines.iter().any(|line| line.contains("vacuity not shown for fit:"));
-            let after_not_shown = ["switch_on", "dim", "switch_off"].iter().all(|action| {
+            // With no solver, fit, past the budget, and the moves after it stay not shown, each with its line, and none
+            // is called dead.
+            let all_not_shown = ["fit", "switch_on", "dim", "switch_off"].iter().all(|action| {
                 lines
                     .iter()
                     .any(|line| line.starts_with(&format!("vacuity: vacuity not shown for {action}: ")))
             });
             check(
                 "read-inputs still admits without falsely refusing downstream actions as dead",
-                fit_shown && after_not_shown,
+                all_not_shown,
                 joined,
             );
         }
         Err(err) => check("read-inputs vacuity_of succeeds", false, format!("{err:?}")),
+    }
+    // With solvers, a run each planned shows fit and every move after it enabled.
+    match vacuity_with(&read_inputs_app, Some(&tools)) {
+        Ok(lines) => {
+            let joined = lines.join("\n");
+            check(
+                "read-inputs with solvers shows fit and every move after it enabled",
+                lines.iter().any(|line| line.contains("and each of 4 actions is enabled")),
+                joined,
+            );
+        }
+        Err(err) => check("read-inputs vacuity_with succeeds", false, format!("{err:?}")),
     }
 
     // 3. The verdict's two vacuity lists, by kind: what vacuity_of writes reads back from a journaled record's text as
@@ -342,11 +404,11 @@ fn main() -> ExitCode {
         ("read-inputs", &read_inputs_app, None),
     ];
     for (fixture, app, expected) in fixtures {
-        let lines = match vacuity_of(app) {
+        let lines = match vacuity_with(app, Some(&tools)) {
             Ok(lines) => lines,
             Err(err) => {
                 check(
-                    &format!("{fixture} vacuity_of succeeds for its lists"),
+                    &format!("{fixture} vacuity_with succeeds for its lists"),
                     false,
                     format!("{err:?}"),
                 );
@@ -433,9 +495,9 @@ fn main() -> ExitCode {
         );
     }
 
-    // 4. Narrowed rounds (item 1 of t-v2-admission-search-drops-over-budget): for a set pass 1 did not finish, a round
-    // that tries of each input what its own guard compares it with shows enabled an action pass 1 skipped, while an
-    // action no state enables stays not shown and admitted, never refused; a set pass 1 finished refuses as it did.
+    // 4. Planned runs (item 1 of t-v2-admission-search-drops-over-budget): for a set the search did not finish, a run a
+    // solver plans, replayed through the step, shows enabled an action the search skipped, while an action no state
+    // enables stays not shown and admitted, never refused; a set the search finished refuses as it did.
     let tray_app = match load_qnt("checks/vacuity-bound/sum-past-budget.qnt") {
         Ok(app) => app,
         Err(err) => {
@@ -443,7 +505,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match vacuity_of(&tray_app) {
+    match vacuity_with(&tray_app, Some(&tools)) {
         Ok(lines) => {
             let record = journaled(lines.clone());
             let lists = record.as_ref().map(|record| (record.not_shown(), record.skipped()));
@@ -466,17 +528,21 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let refused = vacuity_of(&lamp_app);
-    let dim_refused = matches!(
-        &refused,
-        Err(SeedStepError::NeverEnabled { action: Some(action), search, .. })
-            if action.as_str() == "dim" && !search.iter().any(|line| line.contains("narrowed round"))
-    );
-    check(
-        "dead-action is refused for dim by pass 1's search alone",
-        dim_refused,
-        format!("{refused:?}"),
-    );
+    for (with, refused) in [
+        ("no solver", vacuity_of(&lamp_app)),
+        ("solvers", vacuity_with(&lamp_app, Some(&tools))),
+    ] {
+        let dim_refused = matches!(
+            &refused,
+            Err(SeedStepError::NeverEnabled { action: Some(action), search, .. })
+                if action.as_str() == "dim" && search.iter().any(|line| line.contains("the actions of Lamp"))
+        );
+        check(
+            &format!("dead-action is refused for dim by the search alone, with {with}"),
+            dim_refused,
+            format!("{refused:?}"),
+        );
+    }
 
     if broken { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }

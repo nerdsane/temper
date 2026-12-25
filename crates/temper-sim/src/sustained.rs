@@ -26,8 +26,8 @@ const LISTINGS_FAIL_SPREAD_MS: usize = 9_000;
 /// How late a slow destination's answer comes past a module call's deadline: this past it, and up to this much more.
 const LATE_PAST_A_MODULE_LEAST_MS: u64 = 1_000;
 const LATE_PAST_A_MODULE_SPREAD_MS: usize = 4_000;
-/// What one store request costs once a written schedule makes them slow: this, and up to this much more, in ms. One R2
-/// request from a production node took 83 to 257 ms (temper-v2-factory's measurement, 1 December 2026).
+/// What one store request costs once a written schedule makes them slow: this, and up to this much more, in ms. One object-store
+/// request from a production node took 83 to 257 ms (measured 1 December 2026).
 const STORE_REQUEST_LEAST_MS: u64 = 83;
 const STORE_REQUEST_SPREAD_MS: usize = 174;
 
@@ -218,12 +218,12 @@ impl<M: MakesMachine> Sim<M> {
         self.turns_held = Some((node, until_ms));
     }
 
-    /// A written schedule makes every request to the store slow, as R2 was from a production node (1 December 2026: 83 to 257 ms,
+    /// A written schedule makes every request to the store slow, as production's store was (1 December 2026: 83 to 257 ms,
     /// 120 at the median). Each request a node's parts send, loads, owner records, listings and commits alike, waits out
     /// a trip drawn from the seed before it is answered (`Cluster::make_every_store_request_slow`). Each read a node's
     /// pointer reader makes costs a trip of `STORE_REQUEST_LEAST_MS` and up to `STORE_REQUEST_SPREAD_MS` more, and one
-    /// more for each request its node already has out, which it waits behind, as on a production node a look's reads waited behind
-    /// the node's loads and a turn of them took 150 s. It lasts the run, as the store it stands for does.
+    /// more for each request its node already has out, which it waits behind, as in production a look's reads waited
+    /// behind the node's loads and a turn of them took 150 s. It lasts the run, as the store it stands for does.
     pub fn slow_store_requests(&mut self) {
         self.trace.absorb(&("store requests slow", self.seed));
         self.slow_requests = Some(super::Schedule::stream(self.seed, "slow store requests"));

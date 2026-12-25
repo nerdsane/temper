@@ -85,7 +85,7 @@ fn asked(seed: u64) -> Result<String, (String, String)> {
     Err((
         trace,
         format!(
-            "{}; by the door of app {} of tenant {tenant:x}, whose policy permits bump to CallerApp",
+            "{}; by the authorizer of app {} of tenant {tenant:x}, whose policy permits bump to CallerApp",
             wrong.join("; "),
             app.as_value_text()
         ),
@@ -98,7 +98,7 @@ fn other_tenants_app(tenant: u128, seed: u64) -> Result<AppId, (String, String)>
     scope_of(tenant, app).map(|_| app).map_err(|why| (String::new(), why))
 }
 
-/// The scope a host makes the app's door for, as a node mints it from its control actor's name.
+/// The scope a host makes the app's authorizer for, as a node mints it from its control actor's name.
 fn scope_of(tenant: u128, app: AppId) -> Result<ScopeHandle<AppScope>, String> {
     match mint_running(&format!("t{tenant:032x}-a{:032x}-{CONTROL_ACTOR}", app.bits())) {
         Ok(RunningScope::Actor(actor)) => Ok(actor.app()),

@@ -26,9 +26,9 @@ use temper_step::interpret::{
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
-use crate::evolution::{NOT_CHECKED, compare};
+use crate::evolution::{NOT_CHECKED, Strand, Strands, compare};
 use crate::loader::{
-    Admitted, BundleFile, BundleLoadError, LoadRefusal, load_bundle_text, load_verified_source, with_kits,
+    Admitted, BundleFile, BundleLoadError, load_bundle_text, load_verified_source, spec_of_bundle, with_kits,
 };
 pub use crate::loader::{PARENT, REPLACED, files_of_bundle};
 use crate::loader_checks::raising::a_move_that_raises;
@@ -66,7 +66,11 @@ fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
         BundleLoadError::NotText => NotLoaded::NotText,
         BundleLoadError::NotABundle => NotLoaded::NotABundle,
         BundleLoadError::NoParentHash => NotLoaded::NoParentHash,
-        BundleLoadError::Refused(refusal) => NotLoaded::Refused(refusal),
+        BundleLoadError::Refused(refusal) => {
+            let spec = spec_of_bundle(bundle);
+            let spec_ref = spec.as_ref().map(|(path, text)| (path.as_str(), text.as_str()));
+            NotLoaded::Refused(on_one_line(&refusal.describe(spec_ref)))
+        }
     })
 }
 
@@ -98,7 +102,7 @@ enum NotLoaded {
     NotText,
     NotABundle,
     NoParentHash,
-    Refused(LoadRefusal),
+    Refused(String),
 }
 
 impl NotLoaded {
@@ -108,13 +112,7 @@ impl NotLoaded {
             Self::NotText => NOT_TEXT.to_string(),
             Self::NotABundle => NOT_A_BUNDLE.to_string(),
             Self::NoParentHash => NO_PARENT_HASH.to_string(),
-            Self::Refused(refusal) => {
-                let instead = refusal
-                    .instead()
-                    .map(|instead| format!(": instead, {instead}"))
-                    .unwrap_or_default();
-                format!("{PARSE}: {refusal:?}{instead}")
-            }
+            Self::Refused(detail) => format!("{PARSE}: {detail}"),
         }
     }
 }
@@ -161,8 +159,8 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
     // this build: a version admitted before the generator changed loads as it was (043098c3f).
     let Ok(admitted) = load_verified_source(named, replaced) else {
         // A version written under the release before (S-EVOLVE-04) is Quint against that release's library, which
-        // today's loader may not parse (integration-pieces changed Destination and Secret). Rita, 27 Nov 2026 ("edit
-        // freely like v1"): the new version is admitted over it, valid on its own, with nothing compared.
+        // today's loader may not parse (the split into route, secret and destination changed Destination and Secret). Agents edit apps freely, as in v1:
+        // the new version is admitted over it, valid on its own, with nothing compared.
         if hashed(&IR_VERSION) != named {
             return Ok(Some((None, hash)));
         }
@@ -242,15 +240,10 @@ fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
 
 pub type VacuityAnswer = Result<Vec<String>, SeedStepError>;
 
-/// Read-only seed runner passed from the gate into [`ModuleTools::ahead`] so module builds and seed simulation share
-/// one source of truth for the bundle hash and seed program.
-pub type SeedRunner<'a> = dyn Fn(&App, &[(&str, &[u8])]) -> Option<VacuityAnswer> + Sync + 'a;
-
 /// Answers for the last step that [`ModuleTools::ahead`] already computed beside the module proofs.
 #[derive(Default)]
 pub struct PrecomputedLast {
     pub vacuity: Option<VacuityAnswer>,
-    pub seeds: Option<VacuityAnswer>,
 }
 
 enum RuleStep<'a, F> {
@@ -262,66 +255,80 @@ fn judge_loaded<F: FnOnce(&App) -> Judged>(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
     rule_step: RuleStep<'_, F>,
-    (steps, run_seeds, last_step): (
+    (steps, last_step): (
         ModuleSteps<'_>,
-        &SeedRunner<'_>,
         impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
     ),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
-    let (prepared, judged, ran_ahead) = match rule_step {
-        RuleStep::Once(run_rules) => (None, run_rules(app), false),
-        RuleStep::Sync(run_rules) if !app.module_contracts.is_empty() => match prepare_modules(app, sources) {
-            Ok(prepared) => {
-                let ahead: Vec<(&ModuleContract, &str)> = prepared
-                    .iter()
-                    .map(|(contract, _, _, built)| (*contract, built.as_str()))
-                    .collect();
-                let judged = steps.tools.ahead_with_rules(app, &ahead, run_seeds, run_rules);
-                (Some(Ok(prepared)), judged, true)
+    // Instant static checks run before expensive rule proofs (BFS + cvc5 + Z3) and parallel module builds:
+    // an invalid evolution (S-EVOLVE-02) or a bundle missing a module's source or kit refuses in milliseconds.
+    let evolution = match parent {
+        None => (None, FIRST_VERSION_COMPARED.to_string()),
+        Some(parent) => match check_evolution(app, parent) {
+            Ok(bound) => (Some(hex_of(parent.hash)), bound),
+            Err(why) => {
+                return Judged {
+                    compared_with: Some(hex_of(parent.hash)),
+                    ..Judged::stopped_at(RULE_VERDICTS, why)
+                };
             }
-            Err(failed) => (Some(Err(failed)), run_rules(app), false),
         },
-        RuleStep::Sync(run_rules) => (None, run_rules(app), false),
     };
-    if judged.refused_at.is_some() {
-        return judged;
-    }
-    let judged = match parent {
-        None => {
-            let mut judged = judged;
-            judged.bounds.push(FIRST_VERSION_COMPARED.to_string());
-            judged
-        }
-        Some(parent) => over_the_parent(app, parent, judged),
-    };
-    if judged.refused_at.is_some() {
-        return judged;
-    }
-    let (judged, precomputed) = if app.module_contracts.is_empty() {
-        (judged, PrecomputedLast::default())
+    let prepared = if app.module_contracts.is_empty() {
+        None
     } else {
-        let Judged {
-            rules,
-            bounds,
-            compared_with,
-            kernel_facts,
-            ..
-        } = judged;
-        let prepared = prepared.unwrap_or_else(|| prepare_modules(app, sources));
-        let (module_step, precomputed) = judge_modules_prepared(app, prepared, steps, run_seeds, ran_ahead);
-        (
-            Judged {
+        match prepare_modules(app, sources) {
+            Ok(prepared) => Some(prepared),
+            Err(why) => {
+                return Judged {
+                    compared_with: evolution.0,
+                    ..Judged::stopped_at(RULE_VERDICTS, why)
+                };
+            }
+        }
+    };
+    let (judged, ran_ahead) = match (rule_step, prepared.as_deref()) {
+        (RuleStep::Once(run_rules), _) => (run_rules(app), false),
+        (RuleStep::Sync(run_rules), Some(prepared)) => {
+            let ahead: Vec<(&ModuleContract, &str)> = prepared
+                .iter()
+                .map(|(contract, _, _, built)| (*contract, built.as_str()))
+                .collect();
+            (steps.tools.ahead_with_rules(app, &ahead, run_rules), true)
+        }
+        (RuleStep::Sync(run_rules), None) => (run_rules(app), false),
+    };
+    if judged.refused_at.is_some() {
+        return judged;
+    }
+    let mut judged = judged;
+    judged.bounds.push(evolution.1);
+    judged.compared_with = evolution.0;
+    let (judged, precomputed) = match prepared {
+        None => (judged, PrecomputedLast::default()),
+        Some(prepared) => {
+            let Judged {
                 rules,
                 bounds,
                 compared_with,
                 kernel_facts,
-                ..module_step
-            },
-            precomputed,
-        )
+                ..
+            } = judged;
+            let (module_step, precomputed) = judge_modules_prepared(app, prepared, steps, ran_ahead);
+            (
+                Judged {
+                    rules,
+                    bounds,
+                    compared_with,
+                    kernel_facts,
+                    ..module_step
+                },
+                precomputed,
+            )
+        }
     };
     if judged.refused_at.is_some() {
         return judged;
@@ -612,18 +619,23 @@ fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
     groups
 }
 
-fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
-    let Judged {
-        rules,
-        mut bounds,
-        kernel_facts,
-        ..
-    } = judged;
-    // Rita, 27 Nov 2026 ("edit freely like v1"): a version valid on its own goes live over the version it replaces,
+fn check_evolution(app: &App, parent: &Parent<'_>) -> Result<String, String> {
+    // Agents edit apps freely, as in v1: a version valid on its own goes live over the version it replaces,
     // refused for nothing it changes and held for no one. What the evolution step finds is written in the verdict.
     // That includes a change whose stored records this version can't read soundly (a field's type changed with no
     // converter, a status or type dropped, a type regrouped or given a unique key):
     // it is admitted, and those records may read wrongly or go to Quarantine until approval or migration lands.
+    // The one exception (S-EVOLVE-02): a field added to a stored type with no initial value and no converter, which no
+    // stored record holds, so any move that reads it on one stops. It is refused, and the fix is an initial value.
+    let not_started: Vec<String> = compare(parent.app, app, parent.hash)
+        .strands
+        .iter()
+        .filter(|strand| matches!(strand.strands, Strands::FieldNotStarted { .. }))
+        .map(Strand::says)
+        .collect();
+    if !not_started.is_empty() {
+        return Err(format!("{STORED_RECORDS}: {}", not_started.join("; ")));
+    }
     let mut changed = not_additive(parent.app, app);
     if let Err(NotOverStored(why)) = compared_with(app, parent) {
         let opening = format!("{STORED_RECORDS}: ");
@@ -649,12 +661,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     } else {
         format!("{ADMITTED_AS_CHANGED}: {}", changed.join("; "))
     };
-    bounds.push(format!("{COMPARED_WITH}{}: {why}", hex_of(parent.hash)));
-    Judged {
-        compared_with: Some(hex_of(parent.hash)),
-        kernel_facts,
-        ..Judged::past_the_rules(rules, bounds)
-    }
+    Ok(format!("{COMPARED_WITH}{}: {why}", hex_of(parent.hash)))
 }
 
 fn not_additive(old: &App, new: &App) -> Vec<String> {
@@ -836,9 +843,8 @@ fn prepare_modules<'a>(app: &'a App, sources: &'a [BundleFile]) -> Result<Vec<Pr
 
 fn judge_modules_prepared(
     app: &App,
-    prepared: Result<Vec<PreparedModule<'_>>, String>,
+    prepared: Vec<PreparedModule<'_>>,
     steps: ModuleSteps<'_>,
-    run_seeds: &SeedRunner<'_>,
     ran_ahead: bool,
 ) -> (Judged, PrecomputedLast) {
     let ModuleSteps {
@@ -846,10 +852,6 @@ fn judge_modules_prepared(
         mut reviewer,
         stored,
     } = steps;
-    let prepared = match prepared {
-        Ok(prepared) => prepared,
-        Err(why) => return (Judged::stopped_at(MODULES, why), PrecomputedLast::default()),
-    };
     let mut asks = Vec::new();
     let (mut compiled, mut held) = (Vec::new(), Vec::new());
     let mut trusted = Vec::new();
@@ -858,7 +860,7 @@ fn judge_modules_prepared(
             .iter()
             .map(|(contract, _, _, built)| (*contract, built.as_str()))
             .collect();
-        tools.ahead(app, &ahead, run_seeds);
+        tools.ahead(app, &ahead);
     }
     for (contract, source, input_hash, built) in prepared {
         let name = contract.name.as_str();
@@ -997,7 +999,6 @@ fn judge_parsed_inner<F: FnOnce(&App) -> Judged>(
     parsed: ParsedBundle,
     rule_step: RuleStep<'_, F>,
     steps: ModuleSteps<'_>,
-    run_seeds: &SeedRunner<'_>,
     last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
 ) -> Judged {
     match parsed.0 {
@@ -1012,12 +1013,7 @@ fn judge_parsed_inner<F: FnOnce(&App) -> Judged>(
             let parent = replaced
                 .as_ref()
                 .and_then(|(app, hash)| app.as_ref().map(|app| Parent { app, hash }));
-            let mut judged = judge_loaded(
-                (&admitted.ir, parent.as_ref()),
-                &sources,
-                rule_step,
-                (steps, run_seeds, last_step),
-            );
+            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
             if let Some((None, hash)) = &replaced
                 && judged.refused_at.is_none()
             {
@@ -1036,34 +1032,26 @@ fn judge_parsed_inner<F: FnOnce(&App) -> Judged>(
 }
 
 /// The last step is told each module line the module step wrote, `<name> <hash>`, with what was compiled under it, and
-/// any vacuity or seed results already computed while modules ran.
+/// any vacuity results already computed while modules ran.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
-    run_seeds: &SeedRunner<'_>,
     last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
 ) -> Judged {
-    judge_parsed_inner(
-        parse_bundle(bundle),
-        RuleStep::Once(rule_step),
-        steps,
-        run_seeds,
-        last_step,
-    )
+    judge_parsed_inner(parse_bundle(bundle), RuleStep::Once(rule_step), steps, last_step)
 }
 
 /// Same as [`judge_with_modules`], taking an already-parsed bundle and a `Sync` rule step so module proofs, builds,
-/// vacuity, and seeds can overlap with rule verification while preserving refusal precedence and deferring all store
-/// writes until rules pass.
+/// and vacuity can overlap with rule verification while preserving refusal precedence and deferring all store writes
+/// until rules pass.
 pub fn judge_parsed_with_modules(
     parsed: ParsedBundle,
     rule_step: &(dyn Fn(&App) -> Judged + Sync),
     steps: ModuleSteps<'_>,
-    run_seeds: &SeedRunner<'_>,
     last_step: impl FnOnce(&App, &[(String, Vec<u8>)], PrecomputedLast) -> LastStep,
 ) -> Judged {
-    judge_parsed_inner::<fn(&App) -> Judged>(parsed, RuleStep::Sync(rule_step), steps, run_seeds, last_step)
+    judge_parsed_inner::<fn(&App) -> Judged>(parsed, RuleStep::Sync(rule_step), steps, last_step)
 }
 
 pub fn judge(
@@ -1076,9 +1064,7 @@ pub fn judge(
         reviewer: None,
         stored: &[],
     };
-    judge_with_modules(bundle, rule_step, steps, &|_, _| None, |app, modules, _| {
-        last_step(app, modules)
-    })
+    judge_with_modules(bundle, rule_step, steps, |app, modules, _| last_step(app, modules))
 }
 
 /// The rules' step with no solver and no explorer named: an app with a rule stops there, and one with none goes past it.
@@ -1095,7 +1081,8 @@ fn without_tools(app: &App) -> Judged {
 fn unsearched(mut judged: Judged) -> Judged {
     let sends = |app: &App| app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
     let child = |app: &App| app.records.iter().any(|one| one.parent.is_some());
-    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || child(app)) && a_move_that_raises(app).is_none();
+    let stopped_before_rules = judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS);
+    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || child(app)) && !stopped_before_rules;
     let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
     if unsearched {
         judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
@@ -1221,21 +1208,20 @@ impl From<LimitReached> for ModuleStepFailed {
 
 pub trait ModuleTools {
     /// Told, before the first, the app and each module this step will prove and build, with what it will be handed of
-    /// each, plus the gate's read-only seed runner: tools may start on them all at once, and may run the app's vacuity
-    /// and seed checks beside them, so long as each call after answers as it would have alone.
-    fn ahead(&mut self, _app: &App, _modules: &[(&ModuleContract, &str)], _run_seeds: &SeedRunner<'_>) {}
+    /// each: tools may start on them all at once, and may run the app's vacuity checks beside them, so long as each
+    /// call after answers as it would have alone.
+    fn ahead(&mut self, _app: &App, _modules: &[(&ModuleContract, &str)]) {}
     /// Like [`Self::ahead`], also running `rule_step` concurrently while deferring all store writes (`Kept`, `out`,
     /// `.artefact`) until `prove_and_build` / `compile_for_a_node` run after `rule_step` passes.
     fn ahead_with_rules(
         &mut self,
         app: &App,
         modules: &[(&ModuleContract, &str)],
-        run_seeds: &SeedRunner<'_>,
         rule_step: &(dyn Fn(&App) -> Judged + Sync),
     ) -> Judged {
         let judged = rule_step(app);
         if judged.refused_at.is_none() && !modules.is_empty() {
-            self.ahead(app, modules, run_seeds);
+            self.ahead(app, modules);
         }
         judged
     }
@@ -1260,8 +1246,6 @@ pub struct ModuleSteps<'a> {
 }
 
 pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
-    let judged = judge_with_modules(bundle, without_tools, steps, &|_, _| None, |_, _, _| {
-        LastStep::default()
-    });
+    let judged = judge_with_modules(bundle, without_tools, steps, |_, _, _| LastStep::default());
     verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }

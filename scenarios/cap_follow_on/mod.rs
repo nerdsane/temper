@@ -1,6 +1,6 @@
 //! A caller hired for only some roles changes no app, directly or through what its moves set going (S-AUTH-08,
 //! S-POLICY-09; the F1 review's finding 1, task t-v2-b6-roles-from-records, focus-temper-v2, a Forum post).
-//! The API's door refuses a capped caller's own change of an app, and the standing a move's commit keeps for its
+//! The API's authorizer refuses a capped caller's own change of an app, and the standing a move's commit keeps for its
 //! follow-ons says the same: a capped caller's may not change apps, whatever its binding's marks, so a grant its move's
 //! follow-on gives is refused where the control actor decides it, though its person's roles would let them give it.
 //!
@@ -374,7 +374,7 @@ fn told(run: &mut Run, by: &By, (path, key): (&str, &str), body: &str) -> Result
     run.at_a_front(To::Any, None, request)
 }
 
-/// The window a node's door may decide under the grants and binding it last heard: `GRANTS_ASK_AGAIN` and twice the
+/// The window a node's authorizer may decide under the grants and binding it last heard: `GRANTS_ASK_AGAIN` and twice the
 /// widest skew, let pass on the run's clock with every node taking steps.
 fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     let window = GRANTS_ASK_AGAIN

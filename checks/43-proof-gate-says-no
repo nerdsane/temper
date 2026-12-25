@@ -7,7 +7,7 @@
 # covers = ["C-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-admission", "proofs/checker", "proofs/lean/checker", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["crate:temper-lean", "crate:temper-solvers", "proofs/checker", "proofs/lean/checker", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
@@ -27,7 +27,7 @@ done
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
 ulimit -c 0
-cargo build -q --locked -p temper-admission --bin proof-gate || exit 2
+cargo build -q --locked -p temper-lean --bin proof-gate || exit 2
 gate="${CARGO_TARGET_DIR:-target}/debug/proof-gate"
 
 broken=0

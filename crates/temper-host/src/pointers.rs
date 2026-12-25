@@ -23,7 +23,7 @@
 //!   the app in turn to commit its conversion, one at a time, so a record no one moves gets there too. An actor that
 //!   can't be reached is left for its next move, and for the pass of this node's next life.
 //!
-//! All of this is for one node. Beyond one node the barrier waits on Sesh's answer (S-CLUSTER-01).
+//! All of this is for one node. Beyond one node the barrier waits on the answer to S-CLUSTER-01.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -81,6 +81,19 @@ const WAITED_ON: &str = "waited:";
 #[must_use]
 pub fn wanted_by_a_wait(prefix: &str) -> Row {
     (format!("{WAITED_ON}{prefix}").into_bytes(), Vec::new())
+}
+
+/// How a row a node's ingress puts on its board with a pointer it asked for starts its key: no handler names one.
+const ASKED_AT_INGRESS: &str = "ingress-asked:";
+
+/// The row a node's ingress puts on its board once it has asked an app's control actor for the pointer itself, as it does
+/// for an actor with no files while the node has adopted none (`crate::intercept`): its value is that reply, which has passed
+/// the reply check, so what it names is durable. The node's next turn adopts what it names if that is past what the node
+/// has adopted, as it adopts its own ask's reply, through the swap and the drain, and takes the row off. So the node's
+/// later reads of the app find the pointer on its board, and its ingress does not ask the control actor for it again.
+#[must_use]
+pub fn asked_at_ingress(prefix: &str, reply: &[u8]) -> Row {
+    (format!("{ASKED_AT_INGRESS}{prefix}").into_bytes(), reply.to_vec())
 }
 
 /// The key of this row, from the handle minted for the move that asks: its app's prefix, or for a start that waits its
@@ -195,6 +208,9 @@ enum NodeSignal {
     Settle { app: BoardApp, at: u64 },
     /// A status wait held here reads this app (`wanted_by_a_wait`).
     Waited { app: BoardApp },
+    /// The node's ingress asked this app's control actor for its pointer, and the row's value is the reply
+    /// (`asked_at_ingress`).
+    AskedAtIngress { app: BoardApp },
     /// A start waits for its app's pointer (`waiting_key`). Each turn takes off every one it read, which wakes it to look
     /// again, as a removal in serve wakes every waiter: one whose node holds a row it can serve under goes on, and one
     /// that still wants more tells both its rows again. So no turn has to work out which waits it may end, and none is
@@ -214,6 +230,9 @@ fn node_signal(key: &[u8], value: &[u8]) -> Option<NodeSignal> {
     }
     if let Some(app) = BoardApp::under(key, WAITED_ON) {
         return Some(NodeSignal::Waited { app });
+    }
+    if let Some(app) = BoardApp::under(key, ASKED_AT_INGRESS) {
+        return Some(NodeSignal::AskedAtIngress { app });
     }
     if key.starts_with(kind_of(NodeRow::Waiting).as_bytes()) {
         return Some(NodeSignal::Waits);
@@ -330,7 +349,7 @@ pub enum Asked {
 /// the thread that takes the turns, however long the store takes, and hands back what it found with
 /// [`PointerTurns::store_read`]; a later turn takes that up. No ask, reply or swap waits on it: on a production node (1 December
 /// 2026) a turn made its reads itself, each queued on the core behind the node's loads, one turn took 152 s, and a
-/// deploy answered at 03:06:50Z was never served.
+/// deploy was answered and never served.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreRead {
     app: BoardApp,
@@ -363,9 +382,6 @@ impl StoreRead {
 pub enum NodeWork {
     /// Send this to this actor, as a call with this node as its caller, and hand back the reply.
     Ask { asked: Asked, actor: String, body: Vec<u8> },
-    /// Load this actor only to read it, with no message: it goes once idle unless something other than a read reaches
-    /// it (`temperd_execution::engine::Input::LoadToRead`).
-    LoadToRead { actor: String },
     /// Write this on the node's board.
     Put { key: Vec<u8>, value: Vec<u8> },
     /// Take this off the node's board, which wakes whatever waits on it.
@@ -494,6 +510,17 @@ impl Pointers {
                 }
                 Some(NodeSignal::Counts { app }) => self.apps.entry(app).or_default().answer_asked = true,
                 Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
+                // As the turn's own ask's reply is adopted ([`Self::heard`]), but for the ask the turn may have out,
+                // whose reply it still hears, and for what the node wants, which a reply asked before it says nothing of.
+                Some(NodeSignal::AskedAtIngress { app }) => {
+                    let read = ControlReply::from_bytes(value).ok();
+                    if let Some((_, position)) = read.as_ref().and_then(ControlReply::pointer_named) {
+                        self.apps
+                            .entry(app.clone())
+                            .or_default()
+                            .adopt(&app, value, position, &mut work);
+                    }
+                }
                 Some(NodeSignal::Waits) => {}
                 // A converters' pass never takes a hold's or serve's place: it waits as owed until that ends.
                 Some(NodeSignal::Pass { app, deploy }) => {
@@ -550,11 +577,11 @@ impl Pointers {
             on.ask_for_the_pointer(app, facts, &mut work);
         }
         // What is open on every actor, in one read of the node's execution and only while a drain is read or waited on:
-        // a read for each actor held makes the turn as long as the node is full (a production node, 30 November, 20:01Z).
+        // a read for each actor held makes the turn as long as the node is full (a production node, 30 November).
         // A read not answered in time says nothing of what is open: a drain is read again next turn, and no entry ends.
         // The turn never waits on the execution for it: the look stays out and is read on a later turn once answered, so
-        // a slow execution holds only the drains and answers that need it, never an app's ask or swap (a production node,
-        // 30 November: a turn waiting 60 s on each read took 124 s, and 51 of 52 apps went unadopted). A look
+        // a slow execution holds only the drains and answers that need it, never an app's ask or swap (a production node at
+        // ed0e5d7af1, 30 November: a turn waiting 60 s on each read took 124 s, and 51 of 52 apps went unadopted). A look
         // asked before a row moved says nothing of what ran after it, so only one asked since counts.
         let waiting = !draining.is_empty() || self.apps.values().any(|on| !on.older.is_empty());
         let open = if waiting {
@@ -621,7 +648,7 @@ impl Pointers {
                 } else {
                     on.ask_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
                 }
-                // Kinds only, never a reason's text or a body (a Forum post), and said once until they change.
+                // Kinds only, never a reason's text or a body, and said once until they change.
                 let behind = (on.wants > on.adopted).then(|| {
                     let kind = |shown: String| shown.split([' ', '(', '{']).next().unwrap_or_default().to_owned();
                     let ended = match &read {

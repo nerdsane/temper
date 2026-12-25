@@ -378,6 +378,8 @@ pub struct Ownership {
     probe_mark: u128,
     /// A store request of the startup check was told it failed, so a refusal may be of its own write.
     probe_lost: bool,
+    /// A lease write of this start had its answer lost, so the lease it reads next may be its own.
+    lease_write_lost: bool,
     /// The startup check's request to ask again, and when.
     check_again_at: Option<(u64, lease::Again)>,
 }
@@ -411,6 +413,7 @@ impl Ownership {
             watches: BTreeMap::new(),
             probe_mark: 0,
             probe_lost: false,
+            lease_write_lost: false,
             check_again_at: None,
         }
     }

@@ -345,6 +345,7 @@ impl Node {
             limit_ms,
             may_wait_for_room: true,
             known_owner: None,
+            live: false,
         });
         self.next_id
     }
@@ -1048,6 +1049,7 @@ fn killed_node_process() {
                 limit_ms: None,
                 may_wait_for_room: true,
                 known_owner: None,
+                live: false,
             });
         }
         while let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {

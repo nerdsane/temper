@@ -1,6 +1,6 @@
 //! What holds after every step. [`Storage::validate`] checks it, so a simulator can stop a
 //! run at the first state that breaks a rule, before any audit sees the damage.
-use super::{Actor, Sending, Stage, Storage};
+use super::{Actor, FETCH_WIDTH, Sending, Stage, Storage};
 use std::collections::BTreeMap;
 use temperd_ownership::{Activation, Process, RequestId};
 
@@ -37,18 +37,59 @@ fn validate_actor(
     if s.activation.actor != name || s.activation.holder != process {
         return fail("the activation names another actor or process");
     }
-    let requests = pending
+    let mine: Vec<&Sending> = pending
         .values()
         .filter(|(_, a, _)| *a == s.activation)
-        .count();
-    if requests > 1 {
-        return fail("more than one request in flight");
-    }
-    if s.in_flight != (requests == 1) {
+        .map(|(_, _, sending)| sending)
+        .collect();
+    let requests = u32::try_from(mine.len()).unwrap_or(u32::MAX);
+    if s.in_flight != requests {
         return fail("in_flight disagrees with the requests pending");
     }
-    if s.in_flight && s.backoff.is_some() {
-        return fail("a retry waits while a request is in flight");
+    // Only a restore's fetches go out together (v2's own patch, t-v2-large-actor-read): each for its own place in the
+    // plan, a place not also come or waiting, and up to the width. While one waits to be asked again, those already
+    // asked may still answer. Anything else goes out one at a time.
+    if let Stage::Fetching {
+        plan,
+        objects,
+        waiting,
+    } = &s.stage
+    {
+        if requests > FETCH_WIDTH {
+            return fail("more fetches in flight than the width");
+        }
+        if objects.len() != plan.objects.len() {
+            return fail("a fetch holds a place for other than each object of the plan");
+        }
+        let mut places = vec![0_u32; objects.len()];
+        for sending in &mine {
+            let Sending::Fetch(place) = sending else {
+                return fail("a request other than a fetch while fetching");
+            };
+            match places.get_mut(*place) {
+                Some(n) => *n += 1,
+                None => return fail("a fetch for a place outside the plan"),
+            }
+        }
+        for place in waiting {
+            match places.get_mut(*place) {
+                Some(n) => *n += 1,
+                None => return fail("a waiting place outside the plan"),
+            }
+        }
+        // At most one: a place whose object was found missing is in none, as the activation has failed.
+        for (place, object) in objects.iter().enumerate() {
+            if places[place] + u32::from(object.is_some()) > 1 {
+                return fail("a place of the plan is more than one of come, in flight and waiting");
+            }
+        }
+    } else {
+        if requests > 1 {
+            return fail("more than one request in flight");
+        }
+        if requests == 1 && s.backoff.is_some() {
+            return fail("a retry waits while a request is in flight");
+        }
     }
     if !matches!(s.stage, Stage::Active) {
         let empty = s.files.is_empty()

@@ -702,8 +702,7 @@ impl ExecutionJournal {
             | Output::PointerWanted { .. }
             | Output::StartHook { .. }
             | Output::Confirmed { .. }
-            | Output::Woke { .. }
-            | Output::AtItsCap { .. } => {}
+            | Output::Woke { .. } => {}
             Output::Owner(effect) => self.owner(n, effect, answering_check)?,
             Output::Notice(notice) => {
                 if let Notice::Installed { activation, .. } = notice {

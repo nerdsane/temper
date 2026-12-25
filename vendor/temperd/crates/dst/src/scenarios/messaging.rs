@@ -85,6 +85,7 @@ impl MessagingClient {
             wait_ms,
             has_caller,
             retry_ms,
+            live: false,
         }]
     }
     /// Clients told that a message never ran send it again at once, which is the burst a client
@@ -134,6 +135,7 @@ impl MessagingClient {
                 wait_ms: None,
                 has_caller: true,
                 retry_ms: None,
+                live: false,
             });
         }
         steps

@@ -48,7 +48,7 @@
 
 use temper_api::{ApiAnswer, ApiRequest};
 use temper_check::gate::verdict_on;
-use temper_check::loader::{BundleFile, PARENT, REPLACED, generate_marked_part, load};
+use temper_check::loader::{BundleFile, PARENT, REPLACED, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::bundle::bundle_of_files;
 use temper_ir::encoding::{IR_VERSION, IrVersion, StoredUnread, bytes_under};
@@ -278,10 +278,9 @@ fn hooked_place(upgraded: &Upgraded) -> Result<Place, String> {
 fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
     let ((path, spec), sources) = files.split_first().ok_or_else(|| "an app of no files".to_owned())?;
     let (rewritten, had_routes) = as_said_at_21(spec);
-    let written = generate_marked_part(&rewritten).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let mut bundle = vec![BundleFile {
         path: (*path).to_owned(),
-        text: written,
+        text: rewritten,
     }];
     bundle.extend(sources.iter().map(|(source, text)| BundleFile {
         path: (*source).to_owned(),
@@ -539,8 +538,7 @@ fn each_verdict_restored(upgraded: &Upgraded) -> Result<(), String> {
 /// Where admission, with no solver named, stops a next version of this text over the version `parent` names, given
 /// `replaced` as that version's text.
 fn over_this(text: &str, parent: &str, replaced: &str) -> Result<Option<String>, String> {
-    let next = generate_marked_part(&format!("// Its next version.\n{text}"))
-        .map_err(|why| format!("the generator refused the counter's next version: {why:?}"))?;
+    let next = format!("// Its next version.\n{text}");
     let files = [
         BundleFile {
             path: "counter.qnt".to_owned(),

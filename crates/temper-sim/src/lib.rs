@@ -48,7 +48,7 @@ use temper_egress::cluster_api::host_alone;
 pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
-use temper_host::intercept::{self, handle_request};
+use temper_host::intercept::handle_request;
 use temper_host::node_io::NodeIo;
 use temper_host::told::ToldStep;
 
@@ -1815,8 +1815,7 @@ impl World<'_> {
     }
     /// This node's last copy of this actor is gone for good: the node holds none open and has no claim of it under way, and
     /// its next claim cannot reuse what it let go, by production's own rule (`Storage::reuses`, `Cluster::gone_for_good`),
-    /// so that claim restores from the bucket over it and no read of it there is to come (hub for Rita, 28 November 2026,
-    /// widening the 23 November rulings to the rule they were cases of): a copy its node dropped as bad, one its node's
+    /// so that claim restores from the bucket over it and no read of it there is to come: a copy its node dropped as bad, one its node's
     /// process ended under, stopped, crashed or lost with its disk, and one another claim has fenced off since. A copy the
     /// node let go that its next claim would reuse is not gone for good.
     #[must_use]
@@ -2419,7 +2418,7 @@ pub struct Sim<M: MakesMachine> {
     /// A link broken specifically for `FaultKind::MessageLost`, so one of its now-broken in-flight frames is dropped on
     /// the next turn before ordinary `NetCarry` drains it (obeying `Net::lose`'s broken-connection rule).
     lose_after_break: Option<(u64, u64)>,
-    /// Re-entrancy guard preventing recursive `door_has_files` listings inside nested `scheduled_step` calls.
+    /// Re-entrancy guard preventing recursive `actor_has_files` listings inside nested `scheduled_step` calls.
     listing_intercept: bool,
     /// What the harness keeps no harm for, as this run saw each land: the kind, whether its node was in its own
     /// recovery, and the step of the harness's trace it landed at.
@@ -3014,7 +3013,7 @@ impl<M: MakesMachine> Sim<M> {
         for (key, bytes) in &sim.options.preloaded {
             sim.cluster.preload(key, bytes);
         }
-        for (step, rows) in recording::preloaded(&sim.cluster) {
+        for (step, rows) in recording::preloaded(&sim.cluster, &mut sim.recording) {
             if sim.options.keep_log {
                 sim.log.push(protocol_log::line_of(&step));
             }
@@ -3535,8 +3534,9 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
-    /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
-    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04): how that ended.
+    /// node's listener until that node's program has ended its start (`held_at_its_node`): how that ended. It asks no
+    /// app's grants, as serve's shell asks none: each app's are asked at the ingress, before an ask of one of its actors
+    /// (S-POLICY-04).
     /// The request came to the node in `life` (its count of processes then, `None` if it had none): a later life of the
     /// node never had its connection, so it is gone.
     pub fn before_a_request(
@@ -3555,15 +3555,7 @@ impl<M: MakesMachine> Sim<M> {
             Some(Held::NeverRuns) => return Ok(Begun::NotReady),
             Some(Held::Goes) => {}
         }
-        let Some(grants) = self.shells_grants.get(&node).map(Arc::clone) else {
-            return Ok(Begun::Goes);
-        };
-        let io = CallIo::default();
-        let asking = intercept::before_a_request(&io, &grants);
-        Ok(match self.drive_request(node, asking, &io, scenario)? {
-            RequestProgress::Ended(()) => Begun::Goes,
-            RequestProgress::HandedOn | RequestProgress::Gone => Begun::Gone,
-        })
+        Ok(Begun::Goes)
     }
 
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
@@ -3640,7 +3632,11 @@ impl<M: MakesMachine> Sim<M> {
                 return Ok(RequestProgress::Gone);
             };
             io.now((wall_ms, self.cluster.mono_ms(node)), self.cluster.board_rows(node));
-            if let Poll::Ready(ended) = self.cluster.on_its_clock(node, || intercept.as_mut().poll(&mut turn)) {
+            let polled = self.cluster.on_its_clock(node, || intercept.as_mut().poll(&mut turn));
+            for (key, value) in io.puts() {
+                self.cluster.board_put(node, &key, &value);
+            }
+            if let Poll::Ready(ended) = polled {
                 return Ok(RequestProgress::Ended(ended));
             }
             match io.wants() {
@@ -5379,13 +5375,13 @@ impl<M: MakesMachine> Sim<M> {
     /// A node's own ask of this actor, as `Node::ask` in production sends it, for its outside work, its pointers, its
     /// start or its grants.
     fn node_ask(&mut self, node: u64, call: u64, asked: (String, Vec<u8>)) -> Step {
-        self.ask_step(node, call, asked)
+        self.ask_step(node, call, asked, false)
     }
     /// An ask this node makes through `Node::ask`, its own or a request's at its request handler. It is sent as `Node::ask` sends
     /// it, `send_with_budget(call, actor, body, None, ASK_WITHIN_MS)`: a caller's send the core goes on with while what
     /// stops it can clear up, for `ASK_WITHIN_MS`; and its asker waits for its end for `ASK_HEARD_WITHIN_MS`, on its node's
-    /// own clock.
-    fn ask_step(&mut self, node: u64, call: u64, (actor, body): (String, Vec<u8>)) -> Step {
+    /// own clock. A request's is live, as `Node::ask_for_a_request` sends it, and the node's own is not.
+    fn ask_step(&mut self, node: u64, call: u64, (actor, body): (String, Vec<u8>), live: bool) -> Step {
         let out = AskOut {
             node,
             life: self.cluster.boots(node),
@@ -5402,6 +5398,7 @@ impl<M: MakesMachine> Sim<M> {
             wait_ms: None,
             has_caller: true,
             retry_ms: Some(ASK_WITHIN_MS),
+            live,
         }
     }
     /// A request a caller makes of this node's request handler, which `Shell::ask` in production asks through `Node::ask`, so it has
@@ -5410,7 +5407,7 @@ impl<M: MakesMachine> Sim<M> {
         // A held request's ID was taken as it was drawn, so the next is never one taken already.
         self.next_call = self.next_call.max(call);
         self.calls.insert(call, request.clone());
-        self.ask_step(node, call, (runtime_name(&request.actor), request.body))
+        self.ask_step(node, call, (runtime_name(&request.actor), request.body), true)
     }
     /// Bring back what is down, as a supervisor would, and replace what has stopped. A node the script itself took down
     /// is left as it is until the script boots it, as `recoveries_while_waiting` leaves it.
@@ -6205,7 +6202,6 @@ impl<M: MakesMachine> Sim<M> {
                     "remove {}",
                     String::from_utf8_lossy(key).chars().take(8).collect::<String>()
                 ),
-                NodeWork::LoadToRead { .. } => "load to read".to_owned(),
                 NodeWork::Ask { actor, .. } => format!("ask {actor}"),
             });
             match one {
@@ -6214,7 +6210,6 @@ impl<M: MakesMachine> Sim<M> {
                     self.led_to.taken_off((node, life.boots), &key);
                     self.cluster.board_remove(node, &key);
                 }
-                NodeWork::LoadToRead { actor } => self.take(Step::LoadToRead(node, actor), scenario)?,
                 NodeWork::Ask { actor, body, .. } => {
                     self.next_call += 1;
                     self.node_calls.insert(self.next_call, (node, life.boots));

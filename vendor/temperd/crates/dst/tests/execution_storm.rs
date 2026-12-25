@@ -4,7 +4,10 @@ use temperd_dst::scenarios::exec_storm;
 use temperd_dst::{Cluster, Step, all_probes};
 
 const STEPS: usize = 1_500;
-const SEEDS: u64 = 200;
+// 2,000, not 200: with pruning off (release A), "ownership: handoff write conflicted" is taken in 9 seeds of 2,000 and in
+// none of the first 200, so 200 never demanded it. With pruning on, 2,000 seeds also take "storage: a listed object was
+// gone": whoever brings pruning back moves that one off NEVER_TAKEN.
+const SEEDS: u64 = 2_000;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 37] = [
     "a disk error failed a capture or a checkpoint",
@@ -59,7 +62,10 @@ const REACHED: [&str; 37] = [
 /// mean a bug (a regressing TXID); the engine evicts only idle actors, and its uploader
 /// is free whenever its capturer runs. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 21] = [
+const NEVER_TAKEN: [&str; 22] = [
+    // Since 9eab5a92b a load with no message stops below a full node only, which the storms' limits do not set up
+    // while such a load waits: tests/execution.rs a_load_with_no_message_leaves_the_last_places_to_messages reaches it.
+    "execution: loads with no message wait, leaving the last places to messages",
     // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
     // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
     // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.

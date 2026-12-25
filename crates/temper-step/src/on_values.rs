@@ -1789,7 +1789,7 @@ impl ValueSide for OnValues<'_> {
     fn keys(&mut self, map: &Value) -> Step<Value> {
         let entries = as_map(map, "keys")?;
         self.charge(entries.len())?;
-        Ok(Value::Set(entries.keys().cloned().collect()))
+        Ok(Value::Set(entries.key_set()))
     }
 
     fn has_key(&mut self, map: &Value, key: &Value) -> Step<Value> {

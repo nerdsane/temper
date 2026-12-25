@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
 use temper_ir::limits::Milliseconds;
 use temper_quint::Reason;
@@ -30,10 +30,9 @@ const MOVES: [(&str, &str); 6] = [
 ];
 
 fn loaded(text: &str) -> Result<temper_ir::kinds::App, String> {
-    let written = generate_marked_part(text).map_err(|refusal| format!("its marked part is not written: {refusal:?}"))?;
     let files = [BundleFile {
         path: "three_types.qnt".to_string(),
-        text: written,
+        text: text.to_string(),
     }];
     load(&files, &CEILINGS)
         .map(|admitted| admitted.ir)
@@ -91,21 +90,17 @@ fn main() -> ExitCode {
         }) => name.as_str() == "close",
         _ => false,
     };
-    let repeated = generate_marked_part(&twice).map(|written| {
-        load(
-            &[BundleFile {
-                path: "three_types.qnt".to_string(),
-                text: written,
-            }],
-            &CEILINGS,
-        )
-    });
+    let repeated = load(
+        &[BundleFile {
+            path: "three_types.qnt".to_string(),
+            text: twice,
+        }],
+        &CEILINGS,
+    );
     match repeated {
-        Ok(Err(why)) if refused_for_the_repeat(&why) => {}
-        Err(refusal) if refusal.reason == Reason::RepeatedName => {}
-        Ok(Err(why)) => broken.push(format!("Line declaring close twice is refused, but not for the repeat: {why:?}")),
-        Err(refusal) => broken.push(format!("Line declaring close twice is refused, but not for the repeat: {refusal:?}")),
-        Ok(Ok(_)) => broken.push("Line declaring close twice loads".to_string()),
+        Err(why) if refused_for_the_repeat(&why) => {}
+        Err(why) => broken.push(format!("Line declaring close twice is refused, but not for the repeat: {why:?}")),
+        Ok(_) => broken.push("Line declaring close twice loads".to_string()),
     }
 
     if broken.is_empty() {

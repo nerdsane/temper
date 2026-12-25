@@ -41,7 +41,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{Count, Milliseconds};
+use temper_ir::limits::{Caps, Count, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
@@ -762,6 +762,10 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         u64::try_from(NOW).unwrap_or_default()
     }
@@ -1031,7 +1035,7 @@ fn buckets_from_the_log(
                 return Ok(None);
             };
             let its_head = chain_head(&commit.previous_hash, &commit.to_row()?);
-            if dedup_bucket_key(bucket_of(&entry.key)?) != *key || DedupEntry::of(commit)? != entry || its_head != head {
+            if dedup_bucket_key(bucket_of(&entry.key, Caps::Production)?) != *key || DedupEntry::of(commit)? != entry || its_head != head {
                 return Ok(None);
             }
         }

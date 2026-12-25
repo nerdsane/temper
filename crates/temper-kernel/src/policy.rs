@@ -120,8 +120,7 @@ fn capped(mut principal: RequestPrincipal, only_roles: Option<&[Name]>) -> Reque
 }
 
 /// Whose grants this principal holds at the authorizer. An agent acting for a person holds that person's roles and groups, and
-/// none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
-/// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
+/// none by its own id, so no agent borrows a grant whose holder shares its id (decision 134). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
 /// The app's control actor reads its maker by this too, so an agent for the maker brings its first bundle (B1). An
 /// anonymous caller shares its id with every other, so a grant held by that id gives none of them anything: they hold

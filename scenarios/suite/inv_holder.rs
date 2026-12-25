@@ -31,7 +31,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, CHECKPOINT_ROWS, Invariant, Observed, SpecId, checkpoint_key};
+use super::invariant::{Broken, Invariant, Observed, SpecId, checkpoint_position};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, chain_head_named, read_outcome};
 use temper_sim::Event;
@@ -134,13 +134,6 @@ fn taken_out_before(seen: &Observed<'_>, actor: &str, position: u64) -> bool {
         };
         checkpoint_position(only).is_some_and(|at| position < at)
     })
-}
-
-/// The position a checkpoint row's key names: [`CHECKPOINT_ROWS`] and the digits a log key holds after its prefix.
-fn checkpoint_position(key: &[u8]) -> Option<u64> {
-    let digits = key.strip_prefix(CHECKPOINT_ROWS)?;
-    let position: u64 = core::str::from_utf8(digits).ok()?.parse().ok()?;
-    (checkpoint_key(position) == key).then_some(position)
 }
 
 /// The position an answer says it reflects and the head it names there, if it names one: a move's receipt or its

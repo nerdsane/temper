@@ -169,10 +169,12 @@ const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 11] = [
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
-const READS_ITS_OWN_WORDS: [(&str, &str); 11] = [
+const READS_ITS_OWN_WORDS: [(&str, &str); 13] = [
     ("temper-quint-parser", "the words of the Quint it parses"),
     ("temper-quint", "the library's forms and operators, by the words its skin defines"),
+    ("temper-solvers", "what its solvers and tools print, and its pinned tool lock"),
     ("temper-admission", "what its solvers and tools print, and its own command line"),
+    ("temper-lean", "the words of SMT-LIB, Lean certificates, Verus VCs, and its own command line"),
     ("temper-bundle", "its own command line"),
     ("temper-egress", "the words of HTTP"),
     ("temper-io", "the operating system's words"),

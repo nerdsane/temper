@@ -444,7 +444,7 @@ impl<'a, R: EgressReplies> World<'a, R> {
         let refused = |why: RefusedFor| Stopped::Refused(why);
         let under = self.policy_at(&now).ok_or_else(|| {
             refused(RefusedFor::EngineError {
-                why: "no policy door".to_owned(),
+                why: "no authorizer".to_owned(),
             })
         })?;
         if !under.authority().lets_act(&request.principal) {

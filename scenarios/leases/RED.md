@@ -11,7 +11,7 @@ scenario=a_node_left_alone_keeps_its_lease seed=10 commit=da9386483830c65e7e95ca
 
 ## A node rides out one failed write of its startup check (C-09, t-v2-startup-check-stops-on-one-store-failure)
 
-Each line is what `temper-v2 dst a_node_rides_out_one_failed_write_of_its_startup_check --seed 0 --seeds 16` printed on the red commit 2a311a5baf (the scenario on main 982a1f86cd, with temperd's startup check as it is), on warm box warm-14, job v2-deploy-served-20261201T052338Z-25487, 1 December 2026. Every seed failed on the first node rebooted: one write of its check told it timed out stops it.
+Each line is what `temper-v2 dst a_node_rides_out_one_failed_write_of_its_startup_check --seed 0 --seeds 16` printed on the red commit 2a311a5baf (the scenario on main 982a1f86cd, with temperd's startup check as it is), 1 December 2026. Every seed failed on the first node rebooted: one write of its check told it timed out stops it.
 
 scenario=a_node_rides_out_one_failed_write_of_its_startup_check seed=0 commit=2a311a5baf35cc4ce0ef7e5ee50f6e3fe04769eb assertion=transition 83: node 1's runtime stopped at 10000 ms with no fault drawn, on a 10000 ms lease: S3 startup conditional-write probe failed
 scenario=a_node_rides_out_one_failed_write_of_its_startup_check seed=1 commit=2a311a5baf35cc4ce0ef7e5ee50f6e3fe04769eb assertion=transition 83: node 1's runtime stopped at 10000 ms with no fault drawn, on a 10000 ms lease: S3 startup conditional-write probe failed

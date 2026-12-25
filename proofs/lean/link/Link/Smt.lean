@@ -24,10 +24,17 @@ def headText : Checker.Head → String
   | _ => "unprintable"
 
 partial def termText : Checker.Term → String
+  | .var v => v.name
   | .bool b => if b then "true" else "false"
   | .int n => if n < 0 then s!"(- {(-n).toNat})" else s!"{n.toNat}"
   | .app (.symbol f) [] => f
   | .app h args => s!"({headText h} {" ".intercalate (args.map termText)})"
+  | .quant .forall_ vs body =>
+    let bs := " ".intercalate (vs.map fun v => s!"({v.name} {sortText v.ty})")
+    s!"(forall ({bs}) {termText body})"
+  | .quant .exists_ vs body =>
+    let bs := " ".intercalate (vs.map fun v => s!"({v.name} {sortText v.ty})")
+    s!"(exists ({bs}) {termText body})"
   | _ => "unprintable"
 
 /-- A question's declarations, and the assertion of its negation, which a proof must refute. -/

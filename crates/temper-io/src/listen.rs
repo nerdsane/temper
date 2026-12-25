@@ -288,15 +288,22 @@ pub enum IncomingRequest<'a, R, S> {
     Stream(S, BodyConn<'a>),
 }
 
+/// The rest of an answer's body, sent after the bytes its handler returned, a part at a time, so a body of any size
+/// passes through one part's memory (S-READ-08). Each call gives the next part, or none at its end. A source that
+/// fails gives none early, and the connection closes short of the length the answer's head said, which its caller
+/// reads as a broken answer, never as a whole one.
+pub type Tail = Box<dyn FnMut() -> Option<Vec<u8>> + Send>;
+
 /// As [`listen_from_now`], also supporting routes whose body streams off the socket on demand after head checks
-/// (S-READ-08). `answering` returns `(response_bytes, drain_remaining)` where `drain_remaining` is true when a
+/// (S-READ-08). `answering` returns `(response_bytes, drain_remaining, tail)` where `drain_remaining` is true when a
 /// streaming request was refused before reading the body to EOF, so the listener half-closes writing and drains unread
-/// bytes cleanly so the caller receives the refusal status instead of a reset.
+/// bytes cleanly so the caller receives the refusal status instead of a reset, and `tail` is the rest of the body, if
+/// it streams.
 pub fn listen_streaming_from_now<R: Send + 'static, S: Send + 'static>(
     address: &str,
     (busy, not_ready): (Vec<u8>, Vec<u8>),
     reading: StreamReads<R, (S, usize)>,
-    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool) + Send + Sync + 'static,
+    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool, Option<Tail>) + Send + Sync + 'static,
     ready: Ready,
 ) -> Result<Listening, IoFailure> {
     let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
@@ -311,12 +318,12 @@ async fn one_streaming_request<R, S>(
     connection: &mut dyn Connection,
     turns: &dyn Turns,
     reading: StreamReads<R, (S, usize)>,
-    answering: &impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool),
+    answering: &impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool, Option<Tail>),
     (ready, not_ready): (&Ready, &[u8]),
 ) {
     let read_until = deadline_from(turns.now_ms());
     let mut held = Vec::new();
-    let (answer, drain_after) = loop {
+    let (answer, drain_after, tail) = loop {
         match reading(&held, ready.is_open()) {
             StreamReading::More => {}
             StreamReading::Whole(request) => {
@@ -361,7 +368,15 @@ async fn one_streaming_request<R, S>(
             Err(_) => return,
         }
     };
-    let _sent = connection.send(&answer, REQUEST_ANSWER_WITHIN.value()).await;
+    let mut sent = connection.send(&answer, REQUEST_ANSWER_WITHIN.value()).await;
+    // Each part of a streamed body leaves under the same wait as any write of an answer, one part held at a time.
+    if let Some(mut tail) = tail {
+        while sent.is_ok()
+            && let Some(part) = tail()
+        {
+            sent = connection.send(&part, REQUEST_ANSWER_WITHIN.value()).await;
+        }
+    }
     if drain_after {
         connection.finish_writing();
         drain_until(connection, turns, deadline_from(turns.now_ms())).await;
@@ -372,7 +387,7 @@ fn take_streaming_on<R: Send + 'static, S: Send + 'static>(
     listener: &OsListener,
     (busy, not_ready): (Vec<u8>, Vec<u8>),
     reading: StreamReads<R, (S, usize)>,
-    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool) + Send + Sync + 'static,
+    answering: impl Fn(IncomingRequest<'_, R, S>) -> (Vec<u8>, bool, Option<Tail>) + Send + Sync + 'static,
     ready: Ready,
 ) -> Result<(), IoFailure> {
     let turns = OsTurns { began: Instant::now() };

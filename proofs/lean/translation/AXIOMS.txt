@@ -11,7 +11,7 @@
 'Translation.liveness_rule_holds_while_nothing_gives_up' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Translation.each_record_arrives' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Translation.left_side_questions_are_enough' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Translation.term_of_expression_means_the_expression' depends on axioms: [propext]
+'Translation.term_of_expression_means_the_expression' depends on axioms: [propext, Quot.sound]
 'Translation.terms_after_mean_the_row_after' depends on axioms: [propext, Quot.sound]
 'Translation.Example.paid_is_never_negative' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Translation.Example.without_its_helper_the_rule_has_an_invalid_question' depends on axioms: [propext,
@@ -23,12 +23,12 @@
 'Translation.Example.every_open_invoice_settles_while_nothing_gives_up' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
-'Translation.Example.the_timer_alone_has_an_invalid_question' does not depend on any axioms
+'Translation.Example.the_timer_alone_has_an_invalid_question' depends on axioms: [propext]
 'Translation.Example.the_invoice_opens_and_expires' depends on axioms: [propext]
 'Translation.Example.a_run_where_everything_ends_exists' depends on axioms: [propext, Quot.sound]
 'Translation.Example.runs_make_any_number_of_records' depends on axioms: [propext, Quot.sound]
 'Translation.Example.at_most_one_open_is_false' depends on axioms: [propext]
-'Translation.Example.at_most_one_open_has_an_invalid_question' does not depend on any axioms
+'Translation.Example.at_most_one_open_has_an_invalid_question' depends on axioms: [propext]
 'Translation.Example.a_run_that_stops_with_a_row_queued_does_not_count' depends on axioms: [propext, Quot.sound]
 'Translation.Example.a_first_move_keeps_the_declared_initial_value' depends on axioms: [propext]
 'Translation.Example.a_timer_does_not_fire_before_it_is_due' depends on axioms: [propext]
@@ -51,9 +51,9 @@
 'Translation.Example.only_the_branch_an_if_picks_can_stop' depends on axioms: [propext]
 'Translation.Example.what_and_and_or_settle_does_not_run' depends on axioms: [propext]
 'Translation.Example.a_follow_on_that_stops_refuses_the_move' depends on axioms: [propext]
-'Translation.Example.an_arriving_move_that_can_stop_has_an_invalid_question' does not depend on any axioms
-'Translation.Example.an_arriving_move_whose_request_can_stop_has_an_invalid_question' does not depend on any axioms
-'Translation.Example.a_move_that_arms_the_timer_again_has_an_invalid_question' does not depend on any axioms
+'Translation.Example.an_arriving_move_that_can_stop_has_an_invalid_question' depends on axioms: [propext]
+'Translation.Example.an_arriving_move_whose_request_can_stop_has_an_invalid_question' depends on axioms: [propext]
+'Translation.Example.a_move_that_arms_the_timer_again_has_an_invalid_question' depends on axioms: [propext]
 'Translation.Example.a_move_that_arrives_may_arm_the_timer_again' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]

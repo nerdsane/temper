@@ -24,10 +24,9 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Decision, Grantable, Policy, RoleRef, Statement, What};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time};
-use temper_kernel::commit::{CommitRecord, Serving};
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked, grants_in, pending_decisions};
+use temper_kernel::commit::Serving;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked, grants_held, pending_decisions};
 use temper_kernel::grants::AdoptedGrants;
-use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::refusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
@@ -65,6 +64,10 @@ impl OnNode for Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -171,7 +174,7 @@ fn request(entry: Entry, key: u64) -> Option<ControlRequest> {
 }
 
 /// A giving of what its holder already holds, by a caller the version permits: the model's authorizer has it as no change, and the
-/// code writes a second row, which `grants_in` reads as the one holder. SPEC says neither, so it's left out, and the README
+/// code writes a second row, which `grants_held` reads as the one holder. SPEC says neither, so it's left out, and the README
 /// says so.
 fn gives_what_is_held(held: &Authority, entry: Entry) -> bool {
     match entry {
@@ -328,12 +331,6 @@ impl Real {
         }
         Ok(reply)
     }
-
-    /// The control actor's log as its rows hold it.
-    fn commits(&self) -> Result<Vec<CommitRecord>, MachineError> {
-        let rows = self.rows.rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX));
-        rows.map(|(_, row)| CommitRecord::from_row(row)).collect()
-    }
 }
 
 /// Who holds which role, by what each grant gives.
@@ -428,12 +425,11 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
 /// and on each node what it has heard and what it decides under.
 fn agree(s: &State, real: &mut Real) -> Result<(), String> {
     let failed = |why: MachineError| format!("the machine could not read: {why:?}");
-    let commits = real.commits().map_err(failed)?;
     let model = model_holders(&fold(&s.log));
-    let counted = grants_in(&commits);
+    let counted = grants_held(&mut real.rows).map_err(failed)?;
     let counted = holders(counted.iter().map(|one| (&one.holder, &one.gives)));
     if counted != model {
-        return Err(format!("the model's role holders are {model:?} and grants_in says {counted:?}"));
+        return Err(format!("the model's role holders are {model:?} and grants_held says {counted:?}"));
     }
     let waiting: BTreeSet<(String, String)> = s
         .log
@@ -443,7 +439,8 @@ fn agree(s: &State, real: &mut Real) -> Result<(), String> {
             _ => None,
         })
         .collect();
-    let pending: BTreeSet<(String, String)> = pending_decisions(&commits)
+    let pending: BTreeSet<(String, String)> = pending_decisions(&mut real.rows)
+        .map_err(failed)?
         .into_iter()
         .map(|one| {
             let action = match one.asked {

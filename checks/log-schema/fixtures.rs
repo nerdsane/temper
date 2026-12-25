@@ -41,14 +41,14 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record};
-use temper_ir::limits::{Bytes, Milliseconds};
+use temper_ir::limits::{Bytes, Caps, Milliseconds};
 use temper_ir::schema::InputSchema;
 use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Type, Value};
 use temper_kernel::caller::CauseStanding;
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
-    Serving, WRITES_CHECKPOINTS, checkpoint_again, checkpoint_of, checkpoint_position, dedup_bucket_entries,
+    Serving, checkpoint_again, checkpoint_of, checkpoint_position, dedup_bucket_entries,
     dedup_bucket_row, dedup_buckets_after, dedup_buckets_of, fire_key,
 };
 use temper_kernel::dedup::{DedupEntry, bucket_of};
@@ -93,6 +93,10 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         NOW
     }
@@ -448,7 +452,7 @@ fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<
 /// not change apps, and one this build wrote keeps its request's standing.
 fn an_old_fire_is_a_cause_that_may_not(broken: &mut Vec<String>) -> Result<(), MachineError> {
     for (old, kept) in [(true, CauseStanding::MayNot), (false, CauseStanding::MayChangeApps)] {
-        let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+        let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
         let mut rows = Rows::default();
         let ship = request("Ship", "old");
         asked(&mut machine, &request("Open", "old"), &mut rows)?;
@@ -520,11 +524,11 @@ fn version_bytes(version: &[u8]) -> Vec<u8> {
 /// fold of them gives, each with its chain head and in its bucket's row.
 fn two_checkpoints_hold(app: &App, commits: &[CommitRecord], split: usize) -> Result<bool, MachineError> {
     let (before, after) = commits.split_at(split);
-    let mut rows: BTreeMap<u64, Vec<u8>> = dedup_buckets_of(app, before)?.into_iter().collect();
+    let mut rows: BTreeMap<u64, Vec<u8>> = dedup_buckets_of((app, Caps::Production), before)?.into_iter().collect();
     let checkpoint = checkpoint_of(app, before)?;
-    let second = dedup_buckets_after(app, Some(&checkpoint), after, |bucket| Ok(rows.get(&bucket).cloned()))?;
+    let second = dedup_buckets_after((app, Caps::Production), Some(&checkpoint), after, |bucket| Ok(rows.get(&bucket).cloned()))?;
     rows.extend(second);
-    for (bucket, row) in dedup_buckets_of(app, commits)? {
+    for (bucket, row) in dedup_buckets_of((app, Caps::Production), commits)? {
         let Some(held) = rows.get(&bucket) else {
             return Ok(false);
         };
@@ -540,8 +544,7 @@ fn two_checkpoints_hold(app: &App, commits: &[CommitRecord], split: usize) -> Re
 /// first position on. A log starts at 0, or at its checkpoint once the commits before were taken out behind it
 /// (S-LOG-10). The checkpoint is a row of its own, at the log's first position: of a log that starts at 0 it is what
 /// folding its first commit gives; of one taken out behind it, which this can't fold again, it reads as a checkpoint
-/// at that position and no other row. A release that writes no checkpoint (`WRITES_CHECKPOINTS`) stores none at a log
-/// that starts at 0, so a row there is a second journal.
+/// at that position and no other row.
 fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) -> Vec<CommitRecord> {
     let app = orders();
     let mut commits = Vec::new();
@@ -570,7 +573,7 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
         folded.extend(read_models::rows_of(commit.position, None));
         commits.push(commit);
     }
-    if let Some(first) = starts.filter(|first| *first != 0 || WRITES_CHECKPOINTS) {
+    if let Some(first) = starts {
         let key = read_models::checkpoint_key(first);
         let checkpoint = match (first, rows.rows.get(&key)) {
             (0, _) => checkpoint_of(&app, &commits[..1]).ok(),
@@ -588,7 +591,7 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
     // first commit gives them; of one taken out behind its checkpoint, which this can't fold again, each row that reads
     // as a bucket's and holds only entries whose keys fall in that bucket.
     match starts {
-        Some(0) if WRITES_CHECKPOINTS => match dedup_buckets_of(&app, &commits[..1]) {
+        Some(0) => match dedup_buckets_of((&app, Caps::Production), &commits[..1]) {
             Ok(written) => {
                 for (bucket, row) in written {
                     folded.insert(read_models::dedup_bucket_key(bucket), row);
@@ -596,13 +599,12 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
             }
             Err(why) => broken.push(format!("folding the log's first commit gives no dedup buckets: {why:?}")),
         },
-        // A release that writes no checkpoint writes no bucket either, so a log from 0 there keeps none.
-        Some(0) | None => {}
+        None => {}
         Some(_) => {
             let buckets = rows.rows.iter().filter(|(key, _)| key.starts_with(read_models::DEDUP_BUCKET_PREFIX));
             for (key, row) in buckets {
                 let in_its_bucket = |key_of: &CommitKey| {
-                    bucket_of(key_of).is_ok_and(|bucket| read_models::dedup_bucket_key(bucket) == *key)
+                    bucket_of(key_of, Caps::Production).is_ok_and(|bucket| read_models::dedup_bucket_key(bucket) == *key)
                 };
                 // A bucket is written only when an entry falls in it, so an empty one is no bucket's row.
                 let holds = |entries: &[(DedupEntry, Vec<u8>)]| {
@@ -623,7 +625,7 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
         }
         // Its dedup buckets the same way, now that the checkpoint keeps none inline: each holds an entry, and each entry
         // with its chain head reads back whole and writes the row it was.
-        let buckets = dedup_buckets_of(&app, &commits);
+        let buckets = dedup_buckets_of((&app, Caps::Production), &commits);
         let read_again = |row: &[u8]| -> Result<bool, MachineError> {
             let entries = dedup_bucket_entries(row)?;
             Ok(!entries.is_empty() && dedup_bucket_row(&entries)? == row)
@@ -1403,14 +1405,14 @@ fn a_platform_log_writes_nothing_for_a_timer(broken: &mut Vec<String>) -> Result
 /// second's entry into the row that holds the first's, as a live actor's checkpoints do (`two_checkpoints_hold`): the
 /// other fixtures' logs are too short for two of their keys to share one of the buckets.
 fn two_keys_in_one_bucket(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut machine = with_authorizer(TransitionTable::new(orders()), serving());
     let mut rows = Rows::default();
     let first = request("Open", "first");
-    let bucket = bucket_of(&CommitKey::Caller(first.key.clone()))?;
+    let bucket = bucket_of(&CommitKey::Caller(first.key.clone()), Caps::Production)?;
     let mut second = request("Open", "second");
     for n in 0.. {
         second.key = format!("a fixture's key in bucket {bucket}, try {n}");
-        if bucket_of(&CommitKey::Caller(second.key.clone()))? == bucket {
+        if bucket_of(&CommitKey::Caller(second.key.clone()), Caps::Production)? == bucket {
             break;
         }
     }
@@ -1421,7 +1423,7 @@ fn two_keys_in_one_bucket(broken: &mut Vec<String>) -> Result<(), MachineError> 
         }
     }
     let commits = every_row_is_the_log_or_folds_from_it(&rows, broken);
-    let buckets: Result<Vec<u64>, _> = commits.iter().map(|commit| bucket_of(&commit.key)).collect();
+    let buckets: Result<Vec<u64>, _> = commits.iter().map(|commit| bucket_of(&commit.key, Caps::Production)).collect();
     if buckets? != [bucket, bucket] {
         broken.push(format!("the two moves' commits are not both in bucket {bucket}, so no merge was tried"));
     }

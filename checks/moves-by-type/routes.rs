@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_api::{Route, route_of};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -45,6 +45,10 @@ fn name(text: &str) -> Name {
 struct Rows(BTreeMap<Vec<u8>, Vec<u8>>);
 
 impl Txn for Rows {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         1_000
     }
@@ -193,7 +197,7 @@ impl Cluster {
 }
 
 fn loaded(text: &str) -> Result<App, String> {
-    let written = generate_marked_part(text).map_err(|refusal| format!("{refusal:?}"))?;
+    let written = text.to_string();
     let files = [BundleFile {
         path: "three_types.qnt".to_string(),
         text: written,

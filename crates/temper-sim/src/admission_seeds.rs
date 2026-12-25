@@ -39,7 +39,10 @@ pub const SECOND_VERSION_COMMITS: &str = "SecondVersionCommits";
 
 /// In-process bundle store registry for seed runs, keyed by run store tag and bundle hash, so nodes fetch and decode
 /// the mid-run deployed `v2` bundle through production's real `BundleStore` path.
-static SEED_STORES: OnceLock<Mutex<BTreeMap<String, BTreeMap<String, Vec<u8>>>>> = OnceLock::new();
+static SEED_STORES: OnceLock<Mutex<SeedStores>> = OnceLock::new();
+
+/// Each run store tag's bundles, by hash.
+type SeedStores = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
 
 fn read_seed_bundle(at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
     let map = SEED_STORES.get_or_init(|| Mutex::new(BTreeMap::new()));

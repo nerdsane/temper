@@ -433,7 +433,7 @@ fn failed(run: &Run, message: String) -> Failure {
 /// What a run whose every node but `kept` was to go down and stay down says when any other is up: that it tests
 /// nothing, as one node is the case it was written for (a production node). `None` while `kept` is the only node up. Each such
 /// run asks it at its verdict, not before: a node the schedule revived came back about 20 s after it went down, after
-/// a check at the deploy (stay-down A/B, job v2-kernel-dst-burndown-20261202T122026Z-49092).
+/// a check at the deploy (stay-down A/B).
 fn others_up(run: &Run, kept: u64) -> Option<String> {
     let world = run.sim.world();
     let up: Vec<u64> = world

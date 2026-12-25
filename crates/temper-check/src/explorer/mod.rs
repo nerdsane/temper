@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Levels,
 };
-use temper_step::explore::{AppFacts, ExploreStep, Renaming, RuleFacts, RuleKind, Taken};
+use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleFacts, RuleKind, Taken};
 
 use bounds::{instance_for, sends_no_rule_reaches};
 use replay::run_that_breaks_the_rule;
@@ -157,8 +157,22 @@ pub fn replayed_run<S: ExploreStep>(
 ) -> Option<Report<S::Move>> {
     let facts = step.facts();
     let instance = instance_for(&facts, facts.rules.get(rule)?);
+    replayed_run_on(step, &instance, rule, start, moves, first)
+}
+
+/// [`replayed_run`], with the run's moves offered on this instance of the rule's, the one the search that found them
+/// was on: its values are the rule's own, narrowed.
+pub fn replayed_run_on<S: ExploreStep>(
+    step: &S,
+    instance: &Instance<S::Value>,
+    rule: usize,
+    start: usize,
+    moves: Vec<S::Move>,
+    first: &Report<S::Move>,
+) -> Option<Report<S::Move>> {
+    let facts = step.facts();
     let mut taken = Taken::none_of(facts.branches.len());
-    let state = match run_that_breaks_the_rule(step, &instance, rule, start, &moves, &mut taken) {
+    let state = match run_that_breaks_the_rule(step, instance, rule, start, &moves, &mut taken) {
         Ok(state) => state,
         Err(Defect::RuleNotBroken) => return None,
         Err(defect) => {

@@ -560,7 +560,7 @@ impl Protocol {
         self.granted(hold)?;
         let on = (hold.holder.node, hold.actor.clone());
         self.roles.insert(on, (hold.clone(), Role::Recovering));
-        let must_restore_from = self.newest_area(&hold.actor);
+        let must_restore_from = self.newest_area(&hold.actor, hold.epoch);
         let claimed_at = self.seq;
         let log = self.holds.entry(hold.clone()).or_default();
         log.must_restore_from = must_restore_from;
@@ -568,17 +568,20 @@ impl Protocol {
         Ok(())
     }
 
-    /// The newest epoch of this actor whose area has a first file: where `restore(a)` starts.
-    fn newest_area(&self, actor: &str) -> u64 {
+    /// The newest epoch below `epoch` of this actor whose area has a first file: where `restore(a)`
+    /// starts for a claim of `epoch`. An area at or above it is a later owner's, there only when this
+    /// claim was heard after it was replaced, and nothing such a holder serves gets past the ownership
+    /// check at its reply.
+    fn newest_area(&self, actor: &str, epoch: u64) -> u64 {
         let areas = self
             .area
             .iter()
-            .filter(|((of, _), files)| of == actor && !files.is_empty());
+            .filter(|((of, at), files)| of == actor && *at < epoch && !files.is_empty());
         areas.map(|((_, epoch), _)| *epoch).max().unwrap_or(0)
     }
 
-    /// `Recover(n, a)`: G-LOAD, that the view is `restore(a)`: from the newest area with a stored first
-    /// file, as it may have grown since the claim and never older, and every file that area held when
+    /// `Recover(n, a)`: G-LOAD, that the view is `restore(a)`: from the newest area below the hold's
+    /// epoch with a stored first file at the claim, or a later one and never older, and every file that area held when
     /// the claim was won. A replaced holder's listing may find a later owner's area, and that is the
     /// protocol's `Load`, which has no epoch check. The runtime may instead reopen its own copy, if the
     /// hold just before this one was its own and it stored everything then, so nobody has claimed since.

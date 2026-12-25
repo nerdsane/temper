@@ -34,7 +34,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::{App, KINDS};
@@ -139,7 +139,6 @@ fn read_bundle(directory: &str) -> Result<Bundle, String> {
         }
     }
     let (spec_path, spec) = spec.ok_or_else(|| format!("{directory} holds no spec"))?;
-    let spec = generate_marked_part(&spec).map_err(|why| format!("{directory}: its marked part: {why:?}"))?;
     let name = Path::new(directory).file_name().unwrap_or_default().to_string_lossy().to_string();
     Ok(Bundle {
         name,
@@ -577,6 +576,10 @@ struct Rows<'a> {
 }
 
 impl Txn for Rows<'_> {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now
     }
@@ -983,8 +986,8 @@ fn own_option_refused(bundle: &Bundle) -> Vec<String> {
     if declaring == bundle.spec {
         return vec![format!("{}: nowhere to declare a type of the library's variants", bundle.name)];
     }
-    match generate_marked_part(&declaring) {
-        Err(refusal) if refusal.reason == Reason::RepeatedName => Vec::new(),
+    match load_with_spec(bundle, &declaring) {
+        Err(LoadRefusal::Spec(refusal)) if refusal.reason == Reason::RepeatedName => Vec::new(),
         Err(refusal) => vec![format!("{}: an app's own None and Some are refused as {refusal:?}", bundle.name)],
         Ok(_) => vec![format!(
             "{}: an app declared its own None and Some, and the IR would read them as the library's optional type",
@@ -997,7 +1000,7 @@ fn rename_one(bundle: &Bundle) -> Result<Vec<String>, String> {
     let name = &bundle.name;
     let first = load_with_spec(bundle, &bundle.spec).map_err(|why| format!("{name}: {why:?}"))?;
     let renaming = Renaming::of(&bundle.spec, &first.ir);
-    let renamed_spec = generate_marked_part(&renaming.spec(&bundle.spec)).map_err(|why| format!("{name}, renamed: {why:?}"))?;
+    let renamed_spec = renaming.spec(&bundle.spec);
     let second = load_with_spec(bundle, &renamed_spec).map_err(|why| format!("{name}, renamed: {why:?}"))?;
 
     let mut broken = Vec::new();

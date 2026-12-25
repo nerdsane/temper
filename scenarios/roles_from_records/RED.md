@@ -1,7 +1,7 @@
 # Red before green: a role a record gives follows that record
 
 What `temper-v2 dst a_role_follows_its_record --seed 0 --seeds 4` printed at e6e0e1c199, on the warm pool
-(temper-v2-warm-1, job v2-roles-from-records-1796102978-56985), 1 December 2026. Seeds 0 to 3 all failed the same way:
+(temper-v2-warm-1), 1 December 2026. Seeds 0 to 3 all failed the same way:
 the owner's add of a Founder record naming the second person committed, and its give of the role founder never ended
 by its applied path, the record staying in its giving place. A committed `Planned::Grant` follow-on was delivered by
 nothing (docs/NOT-WIRED.md's row), so the control actor never heard the give and the record never heard an outcome

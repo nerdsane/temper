@@ -434,6 +434,7 @@ pub fn status_of(response: &Response) -> u16 {
         Response::Conflict => 412,
         Response::Contended => 409,
         Response::Failed(_) => 500,
+        Response::Refused(_) => 403,
     }
 }
 
@@ -1355,6 +1356,7 @@ impl Node {
             limit_ms,
             may_wait_for_room: true,
             known_owner: None,
+            live: false,
         });
         self.next_id
     }
@@ -1461,6 +1463,7 @@ impl Node {
             wait_ms: None,
             has_caller: true,
             retry_ms: None,
+            live: false,
         });
         self.next_id
     }
@@ -1473,6 +1476,7 @@ impl Node {
             serde_json::to_vec(ask).unwrap(),
             None,
             budget_ms,
+            false,
         ));
         self.next_id
     }

@@ -465,7 +465,21 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 };
                 Ok(Held::Value(self.node(module, span, made, Shape::Plain, &[])?))
             }
-            Some(Found::Variable { .. }) => {
+            Some(Found::MoveConstructor {
+                module: behind,
+                payload,
+            }) => {
+                if payload.is_some() {
+                    return self.refuse_named(module, span, Reason::FunctionNotLiteral, named);
+                }
+                let variant = self.wire(behind, named, span)?;
+                let made = Ir::Variant {
+                    name: variant,
+                    payload: None,
+                };
+                Ok(Held::Value(self.node(module, span, made, Shape::Plain, &[])?))
+            }
+            Some(Found::Variable { .. } | Found::Table { .. }) => {
                 let Some(record) = self.tables.get(named).cloned() else {
                     return self.refuse_named(module, span, Reason::ReadsATable, named);
                 };
@@ -895,7 +909,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             return self.apply(&function, given, span, below.child());
         }
         match self.program.find_value(module, operator) {
-            Some(Found::Constructor { module: behind, .. }) => {
+            Some(Found::Constructor { module: behind, .. } | Found::MoveConstructor { module: behind, .. }) => {
                 let [payload] = arguments else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
@@ -921,7 +935,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let given = self.lower_arguments(module, arguments, env, below.child())?;
                 self.apply(&function, given, span, below.child())
             }
-            Some(Found::Variable { .. } | Found::Constant { .. }) => {
+            Some(Found::Variable { .. } | Found::Table { .. } | Found::Constant { .. }) => {
                 self.refuse_named(module, span, Reason::FunctionNotLiteral, named)
             }
             None => self

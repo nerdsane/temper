@@ -1,24 +1,20 @@
-//! An admitted bundle whose `// temper:generated` part an older generator wrote, read by admission and by a node.
+//! An admitted bundle carrying a legacy `// temper:generated` block, read by admission and by a node.
 //!
 //! ```text
 //! drift <spec>      exit 0 when each promise held, 1 naming the first that broke, 2 when it could not judge
 //! ```
 //!
-//! It writes the spec's generated part with this build's generator, then puts `Set(0, 1)` back where this build draws an
-//! int from `Set(0, 1, 2)`, as the generator before 010858f75 wrote it, and bundles that text as an author's tooling
-//! does. Admission, reading the bundle fresh, refuses it with `GeneratedPartDiffers`. A node, given the same bytes under
-//! the hash admission gave them (`load_verified_source`), loads the same app it loads from the bundle this build writes,
-//! and the same bytes under another hash still fail closed.
+//! Takes the authored spec and a copy carrying a legacy `// temper:generated` block (`Set(0, 1)`). Both admission
+//! (`load_bundle_text`) and a serving node (`load_verified_source`) ignore legacy generated blocks and load the exact
+//! same app, while the same bytes under another hash still fail closed.
 
 use std::process::ExitCode;
 use std::{env, fs};
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
-use temper_check::loader::{BundleFile, VerifiedSourceError, generate_marked_part, load_bundle_text, load_verified_source};
+use temper_check::loader::{BundleFile, VerifiedSourceError, load_bundle_text, load_verified_source};
 
-const NOW: &str = "Set(0, 1, 2)";
-const BEFORE: &str = "Set(0, 1)";
-const MARK: &str = "// temper:generated";
+const LEGACY_BLOCK: &str = "\n// temper:generated begin\n// legacy block with Set(0, 1)\n// temper:generated end\n";
 
 /// What could not be judged (exit 2) or which promise broke (exit 1).
 enum Ended {
@@ -35,37 +31,31 @@ fn bundle(name: &str, text: String) -> Vec<u8> {
 
 fn judge(spec: &str) -> Result<String, Ended> {
     let read = fs::read_to_string(spec).map_err(|why| Ended::CannotJudge(format!("{spec}: {why}")))?;
-    let now = generate_marked_part(&read).map_err(|why| Ended::CannotJudge(format!("the generator refused {spec}: {why:?}")))?;
-    let Some(marked) = now.find(MARK) else {
-        return Err(Ended::CannotJudge(format!("{spec} has no generated part")));
-    };
-    let (authored, generated) = now.split_at(marked);
-    if !generated.contains(NOW) {
-        return Err(Ended::CannotJudge(format!("{spec}'s generated part draws no int from {NOW}, so this tests nothing")));
-    }
-    let before = format!("{authored}{}", generated.replace(NOW, BEFORE));
+    let with_legacy = format!("{read}{LEGACY_BLOCK}");
     let name = spec.rsplit('/').next().unwrap_or(spec);
-    let (fresh, drifted) = (bundle(name, now.clone()), bundle(name, before));
-    let hash = bundle_hash(&drifted);
+    let (fresh, legacy) = (bundle(name, read), bundle(name, with_legacy));
+    let hash = bundle_hash(&legacy);
 
-    let text = String::from_utf8(drifted.clone()).map_err(|_| Ended::CannotJudge("the bundle is not text".to_owned()))?;
-    match load_bundle_text(&text) {
-        Err(why) if format!("{why:?}").contains("GeneratedPartDiffers") => {}
-        Err(why) => return Err(Ended::Broken(format!("admission refused the older generated part, but not as differing: {why:?}"))),
-        Ok(_) => return Err(Ended::Broken("admission admitted a generated part this build does not write".to_owned())),
-    }
+    let text = String::from_utf8(legacy.clone()).map_err(|_| Ended::CannotJudge("the bundle is not text".to_owned()))?;
+    let admitted = load_bundle_text(&text)
+        .map_err(|why| Ended::Broken(format!("admission refused a bundle with a legacy generated block: {why:?}")))?;
     let expected = load_verified_source(&bundle_hash(&fresh), &fresh)
-        .map_err(|why| Ended::CannotJudge(format!("the bundle this build writes did not load: {why:?}")))?;
-    match load_verified_source(&hash, &drifted) {
-        Ok(app) if app == expected => {}
-        Ok(_) => return Err(Ended::Broken("the admitted bundle loaded as another app than this build's text gives".to_owned())),
-        Err(why) => return Err(Ended::Broken(format!("a node refused a bundle admitted under an older generator: {why:?}"))),
+        .map_err(|why| Ended::CannotJudge(format!("the authored bundle did not load: {why:?}")))?;
+    if admitted.0.ir != expected {
+        return Err(Ended::Broken(
+            "admission lowered a legacy generated block to a different app than the authored spec".to_owned(),
+        ));
     }
-    match load_verified_source(&bundle_hash(&fresh), &drifted) {
+    match load_verified_source(&hash, &legacy) {
+        Ok(app) if app == expected => {}
+        Ok(_) => return Err(Ended::Broken("the legacy bundle loaded as another app than the authored spec".to_owned())),
+        Err(why) => return Err(Ended::Broken(format!("a node refused a bundle with a legacy generated block: {why:?}"))),
+    }
+    match load_verified_source(&bundle_hash(&fresh), &legacy) {
         Err(VerifiedSourceError::HashMismatch) => {}
         other => return Err(Ended::Broken(format!("the admitted bytes under another hash did not fail closed: {:?}", other.err()))),
     }
-    Ok(format!("{name} admitted with {BEFORE} loads at {hash} as this build's text does; admission refuses it fresh"))
+    Ok(format!("{name} with a legacy generated block loads at {hash} identically to the authored spec"))
 }
 
 fn main() -> ExitCode {

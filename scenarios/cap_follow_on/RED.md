@@ -1,7 +1,7 @@
 # Red before green: a capped agent's follow-on gives no grant
 
 What `temper-v2 dst a_capped_agents_follow_on_gives_no_grant` printed for seeds 0 to 2 at a801bf37f4, the scenario on
-main 78f8ca8c2 before `cause_standing` read `only_roles`, on a warm Tensorlake box, 2 December 2026 (warm job
+main 78f8ca8c2 before `cause_standing` read `only_roles`, on a build machine, 2 December 2026 (warm job
 v2-roles-from-records-20261202T015219Z-88364). All three failed the same way: the agent, capped to `nominator`, kept
 may-change-apps on its add, so the control actor decided the give under the uncapped policy, where its person is an
 owner, and applied it; the Founder record stood `Holding`, read at position 1 with the phase `Holding` each time.

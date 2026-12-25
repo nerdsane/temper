@@ -2,8 +2,8 @@
 // whole numbers its guard reads, which the app compares with 0, 5, 10 and the members of LEVELS: 4 variants x 19^3
 // numbers = 27,436 assignments, past the 15,000 a search may, so pass 1 skips it. stuck's guard asks for a level above
 // ten and below five at once, so no state enables it; with pick skipped its set is unfinished, so it is not shown, never
-// dead. A narrowed round, trying of each input what its own guard compares it with, shows pick enabled; stuck stays
-// not shown and the app is admitted. For checks/85-vacuity-bound.
+// dead. A run a solver plans, replayed through the step, shows pick enabled; stuck stays not shown and the app is
+// admitted. For checks/85-vacuity-bound.
 module tray_record {
   import temper.* from "./temper"
 

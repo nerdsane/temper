@@ -18,7 +18,7 @@ use temper_admission::solvers::{
 };
 use temper_check::checker::text::read_question;
 use temper_check::checker::{Trace, check_within};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::Asking;
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
@@ -322,11 +322,6 @@ fn questions_at(path: &str) -> Result<Vec<String>, String> {
             continue;
         }
         let text = fs::read_to_string(&name).map_err(|e| format!("{}: {e}", name.display()))?;
-        let text = if is_spec {
-            generate_marked_part(&text).unwrap_or(text)
-        } else {
-            text
-        };
         files.push(BundleFile {
             path: name.display().to_string(),
             text,

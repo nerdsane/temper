@@ -81,12 +81,9 @@ map_from!(Value, Value, |entries: Vec<(Value, Value)>| {
 });
 
 impl FromIterator<Value> for SortedSet<Value> {
+    /// The set inserting each in turn leaves.
     fn from_iter<I: IntoIterator<Item = Value>>(items: I) -> Self {
-        let mut set = Self::new();
-        for item in items {
-            set.insert(item);
-        }
-        set
+        Self::of_inserted(items.into_iter().collect())
     }
 }
 

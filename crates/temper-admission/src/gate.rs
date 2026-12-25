@@ -12,12 +12,12 @@ use temper_io::telemetry::{self, Span};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
-use crate::dead_moves::first_never_committing;
 use crate::proof_budget::ProofStore;
 use crate::review::StandInReviewer;
 use crate::rules::{RuleJudgement, judge_rules};
 use crate::solvers::Tools;
-use crate::vacuity::{SeedTools, seeds_of, seeds_of_hash, vacuity_with};
+use crate::vacuity::vacuity_with;
+use crate::witness::first_never_committing;
 
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
@@ -42,6 +42,7 @@ fn bounds_of(judged: &RuleJudgement) -> String {
         follows,
         rests_on,
         kernel_facts,
+        platform_gap,
         ..
     } = judged;
     let ran_out = ran_out.as_deref().unwrap_or("nothing");
@@ -49,13 +50,18 @@ fn bounds_of(judged: &RuleJudgement) -> String {
     let asks = if kernel_facts.is_empty() {
         "its proof asks that what it leads to holds at once wherever its condition does, which assumes nothing of what the kernel does"
     } else {
-        "its proof asks that its record's status timers carry it along the stages of its outline, each fire to a higher one, which assumes the kernel's fact that a due timer fires or its give-up is journaled; a give-up, a held app, a timer an evolution adds and the door's and the step's limits on one request's values and work are past what it proves"
+        "its proof asks that its record's status timers carry it along the stages of its outline, each fire to a higher one, which assumes the kernel's fact that a due timer fires or its give-up is journaled; a give-up, a held app, a timer an evolution adds and the authorizer's and the step's limits on one request's values and work are past what it proves"
     };
     let follows = follows.as_ref().map_or(String::new(), |one| {
         format!("; it follows one {one}, and reads a state that holds two as answered; {asks}")
     });
+    // A rule sent to run time because it reads what the proof language has no form for, or asked over a move that left a
+    // condition out over it, says which construct, by name.
+    let platform_gap = platform_gap
+        .as_ref()
+        .map_or(String::new(), |gap| format!("; {}", gap.said()));
     format!(
-        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}{follows}{rests_on}",
+        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}{follows}{rests_on}{platform_gap}",
         verdict.rule, spent.cvc5, spent.z3, spent.steps
     )
 }
@@ -71,15 +77,16 @@ fn rejected_with_its_fix(judged: &RuleJudgement) -> String {
     }
 }
 
-/// The second step, which needs an app the loader took and the solvers.
-fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
+/// The second step, which needs an app the loader took and the solvers, keeping its proofs in `proofs` if named.
+fn judge_every_rule(app: &App, tools: &Tools, proofs: Option<&str>) -> Judged {
     let mut span = telemetry::begin("admission.rules");
     telemetry::count(
         &mut span,
         "temper.rules",
         u64::try_from(app.rules.len()).unwrap_or(u64::MAX),
     );
-    let judged = match judge_rules(app, tools, &mut ProofStore::default()) {
+    let mut store = proofs.map_or_else(ProofStore::default, ProofStore::kept_in);
+    let judged = match judge_rules(app, tools, &mut store) {
         Ok(judged) => judged,
         Err(failure) => {
             telemetry::failed(&mut span);
@@ -138,34 +145,9 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     }
 }
 
-fn finish_seeds(mut bounds: Vec<String>, seeded: Result<Vec<String>, temper_ir::errors::SeedStepError>) -> LastStep {
-    match seeded {
-        Ok(lines) => {
-            bounds.extend(lines);
-            LastStep {
-                refused: None,
-                bounds,
-                whole: true,
-            }
-        }
-        Err(why) => LastStep {
-            refused: Some(why.to_string()),
-            bounds,
-            whole: false,
-        },
-    }
-}
-
-/// The last step: the vacuity checks, then the seeds if the seed program was named, on what admission compiled of each
-/// module these lines name (either already computed beside modules or run here). A step that refuses stops there. An
-/// action the search did not show dead is refused still where a solver shows no move of it can ever commit.
-fn last_step(
-    app: &App,
-    (bundle, tools): (&[u8], &Tools),
-    seeds: Option<&SeedTools>,
-    modules: &[(String, Vec<u8>)],
-    precomputed: PrecomputedLast,
-) -> LastStep {
+/// The last step: the vacuity checks (either already computed beside modules or run here), and whether a solver shows
+/// no move of an action can ever commit. A step that refuses stops there.
+fn last_step(app: &App, tools: &Tools, precomputed: PrecomputedLast) -> LastStep {
     let vacuous = match precomputed.vacuity {
         Some(done) => done,
         None => {
@@ -187,40 +169,29 @@ fn last_step(
             };
         }
     };
-    if let Some(dead) = first_never_committing(app, tools) {
+    let committing = telemetry::begin("admission.never_committing");
+    let dead = first_never_committing(app, tools);
+    drop(committing);
+    if let Some(dead) = dead {
         return LastStep {
             refused: Some(dead),
             ..LastStep::default()
         };
     }
-    if seeds.is_some()
-        && let Some(seeded) = precomputed.seeds
-    {
-        return finish_seeds(bounds, seeded);
+    LastStep {
+        refused: None,
+        bounds,
+        whole: true,
     }
-    let Some(seeds) = seeds else {
-        return LastStep {
-            bounds,
-            ..LastStep::default()
-        };
-    };
-    let mut span = telemetry::begin("admission.seeds");
-    let seeded = seeds_of(app, bundle, seeds, modules);
-    if seeded.is_err() {
-        telemetry::failed(&mut span);
-    }
-    drop(span);
-    finish_seeds(bounds, seeded)
 }
 
-/// The verdict on a bundle, from nothing but its bytes and the pinned tools, with no seed program named, so its basis
-/// names the last step as not run. Nothing here reads a clock, a variable or the machine, so anyone holding those gets
-/// this record, byte for byte (S-VERIFY-07).
+/// The verdict on a bundle, from nothing but its bytes and the pinned tools. Nothing here reads a clock, a variable or
+/// the machine, so anyone holding those gets this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
     let judged = judge(
         bundle,
-        |app| judge_every_rule(app, tools),
-        |app, modules| last_step(app, (bundle, tools), None, modules, PrecomputedLast::default()),
+        |app| judge_every_rule(app, tools, None),
+        |app, _| last_step(app, tools, PrecomputedLast::default()),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -233,44 +204,33 @@ pub fn verdict_of_a_proposal(
     tools: &Tools,
     module_tools: &mut dyn ModuleTools,
 ) -> VerdictRecord {
-    let judges = (module_tools, StandInReviewer::default(), None);
+    let judges = (module_tools, StandInReviewer::default());
     verdict_under_the_stand_in(bundle, (pinned_tools, tools), judges)
 }
 
-/// The same, under a stand-in that may also pass the sources an operator listed (decision 143, item 10), and with the
-/// seed program if it was named.
+/// The same, under a stand-in that may also pass the sources an operator listed (decision 143, item 10).
 pub fn verdict_under_the_stand_in(
     bundle: &[u8],
     (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
-    judges: (&mut dyn ModuleTools, StandInReviewer, Option<&SeedTools>),
+    judges: (&mut dyn ModuleTools, StandInReviewer),
 ) -> VerdictRecord {
-    verdict_under_the_stand_in_parsed(bundle, None, (pinned_tools, tools), judges)
+    verdict_under_the_stand_in_parsed(bundle, None, (pinned_tools, tools), judges, None)
 }
 
 /// Same as [`verdict_under_the_stand_in`], taking an optional pre-parsed [`ParsedBundle`] computed concurrently with
-/// tool locking, and overlapping the rule step with module proofs, builds, vacuity, and seeds while preserving refusal
-/// precedence and deferring all store writes until rules pass.
+/// tool locking, and overlapping the rule step with module proofs, builds, and vacuity while preserving refusal
+/// precedence and deferring all store writes until rules pass. `proofs` is where proofs are kept between admissions.
 pub fn verdict_under_the_stand_in_parsed(
     bundle: &[u8],
     parsed: Option<ParsedBundle>,
     (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
-    (module_tools, mut reviewer, seeds): (&mut dyn ModuleTools, StandInReviewer, Option<&SeedTools>),
+    (module_tools, mut reviewer): (&mut dyn ModuleTools, StandInReviewer),
+    proofs: Option<&str>,
 ) -> VerdictRecord {
     let steps = ModuleSteps {
         tools: module_tools,
         reviewer: Some(&mut reviewer),
         stored: &[],
-    };
-    let hash = bundle_hash(bundle);
-    let run_seeds = |app: &App, modules: &[(&str, &[u8])]| {
-        let seed_tools = seeds?;
-        let mut span = telemetry::begin("admission.seeds");
-        let done = seeds_of_hash(app, &hash, Some(bundle), seed_tools, modules);
-        if done.is_err() {
-            telemetry::failed(&mut span);
-        }
-        drop(span);
-        Some(done)
     };
     let parsed = match parsed {
         Some(parsed) => parsed,
@@ -280,10 +240,10 @@ pub fn verdict_under_the_stand_in_parsed(
         }
     };
     let between: Cell<Option<Span>> = Cell::new(Some(telemetry::begin("admission.modules_and_evolution")));
-    let rule_step = |app: &App| judge_every_rule(app, tools);
-    let judged = judge_parsed_with_modules(parsed, &rule_step, steps, &run_seeds, |app, modules, precomputed| {
+    let rule_step = |app: &App| judge_every_rule(app, tools, proofs);
+    let judged = judge_parsed_with_modules(parsed, &rule_step, steps, |app, _, precomputed| {
         drop(between.take());
-        last_step(app, (bundle, tools), seeds, modules, precomputed)
+        last_step(app, tools, precomputed)
     });
     drop(between.take());
     let _record = telemetry::begin("admission.record");

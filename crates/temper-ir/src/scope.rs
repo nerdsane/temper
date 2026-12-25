@@ -55,7 +55,7 @@ impl AppId {
     }
 
     /// The id of this app's principal, the one spelling of an app as a caller: what a policy's `CallerApp` matches as
-    /// the app itself (S-AUTH-07, v2-kernel a Forum post). It is the id's value text.
+    /// the app itself (S-AUTH-07). It is the id's value text.
     pub fn principal_id(self) -> OpaqueId {
         OpaqueId::new(self.as_value_text())
     }

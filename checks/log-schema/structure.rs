@@ -100,8 +100,10 @@ const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
 const READ_MODELS_LINE: &str = "txn.put(&key, &row_at(at, &key, kept))?;";
 /// The line the store line follows: the keys it stores are `keys_of`'s and the dedup buckets', each made from its
 /// bucket's number alone just before it, and no others. Added for t-v2-actor-db-cap; the buckets added for the dedup
-/// buckets (a Forum post, focus a Forum post).
-const READ_MODELS_KEYS: &str = "for key in keys_of(at, usize::from(kept.is_some())).into_iter().chain(buckets) {";
+/// buckets (a Forum post, focus a Forum post). The trim wait added for t-v2-delete-starts-a-file: a
+/// checkpoint whose log rows no stored file holds yet keeps them, and its one wait row, made from the position alone,
+/// says until when (S-LOG-10).
+const READ_MODELS_KEYS: &str = "for key in keys_of(at, checkpoints, waits).into_iter().chain(buckets) {";
 /// What comes next after the commit line, so a commit's read-model rows go in its own transaction and no commit
 /// goes without them.
 const READ_MODELS_CALL: &str = "store_rows_of(position, checkpoint.as_ref(), txn)?;";
@@ -148,13 +150,17 @@ const SPOOL_DROP: &str = r#"{
     drop(fs::remove_file(&self.path));
 }"#;
 /// The files that may write a file through the I/O crate.
-const FILE_WRITERS: [&str; 3] = [
+const FILE_WRITERS: [&str; 5] = [
     "crates/temper-admission/src/store.rs",
-    "crates/temper-admission/src/solvers.rs",
+    "crates/temper-solvers/src/solvers.rs",
     // The module step's scratch, as the solvers' is theirs: under the module's build directory in admission's store,
     // the proof file Verus reads, the module source rustc builds and the `.wit` interface the component linker takes,
     // three files for tools that each take only a path (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
     "crates/temper-admission/src/modules.rs",
+    // Offline proof-gate CLI (ships in no serving or admission binary; C-12, C-15): writes exported Lean/SMT files
+    // and isolated temp verification directories.
+    "crates/temper-lean/src/bin/proof_gate/main.rs",
+    "crates/temper-lean/src/bin/proof_gate/lean_proof.rs",
 ];
 /// Which files may write a file through the I/O crate, and whether each may: admission's module step may, and another
 /// file of admission, one under a directory of the step's name, and one of its name in another crate still may not.

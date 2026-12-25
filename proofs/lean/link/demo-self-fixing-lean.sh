@@ -9,7 +9,7 @@
 #   PROOF_GATE=<path>   Pre-built release `proof-gate` binary
 #   CVC5=<path>         Path to cvc5 binary
 #   LEAN_BIN=<dir>      Directory containing `lake` and `lean` (defaults to ~/.elan/bin if on disk)
-#   DEMO_CACHE=<dir>    Persistent scratch cache for pre-built Link .olean files
+#   DEMO_CACHE=<dir>    Parent folder for the script's scratch cache (self-fixing-lean) of pre-built Link .olean files
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -52,15 +52,15 @@ else
   gate="$target_dir/release/proof-gate"
   if [ ! -x "$gate" ]; then
     echo "Building release proof-gate..."
-    (cd "$repo" && CARGO_TARGET_DIR="$target_dir" cargo build --locked --release -p temper-admission --bin proof-gate)
+    (cd "$repo" && CARGO_TARGET_DIR="$target_dir" cargo build --locked --release -p temper-lean --bin proof-gate)
   fi
 fi
 
-cache="${DEMO_CACHE:-${TMPDIR:-/tmp}/temper-lean-demo-cache}"
+cache="${DEMO_CACHE:-${TMPDIR:-/tmp}/temper-lean-demo-cache}/self-fixing-lean"
 lean_link="$cache/proofs/lean/link"
 if [ ! -f "$lean_link/.built-stamp" ]; then
   echo "Preparing warm Lean Link cache in $cache (one-time build)..."
-  rm -rf "$cache"
+  rm -rf -- "$cache"
   mkdir -p "$cache/proofs/lean"
   for pkg in checker translation link; do
     (cd "$here/.." && tar --exclude=.lake --exclude=demo -cf - "$pkg") | tar -xf - -C "$cache/proofs/lean"

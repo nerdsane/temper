@@ -27,9 +27,10 @@ use temper_ir::values::{Int, Time};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving, blamed_on_a_row, built_under, commits_of_the_tail};
+use crate::commit::{HeldBack, MoveMachine, Serving, blamed_on_a_row, built_under, commits_of_the_tail};
 use crate::control::{
-    ControlRequest, NoAuthorizer, NodeHolds, WithAuthorizers, held_at, is_control_actor, run_control, serving_of_row,
+    ControlRequest, ControlTold, HeldControl, NoAuthorizer, NodeHolds, WithAuthorizers, held_at, is_control_actor,
+    retired_at, run_control, serving_of_row,
 };
 use crate::grants::{AdoptedGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
@@ -392,6 +393,10 @@ pub struct ServedMachine {
     unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
+    /// The control actor's decoded log and derived head state kept between runs, validated against the log's end.
+    control_log: Option<HeldControl>,
+    /// What this machine's last control-actor run decoded and served, until its host takes it (`take_control_told`).
+    control_told: Option<ControlTold>,
     /// Its app has more than one bundle it can serve on this node, so it runs under what its node adopts of the pointer.
     follows: bool,
     /// What its node held of its app's grants as this run began, if its program follows them: `Some(None)` until it has
@@ -417,6 +422,8 @@ impl ServedMachine {
             holds: None,
             unreadable: None,
             control_read: None,
+            control_log: None,
+            control_told: None,
             follows: false,
             grants: None,
             past_window: false,
@@ -601,13 +608,16 @@ impl ActorMachine for ServedMachine {
         };
         let row = row.ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
         let serving = serving_of_row(row)?;
-        // Whether its node holds its app held there (S-EVOLVE-15), which its moves and its work go by.
-        let held = held_at(row).is_some();
+        // Whether its node holds its app held there (S-EVOLVE-15), which its moves and its work go by. A deleted app's
+        // retired pointer holds it so for good (S-TENANT-09).
+        let retired = retired_at(row).is_some();
+        let held = held_at(row).is_some() || retired;
         if let Some(moves) = &mut self.moves
             && moves.serving().bundle == serving.bundle
         {
             moves.serve_under(serving, None, (authorizers, running));
             moves.held = held;
+            moves.retired = retired;
             return Ok(());
         }
         let found = given.loaded_of(&actor.app(), &serving.bundle);
@@ -636,6 +646,7 @@ impl ActorMachine for ServedMachine {
         }
         if let Some(moves) = &mut self.moves {
             moves.held = held;
+            moves.retired = retired;
         }
         Ok(())
     }
@@ -672,6 +683,8 @@ impl ActorMachine for ServedMachine {
                 &WithAuthorizers(authorizers),
                 request,
                 txn,
+                &mut self.control_log,
+                &mut self.control_told,
             )
         })
     }
@@ -731,7 +744,7 @@ impl ActorMachine for ServedMachine {
     /// What an authorizer says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
     /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
     /// to the actor, which claims as ever. Any other actor is the moves', under what its node has adopted of its app's
-    /// grants, as the actor's own would be, since the policy decides first (Sesh, decision 99). Until the node has adopted
+    /// grants, as the actor's own would be, since the policy decides first (decision 99). Until the node has adopted
     /// any, it goes to the actor, which says so, and so does a write built under a later deploy than its node adopted.
     /// What its moves can't read is no reason to claim it. Neither is anything asked of an app with no bundle here, but
     /// for its control actor, which is how a bundle gets deployed.
@@ -755,7 +768,17 @@ impl ActorMachine for ServedMachine {
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
             let none = NodeBundles::default();
-            let reply = run_control(holds, (&none, None, false), &NoAuthorizer, request, &mut stored)?;
+            let mut no_kept = None;
+            let mut ignored = None;
+            let reply = run_control(
+                holds,
+                (&none, None, false),
+                &NoAuthorizer,
+                request,
+                &mut stored,
+                &mut no_kept,
+                &mut ignored,
+            )?;
             return Ok((!stored.wrote).then_some(reply));
         }
         if matches!(self.grants, Some(None))
@@ -788,22 +811,36 @@ impl ActorMachine for ServedMachine {
         self.moves()?.on_timer(timer, txn)
     }
 
-    /// While its node holds its app held, an actor that follows the pointer fires none of its timers: each is set again
-    /// for a look later, and its node is told to read the pointer once more, so the first look after the release finds
-    /// the app served and fires it, at once if it is past due (S-EVOLVE-15, task t-v2-unserved-app-holds-timers). A
-    /// timer is only ever fired by the commit that spends its arming, so however many looks go by it fires once.
+    /// While its node holds its app held, an actor that follows the pointer fires none of its timers: each waits for the
+    /// serve's commit, which sets it again, at once if it is past due (S-EVOLVE-15, task t-v2-unserved-app-holds-timers,
+    /// `MoveMachine::held_back`). One whose arming keeps nothing to set it again from is set again for a look later, and
+    /// its node is told to read the pointer once more, so the first look after the release finds the app served. A
+    /// timer is only ever fired by the commit that spends its arming, so it fires once. A deleted app's timer — whether
+    /// an app timer, a pending-work wake-up (`WAKE_TIMER`), or a claim wake-up — is neither fired nor set again, and its
+    /// node is told nothing, so each wakes its actor at most once more and stops for good (S-TENANT-09).
     fn waits_while_held(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
         if !self.follows || is_control_actor(txn.running()) {
             return Ok(false);
         }
-        let Some(held) = txn.on_node(NodeRow::Pointer).as_deref().and_then(held_at) else {
+        let row = txn.on_node(NodeRow::Pointer);
+        if row.as_deref().and_then(retired_at).is_some() {
+            return Ok(true);
+        }
+        let Some(held) = row.as_deref().and_then(held_at) else {
             return Ok(false);
         };
-        if !MoveMachine::held_back(timer, txn)? {
-            return Ok(false);
+        let back = match self.moves() {
+            Ok(moves) => moves.held_back(timer, txn)?,
+            Err(_) => MoveMachine::look_again(timer, txn)?,
+        };
+        match back {
+            HeldBack::Fires => Ok(false),
+            HeldBack::UntilServed => Ok(true),
+            HeldBack::LooksAgain => {
+                txn.tell_node(NodeRow::Wants, &held.saturating_add(1).to_be_bytes());
+                Ok(true)
+            }
         }
-        txn.tell_node(NodeRow::Wants, &held.saturating_add(1).to_be_bytes());
-        Ok(true)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
@@ -817,6 +854,10 @@ impl ActorMachine for ServedMachine {
 
     fn take_missed(&mut self) -> Vec<crate::status::Missed> {
         self.moves.as_mut().map(ActorMachine::take_missed).unwrap_or_default()
+    }
+
+    fn take_control_told(&mut self) -> Option<ControlTold> {
+        self.control_told.take()
     }
 }
 

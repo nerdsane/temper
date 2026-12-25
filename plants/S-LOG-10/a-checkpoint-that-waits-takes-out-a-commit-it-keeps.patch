@@ -1,0 +1,32 @@
+check: a_storm_holds_every_invariant
+line: a_log_has_no_gap () broke
+seeds: 27
+by: kernel
+why: S-LOG-10 under release A's trim, a checkpoint whose commits no stored file holds yet keeps every one of them: at_checkpoint, as it stores the wait, takes out one commit in the middle of the commits it keeps. The log still starts at a checkpoint a_log_has_no_gap read, beside checkpoint/P and trim-wait/P, so its start is accepted, and the judge names the commit after the hole. Carries a checkpoint at every 4th commit of a record actor (checkpoint_due_at), so waits form in a short storm. At that rate effects_run_after_the_commit breaks first on most seeds, on a log whose first look starts at a checkpoint (card t-v2-judges-blind-after-trim); seed 27 reaches this judge first (run51).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index d84956767..e81a6ca3d 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -5203,5 +5203,6 @@ fn checkpoint_due_at(
+         log.since_checkpoint,
+         None,
+-    ) {
++    ) && log.since_checkpoint.commits < 4
++    {
+         let head = Some(chain_head(&commit.previous_hash, &row));
+         *held = Some(Fold::Whole(HeldFold { log, head }));
+diff --git a/crates/temper-kernel/src/commit/trim.rs b/crates/temper-kernel/src/commit/trim.rs
+index 760427bf9..b8b548f4e 100644
+--- a/crates/temper-kernel/src/commit/trim.rs
++++ b/crates/temper-kernel/src/commit/trim.rs
+@@ -54,4 +54,9 @@ pub(super) fn at_checkpoint(position: u64, txn: &mut impl Txn) -> Result<Option<
+         return Ok(None);
+     }
++    let first_held = position_of(LOG_PREFIX, first)?;
++    let middle = first_held.saturating_add(position.saturating_sub(first_held) / 2);
++    if first_held < middle && middle.saturating_add(1) < position {
++        txn.delete(&log_key(middle))?;
++    }
+     let mut since = position_of(LOG_PREFIX, first)?;
+     if let Some((key, _)) = checkpoint_before.first() {

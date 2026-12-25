@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use temper_admission::gate::verdict_on;
 use temper_check::gate::bundle_of_files;
-use temper_check::loader::{BundleFile, generate_marked_part};
+use temper_check::loader::BundleFile;
 
 const APP: &str = "checks/applied-path-sheet/app.qnt";
 /// The pure module the fixture names by its hash, which the loader reads and nothing else of it.
@@ -22,8 +22,7 @@ const HEADING: &str = "## Applied paths no status their run starts from holds";
 const SESSION_ROW: &str = "| Session | connect | module worker | answered | Acting | Connecting |";
 
 fn bundle() -> Result<Vec<u8>, String> {
-    let text = fs::read_to_string(APP).map_err(|e| format!("{APP}: {e}"))?;
-    let spec = generate_marked_part(&text).map_err(|refusal| format!("{APP}: {refusal:?}"))?;
+    let spec = fs::read_to_string(APP).map_err(|e| format!("{APP}: {e}"))?;
     let worker = fs::read_to_string(WORKER).map_err(|e| format!("{WORKER}: {e}"))?;
     let files = [
         BundleFile {

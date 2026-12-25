@@ -20,6 +20,12 @@ pub struct Name {
 pub fn list_prefix(actor: &str) -> String {
     format!("{}/e", actor_prefix(actor))
 }
+/// What one epoch folder of this actor starts with: that epoch's files and no other's, as the slash ends the number
+/// (v2's own patch, t-v2-large-actor-read).
+#[must_use]
+pub fn epoch_prefix(actor: &str, epoch: u64) -> String {
+    format!("{}{epoch}/", list_prefix(actor))
+}
 #[must_use]
 pub fn object_key(actor: &str, n: Name) -> String {
     let suffix = if n.snapshot { ".snapshot" } else { "" };

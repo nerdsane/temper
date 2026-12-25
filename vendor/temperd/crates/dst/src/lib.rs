@@ -199,8 +199,6 @@ pub enum Step {
     },
     /// This node loads this actor, with no message to do it.
     Load(u64, String),
-    /// This node loads this actor only to read it: it goes once idle if this load activated it and only reads reached it.
-    LoadToRead(u64, String),
     /// A wake a scan sent is lost.
     LoseWake {
         actor: String,
@@ -218,6 +216,9 @@ pub enum Step {
         wait_ms: Option<u64>,
         has_caller: bool,
         retry_ms: Option<u64>,
+        /// A request at this node's edge waits on it (Execution's `Message::live`). A trace from before it reads false.
+        #[serde(default)]
+        live: bool,
     },
     /// A connection this node asked for opens, if its peer is there to take it.
     NetOpen(u64, u64),
@@ -688,6 +689,9 @@ pub struct Cluster<A: SimActor = TestActor> {
     conflicted: BTreeSet<(Process, String)>,
     /// The commit in each activation's newest file.
     built_seq: BTreeMap<(String, u64), u64>,
+    /// The commit each install's database holds, by node, actor and epoch, from the install itself: storage forgets an
+    /// actor when its node stops, which can come later in the same step, before the install's notice is read.
+    install_seq: BTreeMap<(u64, String, u64), u64>,
     /// Nodes whose disk has lost power since their last restore.
     lost_power: BTreeSet<u64>,
     /// How many writes each disk has refused since a schedule last asked.
@@ -845,6 +849,7 @@ impl<A: SimActor> Cluster<A> {
             failed_puts: BTreeSet::new(),
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
+            install_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
             refused: BTreeMap::new(),
             validate_every: 1,
@@ -1360,6 +1365,26 @@ impl<A: SimActor> Cluster<A> {
         }
         changed
     }
+    /// Every row of this database, read by the harness as an observer, which marks nothing, so what the node finds is
+    /// its own reads' alone. None, with `changed` covered, when that read met what this process never wrote on a disk a
+    /// landed fault changed ([`Self::disk_changed`]): the run put that change there, and the node's own reads mark it
+    /// and restore the actor from the bucket. Any other failed read ends the run.
+    fn rows_read_back(
+        &mut self,
+        node: u64,
+        slot: &temperd_storage::local::Slot,
+        changed: &'static str,
+    ) -> Result<Option<Vec<Row>>, String> {
+        let (read, seen) = slot.observe_seen(|txn| txn.list(b""));
+        match read {
+            Ok(rows) => Ok(Some(rows)),
+            Err(_) if seen && self.disk_changed(node) => {
+                self.coverage.insert(changed);
+                Ok(None)
+            }
+            Err(failure) => Err(failure.into()),
+        }
+    }
     /// As [`Self::committed_rows`], with how the read failed as the storage has it (a lock a handler's panic poisoned,
     /// which fails every call on this database until a rollback; the storage's own failure, whose kind says whether
     /// the disk refused the read; or `ReadFailed::Damaged`, below), read as an observer of the node reads it (v2's own
@@ -1410,9 +1435,20 @@ impl<A: SimActor> Cluster<A> {
                 && disk.image_is(&log, &seen.log);
             if !same {
                 let (db_now, log_now) = (disk.image(&db), disk.image(&log));
-                let rows = replay::read_rows_apart(committed_image(&db_now, &log_now)).map_err(
-                    |said| ReadFailed::Storage(Failure::new(FailureKind::Other, said.to_string())),
-                )?;
+                let rows = match replay::read_rows_apart(committed_image(&db_now, &log_now)) {
+                    Ok(rows) => rows,
+                    // SQLite calls the image corrupt, or its schema is not temperd's own, on a disk a landed fault
+                    // changed: the run flipped that byte, and the node's own reads and open take such an answer as
+                    // damage (`temperd_storage::written::corrupt`, `temperd_storage::db::foreign_schema`).
+                    Err(unread) if unread.corrupt && self.disk_changed(node) => {
+                        let failure = Failure::new(FailureKind::DiskRefused, unread.said);
+                        return Err(ReadFailed::Damaged(failure));
+                    }
+                    Err(unread) => {
+                        let failure = Failure::new(FailureKind::Other, unread.said);
+                        return Err(ReadFailed::Storage(failure));
+                    }
+                };
                 let sums = rows
                     .iter()
                     .map(|(_, value)| temperd_storage::written::sum(value));
@@ -2214,9 +2250,6 @@ impl<A: SimActor> Cluster<A> {
                 Ok(())
             }
             Step::Load(node, actor) => self.engine_step(node, EngineInput::Load { actor }),
-            Step::LoadToRead(node, actor) => {
-                self.engine_step(node, EngineInput::LoadToRead { actor })
-            }
             Step::LoseWake { actor, entry } => {
                 self.coverage.insert("a wake was lost on its way");
                 self.take_wake(&actor, &entry)
@@ -2234,8 +2267,9 @@ impl<A: SimActor> Cluster<A> {
                 wait_ms,
                 has_caller,
                 retry_ms,
+                live,
             } => self.send(
-                node, actor, id, &program, limit_ms, wait_ms, has_caller, retry_ms,
+                node, actor, id, &program, limit_ms, wait_ms, has_caller, retry_ms, live,
             ),
             Step::NetOpen(from, to) => self.net_open(from, to),
             Step::NetRefuseOpen(from, to) => self.net_refuse_open(from, to),
@@ -2813,6 +2847,13 @@ impl<A: SimActor> Cluster<A> {
         }
     }
     fn dispatch(&mut self, node: u64, input: Input) -> Result<(), String> {
+        if let Input::Installed {
+            activation, file, ..
+        } = &input
+        {
+            self.install_seq
+                .insert((node, activation.actor.clone(), activation.epoch), file.seq);
+        }
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -3063,7 +3104,9 @@ impl<A: SimActor> Cluster<A> {
                 reply,
                 txid,
             } => self.audit.bound(activation, *reply, *txid)?,
-            Notice::Durable { activation, txid } => self.audit.durable(activation, *txid)?,
+            Notice::Durable {
+                activation, txid, ..
+            } => self.audit.durable(activation, *txid)?,
             Notice::FinalStored(activation) => self.audit.final_stored(activation)?,
             Notice::Failed { .. } => {}
         }
@@ -3081,11 +3124,15 @@ impl<A: SimActor> Cluster<A> {
         let actor = &activation.actor;
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
-        if self.router_log.is_some() {
-            let rows = h.local.slot(actor)?.observe(|txn| txn.list(b""))?;
-            self.restored_rows.push((activation.clone(), rows));
-        }
-        let seq = h.node.status(actor).committed_seq;
+        let observed = if self.router_log.is_some() {
+            Some(h.local.slot(actor)?)
+        } else {
+            None
+        };
+        let seq = self
+            .install_seq
+            .remove(&(node, actor.clone(), activation.epoch))
+            .ok_or("installed with no install")?;
         h.log_generation.remove(actor);
         if !local.log.is_empty() {
             self.coverage.insert("restored a non-empty history");
@@ -3109,6 +3156,15 @@ impl<A: SimActor> Cluster<A> {
             }
         }
         h.views.insert(actor.clone(), local.log);
+        if let Some(slot) = observed
+            && let Some(rows) = self.rows_read_back(
+                node,
+                &slot,
+                "a restore's rows read back changed on its disk",
+            )?
+        {
+            self.restored_rows.push((activation.clone(), rows));
+        }
         self.note_log(node, actor);
         Ok(())
     }

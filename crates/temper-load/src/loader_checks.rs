@@ -1,4 +1,6 @@
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
@@ -66,9 +68,9 @@ pub enum Problem {
     OwnershipCycle(Name),
     InitialNotOfItsType(Name),
     SizeBudgetOnNonBlob(Name),
-    /// A blob field's size budget above a request's body, which bounds every file while the node reads a whole request
-    /// into memory (S-READ-08, C-04): no upload could ever reach it.
-    SizeBudgetPastABody(Name),
+    /// A blob field's size budget above `BLOB_SIZE_CEILING`, the most an object store takes in one PUT (S-READ-08,
+    /// C-04): no upload could ever be stored at it.
+    SizeBudgetPastOnePut(Name),
     NoSourceStatus,
     CallerKeyHoldsServerValue(Name),
     CallerKeyNamesServerField(Name),
@@ -135,7 +137,7 @@ pub enum Problem {
     StreamedInCallingContract(Name),
     SpecWritesKernelValue,
     ActionOfAnotherRecord(Name),
-    /// A statement whose condition holds this part, which Cedar has no form for: the door would answer every request
+    /// A statement whose condition holds this part, which Cedar has no form for: the authorizer would answer every request
     /// that reaches the statement with an engine error, those another permit lets through among them (S-POLICY-02).
     NoCedarForm {
         decision: Decision,
@@ -165,6 +167,27 @@ impl Problem {
         }
         if matches!(self, Problem::PolicyReadsInput(_)) {
             return Some("check the input in the move's guard, or read the record, the caller or the cause");
+        }
+        None
+    }
+}
+
+impl LoaderRefusal {
+    /// Plain-language explanation for common loader-check refusals, before the raw reason.
+    pub fn plain_words(&self) -> Option<String> {
+        if let Problem::CallerKeyHoldsServerValue(key) = &self.problem {
+            return Some(format!(
+                "move `{}` takes caller input `{}` with a server-only type (`Blob` or `Principal`); mark it with `KeyStoredBytes` or `KeyFromPrincipal` in `marks`, or read `c.principal` from `Ctx`",
+                self.within.as_str(),
+                key.as_str()
+            ));
+        }
+        if let Problem::CallerKeyNamesServerField(key) = &self.problem {
+            return Some(format!(
+                "move `{}` takes caller input `{}` matching a `ServerDerived` field; mark it as server-provided in `marks` or rename the input key",
+                self.within.as_str(),
+                key.as_str()
+            ));
         }
         None
     }
@@ -902,7 +925,7 @@ fn check_blob_size(app: &App, record: &Name, field: &Name, size: Bytes) -> Resul
     refuse_if(
         (kind, record),
         BLOB_SIZE_CEILING.within(size).is_err(),
-        Problem::SizeBudgetPastABody(field.clone()),
+        Problem::SizeBudgetPastOnePut(field.clone()),
     )
 }
 

@@ -1,17 +1,16 @@
 temper-verdict
-bundle 902120ead642dd18304a60662c564544082ea20e0fee176f4e1d22e30bc4155a
+bundle 9973f6b60bb8e649d81e28f40476ef5c3c9c49b8b3bf978d2609a83661460bc6
 kernel 1
 verifier 2
-proof-checker 7
+proof-checker 8
 reviewer 0
-budget 4
+budget 5
 rule count_stays_positive proven
 tool cvc5 1.4.2 6aecddf466552b83bb5883756c7955e0c9d5ddcc6d7f45b48c2f6e06a741b102
 tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 2a03ca52544e374056664f16fd7ef745c618b4844aea9c76645bc7455f8a60cd
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 7400a38ac7274b4c6b5d27b16053df5c3ae082ba35776bfcca32d337ddd4c9c5
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -29,51 +28,11 @@ not-yet-proven that the checker's Rust applies exactly the rule table: checks/49
 not-yet-proven the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples
 not-yet-proven the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
 not-yet-proven the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are
-bound count_stays_positive explored to depth 15: 911 states, 15000 moves tried; cvc5 7042 z3 8879 checker 127; ran out of states per rule
+bound count_stays_positive explored to depth 15: 911 states, 15000 moves tried; cvc5 7042 z3 8739 checker 127; ran out of states per rule
 bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position
 bound vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled
 bound vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded)
-bound seeds: seeds bundle 902120ead642dd18304a60662c564544082ea20e0fee176f4e1d22e30bc4155a
-bound seeds: seed 1 passed trace 554fab65ff07e1f0 commits 65 module calls 0 takeovers 3
-bound seeds: seed 2 passed trace cf22a5264b42608d commits 70 module calls 0 takeovers 10
-bound seeds: seed 3 passed trace d0a4d74de7170d82 commits 52 module calls 0 takeovers 0
-bound seeds: seed 4 passed trace 92f65b534fb31a8f commits 54 module calls 0 takeovers 0
-bound seeds: seed 5 passed trace d30a9b9daa7b2586 commits 79 module calls 0 takeovers 0
-bound seeds: seed 6 passed trace ef4491a9431e23fe commits 71 module calls 0 takeovers 0
-bound seeds: seed 7 passed trace 0e06a5b8703a37c2 commits 71 module calls 0 takeovers 1
-bound seeds: seed 8 passed trace fd4df48b43dd7cd5 commits 62 module calls 0 takeovers 2
-bound seeds: landed CrashRestart 14
-bound seeds: landed CrashInCommit 10
-bound seeds: landed CrashBetweenWrites 18
-bound seeds: landed NodeLost 7
-bound seeds: landed StalledHolder 8
-bound seeds: landed Takeover 16
-bound seeds: landed Partition 681
-bound seeds: landed MessageLost 4
-bound seeds: landed MessageDelayed 18
-bound seeds: landed MessageDuplicated 29
-bound seeds: landed MessageReordered 15
-bound seeds: landed StoreReplyLost 26
-bound seeds: landed UploadCorrupted 82
-bound seeds: landed TornWrite 22
-bound seeds: landed LostFsync 6
-bound seeds: landed DiskError 11
-bound seeds: landed DiskFull 233
-bound seeds: landed DiskCorrupted 0
-bound seeds: landed ClockSkew 16
-bound seeds: landed AskAnswerLost 2
-bound seeds: landed RollingUpgrade 0
-bound seeds: landed StoreRequestTimedOut 60
-bound seeds: landed DiskReadsFail 4
-bound seeds: landed StoreConflict 0
-bound seeds: landed HandlerStalled 18
-bound seeds: landed SlowStore 3
-bound seeds: landed SlowNetwork 2
-bound seeds: landed ListingsFail 0
-bound seeds: landed DestinationsSlow 0
-bound seeds: seeds end
-bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
-sheet # Policy sheet of bundle 902120ead642dd18304a60662c564544082ea20e0fee176f4e1d22e30bc4155a
+sheet # Policy sheet of bundle 9973f6b60bb8e649d81e28f40476ef5c3c9c49b8b3bf978d2609a83661460bc6
 sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
 sheet Admission admitted this bundle.
 sheet 
@@ -137,7 +96,6 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 2a03ca52544e374056664f16fd7ef745c618b4844aea9c76645bc7455f8a60cd |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 7400a38ac7274b4c6b5d27b16053df5c3ae082ba35776bfcca32d337ddd4c9c5 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -170,50 +128,10 @@ sheet
 sheet ## Bounds
 sheet | Bounds |
 sheet | --- |
-sheet | count_stays_positive explored to depth 15: 911 states, 15000 moves tried; cvc5 7042 z3 8879 checker 127; ran out of states per rule |
+sheet | count_stays_positive explored to depth 15: 911 states, 15000 moves tried; cvc5 7042 z3 8739 checker 127; ran out of states per rule |
 sheet | the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position |
 sheet | vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled |
 sheet | vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded) |
-sheet | seeds: seeds bundle 902120ead642dd18304a60662c564544082ea20e0fee176f4e1d22e30bc4155a |
-sheet | seeds: seed 1 passed trace 554fab65ff07e1f0 commits 65 module calls 0 takeovers 3 |
-sheet | seeds: seed 2 passed trace cf22a5264b42608d commits 70 module calls 0 takeovers 10 |
-sheet | seeds: seed 3 passed trace d0a4d74de7170d82 commits 52 module calls 0 takeovers 0 |
-sheet | seeds: seed 4 passed trace 92f65b534fb31a8f commits 54 module calls 0 takeovers 0 |
-sheet | seeds: seed 5 passed trace d30a9b9daa7b2586 commits 79 module calls 0 takeovers 0 |
-sheet | seeds: seed 6 passed trace ef4491a9431e23fe commits 71 module calls 0 takeovers 0 |
-sheet | seeds: seed 7 passed trace 0e06a5b8703a37c2 commits 71 module calls 0 takeovers 1 |
-sheet | seeds: seed 8 passed trace fd4df48b43dd7cd5 commits 62 module calls 0 takeovers 2 |
-sheet | seeds: landed CrashRestart 14 |
-sheet | seeds: landed CrashInCommit 10 |
-sheet | seeds: landed CrashBetweenWrites 18 |
-sheet | seeds: landed NodeLost 7 |
-sheet | seeds: landed StalledHolder 8 |
-sheet | seeds: landed Takeover 16 |
-sheet | seeds: landed Partition 681 |
-sheet | seeds: landed MessageLost 4 |
-sheet | seeds: landed MessageDelayed 18 |
-sheet | seeds: landed MessageDuplicated 29 |
-sheet | seeds: landed MessageReordered 15 |
-sheet | seeds: landed StoreReplyLost 26 |
-sheet | seeds: landed UploadCorrupted 82 |
-sheet | seeds: landed TornWrite 22 |
-sheet | seeds: landed LostFsync 6 |
-sheet | seeds: landed DiskError 11 |
-sheet | seeds: landed DiskFull 233 |
-sheet | seeds: landed DiskCorrupted 0 |
-sheet | seeds: landed ClockSkew 16 |
-sheet | seeds: landed AskAnswerLost 2 |
-sheet | seeds: landed RollingUpgrade 0 |
-sheet | seeds: landed StoreRequestTimedOut 60 |
-sheet | seeds: landed DiskReadsFail 4 |
-sheet | seeds: landed StoreConflict 0 |
-sheet | seeds: landed HandlerStalled 18 |
-sheet | seeds: landed SlowStore 3 |
-sheet | seeds: landed SlowNetwork 2 |
-sheet | seeds: landed ListingsFail 0 |
-sheet | seeds: landed DestinationsSlow 0 |
-sheet | seeds: seeds end |
-sheet | seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet |
 sheet 
 sheet ## Module contracts: what each proves and what it leaves unchecked
 sheet None.

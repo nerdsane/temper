@@ -101,8 +101,6 @@ pub trait NodeReads {
     fn views(&self) -> Option<BTreeMap<String, View>>;
     /// The same, never waiting: the look asked under a number past `issued_after`, asked now if none is out, and its
     /// answer once it has come. At most one look is out. By default a waiting read, asked now.
-    /// The default numbers every look `issued_after + 1`, the same each turn, so a fake that keeps it must number each
-    /// look higher than the last, or no load to read ever gives its slot back (`temper_host::pointers`).
     fn views_answered(&self, issued_after: u64) -> Looked {
         Looked {
             issued: issued_after.saturating_add(1),
@@ -196,24 +194,45 @@ pub fn stored_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String
 /// [`listed`] would give it. An actor is named as [`stored_under`] names it: its segment, or for a shortened one what
 /// its owner record holds, and a shortened segment with no owner record names none. v2's own patch (decision 188), for
 /// the pass of an app's index, which asks the actors whose newest file it has not caught up from.
+///
+/// Each page is folded in as it comes and dropped, so a pass holds one name per actor, not every key: an actor keeps
+/// every epoch's files, and holding whole listings of them kept 9.7 GiB of keys live on a production node (11 Dec 2026).
 #[must_use]
 pub fn newest_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Option<Vec<(String, Name)>> {
-    let keys = listed_whole(reads, &actor_prefix(start))?;
-    let mut newest: BTreeMap<&str, Name> = BTreeMap::new();
-    for (segment, name) in keys.iter().filter_map(|key| parse_stored(key)) {
-        let held = newest.entry(segment).or_insert(name);
-        *held = (*held).max(name);
+    let prefix = actor_prefix(start);
+    let mut newest: BTreeMap<String, Name> = BTreeMap::new();
+    let mut token = None;
+    loop {
+        let asked = Operation::List {
+            prefix: prefix.clone(),
+            token: token.take(),
+        };
+        let Response::Listed { keys, next } = reads.of_store(asked)? else {
+            return None;
+        };
+        for (segment, name) in keys.iter().filter_map(|key| parse_stored(key)) {
+            match newest.get_mut(segment) {
+                Some(held) => *held = (*held).max(name),
+                None => {
+                    newest.insert(segment.to_owned(), name);
+                }
+            }
+        }
+        match next {
+            Some(more) => token = Some(more),
+            None => break,
+        }
     }
     let mut found = Vec::with_capacity(newest.len());
     for (segment, name) in newest {
-        if !is_shortened(segment) {
-            found.push((segment.to_owned(), name));
+        if !is_shortened(&segment) {
+            found.push((segment, name));
             continue;
         }
         let owner = format!("{}{segment}/owner.json", actor_prefix(""));
         match reads.of_store(Operation::get(owner))? {
             Response::Found { bytes, .. } => {
-                found.extend(named_in(segment, &bytes).map(|actor| (actor, name)))
+                found.extend(named_in(&segment, &bytes).map(|actor| (actor, name)))
             }
             // No owner record: its files are no actor's a name can be read for.
             Response::Missing => {}
@@ -247,26 +266,6 @@ pub fn listed<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Vec<String> {
         match next {
             Some(more) => token = Some(more),
             None => return keys,
-        }
-    }
-}
-
-/// Every key under this, page by page, or `None` if the store did not answer a page.
-fn listed_whole<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<String>> {
-    let mut keys = Vec::new();
-    let mut token = None;
-    loop {
-        let asked = Operation::List {
-            prefix: prefix.to_owned(),
-            token: token.take(),
-        };
-        let Response::Listed { keys: page, next } = reads.of_store(asked)? else {
-            return None;
-        };
-        keys.extend(page);
-        match next {
-            Some(more) => token = Some(more),
-            None => return Some(keys),
         }
     }
 }

@@ -45,6 +45,8 @@ pub enum Event {
         has_caller: bool,
         retry_ms: Option<u64>,
         local: Local,
+        /// A request at the node's edge waits on this send's answer (Execution's `Message::live`).
+        live: bool,
     },
     /// A scan found a wake entry due for an actor not loaded here. A wake takes the send loop, with
     /// placement, and has no caller, no budget and no wait for room. The next scan does the retrying.
@@ -248,6 +250,8 @@ struct Send {
     helper: bool,
     /// This carries a wake, and `body` holds the entry's key.
     wake: bool,
+    /// A request at the node's edge waits on its answer.
+    live: bool,
     next_delay_ms: u64,
     stage: Stage,
     target: Option<Target>,
@@ -315,6 +319,8 @@ struct Arrival {
     may_wait: bool,
     /// This carries a wake, and `body` holds the entry's key.
     wake: bool,
+    /// A request at the node's edge waits on its answer.
+    live: bool,
     stage: ArrivalStage,
     /// What its lookup read of the owner record, for Execution's claim to start from.
     known_owner: Option<OwnerRead>,
@@ -610,8 +616,9 @@ impl Messaging {
                 has_caller,
                 retry_ms,
                 local,
+                live,
             } => self.send(
-                now, call, actor, body, limit_ms, wait_ms, has_caller, retry_ms, local,
+                now, call, actor, body, limit_ms, wait_ms, has_caller, retry_ms, local, live,
             ),
             Event::Wake {
                 actor,
@@ -681,6 +688,7 @@ impl Messaging {
         has_caller: bool,
         retry_ms: Option<u64>,
         local: Local,
+        live: bool,
     ) {
         if self.stopped {
             self.reached.hit(Probe::SendWhileStopped);
@@ -723,6 +731,7 @@ impl Messaging {
             budget_until_ms: budget_ms.map(|b| now.mono_ms.saturating_add(b)),
             helper: retry_ms.is_some(),
             wake: false,
+            live,
             next_delay_ms: self.config.first_delay_ms,
             stage: Stage::Resolving,
             target: None,
@@ -770,6 +779,7 @@ impl Messaging {
             budget_until_ms: None,
             helper: false,
             wake: true,
+            live: false,
             next_delay_ms: self.config.first_delay_ms,
             stage: Stage::Resolving,
             target: None,
@@ -899,6 +909,7 @@ impl Messaging {
                 envelope::Kind::Body(y.body.clone())
             }),
             attempt: y.attempts,
+            live: y.live,
         }
     }
     /// Only on a connection the core has seen open.
@@ -933,12 +944,13 @@ impl Messaging {
         let looked = std::mem::take(&mut y.looked);
         let own = y.own.take();
         let known_owner = y.known_owner.take();
-        let (actor, body, limit_ms, may_wait, wake) = (
+        let (actor, body, limit_ms, may_wait, wake, live) = (
             y.actor.clone(),
             y.body.clone(),
             y.limit_ms,
             y.may_wait,
             y.wake,
+            y.live,
         );
         if own.is_none() && !held_here && self.lacks(&actor, &[], true).is_some() {
             self.tried_without_the_type
@@ -962,6 +974,7 @@ impl Messaging {
             limit_ms,
             may_wait,
             wake,
+            live,
             stage: ArrivalStage::Held,
             known_owner,
         });
@@ -1470,9 +1483,8 @@ impl Messaging {
                     );
                 }
             }
-            // Waiting would not help, and it would add attempts to a hook that always fails. An actor at its cap can
-            // wait longer than any send does.
-            RefuseReason::LoadFailed | RefuseReason::OutOfFiles | RefuseReason::AtItsCap => {
+            // Waiting would not help, and it would add attempts to a hook that always fails.
+            RefuseReason::LoadFailed | RefuseReason::OutOfFiles => {
                 self.reached.hit(Probe::RefusalEndsEverySend);
                 self.finish(
                     sequence,
@@ -1744,6 +1756,7 @@ impl Messaging {
             limit_ms: envelope.limit_ms,
             may_wait: envelope.may_wait_for_room,
             wake,
+            live: envelope.live,
             stage: ArrivalStage::Held,
             known_owner: None,
         });
@@ -1988,6 +2001,7 @@ impl Messaging {
             limit_ms: a.limit_ms,
             may_wait_for_room: a.may_wait,
             known_owner: a.known_owner,
+            live: a.live,
         };
         self.out.push(Effect::Receive(message));
     }

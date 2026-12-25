@@ -1,31 +1,31 @@
 //! A retry of a move that names a person by subject gets its first receipt (S-COMMIT-03: "a repeat that matches all
 //! three returns the first receipt ... so a retry that crosses a deploy ... is answered, not refused"; S-AUTH-01's
-//! default: the kernel turns a subject "into the id at the door and never stores the subject"). The importer of
+//! default: the kernel turns a subject "into the id at the ingress and never stores the subject"). The importer of
 //! migrate/people.rs brings a card in naming its last mover by subject, its reply is lost, and it sends the same
-//! request again under the same key, as a client told nothing does. What the door turned the subject into on the first
+//! request again under the same key, as a client told nothing does. What the ingress turned the subject into on the first
 //! try may not be what it turns it into on the retry, so a repeat is matched by the request as it was asked: each
 //! person named by subject stands as a keyed digest of issuer, subject and that person's erasure count, which no reader
-//! can turn back into the subject (finding 7, a Forum post, a Forum post, a Forum post).
+//! can turn back into the subject (finding 7, Forum posts).
 //!
 //! The cards are migrate/people.rs's, which their people may also propose and deploy versions of, set up before the
 //! seed's faults; then, with the faults on, the owner, as the importer, brings in three cards, each naming a person nobody has named before by subject, and loses each reply:
-//! - (i) card-r1 is sent again while no door can read its bundle (its admission's records taken out of the store), and
+//! - (i) card-r1 is sent again while no ingress can read its bundle (its admission's records taken out of the store), and
 //!   again once they are back;
 //! - (iii) card-r3's person E signs in, the platform erases E (the platform log's `erase_user`, which no route reaches
-//!   yet, sent to it as the door sends a platform ask), and, once a grant's window has passed, card-r3 is sent again;
+//!   yet, sent to it as the ingress sends a platform ask), and, once a grant's window has passed, card-r3 is sent again;
 //! - (ii) card-r2 is sent again after a version of the cards is deployed whose import takes no `last_by` (it records the
-//!   importer instead), so the retry's `{"subject": ...}` is nothing the door turns.
+//!   importer instead), so the retry's `{"subject": ...}` is nothing the ingress turns.
 //!
 //! It holds the run to:
-//! - (i) while no door can read the bundle, the retry is answered 503, as one that asks again later, never sent on with
-//!   its subject as text (which the log would compare as another write: 409 `key_conflict`, or a 400); once the door
+//! - (i) while no ingress can read the bundle, the retry is answered 503, as one that asks again later, never sent on with
+//!   its subject as text (which the log would compare as another write: 409 `key_conflict`, or a 400); once the ingress
 //!   can read it, the retry is answered as a repeat of its first receipt (`replayed`);
 //! - (ii) across the deploy, the retry is answered as a repeat of its first receipt;
 //! - (iii) E is told a new id after the erasure, and the retry naming E is refused 409 `key_conflict`: the erased person
 //!   is another person now, and nothing answers a request naming them with the first receipt of the old one, which
 //!   would link the two (S-AUTH-01's default: "No reader can link the two");
 //! - no log row of any actor on any node, and no object in the store, holds a named person's subject, nor its sha256,
-//!   as bytes or as hex: the subject was turned into a keyed digest at the door and never stored.
+//!   as bytes or as hex: the subject was turned into a keyed digest at the ingress and never stored.
 //!
 //! Every one that does not hold is named in the run's one failure.
 //!
@@ -187,7 +187,7 @@ fn retried(run: &mut Run, seed: u64, first: &str) -> Result<(), Failure> {
     );
     let mut wrong = Vec::new();
 
-    // (i) The retry while no door can read the bundle, then once one can.
+    // (i) The retry while no ingress can read the bundle, then once one can.
     let r1 = Brought::first(run, seed, (&app, &owner), ("card-r1", &a))?;
     let store = run.front.store.clone();
     let taken = apps::withdrawn(&store, &place.actor(""), first);
@@ -204,14 +204,14 @@ fn retried(run: &mut Run, seed: u64, first: &str) -> Result<(), Failure> {
     }
     if !unread.as_ref().is_some_and(front::unavailable) {
         wrong.push(format!(
-            "(i) card-r1's retry while no door could read its bundle was answered {}, not 503",
+            "(i) card-r1's retry while no ingress could read its bundle was answered {}, not 503",
             shown(unread.as_ref())
         ));
     }
     let read = r1.again(run, &owner)?;
     if !replayed(read.as_ref()) {
         wrong.push(format!(
-            "(i) card-r1's retry once the door could read its bundle again was answered {}, not its first receipt",
+            "(i) card-r1's retry once the ingress could read its bundle again was answered {}, not its first receipt",
             shown(read.as_ref())
         ));
     }

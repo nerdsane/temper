@@ -47,7 +47,11 @@ crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os
 crate temper-serve kernel runtime
+crate temper-solvers kernel
 crate temper-admission kernel
+# Offline proof-gate CLI and Lean 4 certificate exporter over temper-check's single canonical obligation translator.
+# Ships in no serving or admission binary (C-12, C-15).
+crate temper-lean kernel
 # A node's store of verdicts across an IR bump (t-v2-ir-bump-keeps-stores-readable): a program put.sh runs, which writes
 # each stored app again at its release's IR version in the same verdict file, and says which a release can't read. It
 # links no admission and no serving crate.
@@ -83,5 +87,5 @@ crate temper-v2 tool
 # unless it sits below temper-egress. No solver or runtime rule stops anywhere.
 group http-client attohttpc awc curl h2 hyper hyper-rustls hyper-tls isahc minreq reqwest surf ureq
 group os-crate async-std dirs fs-err fs2 fs4 getrandom home libc mio nix notify rustix signal-hook smol socket2 sysinfo tempfile tokio walkdir which
-group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission verus_builtin vstd wasmtime-cranelift z3 z3-sys
+group no-serve cranelift-codegen cvc5 cvc5-sys temper-admission temper-lean temper-solvers verus_builtin vstd wasmtime-cranelift z3 z3-sys
 group gate-only ethos logos stateright

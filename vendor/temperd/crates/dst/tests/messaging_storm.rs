@@ -33,7 +33,10 @@ const REACHED: [&str; 22] = [
 ];
 
 /// Code probes no run takes: every other one is reached, or this list is out of date.
-const NEVER_TAKEN: [&str; 33] = [
+const NEVER_TAKEN: [&str; 34] = [
+    // Since 9eab5a92b a load with no message stops below a full node only, which the storms' limits do not set up
+    // while such a load waits: tests/execution.rs a_load_with_no_message_leaves_the_last_places_to_messages reaches it.
+    "execution: loads with no message wait, leaving the last places to messages",
     // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
     // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
     // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.

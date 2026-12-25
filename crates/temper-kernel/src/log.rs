@@ -27,8 +27,8 @@ use crate::{MachineError, Row, Txn};
 pub const LOG_SCHEMA_VERSION: &[u8] = b"7";
 
 /// A build reads its own version and the two before it, each through that version's own reader and never as its own,
-/// so a node upgraded in place reads the logs the releases before wrote (S-EVOLVE-04), as the IR's window is ruled
-/// (focus, a Forum post). A row of any other version is refused by its number. Version 6's row is version
+/// so a node upgraded in place reads the logs the releases before wrote (S-EVOLVE-04), as the IR's window is ruled.
+/// A row of any other version is refused by its number. Version 6's row is version
 /// 7's without its cause's standing, and version 5's is version 6's without the record its move was on.
 pub const LOG_SCHEMA_BEFORE: &[u8] = b"6";
 

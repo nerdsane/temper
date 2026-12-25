@@ -134,7 +134,7 @@ use super::inv_authz::{Asked, heard_committed};
 use super::inv_no_gap::view_starts_at;
 use super::invariant::{
     Broken, CHECKPOINT_ROWS, Heard, Invariant, LogUnread, Observed, REPEATS_JUDGED, RunStarted, Sees, Snapshot, SpecId,
-    control_of, plain_move,
+    TRIM_WAIT_ROWS, checkpoints_and_waits, control_of, plain_move,
 };
 
 use temper_kernel::asks::Asks;
@@ -813,7 +813,7 @@ fn starts_at_its_checkpoint(
         return Ok(false);
     };
     let checkpoints: Vec<Vec<u8>> = match store {
-        Store::Node(node) => match seen.checkpoints(node, actor) {
+        Store::Node(node) => match checkpoints_and_waits(seen, (node, actor)) {
             Ok(keys) => keys.unwrap_or_default(),
             Err(LogUnread::Poisoned(why)) => return Err(why),
             Err(LogUnread::Failed(_)) => return Ok(false),
@@ -822,7 +822,7 @@ fn starts_at_its_checkpoint(
             Ok(Some(rows)) => rows
                 .into_iter()
                 .map(|(key, _)| key)
-                .filter(|key| key.starts_with(CHECKPOINT_ROWS))
+                .filter(|key| key.starts_with(CHECKPOINT_ROWS) || key.starts_with(TRIM_WAIT_ROWS))
                 .collect(),
             Ok(None) | Err(_) => return Ok(false),
         },

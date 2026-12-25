@@ -65,7 +65,7 @@ pub(crate) struct Presented {
     pub client_id: Option<String>,
     pub agent_kind: Option<String>,
     /// The roles it claims (S-AUTH-08), the empty list among them: it counts only on a binding that requires a cap, and
-    /// the door refuses it anywhere else.
+    /// the authenticator refuses it anywhere else.
     pub only_roles: Option<Vec<Name>>,
 }
 
@@ -260,7 +260,7 @@ pub(crate) fn key_of_parts(kid: &str, x: &str, y: &str) -> Result<Value, InputEr
 }
 
 /// The bytes base64url writes as this text, with no padding and only the one way to write them.
-fn bytes_of_base64url(text: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn bytes_of_base64url(text: &[u8]) -> Option<Vec<u8>> {
     let bits_a_letter = BASE64URL.len().checked_ilog2()?;
     let mut bytes = Vec::new();
     let mut held = 0_u32;

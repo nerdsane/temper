@@ -458,8 +458,10 @@ impl Cluster {
                 })
                 .map(|(&id, _)| id)
                 .ok_or("the restore stalled")?;
-            let step = if matches!(self.io[&id].op, Operation::List { .. }) {
-                Step::ApplyHiding(id, keys.clone())
+            let step = if let Operation::List { prefix, .. } = &self.io[&id].op {
+                // A restore may list one epoch: hide only what this listing could have seen.
+                let under = keys.iter().filter(|key| key.starts_with(prefix.as_str()));
+                Step::ApplyHiding(id, under.cloned().collect())
             } else {
                 Step::Apply(id)
             };

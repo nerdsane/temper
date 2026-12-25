@@ -16,7 +16,8 @@
 //! small checker accepts it again, which it does here, in this process. It is stored with what the solvers
 //! spent on it, and that is charged again, so what fits is the app's own and not its history's: no app gets
 //! in by trying again, or by growing a rule at a time, and what the store holds can save work and never
-//! change an answer. That rests on the checker reading a question as cvc5 and Z3 do, since a stored proof
+//! change an answer. An app pays for a proof's solvers once: a question it paid for already, as two rules asking one
+//! joint question do, is charged only the checker's run again, since no solver runs for it. That rests on the checker reading a question as cvc5 and Z3 do, since a stored proof
 //! asks neither, so the reader refuses what they could read otherwise (`checker::text`). Only admission's
 //! program reads a file (S-VERIFY-07), so the store here is in memory, and its text is what the program
 //! keeps beside its verdicts.
@@ -28,16 +29,19 @@ use std::string::ToString;
 use temper_check::checker::text::{read_question, read_sexps};
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::checker::{Acceptance, Refusal, ThisChecker, Trace, Why, check_by};
+use temper_check::obligation::lighter_question;
 use temper_io::at_once;
 use temper_ir::limits::{
     CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP,
-    Count, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
+    Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START,
+    Z3_UNITS_WHOLE_APP,
 };
 use temper_step::terms::Terms;
 
 use crate::solvers::{
     Answer, SecondOpinion, SolverFailure, Tools, ask_cvc5_counted, second_opinion_counted, translate,
 };
+use crate::store;
 
 /// What an app may spend on proving, in the units B-04 names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,8 +54,12 @@ pub struct ProofBudget {
     pub steps_per_app: Count,
 }
 
+/// How many rules an app's proof budget gives a whole rule's budget each: as many as the explorer's does, as the
+/// largest of users' apps holds 47 (`EXPLORED_STATES_WHOLE_APP`). An app of more rules shares that many.
+const RULES_AN_APP_COVERS: u64 = EXPLORED_STATES_WHOLE_APP.value().0 / EXPLORED_STATES_PER_RULE.value().0;
+
 impl ProofBudget {
-    /// What every app gets. The per-app total does not scale with the number of rules.
+    /// The calibration's budgets: what one rule gets, and the least an app gets (`for_app_of`).
     pub const CALIBRATED: ProofBudget = ProofBudget {
         cvc5_per_rule: CVC5_UNITS_PER_RULE.value(),
         cvc5_per_app: CVC5_UNITS_WHOLE_APP.value(),
@@ -60,6 +68,34 @@ impl ProofBudget {
         steps_per_rule: CHECKER_STEPS_PER_RULE.value(),
         steps_per_app: CHECKER_STEPS_WHOLE_APP.value(),
     };
+
+    /// What an app of `rules` rules gets: a whole rule's budget for each, up to `RULES_AN_APP_COVERS`, and never less
+    /// than this budget's per-app total. So an app whose rules all hold isn't refused for how many it has, and a rule
+    /// still can't spend another's, as the per-rule budget stays.
+    #[must_use]
+    pub fn for_app_of(self, rules: usize) -> ProofBudget {
+        let covered = u64::try_from(rules).unwrap_or(u64::MAX).min(RULES_AN_APP_COVERS);
+        let total = |per_rule: Count, per_app: Count| Count(per_app.0.max(per_rule.0.saturating_mul(covered)));
+        ProofBudget {
+            cvc5_per_app: total(self.cvc5_per_rule, self.cvc5_per_app),
+            z3_per_app: total(self.z3_per_rule, self.z3_per_app),
+            steps_per_app: total(self.steps_per_rule, self.steps_per_app),
+            ..self
+        }
+    }
+
+    /// What one question that proves `rules` rules at once gets as a rule's budget: theirs together, as it does each
+    /// one's work. What the app has left still bounds it.
+    #[must_use]
+    pub fn for_rules_at_once(self, rules: usize) -> ProofBudget {
+        let times = |per_rule: Count| Count(per_rule.0.saturating_mul(u64::try_from(rules).unwrap_or(u64::MAX)));
+        ProofBudget {
+            cvc5_per_rule: times(self.cvc5_per_rule),
+            z3_per_rule: times(self.z3_per_rule),
+            steps_per_rule: times(self.steps_per_rule),
+            ..self
+        }
+    }
 }
 
 /// Which budget ran out. A refusal names it, and its rule.
@@ -130,6 +166,8 @@ pub struct AppProof {
     pub asked: u64,
     /// How many questions a stored proof answered.
     pub reused: u64,
+    /// The store keys of the proofs whose solvers' work this app has paid for.
+    pub paid: BTreeSet<String>,
 }
 
 impl AppProof {
@@ -156,9 +194,66 @@ struct Stored {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProofStore {
     proofs: BTreeMap<String, Stored>,
+    /// The directory under `--store` that keeps proofs between admissions, one file each, if this store keeps them.
+    kept_in: Option<String>,
+    /// What that directory held of each key taken from it, so a proof is written only when it differs: never twice,
+    /// and a held proof the checker refused gives way to the one found in its place.
+    kept: BTreeMap<String, Stored>,
 }
 
 impl ProofStore {
+    /// A store that keeps its proofs in this directory between admissions (S-VERIFY-03): a proof found once is
+    /// reused by every later admission that asks its question, under the same checker, and is checked again by the
+    /// small checker each time, so what the directory holds can save work and never pass a rule.
+    pub fn kept_in(directory: &str) -> Self {
+        Self {
+            kept_in: Some(directory.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    /// Takes from the directory the kept proof of each question these rules ask that this store does not hold yet.
+    /// A file that is not there, can't be read, or holds another key's proof is no proof.
+    fn take_kept(&mut self, rules: &[RuleQuestions], checker: ThisChecker) {
+        let Some(directory) = self.kept_in.clone() else {
+            return;
+        };
+        for question in rules.iter().flat_map(|rule| &rule.questions) {
+            let Ok(read) = read_question(&mut Terms::new(), question) else {
+                continue;
+            };
+            let key = Self::key(checker, &read.obligation.hex());
+            if self.proofs.contains_key(&key) {
+                continue;
+            }
+            let text = store::read_kept_proof(&directory, &key).unwrap_or_default();
+            if let Some(stored) = Self::from_text(&text).proofs.remove(&key) {
+                self.kept.insert(key.clone(), stored.clone());
+                self.proofs.insert(key, stored);
+            }
+        }
+    }
+
+    /// Writes each proof the directory does not hold as it is, whole or not at all. A store that can't take one finds
+    /// it again next time.
+    fn keep_new(&mut self) {
+        let Some(directory) = &self.kept_in else {
+            return;
+        };
+        for (key, stored) in &self.proofs {
+            if self.kept.get(key) == Some(stored) {
+                continue;
+            }
+            let one = Self {
+                proofs: BTreeMap::from([(key.clone(), stored.clone())]),
+                ..Self::default()
+            };
+            if store::write_kept_proof(directory, key, &one.text()).is_ok() {
+                self.kept.insert(key.clone(), stored.clone());
+            }
+        }
+    }
+
     fn key(checker: ThisChecker, obligation: &str) -> String {
         let checker = checker.id();
         format!("{}-{}-{obligation}", checker.version, checker.table.hex())
@@ -184,7 +279,10 @@ impl ProofStore {
             proof.push('\n');
             proofs.insert(key.to_string(), Stored { cvc5, z3, proof });
         }
-        Self { proofs }
+        Self {
+            proofs,
+            ..Self::default()
+        }
     }
 
     /// The store as text: for each proof, a line with its key, its costs and its length, and then its lines.
@@ -262,6 +360,8 @@ struct Prover<'a> {
     reused: u64,
     /// The keys it looked a stored proof up under, so that one proved on its own can tell what an earlier one stored.
     looked_up: Vec<String>,
+    /// The keys of the proofs whose solvers' work the app has paid for.
+    paid: BTreeSet<String>,
 }
 
 /// A stored proof the checker must accept again, for a question of this app.
@@ -454,22 +554,24 @@ impl Prover<'_> {
         let key = ProofStore::key(self.checker, &hash);
         self.looked_up.push(key.clone());
         if let Some(stored) = self.store.proofs.get(&key).cloned() {
+            let (cvc5, z3) = if self.paid.contains(&key) {
+                (0, 0)
+            } else {
+                (stored.cvc5, stored.z3)
+            };
             let (cvc5_left, cvc5_kind) = self.cvc5_left();
-            if stored.cvc5 > cvc5_left {
+            if cvc5 > cvc5_left {
                 return Ok(QuestionEnd::RanOut(cvc5_kind));
             }
             let (z3_left, z3_kind) = self.z3_left();
-            if stored.z3 > z3_left {
+            if z3 > z3_left {
                 return Ok(QuestionEnd::RanOut(z3_kind));
             }
             match self.run_stored(&key, question, &stored.proof) {
                 CheckerEnd::Accepted(acceptance) => {
                     self.reused = self.reused.saturating_add(1);
-                    self.spend(Spent {
-                        cvc5: stored.cvc5,
-                        z3: stored.z3,
-                        steps: 0,
-                    });
+                    self.spend(Spent { cvc5, z3, steps: 0 });
+                    self.paid.insert(key);
                     return Ok(accepted(acceptance));
                 }
                 CheckerEnd::RanOut(kind) => return Ok(QuestionEnd::RanOut(kind)),
@@ -523,6 +625,7 @@ impl Prover<'_> {
                     z3: self.app.z3.saturating_sub(z3_before),
                     proof: translated,
                 };
+                self.paid.insert(key.clone());
                 self.store.proofs.insert(key, stored);
                 Ok(accepted(acceptance))
             }
@@ -542,7 +645,7 @@ pub fn prove_app(
 
 /// `prove_app`, with each rule first proved on its own, side by side on this machine's threads (`temper_io::at_once`), from what
 /// the store held, when `side_by_side` says so. Then each is
-/// taken in the app's order, as `prove_app` takes them: one whose share of what was left of the app's budgets was still all
+/// taken smallest question first, as `prove_app` takes them: one whose share of what was left of the app's budgets was still all
 /// a rule may spend, and that looked up no proof the store held or a rule before it stored, asked and was told just what it
 /// would have been, so it keeps what it found. Any other is proved again, in its place. So each verdict is the one `prove_app`
 /// gives on one thread.
@@ -553,7 +656,21 @@ pub fn prove_app_on(
     store: &mut ProofStore,
     side_by_side: bool,
 ) -> Result<AppProof, SolverFailure> {
+    prove_app_paid(tools, rules, budget, store, BTreeSet::new(), side_by_side)
+}
+
+/// `prove_app_on` for an app that already paid for the proofs `paid` names, as its joint and chained passes have; what
+/// it returns holds those too.
+pub(crate) fn prove_app_paid(
+    tools: &Tools,
+    rules: &[RuleQuestions],
+    budget: &ProofBudget,
+    store: &mut ProofStore,
+    paid: BTreeSet<String>,
+    side_by_side: bool,
+) -> Result<AppProof, SolverFailure> {
     let checker = ThisChecker::worked_out();
+    store.take_kept(rules, checker);
     let rechecked = recheck_stored(rules, store, budget, checker);
     let ahead = if side_by_side {
         let alone = Alone {
@@ -578,16 +695,29 @@ pub fn prove_app_on(
         asked: 0,
         reused: 0,
         looked_up: Vec::new(),
+        paid,
     };
     let mut stored_since: BTreeSet<String> = BTreeSet::new();
-    let mut proved = Vec::new();
-    let mut ahead = ahead.into_iter();
-    for rule in rules {
+    let mut proved: Vec<Option<RuleProof>> = rules.iter().map(|_| None).collect();
+    let mut ahead: Vec<Option<Result<ProvedAlone, SolverFailure>>> = ahead.into_iter().map(Some).collect();
+    // The rules taken smallest question first, each verdict back in its rule's place. cvc5 spends roughly a unit per
+    // question byte (`prove_rule`), so an app's budget goes first to the rules that cost it least, and a rule it can't
+    // prove takes only what the smaller ones left, never their share.
+    let mut order: Vec<usize> = (0..rules.len()).collect();
+    order.sort_by_key(|&at| {
+        rules
+            .get(at)
+            .map_or(0, |rule| rule.questions.iter().map(String::len).sum::<usize>())
+    });
+    for at in order {
+        let (Some(rule), Some(place)) = (rules.get(at), proved.get_mut(at)) else {
+            continue;
+        };
         let room = |per_app: Count, per_rule: Count, before: u64| per_app.0.saturating_sub(before) >= per_rule.0;
         let fits = room(budget.cvc5_per_app, budget.cvc5_per_rule, prover.app.cvc5)
             && room(budget.z3_per_app, budget.z3_per_rule, prover.app.z3)
             && room(budget.steps_per_app, budget.steps_per_rule, prover.app.steps);
-        let kept = match ahead.next() {
+        let kept = match ahead.get_mut(at).and_then(Option::take) {
             Some(Ok(one))
                 if fits
                     && one
@@ -609,12 +739,13 @@ pub fn prove_app_on(
             prover.reused = prover.reused.saturating_add(one.reused);
             for (key, stored) in one.stored {
                 stored_since.insert(key.clone());
+                prover.paid.insert(key.clone());
                 prover.store.proofs.insert(key, stored);
             }
-            proved.push(one.proof);
+            *place = Some(one.proof);
         } else {
             let before: BTreeSet<String> = prover.store.proofs.keys().cloned().collect();
-            proved.push(prover.prove_rule(rule)?);
+            *place = Some(prover.prove_rule(rule)?);
             for key in prover.store.proofs.keys() {
                 if !before.contains(key) {
                     stored_since.insert(key.clone());
@@ -622,11 +753,14 @@ pub fn prove_app_on(
             }
         }
     }
+    let (spent, asked, reused, paid) = (prover.app, prover.asked, prover.reused, prover.paid);
+    store.keep_new();
     Ok(AppProof {
-        rules: proved,
-        spent: prover.app,
-        asked: prover.asked,
-        reused: prover.reused,
+        rules: proved.into_iter().flatten().collect(),
+        spent,
+        asked,
+        reused,
+        paid,
     })
 }
 
@@ -661,6 +795,8 @@ impl Alone<'_> {
             asked: 0,
             reused: 0,
             looked_up: Vec::new(),
+            // A rule kept from here looked up no key the store held, and every key the app paid for is in it.
+            paid: BTreeSet::new(),
         };
         let proof = prover.prove_rule(rule)?;
         let (asked, reused, looked_up) = (prover.asked, prover.reused, prover.looked_up);
@@ -687,6 +823,28 @@ impl Prover<'_> {
         let mut ran_out = None;
         let mut refused = None;
         for question in &rule.questions {
+            // A lighter question first: it only drops conjuncts, so its proof proves this one. Anything else it ends
+            // in says nothing of this question, which is asked whole, unless the budget ran out. It is asked only where
+            // it drops more bytes than a start costs units: cvc5 spends roughly a unit per question byte (0.7 to 1.6
+            // on one app), so a lighter question that drops less cannot pay for the start it adds when it fails.
+            let worth_asking = |lighter: &String| {
+                u64::try_from(question.len().saturating_sub(lighter.len()))
+                    .is_ok_and(|dropped| dropped > CVC5_UNITS_PER_START.value().0)
+            };
+            if let Some(lighter) = lighter_question(question).filter(worth_asking) {
+                match self.question(&lighter)? {
+                    QuestionEnd::Outcome(accepted @ ProofOutcome::Accepted(_)) => {
+                        outcome = accepted;
+                        continue;
+                    }
+                    QuestionEnd::RanOut(kind) => {
+                        outcome = ProofOutcome::BudgetExhausted;
+                        ran_out = Some(kind);
+                        break;
+                    }
+                    QuestionEnd::Outcome(_) | QuestionEnd::Refused(_) => {}
+                }
+            }
             match self.question(question)? {
                 QuestionEnd::Outcome(accepted @ ProofOutcome::Accepted(_)) => outcome = accepted,
                 QuestionEnd::Outcome(other) => {

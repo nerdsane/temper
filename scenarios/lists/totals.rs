@@ -1,16 +1,16 @@
 //! A list's total counts exactly the records a single read of each returns its caller (S-READ-02, S-READ-04), however
 //! the list orders them. Until t-v2-list-decides-per-record, where no read statement of a type had a condition, a list
-//! decided through the door only the records it showed, and counted each record past its page by the field names the
-//! door had shown of the first one it decided. But what a statement with no condition lets a caller read turns on the
+//! decided through the authorizer only the records it showed, and counted each record past its page by the field names the
+//! authorizer had shown of the first one it decided. But what a statement with no condition lets a caller read turns on the
 //! fields a record holds, so a record missing a field a later version added was counted by another record's decision:
-//! one the door refuses the caller was counted, and one it lets through was not.
+//! one the authorizer refuses the caller was counted, and one it lets through was not.
 //!
 //! The run's first tenant installs the suite's apps through the front with the seed's faults held, and the faults then
 //! begin (`Run::start_set_up_before_the_faults`, decision 207). Its person makes the shelves (apps/shelves.qnt),
 //! deploys their first version, puts two books, `b` and `m`, and lists the books until both are listed. It deploys the
 //! shelves with worth (`apps::shelves_worth`), where a book gains `worth`, with no initial value, and a person may read
 //! a book's worth alone, and puts two more, `c` and `z`, each worth `WORTH`. A book put before holds no worth, so the
-//! door lets the person read none of it.
+//! authorizer lets the person read none of it.
 //!
 //! Within `ROUNDS` rounds under the faults and `ROUNDS` more once quiet, each a lease apart, it holds the run to:
 //! - a single read of `b` or `m` is refused, and one of `c` or `z` shows its worth;
@@ -38,7 +38,7 @@ use crate::suite::storm::Run;
 const ROUNDS: usize = 16;
 /// The score, and so the worth, of each book put under the shelves with worth.
 const WORTH: u64 = 5;
-/// The books put under the first version and those put under the shelves with worth, by id: in id order, one the door
+/// The books put under the first version and those put under the shelves with worth, by id: in id order, one the authorizer
 /// refuses the person comes first, and in its reverse one it lets through does.
 const BOOKS: [(&str, &str); 4] = [("b", "first"), ("m", "first"), ("c", "second"), ("z", "second")];
 

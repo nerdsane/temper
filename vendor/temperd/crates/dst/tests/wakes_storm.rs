@@ -8,7 +8,8 @@ use temperd_dst::{
 };
 
 const STEPS: usize = 2_000;
-const SEEDS: u64 = 60;
+// Seeds 64 and 73 exercise shutdown handoff and cancellation after a wake.
+const SEEDS: u64 = 74;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 13] = [
     "a wake crossed the network",
@@ -27,9 +28,9 @@ const REACHED: [&str; 13] = [
     ENTRY_LIMIT_HELD,
 ];
 
-/// The code probes these 60 seeds never take. The list is exact, so a probe that starts or stops
+/// The code probes these 75 seeds never take. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 44] = [
+const NEVER_TAKEN: [&str; 41] = [
     // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for
     // good: tests/storage.rs a_start_stops_on_a_foreign_probe_object_or_lease_record and
     // a_start_stops_when_its_store_refuses_a_check_request_for_good reach them.
@@ -40,7 +41,6 @@ const NEVER_TAKEN: [&str; 44] = [
     // handlers past their limits; these 60 seeds no longer draw them once a start rides out a failed request.
     "ownership: handoff stored",
     "execution: handed off at shutdown",
-    "execution: handler returned OK past its limit",
     "execution: commit failed",
     "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
@@ -54,11 +54,9 @@ const NEVER_TAKEN: [&str; 44] = [
     "messaging: arrival with no body",
     "messaging: caller's limit passed with an attempt out",
     "messaging: caller's limit passed with no attempt out",
-    "messaging: lease listing took a second page",
     "messaging: no node can run this, and the send ended",
     "messaging: owner's lease names another node",
     "messaging: pick left out a node whose lease lacks the actor type",
-    "messaging: refusal names this node",
     "messaging: send too large",
     "messaging: the owner's release lacks this message",
     "messaging: this node's release cannot run this",
@@ -109,7 +107,8 @@ fn storms_over_the_router_fire_every_timer_with_no_step_carrying_a_wake() {
     let mut reached = BTreeMap::new();
     let (mut fired, mut wakes, mut longest) = (0, 0, 0);
     let mut not_held = vec![];
-    for seed in 0..SEEDS {
+    // Seed 85 has a pick choose its own node, and ends a send on its third refusal.
+    for seed in (0..SEEDS).chain([85]) {
         let (c, recovery_ms) = run(seed);
         if c.coverage.contains(ENTRY_LIMIT_NOT_HELD) {
             not_held.push(seed);
@@ -129,7 +128,7 @@ fn storms_over_the_router_fire_every_timer_with_no_step_carrying_a_wake() {
         wakes += c.sends.wakes_ended;
         longest = longest.max(recovery_ms);
     }
-    println!("runs reaching each path, of {SEEDS}: {reached:#?}");
+    println!("runs reaching each path, of {SEEDS} plus seed 85: {reached:#?}");
     println!("seeds whose first entry-limit failure came off a held lease: {not_held:?}");
     println!("firings: {fired}, wakes ended: {wakes}, longest recovery: {longest} ms");
     let missing: Vec<_> = REACHED

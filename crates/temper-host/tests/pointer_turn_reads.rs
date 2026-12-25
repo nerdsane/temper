@@ -1,5 +1,5 @@
 //! A node's pointer turn reads its execution through the core's single queue, one round trip a read, and the asks it
-//! hands over go out only once the turn's reads are done. On a production node (30 November, 20:01Z) Arni Ops' deploy swapped
+//! hands over go out only once the turn's reads are done. On a production node (30 November) a deploy swapped
 //! while the node held about 14,500 of its actors: the turn after read what was open on each of them, one round trip an
 //! actor, and every turn after read each drained actor again, so the turn never ended, no app's pointer was asked again,
 //! and adoption stopped on the whole node.
@@ -24,7 +24,7 @@ use temperd_ownership::Process;
 use temperd_ownership::store::{Operation, Response};
 
 const SMALL: usize = 100;
-/// About what a production node held of Arni Ops when it wedged was 14,500; this is enough to tell a count that grows with it.
+/// About what that node held of the app when it wedged was 14,500; this is enough to tell a count that grows with it.
 const BIG: usize = 2_000;
 /// Turns run after `a-`'s swap, with its actors' messages still running.
 const TURNS_AFTER: u64 = 8;
@@ -172,7 +172,6 @@ fn run(held: usize) -> Result<Seen, String> {
                     };
                     turns.heard(Some(reply.to_bytes().map_err(|error| format!("{error:?}"))?));
                 }
-                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Put { key, value } => {
                     if let Some(app) = key.strip_prefix(b"pointer:".as_slice()) {
                         let app = String::from_utf8_lossy(app).into_owned();

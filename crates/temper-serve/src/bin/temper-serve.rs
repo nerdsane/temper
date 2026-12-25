@@ -2,7 +2,8 @@
 //!
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
-//! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
+//! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`, `--stores-bucket <url>`,
+//! `--stores-bucket-keys <file>`,
 //! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, `--moves <file>`, any number of `--api-name <host>` and
 //! any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
@@ -12,12 +13,13 @@
 //! the app's key prefix (decision 82), a deploy names what is there, and this node takes up its app's pointer on a thread
 //! of its own (S-VERIFY-02, S-EVOLVE-03, [`temper_host::pointers`]). `--app` starts it holding one bundle already.
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
-//! and `temper-serve --built-from` says only that.
+//! and `temper-serve --built-from` says only that. `temper-serve prune-old-epochs` serves nothing: it sweeps the bucket's
+//! old epochs once ([`prune_old_epochs`]).
 
 use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use temper_api::http::{
@@ -27,8 +29,8 @@ use temper_api::http::{
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
-    Admitting, Api, ApiAnswer, ApiRequest, AskedFor, HookCheck, NodeHeard, StatusHeard, StatusMoved, UploadRead,
-    newly_served,
+    Admitting, Api, ApiAnswer, ApiRequest, AskedFor, BrowserOrigin, FileOpened, HookCheck, NodeHeard, StatusHeard,
+    StatusMoved, UploadRead, newly_served,
 };
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
@@ -37,8 +39,9 @@ use temper_egress::effects::{EgressCall, TRACEPARENT_HEADER as TRACEPARENT};
 use temper_egress::egress::{Egress, Outcome};
 use temper_egress::secret::inbound::{self, Delivery};
 use temper_egress::sign::StoreKeys;
+use temper_egress::stores::{AdmittedStores, StoreUnread};
 use temper_egress::telemetry::TelemetryWriter;
-use temper_egress::vault::Vault;
+use temper_egress::vault::{FileOnStore, FileParts, Vault};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
 use temper_host::intercept::{adopt_grants, handle_request};
 use temper_host::modules::{
@@ -56,7 +59,7 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::told::{ToldStep, WakeTimes};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
-use temper_io::listen::{BodyConn, IncomingRequest, Ready, StreamReading, listen_streaming_from_now};
+use temper_io::listen::{BodyConn, IncomingRequest, Ready, StreamReading, Tail, listen_streaming_from_now};
 use temper_io::spool::{UPLOAD_SPOOL_DIR, UploadSpool, clean_upload_spool};
 use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
 use temper_ir::built_from;
@@ -66,12 +69,12 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::integration::Integration;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
-    ACTOR_DATABASE, BLOB_UPLOAD_WITHIN, BUCKET_CONNECTIONS, Bytes, Caps, Count, GRANTS_ASK_AHEAD, Milliseconds,
-    NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN,
-    STATEMENT_FILE_SIZE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Bytes, Caps, Count, GRANTS_ASK_AHEAD, Milliseconds, NODE_OWN_FILES,
+    OUTSIDE_CONNECTIONS_AT_ONCE, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, SIZE_TOLD_IN_PARTS,
+    STATEMENT_FILE_SIZE, STATUS_WAIT_HELD, UPLOAD_LEAST_PROGRESS, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Blob, Name, Value};
-use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_ir::verdict_record::{THIS_RELEASE, VERDICT_FILE_ENDING, VerdictRecord};
 use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::NodeRow;
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
@@ -96,10 +99,12 @@ use temper_kernel::status::{ActorReport, AppServed, KernelCommit, MissesHeard, N
 use temper_load::loader::{VerifiedSourceError, load_verified_source};
 use temper_wasm::{ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
+    Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, Pages, StartHeard, file_under, on_a_thread,
     run_here,
 };
-use temperd_s3::PlainSettings;
+use temperd_runtime::old_epochs::{Sweeping, sweep};
+use temperd_runtime::{PeerTransport, RuntimeFeatures, Vacuum, store_choice::StoreChoice};
+use temperd_s3::{Bucket, PlainSettings};
 
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
@@ -119,6 +124,8 @@ enum WillNotServe {
     Listener(IoFailure),
     /// Another process of this node holds its data directory's lock, so it may still sign.
     AnotherProcess,
+    /// The sweep of old epochs stopped, with what it had done and where to start again.
+    Sweep(String),
 }
 
 impl WillNotServe {
@@ -132,6 +139,7 @@ impl WillNotServe {
             Self::ModuleHost => String::from("the module host did not start"),
             Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
             Self::AnotherProcess => String::from("another process of this node holds its data directory's lock"),
+            Self::Sweep(why) => format!("the sweep stopped: {why}"),
         }
     }
 }
@@ -176,6 +184,9 @@ struct Settings {
     bucket_endpoint: String,
     bucket: String,
     bucket_keys: String,
+    store: Option<String>,
+    postgres_url_file: Option<String>,
+    features: RuntimeFeatures,
     data: String,
     root_key: String,
     platform_issuer: String,
@@ -185,6 +196,11 @@ struct Settings {
     node_key: String,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
+    /// The bucket that holds each app's store as `--stores` does, path-style (`https://<host>/<bucket>`), read for a
+    /// bundle this disk holds no directory of (C-15).
+    stores_bucket: Option<String>,
+    /// The stores bucket's keys, the access key on one line and the secret on the next. Keys that only read do.
+    stores_bucket_keys: Option<String>,
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
     /// and a write of a vault key reads as no answer.
     vault_store: Option<String>,
@@ -204,11 +220,20 @@ struct Settings {
     /// reads it. The egress adapter refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
     /// is a message to it (S-WORK-06).
     api_names: Vec<String>,
+    /// Browser origins statically allowed to issue CORS preflight and `PUT /$value` uploads on this node (S-DOOR-06).
+    allow_origins: Vec<BrowserOrigin>,
     started_with: StartedWith,
     overdue_fires: Vec<StatedFires>,
 }
 
-/// One name this cluster's API answers under, as the egress adapter compares it: a host as the client's one parse reads it, and
+/// One browser origin statically allowed for upload CORS (`--allow-origin <scheme>://<host>[:<port>]`, S-DOOR-06).
+fn allow_origin_of(raw: &str) -> Result<BrowserOrigin, WillNotServe> {
+    BrowserOrigin::parse(raw).ok_or(WillNotServe::Usage(
+        "--allow-origin takes a strict http(s)://host[:port] origin with no wildcard, null, userinfo, path, query, or fragment",
+    ))
+}
+
+/// One name this cluster's API answers under, as the ingress compares it: a host as the client's one parse reads it, and
 /// nothing more, so a scheme, port or path given with it is refused here rather than never matching a call.
 fn api_name_of(name: &str) -> Result<String, WillNotServe> {
     host_alone(name).ok_or(WillNotServe::Usage(
@@ -224,6 +249,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         match flag.as_str() {
             "--node" => settings.node = next("--node takes a number")?,
             "--listen" => settings.listen = next("--listen takes an address")?,
+            "--store" => settings.store = Some(next("--store takes s3 or postgres")?),
+            "--postgres-url-file" => settings.postgres_url_file = Some(next("--postgres-url-file takes a file")?),
+            "--peer-plaintext" => settings.features.peer_transport = PeerTransport::Plaintext,
+            "--incremental-vacuum" => settings.features.vacuum = Vacuum::Incremental,
             "--bucket-endpoint" => settings.bucket_endpoint = next("--bucket-endpoint takes a URL")?,
             "--bucket" => settings.bucket = next("--bucket takes a name")?,
             "--bucket-keys" => settings.bucket_keys = next("--bucket-keys takes a file")?,
@@ -235,6 +264,8 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--node-certificate" => settings.node_certificate = next("--node-certificate takes a file")?,
             "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
+            "--stores-bucket" => settings.stores_bucket = Some(next("--stores-bucket takes a URL")?),
+            "--stores-bucket-keys" => settings.stores_bucket_keys = Some(next("--stores-bucket-keys takes a file")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--vault-store-keys" => settings.vault_store_keys = Some(next("--vault-store-keys takes a file")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
@@ -243,6 +274,9 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--api-name" => settings
                 .api_names
                 .push(api_name_of(&next("--api-name takes a host's name")?)?),
+            "--allow-origin" => settings
+                .allow_origins
+                .push(allow_origin_of(&next("--allow-origin takes a browser origin")?)?),
             "--app" => settings.started_with.name(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -261,21 +295,48 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     let told = [
         &settings.node,
         &settings.listen,
-        &settings.bucket_endpoint,
         &settings.bucket,
-        &settings.bucket_keys,
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
         &settings.messaging,
-        &settings.node_authority,
-        &settings.node_certificate,
-        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --moves, --api-name and --overdue-fires is needed",
+            "--node, --listen, --bucket, --data, --root-key, --platform-issuer and --messaging are required",
         ));
+    }
+    if settings.stores_bucket.is_some() && settings.stores.is_none() {
+        return Err(WillNotServe::Usage(
+            "--stores-bucket holds stores beside --stores, which it needs",
+        ));
+    }
+    match settings.store.as_deref() {
+        None | Some("s3")
+            if settings.postgres_url_file.is_none()
+                && !settings.bucket_endpoint.is_empty()
+                && !settings.bucket_keys.is_empty() => {}
+        Some("postgres")
+            if settings.postgres_url_file.as_ref().is_some_and(|p| !p.is_empty())
+                && settings.bucket_endpoint.is_empty()
+                && settings.bucket_keys.is_empty() => {}
+        _ => {
+            return Err(WillNotServe::Usage(
+                "supply --bucket-endpoint and --bucket-keys for S3, or --store postgres and --postgres-url-file",
+            ));
+        }
+    }
+    let tls = [&settings.node_authority, &settings.node_certificate, &settings.node_key];
+    match settings.features.peer_transport {
+        PeerTransport::MutualTls if tls.iter().any(|path| path.is_empty()) => {
+            return Err(WillNotServe::Usage(
+                "mutual TLS requires --node-authority, --node-certificate and --node-key",
+            ));
+        }
+        PeerTransport::Plaintext if tls.iter().any(|path| !path.is_empty()) => {
+            return Err(WillNotServe::Usage("--peer-plaintext conflicts with node TLS files"));
+        }
+        PeerTransport::MutualTls | PeerTransport::Plaintext => {}
     }
     let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
     if !settings.overdue_fires.iter().all(names_an_app) {
@@ -321,11 +382,15 @@ fn configured_issuer_of(text: &str) -> Result<ConfiguredIssuer, WillNotServe> {
 
 /// The verdicts a directory holds on this bundle. A directory that is not there holds none.
 fn verdicts_on(bundle: &str, directory: &str) -> Result<Vec<VerdictRecord>, WillNotServe> {
-    let paths = match files_in(directory) {
-        Ok(paths) => paths,
-        Err(failure) if failure.is_not_found() => Vec::new(),
-        Err(failure) => return Err(WillNotServe::File("a directory of verdicts", failure)),
-    };
+    match files_in(directory) {
+        Ok(paths) => verdicts_at(bundle, paths),
+        Err(failure) if failure.is_not_found() => Ok(Vec::new()),
+        Err(failure) => Err(WillNotServe::File("a directory of verdicts", failure)),
+    }
+}
+
+/// The verdicts on this bundle among these files on this disk.
+fn verdicts_at(bundle: &str, paths: Vec<String>) -> Result<Vec<VerdictRecord>, WillNotServe> {
     let mut files = Vec::new();
     for path in paths {
         let text = read_text(&path).map_err(|failure| WillNotServe::File("a verdict", failure))?;
@@ -338,6 +403,87 @@ fn verdicts_on(bundle: &str, directory: &str) -> Result<Vec<VerdictRecord>, Will
         }
     }
     Ok(verdicts_among(bundle, &files))
+}
+
+/// The bucket this node reads an app's store from for a bundle its disk holds no directory of (C-15, S-DOOR-01), if its
+/// operator named one. It is set once as the node starts, before any store is read.
+static STORES_BUCKET: OnceLock<AdmittedStores> = OnceLock::new();
+
+/// Where this node reads one bundle's store: its directory under `--stores` when this disk holds it, or else the same
+/// path in the stores bucket, or nowhere. One bundle's files are read from one place.
+enum HeldIn {
+    Disk(String),
+    Bucket(&'static AdmittedStores, String),
+    Nowhere,
+}
+
+fn held_in(stores: &str, prefix: &str, bundle: &str) -> Result<HeldIn, IoFailure> {
+    let directory = verdicts_of(stores, prefix, bundle);
+    match (files_in(&directory), STORES_BUCKET.get()) {
+        (Ok(_), _) => Ok(HeldIn::Disk(directory)),
+        (Err(failure), Some(bucket)) if failure.is_not_found() => {
+            Ok(HeldIn::Bucket(bucket, format!("{prefix}/{bundle}")))
+        }
+        (Err(failure), None) if failure.is_not_found() => Ok(HeldIn::Nowhere),
+        (Err(failure), _) => Err(failure),
+    }
+}
+
+/// Says that the stores bucket did not answer a read, which reads as nothing there yet.
+fn bucket_unread(object: &str, why: StoreUnread) {
+    say(&format!(
+        "serve: the stores bucket did not answer a read of {object}: {why:?}"
+    ));
+}
+
+/// The verdicts one bundle's store holds on it, wherever this node reads that store; none if it can't be read.
+fn verdicts_in_store(stores: &str, prefix: &str, bundle: &str) -> Option<Vec<VerdictRecord>> {
+    match held_in(stores, prefix, bundle).ok()? {
+        HeldIn::Disk(directory) => verdicts_on(bundle, &directory).ok(),
+        HeldIn::Nowhere => Some(Vec::new()),
+        HeldIn::Bucket(bucket, directory) => {
+            let names = temper_io::listen::on_this_thread(bucket.names_in(&directory));
+            let names = names.map_err(|why| bucket_unread(&directory, why)).ok()?;
+            let mut files = Vec::new();
+            for name in names.into_iter().filter(|name| name.ends_with(VERDICT_FILE_ENDING)) {
+                let object = format!("{directory}/{name}");
+                let read = temper_io::listen::on_this_thread(bucket.file(&object));
+                // A verdict listed and then not read whole as text fails the read, as one on disk does, so a
+                // refusal that can't be read never leaves an older admitting verdict to be served.
+                let text = read.and_then(|bytes| bytes.ok_or(StoreUnread::Misread));
+                let text = text.and_then(|bytes| String::from_utf8(bytes).map_err(|_| StoreUnread::Misread));
+                files.push((name, text.map_err(|why| bucket_unread(&object, why)).ok()?));
+            }
+            Some(verdicts_among(bundle, &files))
+        }
+    }
+}
+
+/// A file one bundle's store can't give: there, but unreadable or no text.
+struct Unreadable;
+
+/// A file one bundle's store holds, by its name there, wherever this node reads that store: none when the store holds
+/// no such file.
+fn store_file(stores: &str, prefix: &str, bundle: &str, file: &str) -> Result<Option<String>, Unreadable> {
+    match held_in(stores, prefix, bundle).map_err(|_| Unreadable)? {
+        HeldIn::Disk(directory) => match read_text(&file_under(&directory, &[file])) {
+            Ok(text) => Ok(Some(text)),
+            Err(failure) if failure.kind == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Unreadable),
+        },
+        HeldIn::Nowhere => Ok(None),
+        HeldIn::Bucket(bucket, directory) => {
+            let object = format!("{directory}/{file}");
+            match temper_io::listen::on_this_thread(bucket.file(&object)) {
+                Ok(Some(bytes)) => String::from_utf8(bytes).map(Some).map_err(|_| Unreadable),
+                Ok(None) => Ok(None),
+                Err(why) => {
+                    bucket_unread(&object, why);
+                    Err(Unreadable)
+                }
+            }
+        }
+    }
 }
 
 /// What a verdict names of a module, as the engine that loads it takes it.
@@ -356,7 +502,7 @@ fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
 
 /// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).
 fn verdict_in(stores: &str, prefix: &str, bundle: &str) -> Option<VerdictRecord> {
-    let records = verdicts_on(bundle, &verdicts_of(stores, prefix, bundle)).ok()?;
+    let records = verdicts_in_store(stores, prefix, bundle)?;
     serving_verdict(bundle, &THIS_RELEASE, records)
 }
 
@@ -397,20 +543,19 @@ fn did_not_load(bundle: &str, why: &VerifiedSourceError) -> BundleUnreadable {
 /// Loads one bundle and its serving verdict from `--stores` once so its table and verdict are cached together:
 /// prefers verified `source.bundle` via `temper-load`, falling back to legacy `verdict.stored` when absent.
 fn load_from_stores(store: &BundleStore, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<BundleOutcome> {
-    let dir = verdicts_of(&store.at, &app.app_key_prefix(), bundle);
-    let verdict = verdict_in(&store.at, &app.app_key_prefix(), bundle)?;
-    let source_path = file_under(&dir, &[SOURCE_BUNDLE_FILE]);
-    match read_text(&source_path) {
-        Ok(source_text) => Some(
+    let prefix = app.app_key_prefix();
+    let verdict = verdict_in(&store.at, &prefix, bundle)?;
+    match store_file(&store.at, &prefix, bundle, SOURCE_BUNDLE_FILE) {
+        Ok(Some(source_text)) => Some(
             load_verified_source(bundle, source_text.as_bytes())
                 .map_err(|why| did_not_load(bundle, &why))
                 .map(|loaded| share_app(loaded, Some(verdict))),
         ),
-        Err(failure) if failure.kind == std::io::ErrorKind::NotFound => {
+        Ok(None) => {
             let stored = verdict.stored.as_ref()?;
             Some(table_of_stored(stored).map(|table| share_bundle(table, Some(verdict))))
         }
-        Err(_) => Some(Err(BundleUnreadable::Malformed)),
+        Err(Unreadable) => Some(Err(BundleUnreadable::Malformed)),
     }
 }
 
@@ -428,11 +573,10 @@ fn modules_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option
 /// Returns `None` only when the file does not exist (`NotFound`); any non-UTF-8 or I/O error returns an invalid-UTF-8
 /// sentinel (`vec![0xff]`) so callers fail closed instead of mistaking a corrupt file for absent.
 fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>> {
-    let held = verdicts_of(stores, &app.app_key_prefix(), &beside.bundle);
-    match read_text(&file_under(&held, &[&beside.file])) {
-        Ok(text) => Some(text.into_bytes()),
-        Err(failure) if failure.kind == std::io::ErrorKind::NotFound => None,
-        Err(_) => Some(vec![0xff]),
+    match store_file(stores, &app.app_key_prefix(), &beside.bundle, &beside.file) {
+        Ok(Some(text)) => Some(text.into_bytes()),
+        Ok(None) => None,
+        Err(Unreadable) => Some(vec![0xff]),
     }
 }
 
@@ -462,7 +606,7 @@ fn keep_asking_what_is_wanted(io: &ServeIo, grants: &NodeGrants) -> Result<(), W
                 let (asking, following) = (io.clone(), grants.clone());
                 // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
                 let mut on_its_own = Box::pin(on_a_thread(move || {
-                    temper_io::listen::on_this_thread(adopt_grants(&asking, &following, &ask));
+                    temper_io::listen::on_this_thread(adopt_grants(&asking, &following, &ask, false));
                 }));
                 let _started = on_its_own
                     .as_mut()
@@ -488,7 +632,7 @@ fn hear_grants(io: &ServeIo, grants: NodeGrants) -> impl FnMut(&Confirmed) + Sen
             // Run on its own thread (as `keep_asking_what_is_wanted` does) so a slow control actor never stalls
             // `node-work`'s commit hearing, status wakeups, or outside work.
             let mut on_its_own = Box::pin(on_a_thread(move || {
-                temper_io::listen::on_this_thread(adopt_grants(&asking, &following, &ask));
+                temper_io::listen::on_this_thread(adopt_grants(&asking, &following, &ask, false));
             }));
             let _started = on_its_own
                 .as_mut()
@@ -505,7 +649,7 @@ impl Scoped for AppOlderLife {
     type Scope = AppScope;
 }
 
-/// Where this node's starts, unloads, commits and adoptions are told (`temper_api::StatusHeard`: the latest it heard,
+/// Where this node's starts, unloads, commits and adoptions are told (`temper_api::StatusHeard`: recent moves,
 /// and how many), and where a held status wait sleeps until one may have moved what it reads (S-WORK-04): nothing wakes
 /// it while nothing does: each wait sleeps on the `Ready` beside what was heard when it looked, which the next tell opens.
 #[derive(Default)]
@@ -572,15 +716,45 @@ type StartsHere = Latest<ScopedMap<ActorEnded>>;
 
 /// What a commit this node confirmed missed: a line of its log for each, and its actor's count and latest for its status
 /// (S-CLUSTER-07). A platform log's commit keeps no checkpoint, so misses none, and a status names apps alone.
-fn hear_misses(starts: &StartsHere, commit: &Confirmed) {
+fn hear_misses(starts: &StartsHere, trims: &mut temper_host::told::TrimsHeard, commit: &Confirmed) {
     let Some(actor) = actor_of(&commit.actor) else {
         return;
     };
     starts.with(|kept| {
         let mut unstarted = MissesHeard::default();
         let heard = kept.get_mut(&actor).map_or(&mut unstarted, |ended| &mut ended.1);
-        *heard = temper_host::told::hear_misses(&commit.actor, &commit.notes, *heard, say);
+        *heard =
+            temper_host::told::hear_misses(&commit.actor, &commit.notes, *heard, trims, temper_host::mono_ms(), say);
     });
+}
+
+/// How many parts of its cap (`SIZE_TOLD_IN_PARTS`) each actor's database held at the last line told of it since its latest
+/// start here, by the name the runtime holds it under: a platform log's included. A start, a store that failed or an
+/// unload forgets it, so the next commit is its first since a start.
+type SizesTold = Latest<BTreeMap<String, u64>>;
+
+/// A line of this commit's actor's size, `actor.size <actor> <pages> <cap_pages>`, at its first commit since its start
+/// here if it holds a part of its cap already, and then each time its pages first pass the next part
+/// (t-v2-storage-size-warning). A commit whose store said no size tells none.
+fn hear_size(sizes: &SizesTold, commit: &Confirmed) {
+    let Some(Pages { held, cap }) = commit.pages else {
+        return;
+    };
+    let Count(parts) = SIZE_TOLD_IN_PARTS.value();
+    let Some(part) = held.saturating_mul(parts).checked_div(cap) else {
+        return;
+    };
+    let crossed = sizes.with(|told| {
+        let before = told.get(&commit.actor).copied().unwrap_or_default();
+        let crossed = part > before;
+        if crossed || !told.contains_key(&commit.actor) {
+            told.insert(commit.actor.clone(), part.max(before));
+        }
+        crossed
+    });
+    if crossed {
+        say(&format!("actor.size {} {held} {cap}", commit.actor));
+    }
 }
 
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
@@ -624,6 +798,37 @@ struct Shell {
     simulations: Simulations,
     /// Directory under `--data` where ephemeral per-request upload spools live while streaming `PUT /$value` (S-READ-08).
     upload_spool_dir: String,
+    /// The threads it starts beside its connections' own, each for one ask through the ingress.
+    ask_threads: AskThreads,
+}
+
+/// The threads a node's shell starts beside its connections' own, each for one ask through the ingress: a page's reads at
+/// once (`ask_all`) and a kept fact's ask ahead (`ask_ahead`). At most `REQUESTS_AT_ONCE` are out at once, the bound
+/// its listener holds its connections' threads to, for the same reason: a thread each, which a node's memory holds this
+/// many of. Before, each request could start `HYDRATION_READS_AT_ONCE` of its own, sixteen times that bound across a
+/// full listener, and each ask ahead one more. Past it, a page's read is asked on its connection's own thread and an
+/// ask ahead does not go, as each did when the OS gave no thread.
+#[derive(Clone, Default)]
+struct AskThreads(Arc<AtomicU64>);
+
+/// One of a node's ask threads, given back when it ends.
+struct AskThread(Arc<AtomicU64>);
+
+impl AskThreads {
+    fn take(&self) -> Option<AskThread> {
+        let taken = self.0.fetch_add(1, Ordering::AcqRel);
+        if taken < REQUESTS_AT_ONCE.value().0 {
+            return Some(AskThread(Arc::clone(&self.0)));
+        }
+        self.0.fetch_sub(1, Ordering::AcqRel);
+        None
+    }
+}
+
+impl Drop for AskThread {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Where a node runs its simulations: `temper-sim-app simulate`, a program apart from this one (C-15), one run a child
@@ -674,20 +879,24 @@ impl Shell {
         step
     }
 
-    /// What this request comes to. Its app's grants are asked at the door, before each ask of one of its actors
-    /// (`ShellsNode::ask`), and no other app's (task t-v2-node-arniops-list-stall). This node blocks where its shell waits
+    /// What this request comes to. Its app's grants are asked at the ingress, before each ask of one of its actors
+    /// (`ShellsNode::ask`), and no other app's. This node blocks where its shell waits
     /// (`ShellsNode for OneRequest`), so the shell's future is ready when it is polled, on this connection's own thread,
     /// as it always ran here.
-    fn answer(&self, request: &ApiRequest, step: &ToldStep) -> (ApiAnswer, bool) {
+    /// The answer, whether it waited, and the rest of its body when that is a file the node sends off the store a part
+    /// at a time after the answer's head (`ShellsNode::open_file`).
+    fn answer(&self, request: &ApiRequest, step: &ToldStep) -> (ApiAnswer, bool, Option<Tail>) {
         let one = OneRequest(
             self,
             step,
             core::cell::Cell::new(false),
             core::cell::RefCell::new(None),
             core::cell::Cell::new(true),
+            core::cell::RefCell::new(None),
         );
         let answer = temper_io::listen::on_this_thread(shell::answer(&self.api, &one, request));
-        (answer, one.2.get())
+        let tail = one.5.borrow_mut().take().map(tail_of);
+        (answer, one.2.get(), tail)
     }
 
     fn answer_stream(&self, head: &StreamHead, step: &ToldStep, mut conn: BodyConn<'_>) -> (ApiAnswer, bool, bool) {
@@ -702,10 +911,18 @@ impl Shell {
             core::cell::Cell::new(false),
             core::cell::RefCell::new(Some(upload)),
             core::cell::Cell::new(false),
+            core::cell::RefCell::new(None),
         );
         let answer = temper_io::listen::on_this_thread(shell::answer(&self.api, &one, &head.request));
         (answer, one.2.get(), !one.4.get())
     }
+}
+
+/// A file's bytes, opened on the store, as the rest of an answer's body: each part read off the store as the listener
+/// asks for it and handed straight on, on the connection's own thread. A store that fails, or bytes that hash to
+/// another file, end it early, and the caller is left short of the length the answer's head said.
+fn tail_of(mut parts: FileParts) -> Tail {
+    Box::new(move || temper_io::listen::on_this_thread(parts.part()).ok().flatten())
 }
 
 /// Borrowed connection source for streaming an upload body without unifying [`BodyConn`]'s invariant lifetime with
@@ -754,6 +971,8 @@ struct OneRequest<'a>(
     core::cell::Cell<bool>,
     core::cell::RefCell<Option<StreamUpload<'a>>>,
     core::cell::Cell<bool>,
+    /// A file read's bytes, opened on the store, which the answer's body is sent from after its head (S-READ-08).
+    core::cell::RefCell<Option<FileParts>>,
 );
 
 impl core::ops::Deref for OneRequest<'_> {
@@ -814,8 +1033,9 @@ impl ShellsNode for OneRequest<'_> {
         let given = (self.io.node.given(), &self.grants);
         handle_request::<PlatformMachine, _>(&self.io, given, running, (body, Some(self.1)))
     }
-    /// A page's reads at once, each through the handler as `ask` asks it, on a thread of its own, since the node blocks where
-    /// it asks; one no thread could be had for is asked here, after the rest are out.
+    /// A page's reads at once, each through the ingress as `ask` asks it, on a thread of its own, since the node blocks where
+    /// it asks, each of the node's ask threads ([`AskThreads`]); one no thread could be had for is asked here, after the
+    /// rest are out.
     fn ask_all(&self, asks: &[(String, Vec<u8>)]) -> impl Future<Output = Vec<AskEnded>> {
         let (shell, step) = (self.0, self.1);
         let ask = move |actor: &str, body: &[u8]| {
@@ -831,8 +1051,12 @@ impl ShellsNode for OneRequest<'_> {
             let out: Vec<_> = asks
                 .iter()
                 .map(|(actor, body)| {
+                    let thread = shell.ask_threads.take().ok_or((actor, body))?;
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || ask(actor, body))
+                        .spawn_scoped(scope, move || {
+                            let _thread = thread;
+                            ask(actor, body)
+                        })
                         .map_err(|_| (actor, body))
                 })
                 .collect();
@@ -846,7 +1070,7 @@ impl ShellsNode for OneRequest<'_> {
         core::future::ready(ended)
     }
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
-        core::future::ready(asked_ended(self.io.node.ask(log, body)))
+        core::future::ready(asked_ended(self.io.node.ask_for_a_request(log, body)))
     }
     fn keeps_a_vault(&self) -> bool {
         self.vault.is_some()
@@ -899,24 +1123,40 @@ impl ShellsNode for OneRequest<'_> {
         };
         core::future::ready(stored)
     }
-    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
+    fn file(&self, object: &str, size: u64) -> impl Future<Output = Option<Option<Vec<u8>>>> {
         let read = self
             .vault
             .as_ref()
-            .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
+            .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object, size)).ok());
         core::future::ready(read)
     }
-    fn file_range(
+    /// A node sends every file read's body off the store a part at a time, so none holds a whole file (S-READ-08).
+    fn streams_files(&self) -> bool {
+        true
+    }
+    /// The store's reply is opened here, on this connection's thread, and held for the answer's body
+    /// ([`Shell::answer`]'s tail).
+    fn open_file(
         &self,
         object: &str,
-        start: u64,
-        end_inclusive: u64,
-    ) -> impl Future<Output = Option<Option<(Vec<u8>, Option<u64>)>>> {
-        let read = self
-            .vault
-            .as_ref()
-            .and_then(|vault| temper_io::listen::on_this_thread(vault.file_range(object, start, end_inclusive)).ok());
-        core::future::ready(read)
+        range: Option<(u64, u64)>,
+        (size, hash): (u64, &[u8]),
+    ) -> impl Future<Output = FileOpened> {
+        let opened = match self.vault.as_ref() {
+            None => FileOpened::Unread,
+            Some(vault) => {
+                match temper_io::listen::on_this_thread(vault.open_file(object, range, (size, Some(hash)))) {
+                    Err(_) => FileOpened::Unread,
+                    Ok(FileOnStore::Missing) => FileOpened::Missing,
+                    Ok(FileOnStore::Differs) => FileOpened::Differs,
+                    Ok(FileOnStore::Parts(parts)) => {
+                        *self.5.borrow_mut() = Some(*parts);
+                        FileOpened::Held
+                    }
+                }
+            }
+        };
+        core::future::ready(opened)
     }
     /// As its vault's changes run, to its end on this connection's thread, in a child process of its own.
     fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>> {
@@ -927,12 +1167,11 @@ impl ShellsNode for OneRequest<'_> {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
         let named = actor_of(&format!("{}{CONTROL_ACTOR}", asked.store))
             .and_then(|control| self.started_verdicts.get(&control.app()));
-        let verdicts = match (named, &self.stores) {
-            (Some(VerdictsAt(verdicts)), _) => verdicts.clone(),
-            (None, Some(stores)) => verdicts_of(stores, &asked.store, hash),
-            (None, None) => return None,
-        };
-        verdicts_on(hash, &verdicts).ok()
+        match (named, &self.stores) {
+            (Some(VerdictsAt(verdicts)), _) => verdicts_on(hash, verdicts).ok(),
+            (None, Some(stores)) => verdicts_in_store(stores, &asked.store, hash),
+            (None, None) => None,
+        }
     }
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str) {
         say(&format!(
@@ -1008,16 +1247,21 @@ impl ShellsNode for OneRequest<'_> {
     /// Once a kept fact's ask is `GRANTS_ASK_AHEAD` old, half its window, it is asked again on a thread of its own, its
     /// send time read before it goes (decision 210), and its answer heard as any other, so the request that found it
     /// kept is not held and none after waits for it. `NodeClaims::ask_ahead` lets one such ask go for each answer
-    /// heard. With no thread to be had none goes, and a request past the window asks it, as before.
+    /// heard. The thread is one of the node's ask threads ([`AskThreads`]) and ends with its ask, which the ingress bounds.
+    /// With no thread to be had none goes, and a request past the window asks it, as before.
     fn ask_ahead(&self, actor: &str, body: &[u8]) {
         let due = |heard_ms: u64| temper_host::mono_ms().saturating_sub(heard_ms) >= GRANTS_ASK_AHEAD.value().0;
         let claims = self.claims.clone();
+        let Some(thread) = self.ask_threads.take() else {
+            return;
+        };
         if claims.with_unbroken(|kept| kept.ask_ahead(actor, body, due)) != Some(true) {
             return;
         }
         let (io, grants) = (self.io.clone(), self.grants.clone());
         let (actor, body) = (actor.to_owned(), body.to_vec());
         drop(std::thread::Builder::new().spawn(move || {
+            let _thread = thread;
             let asked_ms = temper_host::mono_ms();
             let given = (io.node.given(), &grants);
             let running = (actor.as_str(), mint_running(&actor));
@@ -1064,9 +1308,34 @@ impl ShellsNode for OneRequest<'_> {
     }
 }
 
+/// How far a streamed upload has come in its current read window (`REQUEST_READ_WITHIN`), which must bring at least
+/// `UPLOAD_LEAST_PROGRESS` (S-DOOR-06, S-READ-08).
+struct Pace {
+    began_ms: u64,
+    heard: u64,
+}
+
+impl Pace {
+    /// Counts what came at `now_ms`; once a window has passed, refuses an upload that brought less than its least.
+    fn heard(&mut self, bytes: usize, now_ms: u64) -> Result<(), UploadRead> {
+        self.heard = self.heard.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if now_ms.saturating_sub(self.began_ms) < REQUEST_READ_WITHIN.value().0 {
+            return Ok(());
+        }
+        if self.heard < UPLOAD_LEAST_PROGRESS.value().0 {
+            return Err(UploadRead::Malformed);
+        }
+        *self = Self {
+            began_ms: now_ms,
+            heard: 0,
+        };
+        Ok(())
+    }
+}
+
 /// Streams an incoming HTTP upload body (`Content-Length` or `Transfer-Encoding: chunked`) into an RAII [`UploadSpool`]
-/// while computing its SHA-256 incrementally and enforcing `limit`, per-read timeout (`REQUEST_READ_WITHIN`), and total
-/// upload deadline (`BLOB_UPLOAD_WITHIN`) (S-READ-08).
+/// while computing its SHA-256 incrementally and enforcing `limit`, a wait of at most `REQUEST_READ_WITHIN` on each
+/// read, and at least `UPLOAD_LEAST_PROGRESS` in each such window ([`Pace`]), with no deadline on the whole (S-READ-08).
 fn stream_upload_to_spool(
     spool_dir: &str,
     conn: &mut dyn StreamBody,
@@ -1083,8 +1352,11 @@ fn stream_upload_to_spool(
     if expects_continue && !conn.send_interim(CONTINUE_100) {
         return Err(UploadRead::Malformed);
     }
-    let upload_until = conn.now_ms().saturating_add(BLOB_UPLOAD_WITHIN.value().0);
-    let per_read = REQUEST_READ_WITHIN.value().0;
+    let per_read = REQUEST_READ_WITHIN.value();
+    let mut pace = Pace {
+        began_ms: conn.now_ms(),
+        heard: 0,
+    };
     let mut hasher = Sha256::new();
     let received = match framing {
         BodyFraming::Length(expected) => {
@@ -1103,16 +1375,11 @@ fn stream_upload_to_spool(
                 take_chunk(&mut got, &leftover)?;
             }
             while got < expected {
-                let left_ms = upload_until.saturating_sub(conn.now_ms());
-                if left_ms == 0 {
-                    return Err(UploadRead::Malformed);
-                }
-                let wire = conn
-                    .receive(Milliseconds(left_ms.min(per_read)))
-                    .ok_or(UploadRead::Malformed)?;
+                let wire = conn.receive(per_read).ok_or(UploadRead::Malformed)?;
                 if wire.is_empty() {
                     return Err(UploadRead::Malformed);
                 }
+                pace.heard(wire.len(), conn.now_ms())?;
                 take_chunk(&mut got, &wire)?;
             }
             got
@@ -1137,16 +1404,11 @@ fn stream_upload_to_spool(
                         ChunkStep::More => {}
                     }
                 }
-                let left_ms = upload_until.saturating_sub(conn.now_ms());
-                if left_ms == 0 {
-                    return Err(UploadRead::Malformed);
-                }
-                wire = conn
-                    .receive(Milliseconds(left_ms.min(per_read)))
-                    .ok_or(UploadRead::Malformed)?;
+                wire = conn.receive(per_read).ok_or(UploadRead::Malformed)?;
                 if wire.is_empty() {
                     return Err(UploadRead::Malformed);
                 }
+                pace.heard(wire.len(), conn.now_ms())?;
             }
             got
         }
@@ -1160,7 +1422,7 @@ fn asked_ended(asked: Asked) -> AskEnded {
     match asked {
         Asked::Replied(reply) => AskEnded::Replied(reply),
         Asked::HandlerFailed => AskEnded::HandlerFailed,
-        Asked::NeverRan | Asked::AtItsCap => AskEnded::NeverRan,
+        Asked::NeverRan => AskEnded::NeverRan,
         Asked::MayHaveRun => AskEnded::MayHaveRun,
     }
 }
@@ -1185,7 +1447,7 @@ fn start_said(said: &StartSaid) -> String {
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
         Asked::Replied(reply) => Some(reply),
-        Asked::HandlerFailed | Asked::NeverRan | Asked::AtItsCap | Asked::MayHaveRun => None,
+        Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => None,
     }
 }
 
@@ -1200,8 +1462,8 @@ fn keep_the_pointers(
     let (status, taken_up) = (status.clone(), taken_up.clone());
     // The reads of the store a turn asks for its apps' older lives and passes are made on a thread of their own, in
     // order, and handed back for a later turn: no ask, reply or swap waits on the store or on a look
-    // (t-v2-deploy-accepted-never-served: on a production node a turn made them itself, behind the node's loads, one turn took
-    // 152 s, and Arni Ops' deploy at 03:06:50Z was answered and not served).
+    // (t-v2-deploy-accepted-never-served: on a production node a turn made them itself, behind the node's loads, one
+    // turn took 152 s, and a deploy was answered and not served).
     let (ask_a_read, to_read) = std::sync::mpsc::channel::<StoreRead>();
     let (tell_what_was_read, read) = std::sync::mpsc::channel::<StoreReadAnswer>();
     node.keep_running(PointerTurns::every_ms(), move |node| {
@@ -1258,7 +1520,6 @@ fn keep_the_pointers(
                         node.board_remove(&key);
                         moved_a_row = true;
                     }
-                    NodeWork::LoadToRead { actor } => node.load_to_read(&actor),
                     NodeWork::Ask { actor, body, .. } => {
                         let asked_ms = temper_host::mono_ms();
                         let reply = reply_of(node.ask(&actor, &body));
@@ -1319,6 +1580,8 @@ struct ServeBegins {
     taken_up: TakenUp,
     /// How each actor's start here ended, beside which it keeps what its commits miss, which its status says.
     starts: StartsHere,
+    /// How much of its cap each actor's database held when its size was last told.
+    sizes: SizesTold,
 }
 
 /// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
@@ -1406,8 +1669,10 @@ impl ProgramSeam for ServeSeam {
             grants,
             taken_up,
             starts,
+            sizes,
         } = begins;
         let mut hear_grants = hear_grants(&io, grants);
+        let mut trims = temper_host::told::TrimsHeard::default();
         let status = self.2.clone();
         // The apps it was started with that it holds, which it serves whether or not a pointer on its board names them.
         let started_with: Vec<String> = outside.apps.iter().map(|app| app.prefix.clone()).collect();
@@ -1430,7 +1695,8 @@ impl ProgramSeam for ServeSeam {
                 // Every commit told since the last call, then one sweep: the board is read once for all of them.
                 for commit in commits {
                     tell_the_collector(&io, &commit);
-                    hear_misses(&starts, &commit);
+                    hear_misses(&starts, &mut trims, &commit);
+                    hear_size(&sizes, &commit);
                     status.tell(StatusMoved::Commit(commit.actor.clone()));
                     hear_grants(&commit);
                     works.heard(&commit.actor, commit.epoch);
@@ -1450,8 +1716,8 @@ const ONE_PROCESS: &str = "node.lock";
 /// "The older life"). That wait counts only if no older process of the node signs after this one starts: one that is
 /// stalled or stopped and not dead still holds the lock, so this one does not start at all (the model
 /// board-fence-held's `zombie` size, where a dead life's process signs once more and the fence fails). It holds on one
-/// host only: the lock is a file on this machine's disk, and a node runs on one machine with its data there (a
-/// Tensorlake node is one sandbox with ~/node). Two machines started under one node's number at once would each take a
+/// host only: the lock is a file on this machine's disk, and a node runs on one machine with its data there.
+/// Two machines started under one node's number at once would each take a
 /// lock of their own, and nothing here stops that; the node's lease stops an older process only at its next renewal.
 fn the_one_process_of(data: &str) -> Result<temper_io::ProcessLock, WillNotServe> {
     temper_io::ProcessLock::lock_one_process(data, ONE_PROCESS)
@@ -1470,16 +1736,59 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .node
         .parse()
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
-    let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
+    let (store, bucket_keys) = match &settings.postgres_url_file {
+        Some(file) => {
+            let url = read("the Postgres URL", file)?;
+            let store = StoreChoice::from_flags(settings.store.as_deref(), Some(url.trim()), None)
+                .map_err(|_| WillNotServe::Malformed("invalid Postgres store configuration"))?;
+            let unused = PlainSettings {
+                region: String::new(),
+                access_key: String::new(),
+                secret_key: String::new(),
+            };
+            (store, unused)
+        }
+        None => (
+            StoreChoice::S3,
+            bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?,
+        ),
+    };
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let peer_file = |what, path: &str| match settings.features.peer_transport {
+        PeerTransport::MutualTls => read(what, path).map(String::into_bytes),
+        PeerTransport::Plaintext => Ok(Vec::new()),
+    };
     let messaging = NodeMessaging {
         listen: settings.messaging.clone(),
-        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
-        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
-        key: read("the node's key", &settings.node_key)?.into_bytes(),
+        authority: peer_file("the node's authority", &settings.node_authority)?,
+        certificate: peer_file("the node's certificate", &settings.node_certificate)?,
+        key: peer_file("the node's key", &settings.node_key)?,
     };
-    let mut api = Api::new(KeyMaterial::from_bytes(seed));
+    let mut api = Api::new(KeyMaterial::from_bytes(seed)).with_allowed_origins(settings.allow_origins);
     let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
+    let trusted = match &settings.egress_authorities {
+        Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
+            WillNotServe::Malformed("--egress-authorities holds a block that is no authority's certificate")
+        })?,
+        None => Authorities::none(),
+    };
+    // The one count of this node's outside connections, which each client it makes counts in.
+    let open = OutsideConnections::default();
+    if let Some(bucket) = &settings.stores_bucket {
+        let client = Client::on_this_host(&trusted, &open);
+        let client = match &settings.stores_bucket_keys {
+            None => client,
+            Some(file) => client.signing_with(
+                StoreKeys::of_file(&read("the stores bucket's keys", file)?, REGION)
+                    .ok_or(WillNotServe::Malformed("the stores bucket's keys are no two lines"))?,
+            ),
+        };
+        let stores = AdmittedStores::new(client, bucket)
+            .map_err(|_| WillNotServe::Malformed("--stores-bucket is no URL the one parse takes"))?;
+        STORES_BUCKET
+            .set(stores)
+            .map_err(|_| WillNotServe::Usage("a node reads one stores bucket"))?;
+    }
     let mut grants = if settings.stores.is_some() {
         NodeGrants::finding_others()
     } else {
@@ -1489,7 +1798,16 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         settings
             .started_with
             .bundles(&settings.overdue_fires, &mut api, (&host, &mut grants))?;
+    let moves = match &settings.moves {
+        Some(file) => Some(Lines::open(file).map_err(|failed| WillNotServe::File("the file of its moves", failed))?),
+        None => None,
+    };
     let mut given = Given::from(bundles).following_grants_by(grants.follower());
+    if let Some(sink) = moves.clone() {
+        given = given.telling_to(Arc::new(move |view: &View<'_>| {
+            let Ok(()) = TelemetryWriter::to(|line: Vec<u8>| sink.add(&line)).write(view);
+        }));
+    }
     let mut finding = None;
     if let Some(stores) = &settings.stores {
         let store = BundleStore {
@@ -1516,6 +1834,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let starts = StartsHere::default();
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
+    let sizes = SizesTold::default();
+    let forgotten = sizes.clone();
     let taken_up = TakenUp::default();
     let taking_up = taken_up.clone();
     let hear = move |heard: StartHeard| {
@@ -1546,6 +1866,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             }
             StartHeard::Unloaded { .. } => None,
         };
+        // Its next commit is its first since a start, whose size is told if it holds a part of its cap.
+        forgotten.with(|told| told.remove(&actor));
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
             heard_starts.with(|starts| {
                 let heard = starts.get(&scope).map(|kept| kept.1).unwrap_or_default();
@@ -1554,7 +1876,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         }
         told.tell(StatusMoved::Start(actor));
     };
-    let node = Node::start_hearing(
+    let node = Node::start_configured(
         NodeSettings {
             node: node_number,
             root: settings.data.clone(),
@@ -1575,6 +1897,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
         Some(Box::new(hear)),
+        &store,
+        settings.features,
     )
     .map_err(node_failed("starting the node"))?;
     // This life of the node, which its vault's draws, its nonces and its jitter are keyed on (`temper_host::VaultDraws`,
@@ -1584,24 +1908,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
         .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
-    let trusted = match &settings.egress_authorities {
-        Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
-            WillNotServe::Malformed("--egress-authorities holds a block that is no authority's certificate")
-        })?,
-        None => Authorities::none(),
-    };
     let vault_keys = match &settings.vault_store_keys {
         Some(file) => Some(read("the vault store's keys", file)?),
         None => None,
     };
     let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed, vault_keys));
-    // The one count of this node's outside connections, which each client it makes counts in.
-    let open = OutsideConnections::default();
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), (&trusted, &open))?;
-    let moves = match &settings.moves {
-        Some(file) => Some(Lines::open(file).map_err(|failed| WillNotServe::File("the file of its moves", failed))?),
-        None => None,
-    };
     let deadline_clock = host.deadline_clock();
     let shell = Shell {
         api,
@@ -1628,6 +1940,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         claims: Latest::<NodeClaims>::default(),
         simulations: Simulations::found(),
         upload_spool_dir,
+        ask_threads: AskThreads::default(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
@@ -1666,13 +1979,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                         &listed.map_or_else(unavailable, |_| answer(Status::Done, &[])),
                     ),
                     false,
+                    None,
                 );
             }
             let started = Node::<Hosted<PlatformMachine>>::now_ms();
             let step = shell.edge(&mut request);
-            let (answer, waited) = shell.answer(&request, &step);
+            let (answer, waited, tail) = shell.answer(&request, &step);
             // The address alone: a query string carries what an app was asked and can carry a token or an open link, and this
-            // line goes to the log the node's collector ships to Datadog and DEN.
+            // line goes to the log the node's collector ships to the operator's OTLP collector.
             let path = request.path.split('?').next().unwrap_or_default();
             say(&format!("serve: {} {path} {}", request.method, answer.status));
             let at = (started, Node::<Hosted<PlatformMachine>>::now_ms());
@@ -1681,7 +1995,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             } else {
                 step.tell_a_request(at, (&request.method, answer.status), |view| shell.io.tell(view));
             }
-            (framed_for(&request.method, &answer), false)
+            // A HEAD answer has no body, so no file's bytes follow it.
+            let tail = tail.filter(|_| request.method != "HEAD");
+            (framed_for(&request.method, &answer), false, tail)
         }
         IncomingRequest::Stream(mut head, conn) => {
             let started = Node::<Hosted<PlatformMachine>>::now_ms();
@@ -1695,7 +2011,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             } else {
                 step.tell_a_request(at, (&head.request.method, answer.status), |view| shell.io.tell(view));
             }
-            (framed(&answer), drain_after)
+            (framed(&answer), drain_after, None)
         }
     };
     let ready = Ready::not_yet();
@@ -1724,6 +2040,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         grants,
         taken_up,
         starts,
+        sizes,
     };
     let config = OperatorConfig {
         platform_issuer: Some(issuer),
@@ -1751,14 +2068,70 @@ fn main() -> ExitCode {
         say(&format!("serve: {}", built_from::said()));
         return ExitCode::SUCCESS;
     }
-    let went = settings_of(&args).and_then(run);
+    let (failed, went) = match args.split_first() {
+        Some((first, rest)) if first == "prune-old-epochs" => {
+            ("prune-old-epochs: did not finish", prune_old_epochs(rest))
+        }
+        _ => ("serve: will not serve", settings_of(&args).and_then(run)),
+    };
     match went {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            say(&format!("serve: will not serve: {}", why.said()));
+            say(&format!("{failed}: {}", why.said()));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `temper-serve prune-old-epochs --bucket-endpoint <url> --bucket <name> --bucket-keys <file>`, with
+/// `--prefix <start of actors' names>`, `--start-after <key>`, `--max-actors <number>` and `--delete <name>` if told: the
+/// one sweep of the old epochs in a node's bucket (v2's own patch, t-v2-old-epoch-pruning, `temperd_runtime::old_epochs`),
+/// run on the node with the flags it serves with. It deletes only when `--delete` names the bucket again, so flags of
+/// another environment delete nothing; without it, it says what it would delete.
+fn prune_old_epochs(args: &[String]) -> Result<(), WillNotServe> {
+    let mut sweeping = Sweeping::default();
+    let (mut endpoint, mut bucket, mut keys, mut named_again) = (String::new(), String::new(), String::new(), None);
+    let mut words = args.iter();
+    while let Some(flag) = words.next() {
+        let mut next = |what| words.next().cloned().ok_or(WillNotServe::Usage(what));
+        match flag.as_str() {
+            "--bucket-endpoint" => endpoint = next("--bucket-endpoint takes a URL")?,
+            "--bucket" => bucket = next("--bucket takes a name")?,
+            "--bucket-keys" => keys = next("--bucket-keys takes a file")?,
+            "--prefix" => sweeping.actors_starting = next("--prefix takes the start of actors' names")?,
+            "--start-after" => sweeping.start_after = Some(next("--start-after takes a key")?),
+            "--max-actors" => {
+                let most = next("--max-actors takes a number")?;
+                sweeping.max_actors = Some(
+                    most.parse()
+                        .map_err(|_| WillNotServe::Usage("--max-actors takes a number"))?,
+                );
+            }
+            "--delete" => named_again = Some(next("--delete takes the bucket's name again")?),
+            _ => return Err(WillNotServe::Usage("no such flag")),
+        }
+    }
+    if [&endpoint, &bucket, &keys].iter().any(|setting| setting.is_empty()) {
+        return Err(WillNotServe::Usage(
+            "prune-old-epochs needs --bucket-endpoint, --bucket and --bucket-keys",
+        ));
+    }
+    if named_again.as_ref().is_some_and(|named| *named != bucket) {
+        return Err(WillNotServe::Usage("--delete names a bucket --bucket does not"));
+    }
+    sweeping.delete = named_again.is_some();
+    let keys = bucket_keys_of(&read_text(&keys).map_err(|failure| WillNotServe::File("the bucket's keys", failure))?)?;
+    // The endpoint's host alone, so nothing a URL could hold beside it is said.
+    let host = endpoint.split_once("://").map_or(endpoint.as_str(), |(_, rest)| rest);
+    let host = host
+        .split('/')
+        .next()
+        .and_then(|at| at.rsplit('@').next())
+        .unwrap_or_default();
+    say(&format!("prune-old-epochs: bucket {bucket} at {host}"));
+    let mut said = |line: &str| say(&format!("prune-old-epochs: {line}"));
+    sweep(Bucket::new(keys, bucket, Some(&endpoint)), &sweeping, &mut said).map_err(WillNotServe::Sweep)?;
+    Ok(())
 }
 
 /// This host's I/O, as a node's shell, program and outside work meet it (`temper_host::node_io`): each call holds its
@@ -1812,6 +2185,10 @@ impl NodeIo for ServeIo {
     fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
         let (node, actor) = (self.node.clone(), actor.to_owned());
         Box::pin(async move { asked_ended(node.ask(&actor, &body)) })
+    }
+    fn ask_for_a_request(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
+        let (node, actor) = (self.node.clone(), actor.to_owned());
+        Box::pin(async move { asked_ended(node.ask_for_a_request(&actor, &body)) })
     }
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T> {
         Box::pin(on_a_thread(move || run_here(work)))
@@ -1898,12 +2275,15 @@ impl InterceptIo for ServeIo {
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.node.board_get(key)
     }
-    /// A caller's ask goes to its actor as the node's own do, through `Node::ask`.
+    /// A caller's ask goes to its actor through `Node::ask_for_a_request`, ahead of the node's own.
     fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
-        self.ask(actor, body)
+        self.ask_for_a_request(actor, body)
     }
     fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes> {
         self.node.woke(actor, within)
+    }
+    fn tell_the_pointers(&self, (key, value): (Vec<u8>, Vec<u8>)) {
+        self.node.board_put(&key, &value);
     }
 }
 

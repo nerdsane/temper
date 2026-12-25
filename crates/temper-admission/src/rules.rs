@@ -12,24 +12,25 @@ use temper_check::checker::basis::{Basis, KernelFact, issue};
 use temper_check::checker::table::this_checker;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, Verdict};
 use temper_check::explorer::report::{Ending, Report};
-use temper_check::explorer::{AppReport, Budget, actions_past_budget, explore_app, replayed_run};
-use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, progress_obligations_of, reach_of};
-use temper_check::vacuity::fitted_rule_search;
+use temper_check::explorer::{AppReport, Budget, explore_app};
+use temper_check::obligation::{
+    Asking, DroppedCondition, Gap, NoQuestion, dropped_conditions_of, kind_of, obligations_of, progress_obligations_of,
+    reach_of,
+};
 use temper_ir::kinds::App;
+use temper_ir::kinds::expr::{Expr, ManyOp};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Count, PROPOSED_INPUTS_PER_ACTION};
-use temper_ir::schema::InputSource;
+use temper_ir::limits::Count;
 use temper_ir::values::Name;
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
-use temper_step::explore::ExploreStep;
 
-use crate::explore_app::{AppMove, AppOnTheStep, Pinned, compared_by_own_guards};
+use crate::explore_app::{AppMove, AppOnTheStep};
 use crate::proof_budget::{
-    AppProof, ProofBudget, ProofStore, RefusedProof, RuleProof, RuleQuestions, Spent, prove_app_on,
+    AppProof, ProofBudget, ProofStore, RefusedProof, RuleProof, RuleQuestions, Spent, prove_app_on, prove_app_paid,
 };
-use crate::proposed::proposed_for;
 use crate::solvers::{SolverFailure, Tools};
+use crate::witness::{Witnessed, run_breaking};
 
 /// What became of one rule, with the numbers behind its verdict.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,10 @@ pub struct RuleJudgement {
     pub spent: Spent,
     /// Why it was never asked, if it wasn't.
     pub not_asked: Option<String>,
+    /// The construct the proof language has no form for that sent it to run time unasked, when that is why, or that a
+    /// move its question reads left a condition out over, when it was asked and not proven: the record's bounds name it
+    /// (`gate::bounds_of`), so no rule is runtime-enforced in silence.
+    pub platform_gap: Option<PlatformGap>,
     /// What the checker refused in a solver's proof of it.
     pub refused: Option<RefusedProof>,
     /// What would fix it, if it was rejected.
@@ -62,9 +67,9 @@ pub struct RuleJudgement {
     pub kernel_facts: Vec<KernelFact>,
 }
 
-/// What a proof of a rule about the policy leaves out: it is over the door's statements, and a request past the door's
+/// What a proof of a rule about the policy leaves out: it is over the authorizer's statements, and a request past the authorizer's
 /// limits on one request is refused whatever they say.
-const DOOR_LIMITS: &str = "its proof is over the door's statements: a request past the door's limits on one request's \
+const AUTHORIZER_LIMITS: &str = "its proof is over the authorizer's statements: a request past the authorizer's limits on one request's \
     values, depth and work is refused as an engine error, which no statement decides";
 
 /// What the second step made of an app.
@@ -114,8 +119,8 @@ fn outcome_of(verdict: Verdict) -> RuleOutcome {
 ///
 /// So does a rule whose search never took a step: one that could not list an action's inputs, or ran out of its budget
 /// before it tried a move, looked at nothing and says nothing, so unless its proof was accepted it can't read as a
-/// search that found no run either, and run-time-enforced by that (us-atc v11 explored 0 states for each of its 16
-/// rules, and 8 mutants that broke one were admitted so; focus-temper-v2, a Forum post). Its question is
+/// search that found no run either, and run-time-enforced by that (an app explored 0 states for each of its 16
+/// rules, and 8 mutants that broke one were admitted so). Its question is
 /// still asked, as a proof holds for any number of records however far the search got.
 fn exploration_of_rule<M>(rule: &Rule, searched: &Report<M>, proof: &ProofOutcome) -> Exploration {
     let accepted = matches!(proof, ProofOutcome::Accepted(_));
@@ -148,12 +153,72 @@ fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
     }
 }
 
-fn no_question_text(why: NoQuestion) -> &'static str {
+/// Why a rule has no question. A construct the proof language has no form for is named, as `platform_gap: <name>`, so
+/// whoever reads the receipt knows which construct sent the rule to run time, and doesn't write around it in the dark.
+fn no_question_text(why: NoQuestion) -> String {
     match why {
-        NoQuestion::LivenessHasNoOutlineLowering => "a liveness rule has no question yet",
-        NoQuestion::PolicyIsReadByItsOwnCheck => "a rule about the policy is its own check's, which is not joined yet",
-        NoQuestion::ReadsWhatHasNoForm => "it reads what the proof language has no form for",
-        NoQuestion::StepCouldNotRun => "the step could not run over solver terms",
+        NoQuestion::LivenessHasNoOutlineLowering => "a liveness rule has no question yet".to_string(),
+        NoQuestion::PolicyIsReadByItsOwnCheck => {
+            "a rule about the policy is its own check's, which is not joined yet".to_string()
+        }
+        NoQuestion::ReadsWhatHasNoForm => "it reads what the proof language has no form for".to_string(),
+        NoQuestion::Untranslatable(gap) => PlatformGap::Reads(gap).said(),
+        NoQuestion::StepCouldNotRun => "the step could not run over solver terms".to_string(),
+    }
+}
+
+/// A construct the proof language has no form for, by how it touched a rule: the rule reads it, and so has no
+/// question, or a move the rule's question reads left a condition out over it, and so the question let the move go
+/// through without that condition. The second says no more than that: not that the condition is why no proof stood.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlatformGap {
+    Reads(Gap),
+    DroppedBy { action: Name, gap: Gap },
+}
+
+impl PlatformGap {
+    /// As a receipt says it, `platform_gap: <name>: ` first.
+    pub fn said(&self) -> String {
+        match self {
+            PlatformGap::Reads(gap) => format!(
+                "platform_gap: {}: it reads {}, which the proof language has no form for yet",
+                gap.name(),
+                gap.what()
+            ),
+            PlatformGap::DroppedBy { action, gap } => format!(
+                "platform_gap: {}: move {} dropped a condition reading {}, which the proof language has no form for yet",
+                gap.name(),
+                action.as_str(),
+                gap.what()
+            ),
+        }
+    }
+}
+
+/// The first move whose condition was left out among the moves a rule's question reads (`questions_of_rule`): of a
+/// single record's rule or a step's, those that write its record; of a record's liveness rule, its record's own; of a
+/// rule across records, every one. A policy's rule reads no move, and a liveness rule has no question.
+fn dropped_for(rule: &Rule, dropped: &[DroppedCondition]) -> Option<PlatformGap> {
+    let read = |one: &&DroppedCondition| match &rule.form {
+        RuleForm::SingleRecord { record, .. } | RuleForm::Step { record, .. } => one.written.contains(record),
+        RuleForm::RecordLiveness { record, .. } => one.record == *record,
+        RuleForm::CrossRecord { .. } => true,
+        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => false,
+    };
+    dropped.iter().find(read).map(|one| PlatformGap::DroppedBy {
+        action: one.action.clone(),
+        gap: one.gap,
+    })
+}
+
+/// The construct a rule reads that the proof language has no form for, when that is why it has no question.
+fn gap_of(why: NoQuestion) -> Option<PlatformGap> {
+    match why {
+        NoQuestion::Untranslatable(gap) => Some(PlatformGap::Reads(gap)),
+        NoQuestion::LivenessHasNoOutlineLowering
+        | NoQuestion::PolicyIsReadByItsOwnCheck
+        | NoQuestion::ReadsWhatHasNoForm
+        | NoQuestion::StepCouldNotRun => None,
     }
 }
 
@@ -216,6 +281,8 @@ pub fn judge_rules_under(
     exploring: &Budget,
     proving: &ProofBudget,
 ) -> Result<RulesJudged, StepFailed> {
+    // A rule's proof budget for each of the app's rules (`ProofBudget::for_app_of`).
+    let proving = &proving.for_app_of(app.rules.len());
     let mut span = temper_io::telemetry::begin("admission.explore");
     let report = explore_rules(app, exploring);
     temper_io::telemetry::count(&mut span, "temper.states", report.states);
@@ -240,6 +307,7 @@ pub fn judge_rules_under(
     // A run settles a rule, and goes to no solver. All else goes to one, a search that stopped on a budget too: it says
     // nothing of the rule, and the checker's acceptance stands for any number of records, however far it got.
     let questions = questions_of(app, Asking::OnePerRule);
+    let dropped = dropped_conditions_of(app);
     let mut asked_of: Vec<RuleQuestions> = Vec::new();
     for ((question, why), searched) in questions.iter().zip(&report.rules) {
         let is_open = matches!(
@@ -250,8 +318,8 @@ pub fn judge_rules_under(
             asked_of.push(question.clone());
         }
     }
-    // Each rule's proof on its own thread, and the app's budgets taken in the rules' order after, so the verdicts are
-    // the ones one thread gives (`prove_app_on`).
+    // Each rule's proof on its own thread, and the app's budgets taken smallest question first after, so the verdicts
+    // are the ones one thread gives (`prove_app_on`).
     let mut span = temper_io::telemetry::begin("admission.prove");
     temper_io::telemetry::count(
         &mut span,
@@ -263,8 +331,28 @@ pub fn judge_rules_under(
         temper_io::telemetry::failed(&mut span);
     }
     drop(span);
-    let proved = proved?;
+    let mut proved = proved?;
+    joint_proofs(app, &mut proved, tools, proving, store)?;
     let mut chained = chained_proofs(app, &report, &proved, tools, proving, store)?;
+    // The rules a second search runs for, counted before any runs, so each takes an even share of what is left: whether a
+    // rule's proof was accepted is its chain's outcome where the chain proved it, and its own otherwise, as below.
+    let mut waiting = report
+        .rules
+        .iter()
+        .zip(&questions)
+        .filter(|(searched, (question, _))| {
+            let accepted_in = |proofs: &[RuleProof]| {
+                proofs
+                    .iter()
+                    .find(|proof| proof.rule == question.rule)
+                    .map(|proof| matches!(proof.outcome, ProofOutcome::Accepted(_)))
+            };
+            let accepted = accepted_in(&chained.rules)
+                .or_else(|| accepted_in(&proved.rules))
+                .unwrap_or(false);
+            searched_again(searched, accepted)
+        })
+        .count();
     let mut proofs = proved.rules.into_iter();
     let (mut next_proof, solver) = (proofs.next(), String::new());
 
@@ -277,11 +365,6 @@ pub fn judge_rules_under(
         .map(Report::spent)
         .fold(exploring.states_per_app.0, u64::saturating_sub);
     // Each second search takes an even share of what is left, so the first rules stopped on never spend all of it.
-    let mut waiting = report
-        .rules
-        .iter()
-        .filter(|searched| matches!(searched.ending, Ending::AssignmentsPastBudget { .. }))
-        .count();
     for (at, ((rule, (question, why)), searched)) in app.rules.iter().zip(&questions).zip(&report.rules).enumerate() {
         let proof_of_this = match &next_proof {
             Some(proof) if proof.rule == question.rule => {
@@ -292,13 +375,13 @@ pub fn judge_rules_under(
             }
             Some(_) | None => None,
         };
-        let not_asked = match (why, &exploration_of(&searched.ending)) {
-            (_, Exploration::FoundARun) => Some("the search found a run".to_string()),
-            (_, Exploration::DidNotFinish) => Some("no search says anything of it".to_string()),
+        let (not_asked, platform_gap) = match (why, &exploration_of(&searched.ending)) {
+            (_, Exploration::FoundARun) => (Some("the search found a run".to_string()), None),
+            (_, Exploration::DidNotFinish) => (Some("no search says anything of it".to_string()), None),
             (Some(why), Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => {
-                Some(no_question_text(*why).to_string())
+                (Some(no_question_text(*why)), gap_of(*why))
             }
-            (None, Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => None,
+            (None, Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => (None, None),
         };
         let (outcome, spent, proof_ran_out, refused) = match proof_of_this {
             Some(proof) => (
@@ -322,32 +405,47 @@ pub fn judge_rules_under(
             .iter()
             .position(|proof| proof.rule == question.rule)
             .map(|at| chained.rules.remove(at));
-        let (outcome, spent, proof_ran_out, refused, not_asked, kernel_facts) = match chain_of_this {
+        let (outcome, spent, proof_ran_out, refused, (not_asked, platform_gap), kernel_facts) = match chain_of_this {
             Some(chain) => (
                 chain.outcome,
                 added(spent, chain.spent),
                 None,
                 None,
-                None,
+                (None, None),
                 vec![KernelFact::DueTimerFiresOrGiveUpIsJournaled],
             ),
-            None => (outcome, spent, proof_ran_out, refused, not_asked, Vec::new()),
+            None => (
+                outcome,
+                spent,
+                proof_ran_out,
+                refused,
+                (not_asked, platform_gap),
+                Vec::new(),
+            ),
         };
-        // A rule whose search stopped on an action past the budget is searched again on inputs narrowed to the budget,
-        // and, with no proof accepted, on the inputs the solver proposes: only a run that search replays, or a checker
-        // defect, takes the first's place. A run breaks the rule whatever its proof says.
-        let (second, units, fitted) = if matches!(searched.ending, Ending::AssignmentsPastBudget { .. }) {
-            let proposing = (!matches!(outcome, ProofOutcome::Accepted(_))).then_some(tools);
+        // A rule whose search stopped on an action past the budget or ran out of its budget, with no proof accepted, is
+        // searched again, past the budget and toward a run the solver plans (`witness::run_breaking`): only a run that
+        // replays, a send refused or a checker defect takes the first's place.
+        let Witnessed {
+            found: second,
+            furthest,
+            units,
+        } = if searched_again(searched, matches!(outcome, ProofOutcome::Accepted(_))) {
             let share = left
                 .checked_div(u64::try_from(waiting).unwrap_or(u64::MAX))
                 .unwrap_or(left);
             let mut its = share;
-            let second = second_search(app, at, &rule.name, searched, proposing, exploring, &mut its);
+            let allowance = proving.z3_per_rule.0.saturating_sub(spent.z3);
+            let second = run_breaking(app, at, searched, (tools, allowance), (exploring, &mut its));
             left = left.saturating_sub(share.saturating_sub(its));
             waiting = waiting.saturating_sub(1);
             second
         } else {
-            (None, 0, None)
+            Witnessed {
+                found: None,
+                furthest: None,
+                units: 0,
+            }
         };
         let spent = Spent {
             z3: spent.z3.saturating_add(units),
@@ -359,22 +457,35 @@ pub fn judge_rules_under(
             defect = Some(format!("a checker defect: {}", said_by(found)));
         }
         let searched = second.as_ref().unwrap_or(searched);
-        // How far the search went, for the line: where the second found nothing, the search on narrowed inputs, which
+        // How far the search went, for the line: where the second found nothing, its search that went furthest, which
         // leaves the verdict as the first's.
-        let shown = second.as_ref().or(fitted.as_ref()).unwrap_or(searched);
-        // A search on inputs narrowed to the budget that reached a state past its start and found nothing stopped on a
-        // budget, as a whole search does that runs out of it: each covers part of its bounds, and neither says no run is
-        // within them. One whose every move was refused at its start looked at no more than a search that never
-        // stepped, and reads as that one.
-        let exploration = match (&second, &fitted) {
-            (None, Some(narrowed)) if narrowed.states > 1 && !matches!(rule.form, RuleForm::Policy { .. }) => {
+        let shown = second.as_ref().or(furthest.as_ref()).unwrap_or(searched);
+        // A search past the budget that reached a state past its start and found nothing stopped on a budget, as a whole
+        // search does that runs out of it: each covers part of its bounds, and neither says no run is within them. One
+        // whose every move was refused at its start looked at no more than a search that never stepped, and reads as
+        // that one.
+        let exploration = match (&second, &furthest) {
+            (None, Some(further)) if further.states > 1 && !matches!(rule.form, RuleForm::Policy { .. }) => {
                 Exploration::StoppedOnABudget
             }
             (Some(_) | None, _) => exploration_of_rule(rule, searched, &outcome),
         };
-        let not_asked = match (&second, &exploration) {
-            (Some(_), Exploration::FoundARun) => Some("a second search found a run".to_string()),
-            (Some(_) | None, _) => not_asked,
+        let (not_asked, platform_gap) = match (&second, &exploration) {
+            (Some(_), Exploration::FoundARun) => (Some("a second search found a run".to_string()), None),
+            (Some(_) | None, _) => (not_asked, platform_gap),
+        };
+        // A rule asked, with no run found and no proof that stood, whose question let a move go through without a
+        // condition the proof language has no form for, says so: it is not sent to run time in silence.
+        let asked_and_open = why.is_none()
+            && matches!(
+                exploration,
+                Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
+            )
+            && !matches!(outcome, ProofOutcome::Accepted(_));
+        let platform_gap = match platform_gap {
+            Some(read) => Some(read),
+            None if asked_and_open => dropped_for(rule, &dropped),
+            None => None,
         };
         let facts = Facts {
             kind: kind_of(rule),
@@ -403,12 +514,12 @@ pub fn judge_rules_under(
                 rule: question.rule.clone(),
                 outcome: outcome_of(issued.verdict()),
             },
-            search_said: match (&second, &fitted) {
+            search_said: match (&second, &furthest) {
                 (Some(_), _) => format!("{} (a second search past the budget)", said_by(searched)),
-                (None, Some(fitted)) => format!(
-                    "{}; {} (a second search on inputs narrowed to the budget)",
+                (None, Some(further)) => format!(
+                    "{}; {} (a second search past the budget, which found no run)",
                     said_by(searched),
-                    said_by(fitted)
+                    said_by(further)
                 ),
                 (None, None) => said_by(searched),
             },
@@ -418,6 +529,7 @@ pub fn judge_rules_under(
             ran_out,
             spent,
             not_asked,
+            platform_gap,
             refused,
             // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
             fix: if let Ending::SendRefused(run) = &searched.ending {
@@ -434,7 +546,7 @@ pub fn judge_rules_under(
                 | RuleForm::Policy { .. } => None,
             },
             rests_on: (matches!(rule.form, RuleForm::Policy { .. }) && issued.verdict() == Verdict::Proven)
-                .then_some(DOOR_LIMITS),
+                .then_some(AUTHORIZER_LIMITS),
             kernel_facts,
         });
     }
@@ -456,94 +568,143 @@ pub fn judge_rules_under(
     })
 }
 
-/// A rule's second search, where its first stopped on an action past the budget. It searches the app with every action's
-/// inputs narrowed to the budget (`fitted_rule_search`), whose report it gives back whatever it found. Then, for each
-/// action past it, a walk of the app with those actions untried finds rows of its record that runs reach, and the solver
-/// proposes its inputs on each (`proposed_for`), given its tools, as it is where the rule's proof was not accepted; a run
-/// to a reached row, then that action on a proposed input, is kept only where it replays through the step and leaves
-/// the rule broken, or where it shows a checker defect (S-VERIFY-04). Otherwise the rule keeps its first search's
-/// ending. With the solver's units spent proposing.
-fn second_search(
+/// Whether a rule's first search is followed by the witness pass (`run_breaking`): it stopped on an action past the
+/// budget, which a run breaks whatever its proof says, or it ran out of its budget and the rule's proof was not
+/// accepted, so a run deeper than it went would decide the rule.
+fn searched_again(first: &Report<AppMove>, proof_accepted: bool) -> bool {
+    match first.ending {
+        Ending::AssignmentsPastBudget { .. } => true,
+        Ending::RanOutOfBudget(_) => !proof_accepted,
+        Ending::Broken(_)
+        | Ending::NeverAnswered(_)
+        | Ending::SendRefused(_)
+        | Ending::Exhausted
+        | Ending::HitDepthBound
+        | Ending::CheckerDefect(_) => false,
+    }
+}
+
+/// Each record's rule its own question did not prove because the solver found a model or did not know, asked again as
+/// all its record's rules together: one rule holding their conjunction, assumed before each move and owed after it, so
+/// its proof is an induction on all of them at once and proves each, and a rule false of some state stays unproven
+/// however the others hold it up. Asked with all its rules' budgets, under what is left of the app's, after every
+/// rule's own proof; only a proof the checker accepted takes the place of the rule's own. Two such rules of one record
+/// ask the same question: the first asks it, and the rest only once the checker accepted it, from the store, so a
+/// solver never answers it twice and the app pays for its solvers once.
+fn joint_proofs(
     app: &App,
-    at: usize,
-    rule: &Name,
-    first: &Report<AppMove>,
-    tools: Option<&Tools>,
-    budget: &Budget,
-    left: &mut u64,
-) -> (Option<Report<AppMove>>, u64, Option<Report<AppMove>>) {
-    let mut units = 0_u64;
-    let wide = actions_past_budget(&AppOnTheStep::new(app.clone()), at, budget);
-    let callers = |place: usize| {
-        app.actions.get(place).into_iter().flat_map(|action| {
-            action
-                .input
-                .keys
-                .iter()
-                .filter(|key| matches!(key.source, InputSource::Caller))
-                .map(|key| (action.record.clone(), action.name.clone(), key.name.clone()))
+    proved: &mut AppProof,
+    tools: &Tools,
+    proving: &ProofBudget,
+    store: &mut ProofStore,
+) -> Result<(), StepFailed> {
+    let stuck = |rule: &Rule| {
+        proved.rules.iter().any(|proof| {
+            proof.rule == rule.name.as_str()
+                && matches!(
+                    proof.outcome,
+                    ProofOutcome::SolverFoundAModel | ProofOutcome::SolverSaidUnknown
+                )
         })
     };
-    let untried: Pinned = wide
-        .iter()
-        .flat_map(|&place| callers(place))
-        .map(|key| (key, None))
-        .collect();
-    let narrow = AppOnTheStep::with_inputs_pinned(app.clone(), &untried);
-    let compared = compared_by_own_guards(app);
-    let fitted = fitted_rule_search(&AppOnTheStep::new(app.clone()), at, &compared, budget, *left);
-    *left = left.saturating_sub(fitted.as_ref().map_or(0, Report::spent));
-    let found = fitted.as_ref().is_some_and(|searched| {
-        matches!(
-            searched.ending,
-            Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) | Ending::CheckerDefect(_)
-        )
-    });
-    if found {
-        return (fitted, units, None);
-    }
-    let Some(tools) = tools else {
-        return (None, units, fitted);
-    };
-    let most = usize::try_from(PROPOSED_INPUTS_PER_ACTION.value().0).unwrap_or(usize::MAX);
-    let facts = narrow.facts();
-    let Some(of_rule) = facts.rules.get(at) else {
-        return (None, units, fitted);
-    };
-    for &place in &wide {
-        let Some(action) = app.actions.get(place) else {
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    for rule in app.rules.iter().filter(|rule| stuck(rule)) {
+        let RuleForm::SingleRecord { record, .. } = &rule.form else {
             continue;
         };
-        let walk = ((*left).min(budget.states_per_rule.0), compared.as_slice());
-        let (reached, walked) = narrow.rows_reached(of_rule, &action.record, walk, most);
-        *left = left.saturating_sub(walked);
-        let rows: Vec<_> = reached.iter().map(|one| one.row.clone()).collect();
-        let proposed = proposed_for(app, rule, place, &rows, tools);
-        units = units.saturating_add(proposed.units);
-        for inputs in &proposed.inputs {
-            // This action's inputs the proposal leaves out take what they take in the first search.
-            let mut pinned: Pinned = untried
-                .iter()
-                .filter(|((record, name, _), _)| *record != action.record || *name != action.name)
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            for (key, value) in inputs {
-                pinned.insert(
-                    (action.record.clone(), action.name.clone(), key.clone()),
-                    Some(value.clone()),
-                );
-            }
-            let step = AppOnTheStep::with_inputs_pinned(app.clone(), &pinned);
-            for one in &reached {
-                for moves in step.runs_ending_in(of_rule, one, place) {
-                    if let Some(found) = replayed_run(&step, at, one.start, moves, first) {
-                        return (Some(found), units, None);
-                    }
-                }
+        let all: Vec<Expr> = app
+            .rules
+            .iter()
+            .filter_map(|other| match &other.form {
+                RuleForm::SingleRecord { record: theirs, holds } if theirs == record => Some(holds.clone()),
+                RuleForm::SingleRecord { .. }
+                | RuleForm::CrossRecord { .. }
+                | RuleForm::Liveness { .. }
+                | RuleForm::RecordLiveness { .. }
+                | RuleForm::Step { .. }
+                | RuleForm::Policy { .. } => None,
+            })
+            .collect();
+        let all_count = all.len();
+        if all_count > 1 {
+            let mut asked = rule.clone();
+            asked.form = RuleForm::SingleRecord {
+                record: record.clone(),
+                holds: Expr::Many(ManyOp::And, all),
+            };
+            let asked_already = first.iter().any(|(theirs, _, _)| theirs == record);
+            if asked_already {
+                rest.push((record.clone(), asked, all_count));
+            } else {
+                first.push((record.clone(), asked, all_count));
             }
         }
     }
-    (None, units, fitted)
+    let mut proven = Vec::new();
+    for (record, asked, rules) in first {
+        if asked_together(app, asked, rules, proved, tools, proving, store)? {
+            proven.push(record);
+        }
+    }
+    for (record, asked, rules) in rest {
+        if proven.contains(&record) {
+            asked_together(app, asked, rules, proved, tools, proving, store)?;
+        }
+    }
+    Ok(())
+}
+
+/// A joint rule of `rules` rules asked with their budgets together (`ProofBudget::for_rules_at_once`), under what is
+/// left of the app's, its proof taking the place of its rule's own if the checker accepted it, which it says.
+fn asked_together(
+    app: &App,
+    asked: Rule,
+    rules: usize,
+    proved: &mut AppProof,
+    tools: &Tools,
+    proving: &ProofBudget,
+    store: &mut ProofStore,
+) -> Result<bool, StepFailed> {
+    let mut joint = app.clone();
+    joint.rules = vec![asked];
+    let asked_of: Vec<RuleQuestions> = questions_of(&joint, Asking::OnePerRule)
+        .into_iter()
+        .filter_map(|(questions, why)| why.is_none().then_some(questions))
+        .collect();
+    let mut proven = false;
+    if asked_of.is_empty() {
+        return Ok(proven);
+    }
+    let left = |all: Count, spent: u64| Count(all.0.saturating_sub(spent));
+    let leftover = ProofBudget {
+        cvc5_per_app: left(proving.cvc5_per_app, proved.spent.cvc5),
+        z3_per_app: left(proving.z3_per_app, proved.spent.z3),
+        steps_per_app: left(proving.steps_per_app, proved.spent.steps),
+        ..proving.for_rules_at_once(rules)
+    };
+    let together = prove_app_paid(
+        tools,
+        &asked_of,
+        &leftover,
+        store,
+        core::mem::take(&mut proved.paid),
+        true,
+    )?;
+    proved.paid = together.paid;
+    proved.spent = added(proved.spent, together.spent);
+    proved.asked = proved.asked.saturating_add(together.asked);
+    proved.reused = proved.reused.saturating_add(together.reused);
+    for joint_proof in together.rules {
+        if let Some(own) = proved.rules.iter_mut().find(|own| own.rule == joint_proof.rule) {
+            own.spent = added(own.spent, joint_proof.spent);
+            if matches!(joint_proof.outcome, ProofOutcome::Accepted(_)) {
+                own.outcome = joint_proof.outcome;
+                proven = true;
+            }
+        }
+    }
+    Ok(proven)
 }
 
 /// What the chain proved, and what asking it spent.
@@ -617,7 +778,7 @@ fn chained_proofs(
         steps_per_app: left(proving.steps_per_app, proved.spent.steps),
         ..*proving
     };
-    let chained = prove_app_on(tools, &asked_of, &leftover, store, true)?;
+    let chained = prove_app_paid(tools, &asked_of, &leftover, store, proved.paid.clone(), true)?;
     Ok(Chained {
         rules: chained
             .rules

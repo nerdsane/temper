@@ -3,8 +3,8 @@
 //!
 //! It has these two inputs and no modes (S-VERIFY-07), but for one an operator's own machine may add: a file outside every
 //! repo listing the sources the stand-in reviewer passes besides temper-v2's own samples, by their hashes, so that modules
-//! ported from v1's apps can be admitted there, each verdict naming its reviewer "stand-in reviewer, not a review" (Sesh,
-//! decision 143, item 10). It has no default, and with none named the stand-in passes only the samples. Before anything
+//! ported from v1's apps can be admitted there, each verdict naming its reviewer "stand-in reviewer, not a review" (decision
+//! 143, item 10). It has no default, and with none named the stand-in passes only the samples. Before anything
 //! else it compares its tools with the
 //! lock and its proof checker with this release's key, and a difference stops it, naming what differs.
 //! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
@@ -17,7 +17,6 @@ use temper_admission::review::StandInReviewer;
 use temper_admission::solvers::Tools;
 use temper_admission::store::{artefact_whole, journal, journaled, source_whole, store_source};
 use temper_admission::tool_lock::{Resolved, ToolRefusal, compare_with_path};
-use temper_admission::vacuity::SeedTools;
 use temper_check::checker::table::this_checker;
 use temper_check::gate::{ModuleTools, ParsedBundle, Reviewer, parse_bundle};
 use temper_io::telemetry::{self, Span};
@@ -196,7 +195,7 @@ fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
         scratch: String::new(),
     };
     // Each tool where the lock found it, so what runs is what was compared: Verus's driver and solver beside it, and the
-    // compiler whose artefacts go beside the verdict that names them (Sesh, decisions 118 and 120).
+    // compiler whose artefacts go beside the verdict that names them (decisions 118 and 120).
     let ((verus, verus_directory), (rustc, rustc_directory)) = (found_in("verus"), found_in("rustc"));
     let mut tools_for_modules = ModuleToolPaths::beside(
         (&verus, &verus_directory),
@@ -208,9 +207,6 @@ fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
     // What Verus and rustc said of the same files before answers for them, under keys made of every pinned tool,
     // admission's build stamp, and its fixed Verus and rustc arguments.
     let kept = Some(Kept::for_tools(&pinned));
-    let seeds = SeedTools {
-        seeds: path_of("seeds"),
-    };
     let mut module_tools = KeptModuleBuilder {
         builder: ModuleBuilder {
             tools: tools_for_modules,
@@ -224,12 +220,13 @@ fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
         built: Default::default(),
         compiled: Default::default(),
         vacuity: None,
-        seeded: None,
         solvers: Some(solvers.clone()),
     };
     let modules: &mut dyn ModuleTools = &mut module_tools;
-    let judges = (modules, reviewer, Some(&seeds));
-    let record = verdict_under_the_stand_in_parsed(&bundle, parsed, (pinned, &solvers), judges);
+    let judges = (modules, reviewer);
+    // The proofs earlier admissions under this store found, each checked again before it counts (S-VERIFY-03).
+    let proofs = format!("{}/proofs", inputs.store);
+    let record = verdict_under_the_stand_in_parsed(&bundle, parsed, (pinned, &solvers), judges, Some(&proofs));
     if record.is_admitting() {
         store_source(inputs.store, &record.key.bundle, &bundle).map_err(WillNotRun::Store)?;
     }

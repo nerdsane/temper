@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_admission::gate::{bundle_hash, verdict_on};
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::IR_VERSION;
 use temper_ir::kinds::integration::Integration;
@@ -109,9 +109,8 @@ fn main() -> ExitCode {
         other => broken.push(format!("a rule named integrations was lost: {:?}", other.err())),
     }
     let variants = A_RECORD_CALLED_ROUTE.replace("type Status = | Live", "type Status = Route | Destination | Secret");
-    match generate_marked_part(&variants) {
-        Ok(text) if load(&[file("variants.qnt", &text)], &CEILINGS).is_ok() => {}
-        _ => broken.push("integration constructors shadowed user status names".to_string()),
+    if let Err(refusal) = load(&[file("variants.qnt", &variants)], &CEILINGS) {
+        broken.push(format!("integration constructors shadowed user status names: {refusal:?}"));
     }
     let hash_of = |text: &str| bundle_hash(text.as_bytes());
 
@@ -193,18 +192,16 @@ fn main() -> ExitCode {
     }
     // In a spec nothing else names an integration in, so all there is to refuse is that no form reads the list.
     let not_read = A_RECORD_CALLED_ROUTE.replacen("  import route_record as route_record\n", A_LIST_OF_INTEGRATIONS_NO_FORM_READS, 1);
-    match generate_marked_part(&not_read).map(|text| load(&[file("spec.qnt", &text)], &CEILINGS)) {
-        Ok(Err(LoadRefusal::Spec(Refusal { reason: Reason::UnusedDeclaration, .. }))) => {}
-        Ok(Ok(admitted)) if admitted.ir.integrations.iter().any(|integration| matches!(integration, Integration::Route(_))) => {
+    match load(&[file("spec.qnt", &not_read)], &CEILINGS) {
+        Err(LoadRefusal::Spec(Refusal { reason: Reason::UnusedDeclaration, .. })) => {}
+        Ok(admitted) if admitted.ir.integrations.iter().any(|integration| matches!(integration, Integration::Route(_))) => {
             broken.push("a route exists with no `integrations` declaring it".to_string());
         }
-        Ok(Ok(_)) => broken.push("a list of integrations no form reads is accepted and ignored".to_string()),
-        Ok(Err(refusal)) => broken.push(format!("a list of integrations no form reads is refused for something else: {refusal:?}")),
-        Err(refusal) => broken.push(format!("a list of integrations no form reads has no marked part to write: {refusal:?}")),
+        Ok(_) => broken.push("a list of integrations no form reads is accepted and ignored".to_string()),
+        Err(refusal) => broken.push(format!("a list of integrations no form reads is refused for something else: {refusal:?}")),
     }
-    let record_called_route = generate_marked_part(A_RECORD_CALLED_ROUTE)
-        .map_err(|refusal| format!("{refusal:?}"))
-        .and_then(|text| load(&[file("spec.qnt", &text)], &CEILINGS).map_err(|refusal| format!("{refusal:?}")));
+    let record_called_route =
+        load(&[file("spec.qnt", A_RECORD_CALLED_ROUTE)], &CEILINGS).map_err(|refusal| format!("{refusal:?}"));
     match record_called_route {
         Ok(admitted) if admitted.ir.integrations.is_empty() => {}
         Ok(_) => broken.push("a record called Route made an integration".to_string()),

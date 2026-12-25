@@ -83,24 +83,26 @@ impl Wal {
     /// burst the file can hold far more frames of earlier generations than the log does (98 MB on a node whose log
     /// limit is 1,024 frames, 6 December). A parse stops at the first frame under other salts than the header's, so
     /// this probes only frame headers' salts, doubling from `FIRST_READ_FRAMES`, then reads the log once up to the
-    /// first frame that cannot count, and not the rest. It checksums no page: `begin_read` calls it under the lock
+    /// first frame that cannot count, and not the rest. A read that fails fails this, and none of the log is told. It checksums no page: `begin_read` calls it under the lock
     /// handlers take, and parsing waits for `note_log`. [`Self::parse`] of what it returns is its parse of the whole
     /// file, offsets alike; a read that finds the log grown past the probe since reads again, further.
-    pub fn counted_bytes(read: impl Fn(usize, usize) -> Vec<u8>) -> Vec<u8> {
-        let head = read(0, HEADER);
+    pub fn counted_bytes<E>(
+        read: impl Fn(usize, usize) -> Result<Vec<u8>, E>,
+    ) -> Result<Vec<u8>, E> {
+        let head = read(0, HEADER)?;
         let Some(salts) = header_salts(&head) else {
-            return head;
+            return Ok(head);
         };
         let mut frames = FIRST_READ_FRAMES;
-        while frame_salts(&read(frame_at(frames), FRAME_HEADER)) == Some(salts) {
+        while frame_salts(&read(frame_at(frames), FRAME_HEADER)?) == Some(salts) {
             frames = frames.saturating_mul(2);
         }
         loop {
             let len = frame_at(frames).saturating_add(FRAME);
-            let bytes = read(0, len);
+            let bytes = read(0, len)?;
             let last = bytes.get(frame_at(frames)..).and_then(frame_salts);
             if bytes.len() < len || header_salts(&bytes).is_none_or(|salts| last != Some(salts)) {
-                return bytes;
+                return Ok(bytes);
             }
             frames = frames.saturating_mul(2);
         }
@@ -192,8 +194,9 @@ mod tests {
                 .get(at..)
                 .map_or(&[][..], |rest| &rest[..len.min(rest.len())]);
             total.set(total.get() + given.len());
-            given.to_vec()
+            Ok::<_, std::convert::Infallible>(given.to_vec())
         });
+        let Ok(bytes) = bytes;
         (bytes, total.get())
     }
 

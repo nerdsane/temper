@@ -22,6 +22,7 @@ accepted  by both  two_ways_in_and_both_are_shut
 accepted  by both  either_clause_leaves_the_same_thing
 accepted  by both  adding_in_either_order_for_every_pair
 accepted  by both  some_pair_alike_and_not
+accepted  by both  every_value_zero_or_switch_on
 accepted  by both  timer_rank_goes_down
 accepted  by both  approval_waits_for_a_person
 accepted  by both  budget_with_multiplication
@@ -754,6 +755,25 @@ no  line 600: rust=refused 1 SideConditionFails
 no  line 601: rust=refused 1 ArgumentsDoNotFit
 no  line 602: rust=refused 1 ArgumentsDoNotFit
 no  line 603: rust=refused 1 ArgumentsDoNotFit
+ok  line 606: rust=passes
+ok  line 607: rust=passes
+ok  line 608: rust=passes
+ok  line 609: rust=passes
+ok  line 610: rust=passes
+ok  line 611: rust=passes
+no  line 612: rust=refused 1 SideConditionFails
+no  line 613: rust=refused 1 SideConditionFails
+no  line 614: rust=refused 1 SideConditionFails
+no  line 615: rust=refused 1 SideConditionFails
+no  line 616: rust=refused 1 SideConditionFails
+no  line 617: rust=refused 1 SideConditionFails
+no  line 618: rust=refused 1 SideConditionFails
+no  line 619: rust=refused 1 SideConditionFails
+no  line 620: rust=refused 1 ArgumentsDoNotFit
+no  line 621: rust=refused 1 ArgumentsDoNotFit
+no  line 622: rust=refused 1 ArgumentsDoNotFit
+no  line 623: rust=refused 1 ArgumentsDoNotFit
+no  line 624: rust=refused 1 ArgumentsDoNotFit
 whole accepted line 2: rust=accepted
 whole accepted line 3: rust=accepted
 whole accepted line 4: rust=accepted

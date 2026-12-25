@@ -13,7 +13,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 FILES=(
     rust-toolchain.toml
     vendor/temperd/determinism/linter/rust-toolchain.toml
-    crates/temper-admission/src/tool_lock.rs
+    crates/temper-solvers/src/tool_lock.rs
     proofs/lean/translation/lean-toolchain
     checks/43-small-checker
     checks/44-serve-runs

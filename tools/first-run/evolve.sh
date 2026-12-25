@@ -14,8 +14,9 @@
 # while the second is served, and the additive version admitted as a first version, naming no parent, are refused at
 # their route, since each verdict is over another version. Then each version goes over the one served, and admission
 # admits what it changes and writes that in its verdict (Rita, 27 Nov 2026: agents edit apps freely, approval comes later):
-# notes-tagged.qnt gives each note a field the stored one lacks, notes-reopened.qnt adds a move off a status the version
-# before it left final, notes-rewritten.qnt changes write's guard, and each is deployed and taken up. notes-split.qnt, two
+# notes-reopened.qnt adds a move off a status the version before it left final, notes-rewritten.qnt changes write's
+# guard, and each is deployed and taken up. Its one exception: notes-tagged.qnt gives each note a field the stored one
+# lacks, with no initial value, and admission refuses it. notes-split.qnt, two
 # concerns over the first, goes over a first version in an app of its own, since the notes app has moved on from the first.
 # A status read after each says what the app serves.
 set -u
@@ -195,33 +196,30 @@ echo "\$ the status after the version compared with nothing names $(said bundle)
 # ---- from here each version is over the one served (Rita, 27 Nov 2026: agents edit apps freely, approval comes later):
 # admission admits what a version changes and writes it in the verdict, and the node deploys it and takes it up ----
 
-# ---- a version over the second whose stored note would strand: admitted, deployed and served ----
+# ---- a version over the second that adds a field its stored note lacks, with no initial value: refused ----
 bundle_of "$base/out/tagged.bundle" parent "$over_second" spec.qnt "$base/out/notes-tagged.qnt"
 bundle_of "$base/out/tagged.input" parent "$over_second" parent/parent "$over_first" \
     parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-tagged.qnt"
 admit notes-tagged.input "$base/out/tagged.input"
 call ann POST "/apps/$app/bundles" "$base/out/tagged.bundle"
-tagged_hash=$(said bundle) tagged_at=$(number position)
-echo "stranding version: ${tagged_hash:-none} at ${tagged_at:-none}"
-follow "/status/$app" "${tagged_at:-0}"
+call platform GET "/status/$app"
 echo "\$ the status after the stranding version names $(said bundle)"
-over_tagged=$(hash_file "${tagged_hash:-$second_hash}" "$base/out/parent-tagged")
 
-# ---- a version over the stranding one with a move off a status it left final: admitted, deployed and served ----
-bundle_of "$base/out/reopened.bundle" parent "$over_tagged" spec.qnt "$base/out/notes-reopened.qnt"
-bundle_of "$base/out/reopened.input" parent "$over_tagged" parent/parent "$over_second" \
-    parent/spec.qnt "$base/out/notes-tagged.qnt" spec.qnt "$base/out/notes-reopened.qnt"
+# ---- a version over the second with a move off a status it left final: admitted, deployed and served ----
+bundle_of "$base/out/reopened.bundle" parent "$over_second" spec.qnt "$base/out/notes-reopened.qnt"
+bundle_of "$base/out/reopened.input" parent "$over_second" parent/parent "$over_first" \
+    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-reopened.qnt"
 admit notes-reopened.input "$base/out/reopened.input"
 call ann POST "/apps/$app/bundles" "$base/out/reopened.bundle"
 reopened_hash=$(said bundle) reopened_at=$(number position)
 echo "version off a final status: ${reopened_hash:-none} at ${reopened_at:-none}"
 follow "/status/$app" "${reopened_at:-0}"
 echo "\$ the status after the version off a final status names $(said bundle)"
-over_reopened=$(hash_file "${reopened_hash:-$tagged_hash}" "$base/out/parent-reopened")
+over_reopened=$(hash_file "${reopened_hash:-$second_hash}" "$base/out/parent-reopened")
 
 # ---- a version over that one that changes an action: admitted, deployed and served ----
 bundle_of "$base/out/rewritten.bundle" parent "$over_reopened" spec.qnt "$base/out/notes-rewritten.qnt"
-bundle_of "$base/out/rewritten.input" parent "$over_reopened" parent/parent "$over_tagged" \
+bundle_of "$base/out/rewritten.input" parent "$over_reopened" parent/parent "$over_second" \
     parent/spec.qnt "$base/out/notes-reopened.qnt" spec.qnt "$base/out/notes-rewritten.qnt"
 admit notes-rewritten.input "$base/out/rewritten.input"
 call ann POST "/apps/$app/bundles" "$base/out/rewritten.bundle"

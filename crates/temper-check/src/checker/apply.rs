@@ -76,6 +76,7 @@ pub fn apply_proved(
         Computed::ExistsElim => exists_elim(terms, args),
         Computed::QuantVarElimEq => quant_var_elim_eq(terms, args),
         Computed::QuantMiniscopeAnd => quant_miniscope_and(terms, args),
+        Computed::QuantMiniscopeOr => quant_miniscope_or(terms, args),
         Computed::QuantUnusedVars => quant_unused_vars(terms, args),
         Computed::QuantMergePrenex => quant_merge_prenex(terms, args),
         Computed::DtSplit => dt_split(terms, args),
@@ -3421,6 +3422,196 @@ fn quant_miniscope_and(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /
         return Err(Why::SideConditionFails);
     }
     /*@ proof { terms.lemma_trees_tell_ids(); } @*/
+    Ok(*equality)
+}
+
+/// `(= (forall xs (or F0 .. Fn)) (or G0 .. Gn))`, each `Gi` being `Fi` or `(forall xsi Fi)`, the `xsi` being `xs`
+/// handed out in order, and no variable of `xs` free on the right, as cvc5's `quant-miniscope-or` checks it.
+fn quant_miniscope_or(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::quant_miniscope_or(arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(before, args@)[0] == before.tm(*equality));
+        assert(before.holds(*equality));
+        before.lemma_trees_tell_ids();
+    }
+    @*/
+    let Some((left, right)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Some((vars, body)) = forall_parts(terms, left)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Some(found) = terms.op_args(body, Op::Or)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Some(sides) = terms.op_args(right, Op::Or)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let items = Terms::list_of(found);
+    let disjuncts = Terms::list_of(sides);
+    if items.len() != disjuncts.len() {
+        return Err(Why::SideConditionFails);
+    }
+    /*@
+    let ghost vs = vars_of(before.tms(vars@));
+    let ghost fs = before.tms(items@);
+    let ghost gs = before.tms(disjuncts@);
+    @*/
+    // From the last disjunct back to the first, so that each one's variables go before those of the ones after it.
+    let mut taken: Vec<TermId> = Vec::new();
+    let mut at: usize = items.len();
+    while at > 0
+    /*@
+        invariant
+            *terms == before,
+            before.well(),
+            before.all_held(items@),
+            before.all_held(disjuncts@),
+            items@.len() == disjuncts@.len(),
+            fs == before.tms(items@),
+            gs == before.tms(disjuncts@),
+            0 <= at <= items@.len(),
+            before.all_held(taken@),
+            all_vars(before.tms(taken@)),
+            lean::binders_of(fs.skip(at as int), gs.skip(at as int)) == Some(vars_of(before.tms(taken@))),
+        decreases at,
+    @*/
+    {
+        at = at.saturating_sub(1);
+        let f = id_at(items.as_slice(), at);
+        let g = id_at(disjuncts.as_slice(), at);
+        /*@
+        let ghost n = at as int;
+        let ghost was = taken@;
+        proof {
+            assert(before.holds(f) && before.holds(g));
+            assert(fs[n] == before.tm(f));
+            assert(gs[n] == before.tm(g));
+            assert(fs.skip(n)[0] == fs[n]);
+            assert(gs.skip(n)[0] == gs[n]);
+            assert(fs.skip(n).drop_first() =~= fs.skip(n + 1));
+            assert(gs.skip(n).drop_first() =~= gs.skip(n + 1));
+        }
+        @*/
+        let mut mine: Vec<TermId> = if f == g {
+            Vec::new()
+        } else {
+            let Some((own, under)) = forall_parts(terms, g)? else {
+                return Err(Why::SideConditionFails);
+            };
+            if under != f {
+                return Err(Why::SideConditionFails);
+            }
+            /*@ proof { assert(before.tm(g) != before.tm(f)); } @*/
+            own
+        };
+        /*@
+        proof {
+            assert(before.all_held(mine@));
+            assert(all_vars(before.tms(mine@)));
+            assert(lean::binder_of(fs[n], gs[n]) == Some(vars_of(before.tms(mine@)))) by {
+                if mine@.len() == 0 && f == g {
+                    assert(vars_of(before.tms(mine@)) =~= Seq::<V>::empty());
+                }
+            }
+        }
+        @*/
+        /*@ let ghost own = mine@; @*/
+        mine.append(&mut taken);
+        taken = mine;
+        /*@
+        proof {
+            assert(taken@ =~= own + was);
+            assert(before.tms(taken@) =~= before.tms(own) + before.tms(was));
+            assert(vars_of(before.tms(taken@)) =~= vars_of(before.tms(own)) + vars_of(before.tms(was)));
+            assert forall|i: int| 0 <= i < taken@.len() implies before.holds(#[trigger] taken@[i]) by {
+                if i < own.len() {
+                    assert(taken@[i] == own[i]);
+                } else {
+                    assert(taken@[i] == was[i - own.len()]);
+                }
+            }
+            assert forall|i: int| 0 <= i < before.tms(taken@).len() implies #[trigger] before.tms(taken@)[i] is Var by {
+                if i < own.len() {
+                    assert(before.tms(taken@)[i] == before.tms(own)[i]);
+                } else {
+                    assert(before.tms(taken@)[i] == before.tms(was)[i - own.len()]);
+                }
+            }
+            assert(lean::binders_of(fs.skip(n), gs.skip(n)) == Some(vars_of(before.tms(taken@))));
+        }
+        @*/
+    }
+    /*@ proof { assert(fs.skip(0) =~= fs); assert(gs.skip(0) =~= gs); } @*/
+    // What the disjuncts took is the forall's variables, in their order.
+    if taken.len() != vars.len() {
+        return Err(Why::SideConditionFails);
+    }
+    let mut at: usize = 0;
+    while at < vars.len()
+    /*@
+        invariant
+            *terms == before,
+            before.well(),
+            taken@.len() == vars@.len(),
+            0 <= at <= vars@.len(),
+            forall|k: int| 0 <= k < at ==> taken@[k] == #[trigger] vars@[k],
+        decreases vars@.len() - at,
+    @*/
+    {
+        if id_at(taken.as_slice(), at) != id_at(vars.as_slice(), at) {
+            return Err(Why::SideConditionFails);
+        }
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(taken@ =~= vars@); } @*/
+    // No variable of the forall is free on the right.
+    let mut at: usize = 0;
+    while at < vars.len()
+    /*@
+        invariant
+            *terms == before,
+            before.well(),
+            before.all_held(vars@),
+            all_vars(before.tms(vars@)),
+            before.holds(right),
+            vs == vars_of(before.tms(vars@)),
+            0 <= at <= vars@.len(),
+            forall|k: int| 0 <= k < at ==> !has_free(#[trigger] vs[k], before.tm(right)),
+        decreases vars@.len() - at,
+    @*/
+    {
+        /*@
+        proof {
+            assert(before.holds(vars@[at as int]));
+            assert(before.tms(vars@)[at as int] == before.tm(vars@[at as int]));
+            assert(before.tm(vars@[at as int]) is Var);
+        }
+        @*/
+        if terms.is_free_in(id_at(vars.as_slice(), at), right)? {
+            return Err(Why::SideConditionFails);
+        }
+        at = at.saturating_add(1);
+    }
+    /*@
+    proof {
+        assert(before.tm(*equality) == tm_eq(before.tm(left), before.tm(right)));
+        assert(before.tm(right)->App_1 == gs);
+        assert((*before.tm(left)->Quant_2)->App_1 == fs);
+    }
+    @*/
     Ok(*equality)
 }
 

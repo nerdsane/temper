@@ -768,7 +768,7 @@ def tally(work):
 
 def main():
     # A loaded actor holds about 7 files, and one test loads a thousand, as in run_tests.py. Asking for a fixed number
-    # fails where the hard limit is lower (65,536 on the warm boxes), so take as many as the machine allows.
+    # fails where the hard limit is lower (65,536 on the build machines), so take as many as the machine allows.
     _, most = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

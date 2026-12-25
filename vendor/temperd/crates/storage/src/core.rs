@@ -4,7 +4,7 @@
 //! checked against it.
 use crate::{
     Config,
-    names::{Name, Plan, list_prefix, object_key, parse_key, plan_restore},
+    names::{Name, Plan, epoch_prefix, list_prefix, object_key, parse_key, plan_restore},
 };
 use std::collections::{BTreeMap, VecDeque};
 use temperd_ownership::{
@@ -87,6 +87,9 @@ pub enum Effect {
     Durable {
         activation: Activation,
         txid: u64,
+        /// The commit those files hold the database through: every row a commit through it wrote is in one of them, so
+        /// a handler may take such a row out (S-LOG-10; v2's own patch, t-v2-delete-starts-a-file).
+        seq: u64,
     },
     /// Everything is stored, including the final snapshot. Eviction or handoff may finish.
     FinalStored(Activation),
@@ -98,12 +101,22 @@ pub enum Effect {
 
 #[derive(Clone, Debug)]
 enum Stage {
+    /// `whole` lists every epoch's files; otherwise only the epoch before the claim's (v2's own patch,
+    /// t-v2-large-actor-read). Only a claim raises an epoch, by one, and the owner record is written on a condition, so
+    /// a claim at epoch N is the only one at N and no file of N or later is stored before it installs: the newest
+    /// epoch with a TXID 1, which a restore starts from, is N - 1 whenever N - 1 has one. A listing of that one folder
+    /// then gives the plan the whole listing would, and only when it holds no TXID 1 is the whole folder listed. Nothing
+    /// deletes an old epoch's files, so the whole listing grows with every claim: 696 epochs and 22 pages, 6.5 s, for
+    /// a production node's `World('world-ai-compute')` on 11 December 2026.
     Listing {
         keys: Vec<Name>,
+        whole: bool,
     },
+    /// Each object of the plan, by its place in it, once it has come, and the places not yet asked for or to ask again.
     Fetching {
         plan: Plan,
-        objects: Vec<Vec<u8>>,
+        objects: Vec<Option<Vec<u8>>>,
+        waiting: VecDeque<usize>,
     },
     /// Waiting for the caller to build the local database.
     Installing,
@@ -112,6 +125,13 @@ enum Stage {
 
 /// A file moves at this rate or better, or its request counts as lost.
 const SLOWEST_BYTES_PER_MS: u64 = 4 << 10;
+
+/// The most objects of one restore asked for at once (v2's own patch, t-v2-large-actor-read). A small object costs a
+/// round trip to the bucket whatever its size, 110 to 370 ms from a production node on 11 December 2026, so a plan of a snapshot
+/// and 52 change files asked one at a time took 7 s. The plan's objects are all held until the install anyway, so
+/// asking for more at once holds no more bytes, and the node's bucket client bounds every actor's requests together
+/// (`BUCKET_CONNECTIONS`). 16 keeps one restore from taking every one of those during a node's mass take-up.
+const FETCH_WIDTH: u32 = 16;
 
 /// How long a request may take. A file may need longer than a small request, and a fixed limit
 /// would retry a large file forever: every attempt would run out of time, and the replies
@@ -128,7 +148,8 @@ fn request_ms(operation: &Operation, largest_file: u64, base_ms: u64) -> u64 {
 #[derive(Clone, Debug)]
 enum Sending {
     List(Option<String>),
-    Fetch,
+    /// The plan's object at this place.
+    Fetch(usize),
     Upload,
     ReadBack,
 }
@@ -140,7 +161,8 @@ struct Actor {
     /// What a retry will resend, and when.
     backoff: Option<(Sending, u64)>,
     attempts: u32,
-    in_flight: bool,
+    /// Requests sent and not yet answered: one at most, but up to [`FETCH_WIDTH`] while fetching.
+    in_flight: u32,
     /// Newest TXID built, and the newest commit in any built file.
     built_txid: u64,
     built_seq: u64,
@@ -404,7 +426,7 @@ impl Storage {
         ));
         self.pending.insert(id, (deadline, a.clone(), sending));
         if let Some(s) = self.held_mut(a) {
-            s.in_flight = true;
+            s.in_flight = s.in_flight.saturating_add(1);
         }
         self.out.push(Effect::Send(Request { id, operation }));
     }
@@ -417,7 +439,11 @@ impl Storage {
         let stage = if reusable {
             Stage::Installing
         } else {
-            Stage::Listing { keys: vec![] }
+            // A first epoch has no epoch before it.
+            Stage::Listing {
+                keys: vec![],
+                whole: a.epoch <= 1,
+            }
         };
         self.actors.insert(
             a.actor.clone(),
@@ -426,7 +452,7 @@ impl Storage {
                 stage,
                 backoff: None,
                 attempts: 0,
-                in_flight: false,
+                in_flight: 0,
                 built_txid: 0,
                 built_seq: 0,
                 committed_seq: 0,
@@ -450,20 +476,37 @@ impl Storage {
         }
     }
     fn list(&mut self, now: Now, a: &Activation, token: Option<String>) {
+        let Some(s) = self.held(a) else { return };
+        let Stage::Listing { whole, .. } = s.stage else {
+            return;
+        };
+        let prefix = match a.epoch.checked_sub(1) {
+            Some(before) if !whole => epoch_prefix(&a.actor, before),
+            _ => list_prefix(&a.actor),
+        };
         self.send(
             now,
             a,
             Sending::List(token.clone()),
-            Operation::list(list_prefix(&a.actor), token),
+            Operation::list(prefix, token),
         );
     }
+    /// Asks for the plan's objects not yet asked for, up to [`FETCH_WIDTH`] at once, unless a retry waits.
     fn fetch(&mut self, now: Now, a: &Activation) {
-        let Some(s) = self.held(a) else { return };
-        let Stage::Fetching { plan, objects } = &s.stage else {
-            return;
-        };
-        let key = object_key(&a.actor, plan.objects[objects.len()]);
-        self.send(now, a, Sending::Fetch, Operation::get(key));
+        loop {
+            let Some(s) = self.held_mut(a) else { return };
+            if s.in_flight >= FETCH_WIDTH || s.backoff.is_some() {
+                return;
+            }
+            let Stage::Fetching { plan, waiting, .. } = &mut s.stage else {
+                return;
+            };
+            let Some(place) = waiting.pop_front() else {
+                return;
+            };
+            let key = object_key(&a.actor, plan.objects[place]);
+            self.send(now, a, Sending::Fetch(place), Operation::get(key));
+        }
     }
     fn listed(&mut self, now: Now, a: &Activation, keys: &[String], next: Option<String>) {
         let parsed: Option<Vec<Name>> = keys.iter().map(|k| parse_key(&a.actor, k)).collect();
@@ -473,7 +516,7 @@ impl Storage {
             return;
         };
         let Some(s) = self.held_mut(a) else { return };
-        let Stage::Listing { keys: seen } = &mut s.stage else {
+        let Stage::Listing { keys: seen, whole } = &mut s.stage else {
             return;
         };
         seen.extend(parsed);
@@ -483,11 +526,19 @@ impl Storage {
             return;
         }
         let listed = std::mem::take(seen);
+        if !*whole && !listed.iter().any(|n| n.txid == 1) {
+            // The claim before never stored its first file: list every epoch.
+            *whole = true;
+            self.list(now, a, None);
+            return;
+        }
         match plan_restore(&listed) {
             Some(plan) => {
+                let places = plan.objects.len();
                 s.stage = Stage::Fetching {
                     plan,
-                    objects: vec![],
+                    objects: vec![None; places],
+                    waiting: (0..places).collect(),
                 };
                 self.hit(Probe::RestoreFromBucket);
                 self.fetch(now, a);
@@ -503,24 +554,27 @@ impl Storage {
             }
         }
     }
-    fn fetched(&mut self, now: Now, a: &Activation, bytes: Vec<u8>) {
+    fn fetched(&mut self, now: Now, a: &Activation, place: usize, bytes: Vec<u8>) {
         let Some(s) = self.held_mut(a) else { return };
-        let Stage::Fetching { plan, objects } = &mut s.stage else {
+        let Stage::Fetching { objects, .. } = &mut s.stage else {
             return;
         };
-        objects.push(bytes);
-        if objects.len() < plan.objects.len() {
+        if let Some(object) = objects.get_mut(place) {
+            *object = Some(bytes);
+        }
+        if objects.iter().any(Option::is_none) {
             self.fetch(now, a);
             return;
         }
-        let Stage::Fetching { plan, objects } = std::mem::replace(&mut s.stage, Stage::Installing)
+        let Stage::Fetching { plan, objects, .. } =
+            std::mem::replace(&mut s.stage, Stage::Installing)
         else {
             unreachable!("matched just above")
         };
         self.out.push(Effect::Install {
             activation: a.clone(),
             plan: Some(plan),
-            objects,
+            objects: objects.into_iter().flatten().collect(),
         });
     }
 
@@ -540,7 +594,7 @@ impl Storage {
         s.committed_seq = s.committed_seq.max(file.seq);
         s.covers.insert(file.txid, file.seq);
         s.files.push_back(file);
-        let idle = !s.in_flight && s.backoff.is_none();
+        let idle = s.in_flight == 0 && s.backoff.is_none();
         self.bind(a);
         if idle {
             self.upload(now, a);
@@ -573,9 +627,11 @@ impl Storage {
         s.durable_txid = s.durable_txid.max(file.txid);
         s.durable_seq = Some(s.durable_seq.map_or(file.seq, |d| d.max(file.seq)));
         s.covers.retain(|&t, _| t >= file.txid);
+        let seq = s.durable_seq.unwrap_or(file.seq);
         self.out.push(Effect::Durable {
             activation: a.clone(),
             txid: file.txid,
+            seq,
         });
         let Some(s) = self.held_mut(a) else { return };
         if s.files.is_empty() {
@@ -607,12 +663,15 @@ impl Storage {
     fn back_off(&mut self, now: Now, a: &Activation, sending: Sending) {
         self.hit(match sending {
             Sending::List(_) => Probe::ListRetried,
-            Sending::Fetch => Probe::FetchRetried,
+            Sending::Fetch(_) => Probe::FetchRetried,
             Sending::Upload => Probe::UploadRetried,
             Sending::ReadBack => Probe::ReadBackRetried,
         });
         let (base, most) = (self.config.retry_base_ms, self.config.retry_max_ms);
         let Some(s) = self.held_mut(a) else { return };
+        if let (Sending::Fetch(place), Stage::Fetching { waiting, .. }) = (&sending, &mut s.stage) {
+            waiting.push_front(*place);
+        }
         let delay = base.saturating_mul(1 << s.attempts.min(20)).min(most);
         s.attempts += 1;
         s.backoff = Some((sending, now.mono_ms.saturating_add(delay)));
@@ -638,7 +697,7 @@ impl Storage {
             let Some(s) = self.held_mut(&a) else { continue };
             match s.backoff.take().map(|(sending, _)| sending) {
                 Some(Sending::List(token)) => self.list(now, &a, token),
-                Some(Sending::Fetch) => self.fetch(now, &a),
+                Some(Sending::Fetch(_)) => self.fetch(now, &a),
                 Some(Sending::Upload) => self.upload(now, &a),
                 Some(Sending::ReadBack) => self.read_back(now, &a),
                 None => {}
@@ -651,7 +710,7 @@ impl Storage {
             return;
         };
         let Some(s) = self.held_mut(&a) else { return };
-        s.in_flight = false;
+        s.in_flight = s.in_flight.saturating_sub(1);
         if !matches!(response, Response::Failed(_)) {
             s.attempts = 0;
         }
@@ -659,9 +718,11 @@ impl Storage {
             (Sending::List(_), Response::Listed { keys, next }) => {
                 self.listed(now, &a, &keys, next);
             }
-            (Sending::Fetch, Response::Found { bytes, .. }) => self.fetched(now, &a, bytes),
+            (Sending::Fetch(place), Response::Found { bytes, .. }) => {
+                self.fetched(now, &a, place, bytes);
+            }
             // A confirmed object stays. Carrying on without it could lose data.
-            (Sending::Fetch, Response::Missing) => {
+            (Sending::Fetch(_), Response::Missing) => {
                 self.hit(Probe::ListedObjectGone);
                 self.fail(&a, "a listed object is gone");
             }

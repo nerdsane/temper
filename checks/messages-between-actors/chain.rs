@@ -14,7 +14,7 @@ mod with_authorizer;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -50,6 +50,10 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn in_files(&self) -> Result<temper_kernel::InFiles, temper_kernel::MachineError> {
+        Ok(temper_kernel::InFiles::AT_ONCE)
+    }
+
     fn now(&self) -> u64 {
         self.now_ms
     }
@@ -106,8 +110,7 @@ fn name(text: &str) -> Result<Name, Stopped> {
 }
 
 fn loaded(text: &str) -> Result<App, Stopped> {
-    let written =
-        generate_marked_part(text).map_err(|why| Stopped(format!("the generator refused chain.qnt: {why:?}")))?;
+    let written = text.to_string();
     let files = [BundleFile {
         path: "chain.qnt".to_string(),
         text: written,

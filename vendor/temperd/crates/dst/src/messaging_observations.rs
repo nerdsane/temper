@@ -1415,6 +1415,7 @@ impl Tour {
             wait_ms: None,
             has_caller,
             retry_ms,
+            live: false,
         })?;
         self.settle(c)
     }
@@ -1441,6 +1442,7 @@ impl Tour {
             wait_ms: None,
             has_caller: true,
             retry_ms: None,
+            live: false,
         })?;
         self.settle(c)?;
         Ok(id)
@@ -1805,6 +1807,7 @@ impl Tour {
             wait_ms: Some(wait_ms),
             has_caller: true,
             retry_ms: None,
+            live: false,
         })?;
         self.settle(c)
     }

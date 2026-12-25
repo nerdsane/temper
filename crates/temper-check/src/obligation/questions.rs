@@ -15,6 +15,7 @@ use temper_step::interpret::{Decided, Frame, Tables, Transition, evaluate, trans
 use temper_step::value_side::ValueSide;
 /*@ use temper_step::value_side::{Asked, side_terms_behave}; @*/
 
+use super::model::ModelQuestion;
 use super::policy::{Asker, questions_of_policy};
 use super::sorted_terms::{OnSortedTerms, Term, rows_before};
 use super::truth_text::{all_of, any_of, as_texts, implies_text, not_text};
@@ -38,7 +39,44 @@ pub enum NoQuestion {
     LivenessHasNoOutlineLowering,
     PolicyIsReadByItsOwnCheck,
     ReadsWhatHasNoForm,
+    /// It reads this construct, which the solver terms have no form for (`OnSortedTerms`), so admission names it.
+    Untranslatable(Gap),
     StepCouldNotRun,
+}
+
+/// A construct the solver terms have no form for. Every unknown term carries one, so a rule that reads it gets no
+/// question by name, not in silence: admission says it as a `platform_gap`. The first group is the IR's own operators, named as the IR names them; the second, what these
+/// terms can't say of operators they do translate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gap {
+    Divide,
+    Remainder,
+    Size,
+    Length,
+    Head,
+    Tail,
+    At,
+    Append,
+    Concat,
+    Transform,
+    Fold,
+    Format,
+    Digest,
+    Calendar,
+    CronNext,
+    /// A filter, fold, subset or join over the keys of a whole table.
+    TableKeys,
+    /// A literal of a kind with no solver value: a blob, bytes, an id, a foreign id, a user or a principal.
+    OpaqueLiteral,
+    /// Two different texts that would take one name in the solver.
+    TextsShareAName,
+    /// Two values these terms can't set side by side, or a truth or number asked of what is neither.
+    ShapesDiffer,
+    /// A map or set read these terms can't say: its key's sort unknown, a fold's total, or a value where it holds none.
+    MapOrSetRead,
+    /// A step in a fold's body that can stop on the total so far, which turns on the order the fold goes through the
+    /// items in.
+    StopsInABody,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1213,11 +1251,65 @@ proof fn lemma_each_breaking_stays(broken: Seq<Seq<char>>, facts: Seq<Option<Seq
 mod liveness;
 pub use liveness::progress_obligations_of;
 
+impl Gap {
+    /// Its name in a receipt: one word, as the IR or these terms name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Gap::Divide => "divide",
+            Gap::Remainder => "remainder",
+            Gap::Size => "size",
+            Gap::Length => "length",
+            Gap::Head => "head",
+            Gap::Tail => "tail",
+            Gap::At => "at",
+            Gap::Append => "append",
+            Gap::Concat => "concat",
+            Gap::Transform => "transform",
+            Gap::Fold => "fold",
+            Gap::Format => "format",
+            Gap::Digest => "digest",
+            Gap::Calendar => "calendar",
+            Gap::CronNext => "cron_next",
+            Gap::TableKeys => "table_keys",
+            Gap::OpaqueLiteral => "opaque_literal",
+            Gap::TextsShareAName => "texts_share_a_name",
+            Gap::ShapesDiffer => "shapes_differ",
+            Gap::MapOrSetRead => "map_or_set_read",
+            Gap::StopsInABody => "stops_in_a_body",
+        }
+    }
+
+    /// What it is, for the person who reads the receipt.
+    pub fn what(self) -> &'static str {
+        match self {
+            Gap::Divide => "a quotient of two numbers",
+            Gap::Remainder => "a remainder of two numbers",
+            Gap::Size => "the size of a set said only by which items it holds",
+            Gap::Length => "a list's length",
+            Gap::Head => "a list's first item",
+            Gap::Tail => "a list without its first item",
+            Gap::At => "a list's item at a position",
+            Gap::Append => "a list with one more item",
+            Gap::Concat => "two lists one after the other",
+            Gap::Transform => "a set mapped item by item",
+            Gap::Fold => "a fold other than mapBy's, which puts each item at itself",
+            Gap::Format => "text the library's format builds",
+            Gap::Digest => "the library's digest of a text",
+            Gap::Calendar => "a calendar part of a time",
+            Gap::CronNext => "a cron timer's next time",
+            Gap::TableKeys => "a filter, fold, subset or join over a whole table's keys",
+            Gap::OpaqueLiteral => "a literal blob, bytes, id, user or principal",
+            Gap::TextsShareAName => "two texts that would take one name",
+            Gap::ShapesDiffer => "two values of shapes that can't be set side by side",
+            Gap::MapOrSetRead => "a map or set read whose key, item or value has no form",
+            Gap::StopsInABody => "a step in a fold's body that can stop on the total so far",
+        }
+    }
+}
+
 fn question(side: &OnSortedTerms<'_>, fact: &str) -> String {
-    let asserted = format!("(assert {fact})\n");
-    let mut text = side.declared().for_facts(&asserted);
-    text.push_str(&asserted);
-    text
+    let fact = side.unread_namings_dropped(fact);
+    side.question_of(&format!("(assert {fact})\n"))
 }
 
 impl Texts for OnSortedTerms<'_> {
@@ -1272,7 +1364,7 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
     }
 
     fn truth_as_text(&self, term: &Term) -> Option<String> {
-        self.truth_text(term)
+        self.truth_read(term)
     }
 
     fn own_record_as_text(&mut self, record: &Name, exists: bool) -> String {
@@ -1293,6 +1385,37 @@ pub fn kind_of(rule: &Rule) -> RuleKind {
         | RuleForm::Step { .. }
         | RuleForm::Policy { .. } => RuleKind::Safety,
     }
+}
+
+/// A move of which the solver terms left a condition out, since a construct kept them from saying it: a question that
+/// assumes the move's conditions goes through without it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedCondition {
+    pub record: Name,
+    pub action: Name,
+    /// The record types the move writes, as a rule's question over one of them reads it.
+    pub written: Vec<Name>,
+    pub gap: Gap,
+}
+
+/// Each move, of each case of its action, whose conditions the solver terms left one out of, as `obligations_of` reads
+/// the moves.
+pub fn dropped_conditions_of(app: &App) -> Vec<DroppedCondition> {
+    let depth = DepthLeft::whole(RECURSION);
+    let mut side = OnSortedTerms::new(app);
+    let before = rows_before(app);
+    let (moves, _) = moves_of(app, &mut side, &before, &depth);
+    moves
+        .iter()
+        .filter_map(|one| {
+            side.dropped_by(one.action, one.own).map(|gap| DroppedCondition {
+                record: one.action.record.clone(),
+                action: one.action.name.clone(),
+                written: one.moved.written.iter().map(|(record, _)| record.clone()).collect(),
+                gap,
+            })
+        })
+        .collect()
 }
 
 pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
@@ -1317,14 +1440,16 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
                     leads_to_outline: Vec::new(),
                     ..rule.clone()
                 };
-                questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, asking, &depth)
+                let asked = questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, asking, &depth);
+                named_by_its_gap(asked, &reading.side)
             }
-            // What the door decides of every request the rule covers, over the door's own statements (`policy`).
+            // What the authorizer decides of every request the rule covers, over the authorizer's own statements (`policy`).
             RuleForm::Policy { who, what, decides } => {
                 questions_of_policy(app, &Asker::Named(who), what, *decides, None, asking)
             }
             RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => {
-                questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, asking, &depth)
+                let asked = questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, asking, &depth);
+                named_by_its_gap(asked, &reading.side)
             }
         };
         all.push(RuleObligation {
@@ -1334,6 +1459,165 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
         });
     }
     all
+}
+
+/// A rule's question asked of the moves of the action at `place` alone, for a model of a move that breaks it: its
+/// cases, as `obligations_of` asks them one per rule, each function a model can't be built of defined as its facts
+/// pin it, and what each word they declare means (`OnSortedTerms::vocabulary`). None for a rule no move breaks by
+/// itself: a liveness rule that has no at-once reading, or a rule about the policy. A model only proposes
+/// (S-VERIFY-03).
+pub fn model_question(app: &App, rule: &Rule, place: usize) -> Option<Result<ModelQuestion, NoQuestion>> {
+    let action = app.actions.get(place)?;
+    let asked = match &rule.form {
+        RuleForm::RecordLiveness { record, when, leads_to } => Rule {
+            form: RuleForm::SingleRecord {
+                record: record.clone(),
+                holds: Expr::Binary(BinaryOp::Implies, Box::new(when.clone()), Box::new(leads_to.clone())),
+            },
+            leads_to_outline: Vec::new(),
+            ..rule.clone()
+        },
+        RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => rule.clone(),
+        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => return None,
+    };
+    let alone = App {
+        actions: alloc::vec![action.clone()],
+        rules: alloc::vec![asked.clone()],
+        ..app.clone()
+    };
+    let depth = DepthLeft::whole(RECURSION);
+    let mut side = OnSortedTerms::for_a_model(&alone);
+    let before = rows_before(&alone);
+    let (moves, could_not_run) = moves_of(&alone, &mut side, &before, &depth);
+    let mut reading = Reading { app: &alone, side };
+    let cases = questions_of_rule(
+        &mut reading,
+        &asked,
+        &moves,
+        &could_not_run,
+        &before,
+        Asking::OnePerRule,
+        &depth,
+    );
+    let cases = match named_by_its_gap(cases, &reading.side) {
+        Ok(cases) => cases,
+        Err(why) => return Some(Err(why)),
+    };
+    let vocabulary = reading.side.vocabulary(action);
+    Some(Ok(ModelQuestion { cases, vocabulary }))
+}
+
+/// One canonical SMT-LIB2 obligation together with the action or policy label that produced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedQuestion {
+    pub label: String,
+    pub question: String,
+}
+
+/// Every rule's per-move canonical SMT-LIB2 obligations with their `Record.action` labels, produced by the
+/// exact same symbolic step and `OnSortedTerms` translator as [`obligations_of`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedRuleObligation {
+    pub rule: Name,
+    pub kind: RuleKind,
+    pub questions: Result<Vec<NamedQuestion>, NoQuestion>,
+}
+
+fn named_questions_of_rule<'a>(
+    reading: &mut Reading<'a, OnSortedTerms<'a>>,
+    rule: &Rule,
+    moves: &[OneMove<'a, Term>],
+    could_not_run: &[Name],
+    before: &Tables<Term>,
+    depth: &Below,
+) -> Result<Vec<NamedQuestion>, NoQuestion> {
+    if !could_not_run.is_empty() {
+        return Err(NoQuestion::StepCouldNotRun);
+    }
+    let mut asked = Vec::new();
+    for one in moves {
+        let Some((assumed, owed)) = reading.of_move(rule, one, before, depth) else {
+            return Err(NoQuestion::ReadsWhatHasNoForm);
+        };
+        if let Some(fact) =
+            breaking::<OnSortedTerms<'_>>(one.conditions.as_slice(), assumed.as_slice(), owed.as_slice())
+        {
+            let label = format!("{}.{}", one.action.record.as_str(), one.action.name.as_str());
+            asked.push(NamedQuestion {
+                label,
+                question: reading.side.question_saying(fact.as_str()),
+            });
+        }
+    }
+    Ok(asked)
+}
+
+pub fn named_obligations_of(app: &App) -> Vec<NamedRuleObligation> {
+    let depth = DepthLeft::whole(RECURSION);
+    let mut side = OnSortedTerms::new(app);
+    let before = rows_before(app);
+    let (moves, could_not_run) = moves_of(app, &mut side, &before, &depth);
+    let mut reading = Reading { app, side };
+    let mut all = Vec::new();
+    for rule in &app.rules {
+        let questions = match &rule.form {
+            RuleForm::Liveness { .. } => Err(NoQuestion::LivenessHasNoOutlineLowering),
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                let at_once = Rule {
+                    form: RuleForm::SingleRecord {
+                        record: record.clone(),
+                        holds: Expr::Binary(BinaryOp::Implies, Box::new(when.clone()), Box::new(leads_to.clone())),
+                    },
+                    leads_to_outline: Vec::new(),
+                    ..rule.clone()
+                };
+                let asked = named_questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, &depth);
+                named_by_its_gap_named(asked, &reading.side)
+            }
+            RuleForm::Policy { who, what, decides } => {
+                questions_of_policy(app, &Asker::Named(who), what, *decides, None, Asking::OnePerMove).map(|qs| {
+                    qs.into_iter()
+                        .enumerate()
+                        .map(|(i, question)| NamedQuestion {
+                            label: format!("policy.{i}"),
+                            question,
+                        })
+                        .collect()
+                })
+            }
+            RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => {
+                let asked = named_questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, &depth);
+                named_by_its_gap_named(asked, &reading.side)
+            }
+        };
+        all.push(NamedRuleObligation {
+            rule: rule.name.clone(),
+            kind: kind_of(rule),
+            questions,
+        });
+    }
+    all
+}
+
+/// A rule that reads what has no form, said by the construct that stopped its reading, where one did.
+fn named_by_its_gap(
+    asked: Result<Vec<String>, NoQuestion>,
+    side: &OnSortedTerms<'_>,
+) -> Result<Vec<String>, NoQuestion> {
+    match (asked, side.gap_read()) {
+        (Err(NoQuestion::ReadsWhatHasNoForm), Some(gap)) => Err(NoQuestion::Untranslatable(gap)),
+        (asked, _) => asked,
+    }
+}
+
+fn named_by_its_gap_named(
+    asked: Result<Vec<NamedQuestion>, NoQuestion>,
+    side: &OnSortedTerms<'_>,
+) -> Result<Vec<NamedQuestion>, NoQuestion> {
+    match (asked, side.gap_read()) {
+        (Err(NoQuestion::ReadsWhatHasNoForm), Some(gap)) => Err(NoQuestion::Untranslatable(gap)),
+        (asked, _) => asked,
+    }
 }
 
 pub fn reach_of(app: &App, rule: &Rule) -> Reach {

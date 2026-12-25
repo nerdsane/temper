@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use temper_sdk::determinism::scope;
 use temperd_execution::actor::{Actor, Ctx, Release, Shared, Timer};
-use temperd_execution::core::{Chosen, Stage};
+use temperd_execution::core::Stage;
 use temperd_execution::engine::{Done, Engine, Input as EngineInput, Output, Work};
 use temperd_execution::run::{self, Finished, Panicked};
 use temperd_execution::{
@@ -854,10 +854,18 @@ impl<A: SimActor> Cluster<A> {
                 limit_ms,
                 may_wait_for_room: true,
                 known_owner: None,
+                live: false,
             }),
         )
     }
     pub(super) fn engine_step(&mut self, node: u64, input: EngineInput) -> Result<(), String> {
+        if let EngineInput::Done(Done::Installed {
+            activation, file, ..
+        }) = &input
+        {
+            self.install_seq
+                .insert((node, activation.actor.clone(), activation.epoch), file.seq);
+        }
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         if h.paused {
             return Err("node paused".into());
@@ -1187,10 +1195,17 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        // An observer's read, which marks nothing, so what the owner finds is its own reads' alone.
-                        let rows = slot.observe(|txn| txn.list(b""))?;
-                        let rows = replay::hash_rows(rows.iter());
-                        self.audit.owner_rows(&activation, saved.seq, rows);
+                        match self.rows_read_back(
+                            node,
+                            &slot,
+                            "a commit's rows read back changed on its disk",
+                        )? {
+                            Some(rows) => {
+                                let rows = replay::hash_rows(rows.iter());
+                                self.audit.owner_rows(&activation, saved.seq, rows);
+                            }
+                            None => self.audit.owner_rows_unread(&activation, saved.seq),
+                        }
                     }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");
@@ -1199,6 +1214,7 @@ impl<A: SimActor> Cluster<A> {
                         work,
                         seq: saved.seq,
                         log_frames: self.next_commit_frames.take().unwrap_or(saved.log_frames),
+                        pages: saved.pages,
                     }
                 }
                 Err(error) => Done::CommitFailed { work, error },
@@ -1207,19 +1223,12 @@ impl<A: SimActor> Cluster<A> {
                 activation,
                 message,
                 slot,
-            } => match slot
-                .rollback()
-                .and_then(|seq| Ok((seq, slot.at_its_cap()?)))
-            {
-                Ok((seq, at_its_cap)) => {
+            } => match slot.rollback() {
+                Ok(seq) => {
                     if let Some(message) = message {
                         self.audit.held_error(&activation, message)?;
                     }
-                    Done::RolledBack {
-                        work,
-                        seq,
-                        at_its_cap,
-                    }
+                    Done::RolledBack { work, seq }
                 }
                 Err(error) => Done::RollbackFailed {
                     work,
@@ -1465,21 +1474,6 @@ impl<A: SimActor> Cluster<A> {
                 _ => {}
             }
         }
-        // A run its core no longer has open says nothing of turns.
-        let turn_ended = match &done {
-            Done::Committed { seq, .. } => Some((*seq, false)),
-            Done::RolledBack {
-                seq, at_its_cap, ..
-            } => Some((*seq, *at_its_cap)),
-            _ => None,
-        }
-        .zip(h.exec.finishing.get(&work))
-        .filter(|(_, f)| {
-            let core = h.node.engine().map(Engine::execution);
-            let view = core.and_then(|core| core.view(&f.activation.actor));
-            view.is_some_and(|v| v.run_open && v.activation.as_ref() == Some(&f.activation))
-        })
-        .map(|(ended, f)| (ended, f.activation.clone(), f.message.is_some()));
         match &done {
             // The next handler may start in this very step, so it needs its instance back.
             Done::Committed { .. } | Done::Built { .. } => {
@@ -1508,9 +1502,6 @@ impl<A: SimActor> Cluster<A> {
             }),
             _ => None,
         };
-        if let Some(((seq, at_its_cap), activation, message)) = turn_ended {
-            self.cap_turn_ended(&activation, message, seq, at_its_cap);
-        }
         // What a journal says about this result.
         let opened = matches!(
             &done,
@@ -1552,7 +1543,6 @@ impl<A: SimActor> Cluster<A> {
             self.journal_change_opened(node, work, program, firing.as_deref(), reconcile);
         }
         if let Some(actor) = restored {
-            self.cap_restored(node, &actor);
             self.journal_restored(node, &actor)?;
         }
         if let Some((activation, name, setting, now_ms)) = failed_firing
@@ -1668,8 +1658,6 @@ impl<A: SimActor> Cluster<A> {
                         }
                         other => other,
                     };
-                    let process = h.node.process();
-                    self.cap_owner(process, &effect);
                     if let Effect::Evicted(a) | Effect::HandedOff(a) = &effect {
                         gone.push(a.actor.clone());
                     }
@@ -1711,6 +1699,15 @@ impl<A: SimActor> Cluster<A> {
                         }
                         other => other,
                     };
+                    // What the bucket holds, told to the actor's slot as the runtime tells it (v2's own patch,
+                    // t-v2-delete-starts-a-file).
+                    if let Notice::Durable {
+                        activation, seq, ..
+                    } = &notice
+                    {
+                        let h = self.nodes.get(&node).ok_or("node not booted")?;
+                        h.local.stored_through(activation, *seq);
+                    }
                     self.storage_notice(node, notice)?;
                 }
                 Output::Held {
@@ -1728,9 +1725,6 @@ impl<A: SimActor> Cluster<A> {
                 }
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
-                }
-                Output::AtItsCap { .. } => {
-                    self.coverage.insert("an actor waited at its size cap");
                 }
                 Output::WakeMoved {
                     actor, node: to, ..
@@ -1767,7 +1761,6 @@ impl<A: SimActor> Cluster<A> {
             RefuseReason::OutOfFiles => "a message refused for lack of files",
             RefuseReason::WrongRelease => "a message refused for a release that lacks it",
             RefuseReason::CannotRun => "a message refused by a node that cannot run it",
-            RefuseReason::AtItsCap => "a message refused at its actor's size cap",
         };
         self.coverage.insert(path);
         if let Some(sent) = self.sends.sent.get_mut(&message) {
@@ -1874,10 +1867,7 @@ impl<A: SimActor> Cluster<A> {
                 work,
                 activation,
                 now_ms,
-            } => {
-                self.audit_cap_choice(node, &activation.actor, Chosen::Timer);
-                return self.start_timer(node, work, activation, now_ms);
-            }
+            } => return self.start_timer(node, work, activation, now_ms),
             Work::StartLibrary {
                 work,
                 activation,
@@ -1888,11 +1878,6 @@ impl<A: SimActor> Cluster<A> {
                 let retrying = match &run {
                     LibraryRun::Retry(firing) => Some(firing.name.clone()),
                     _ => None,
-                };
-                let started = match &run {
-                    LibraryRun::Retry(_) => Chosen::Retry,
-                    LibraryRun::Reconcile => Chosen::Reconcile,
-                    LibraryRun::Cleanup { .. } => Chosen::Cleanup,
                 };
                 h.exec.library.insert(work, run.clone());
                 self.coverage.insert(match &run {
@@ -1908,7 +1893,6 @@ impl<A: SimActor> Cluster<A> {
                         slot,
                     },
                 );
-                self.audit_cap_choice(node, &activation.actor, started);
                 if let Some(name) = retrying {
                     self.retry_started(&activation, &name);
                 }
@@ -2020,7 +2004,6 @@ impl<A: SimActor> Cluster<A> {
         let id = message.id;
         let slot = h.local.slot(&actor)?;
         self.audit_turns_message(node, &actor)?;
-        self.audit_cap_choice(node, &actor, Chosen::Message);
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // What the audit needs before the handler can change anything.
         let saved = if A::WRITES_PROGRAMS {

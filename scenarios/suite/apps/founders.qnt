@@ -1,7 +1,7 @@
 // Founders, written for scenarios/roles_from_records: a role a record gives (S-POLICY-03). An owner writes papers, which
 // only an owner or a founder reads, and makes someone a founder by a Founder record naming them. Its moves give and take
 // the role founder by the library's follow-on, and each goes on by the path its outcome takes, so the record says where
-// its grant stands. It is the shape of a V1 principal record (Automaton Concept's Founder, Australia's Family and
+// its grant stands. It is the shape of a V1 principal record (one app's Founder, another's Family and
 // Friend), as the V1 import carries one over.
 module paper_record {
   import temper.* from "./temper"

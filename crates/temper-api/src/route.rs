@@ -9,6 +9,8 @@ const POST: &str = "POST";
 const GET: &str = "GET";
 const HEAD: &str = "HEAD";
 const PUT: &str = "PUT";
+const DELETE: &str = "DELETE";
+const OPTIONS: &str = "OPTIONS";
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
 const AGENT_KINDS: &str = "agent-kinds";
@@ -87,6 +89,7 @@ pub enum Route {
         app: AppId,
         handle: String,
         tenant: Option<TenantId>,
+        remove: bool,
     },
     ChangeGrant {
         app: AppId,
@@ -98,6 +101,12 @@ pub enum Route {
         app: AppId,
         tenant: TenantId,
         release: bool,
+    },
+    /// The platform deletes an app (S-TENANT-09): its control actor decides it, and the tenant's platform log
+    /// destroys its keys and retires its id.
+    DeleteApp {
+        app: AppId,
+        tenant: TenantId,
     },
     ProposalOf {
         app: AppId,
@@ -122,7 +131,22 @@ pub enum Route {
         record: String,
         actor: ActorId,
     },
-    /// A record's file, through the read authorizer (S-READ-08).
+    /// Mints a short-lived, single-file upload credential (and optional browser origin grant) for one `PUT /$value`
+    /// target (S-READ-08, S-DOOR-06).
+    UploadGrant {
+        app: AppId,
+        set: Name,
+        record: String,
+        actor: ActorId,
+    },
+    /// CORS preflight (`OPTIONS`) on a declared `PUT /$value` upload route (S-READ-08, S-DOOR-06).
+    UploadPreflight {
+        app: AppId,
+        set: Name,
+        record: String,
+        actor: ActorId,
+    },
+    /// A record's file, through the read authorization (S-READ-08).
     FileOf {
         app: AppId,
         set: Name,
@@ -194,11 +218,14 @@ impl Route {
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::HoldApp { app, .. }
+            | Self::DeleteApp { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
             | Self::Hook { app, .. }
             | Self::Create { app, .. }
             | Self::Upload { app, .. }
+            | Self::UploadGrant { app, .. }
+            | Self::UploadPreflight { app, .. }
             | Self::FileOf { app, .. }
             | Self::Read { app, .. }
             | Self::Commits { app, .. }
@@ -418,6 +445,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             app: app_named(id)?,
             handle: decoded(handle)?,
             tenant: None,
+            remove: false,
         }),
         [TENANTS, tenant, APPS, id, HOOKS, rest @ ..] if !rest.is_empty() => Some(Route::Hook {
             tenant: tenant_named(tenant)?,
@@ -428,6 +456,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             app: app_named(id)?,
             handle: decoded(handle)?,
             tenant: Some(tenant_named(tenant)?),
+            remove: false,
         }),
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,
@@ -454,6 +483,15 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             tenant: tenant_named(tenant)?,
             release: *what == SERVE,
         }),
+        [APPS, id, RECORDS, record_segment, what] if what.eq_ignore_ascii_case(VALUE) => {
+            let (set, record) = record_of(&decoded(record_segment)?)?;
+            Some(Route::UploadGrant {
+                app: app_named(id)?,
+                actor: actor_of(&set, &record)?,
+                set,
+                record,
+            })
+        }
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         [KERNEL, AUTHORIZE] => Some(Route::Authorize),
         [NAMED, ..] => named_route(segments),
@@ -513,7 +551,7 @@ pub fn route_of(method: &str, whole: &str) -> Option<Route> {
         },
         POST => post_route(&segments),
         PUT => match segments.as_slice() {
-            [APPS, id, RECORDS, record, VALUE] => {
+            [APPS, id, RECORDS, record, what] if what.eq_ignore_ascii_case(VALUE) => {
                 let (set, id_of_record) = record_of(&decoded(record)?)?;
                 Some(Route::Upload {
                     app: app_named(id)?,
@@ -522,6 +560,37 @@ pub fn route_of(method: &str, whole: &str) -> Option<Route> {
                     record: id_of_record,
                 })
             }
+            _ => None,
+        },
+        OPTIONS => match segments.as_slice() {
+            [APPS, id, RECORDS, record, what] if what.eq_ignore_ascii_case(VALUE) => {
+                let (set, id_of_record) = record_of(&decoded(record)?)?;
+                Some(Route::UploadPreflight {
+                    app: app_named(id)?,
+                    actor: actor_of(&set, &id_of_record)?,
+                    set,
+                    record: id_of_record,
+                })
+            }
+            _ => None,
+        },
+        DELETE => match segments.as_slice() {
+            [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
+                app: app_named(id)?,
+                handle: decoded(handle)?,
+                tenant: None,
+                remove: true,
+            }),
+            [TENANTS, tenant, APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
+                app: app_named(id)?,
+                handle: decoded(handle)?,
+                tenant: Some(tenant_named(tenant)?),
+                remove: true,
+            }),
+            [TENANTS, tenant, APPS, id] => Some(Route::DeleteApp {
+                app: app_named(id)?,
+                tenant: tenant_named(tenant)?,
+            }),
             _ => None,
         },
         _ => None,

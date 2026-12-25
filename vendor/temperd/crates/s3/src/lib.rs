@@ -16,6 +16,7 @@ use aws_sdk_s3::config::{
     RuntimeComponents, retry::RetryConfig,
 };
 use aws_sdk_s3::primitives::ByteStream;
+use aws_sdk_s3::types::{ChecksumAlgorithm, Delete, ObjectIdentifier};
 use aws_sigv4::http_request::SignableBody;
 use temperd_ownership::store::{Answer, Condition, ObjectStore, Operation, Response};
 
@@ -268,6 +269,99 @@ impl Bucket {
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }
     }
+
+    /// One page of the keys under `prefix`, each with its size: the first page starts after `start_after`, if given,
+    /// and a later one where `token` says. v2's own patch (t-v2-old-epoch-pruning), for the sweep of old epochs, which
+    /// says what it keeps and deletes in bytes; an [`Operation::List`] says no sizes.
+    ///
+    /// # Errors
+    /// The store did not answer, or refused.
+    pub async fn list_sized(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        token: Option<&str>,
+    ) -> Result<SizedPage, String> {
+        // A token already holds where the listing is, and S3 reads no start beside it.
+        let start_after = start_after.filter(|_| token.is_none());
+        let page = self
+            .client
+            .list_objects_v2()
+            .bucket(&self.bucket)
+            .prefix(prefix)
+            .set_start_after(start_after.map(String::from))
+            .set_continuation_token(token.map(String::from))
+            .send()
+            .await
+            .map_err(|e| format!("{e}: {:?}", e.as_service_error()))?;
+        let objects = page
+            .contents()
+            .iter()
+            .filter_map(|o| {
+                let bytes = u64::try_from(o.size().unwrap_or_default()).unwrap_or_default();
+                o.key().map(|key| (key.to_owned(), bytes))
+            })
+            .collect();
+        let next = page
+            .is_truncated()
+            .unwrap_or(false)
+            .then(|| page.next_continuation_token().map(String::from))
+            .flatten();
+        Ok(SizedPage { objects, next })
+    }
+
+    /// Deletes these keys in one request, which takes at most [`DELETES_AT_ONCE`], and says each key the store did not
+    /// delete, with why. A key that is not there counts as deleted, as with one delete, so asking again is harmless.
+    /// v2's own patch (t-v2-old-epoch-pruning). S3 requires a checksum of this request's body; the SDK's own choice is
+    /// CRC32, which R2 refused when the SDKs began sending it (January 2025), so it is SHA-256, which every upload of
+    /// the node already sends this store.
+    ///
+    /// # Errors
+    /// The store did not answer the request, or refused all of it.
+    pub async fn delete_many(&self, keys: &[String]) -> Result<Vec<(String, String)>, String> {
+        let objects = keys
+            .iter()
+            .map(|key| ObjectIdentifier::builder().key(key).build())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let delete = Delete::builder()
+            .set_objects(Some(objects))
+            .quiet(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let answer = self
+            .client
+            .delete_objects()
+            .bucket(&self.bucket)
+            .delete(delete)
+            .checksum_algorithm(ChecksumAlgorithm::Sha256)
+            .send()
+            .await
+            .map_err(|e| format!("{e}: {:?}", e.as_service_error()))?;
+        Ok(answer
+            .errors()
+            .iter()
+            .map(|e| {
+                let why = format!(
+                    "{}: {}",
+                    e.code().unwrap_or("no code"),
+                    e.message().unwrap_or("no message")
+                );
+                (e.key().unwrap_or("no key").to_owned(), why)
+            })
+            .collect())
+    }
+}
+
+/// The most keys one [`Bucket::delete_many`] takes: S3's limit for one DeleteObjects request.
+pub const DELETES_AT_ONCE: usize = 1000;
+
+/// A page of a listing with each object's size in bytes ([`Bucket::list_sized`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SizedPage {
+    pub objects: Vec<(String, u64)>,
+    /// The token of the next page, if there is one.
+    pub next: Option<String>,
 }
 
 impl ObjectStore for Bucket {

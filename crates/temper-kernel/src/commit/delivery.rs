@@ -784,7 +784,7 @@ impl MoveMachine {
         if too_late || self.serving.control_position < copy.control_position {
             return Ok(Vec::new());
         }
-        let ended = match log.answering(&copy.key, &now, txn)? {
+        let ended = match log.answering(&copy.key, &now, self.caps, txn)? {
             Some(entry) => match &entry.settled {
                 Settled::Applied => MessageEnded::Applied,
                 Settled::Refused(reason) => MessageEnded::Refused { reason: reason.clone() },

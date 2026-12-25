@@ -1195,3 +1195,54 @@ fn a_start_stops_when_the_store_refuses_its_check_for_good() {
         );
     }
 }
+
+#[test]
+fn delayed_start_cannot_take_a_newer_or_equal_lease() {
+    let now = Now {
+        wall_ms: 10,
+        mono_ms: 0,
+    };
+    for boot in [1, 2] {
+        let mut bucket = MemoryBucket::default();
+        let mut newer = Ownership::new(Process { node: 1, boot: 2 }, "new");
+        settle(&mut bucket, &mut newer, now, Event::Start { nonce: 101 });
+        assert!(newer.is_live());
+        // A probe can have been cleaned up independently of the lease.
+        bucket.execute(&Operation::Delete {
+            key: "probes/1/2".into(),
+        });
+        let mut late = Ownership::new(Process { node: 1, boot }, "late");
+        settle(&mut bucket, &mut late, now, Event::Start { nonce: 102 });
+        assert!(!late.is_live(), "boot {boot} replaced boot 2");
+    }
+}
+
+#[test]
+fn only_the_live_holder_can_reacquire_after_adoption() {
+    use temperd_ownership::Lease;
+    let now = Now {
+        wall_ms: 10,
+        mono_ms: 0,
+    };
+    let mut bucket = MemoryBucket::default();
+    let holder = Process { node: 1, boot: 9 };
+    let mut node = Ownership::new(holder, "here").with_seam();
+    settle(&mut bucket, &mut node, now, Event::Start { nonce: 103 });
+    let key = lease_key(1);
+    let before = bucket.peek::<Lease>(&key).unwrap();
+    settle(&mut bucket, &mut node, now, Event::Revoke(1));
+    assert!(bucket.peek::<Lease>(&key).unwrap().revoked);
+    settle(
+        &mut bucket,
+        &mut node,
+        now,
+        Event::Adopt {
+            app: "app".into(),
+            change: 1,
+        },
+    );
+    let after = bucket.peek::<Lease>(&key).unwrap();
+    assert!(node.is_live() && !after.revoked);
+    assert_eq!(after.holder, holder);
+    assert!(after.revision > before.revision);
+}

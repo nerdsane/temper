@@ -215,6 +215,55 @@ pub fn rows_ask() -> Vec<u8> {
     vec![Said::RowsAsk.byte()]
 }
 
+/// A rows ask kept to what its feed needs: the records of `only` when it names a type, and of those only the ones whose
+/// last commit is after `since` when it names a position. An index takes rows since a position only when it already
+/// reflects their actor at that position (`MoveMachine::run_feed`), so a commit costs its feeds what it wrote, not the
+/// whole actor: on 11 December one write to a 35 MB actor had five per-type indexes each ask
+/// for all of it, about 640 ms apiece, and the read behind them waited 4-10 s.
+pub fn rows_ask_of(only: Option<&Name>, since: Option<u64>) -> Result<Vec<u8>, InputError> {
+    let mut out = vec![Said::RowsAsk.byte()];
+    put_optional(only, &mut out, write)?;
+    put_position(since, &mut out);
+    Ok(out)
+}
+
+/// What a rows ask keeps its answer to: a record type, and a position after which its records were last written. The
+/// bare ask keeps nothing out.
+fn rows_asked(request: &[u8]) -> Result<(Option<Name>, Option<u64>), InputError> {
+    let mut reader = Reader::over(request);
+    if reader.byte()? != Said::RowsAsk.byte() {
+        return Err(malformed("a rows ask"));
+    }
+    if reader.finished().is_ok() {
+        return Ok((None, None));
+    }
+    let only = reader.optional(Reader::name)?;
+    let since = read_position(&mut reader)?;
+    reader.finished()?;
+    Ok((only, since))
+}
+
+/// The position an actor's answer to a rows ask reflects, if it is rows that end the actor's answer: what its feed's
+/// index reflects of that actor once the feed gets through.
+#[must_use]
+pub fn rows_reached(answer: &[u8]) -> Option<u64> {
+    let (&first, header) = answer.split_first()?;
+    if Said::of(first) != Some(Said::Rows) {
+        return None;
+    }
+    reached_in(header)
+}
+
+/// The position a header of rows names, read from its start: its actor, position, epoch and head.
+fn reached_in(header: &[u8]) -> Option<u64> {
+    let mut reader = Reader::over(header);
+    reader.text().ok()?;
+    let position = reader.number().ok()?;
+    reader.number().ok()?;
+    // An actor with no commit answers no head, and has reached no position: its first commit's is 0.
+    (!reader.bytes().ok()?.is_empty()).then_some(position)
+}
+
 /// Whether this is a request to an index actor or of an actor's rows for one: each only reads, but a feed.
 #[must_use]
 pub fn only_reads(body: &[u8]) -> Option<bool> {
@@ -236,16 +285,55 @@ pub fn only_reads(body: &[u8]) -> Option<bool> {
 
 /// The feed of a batch: each actor's answer to [`rows_ask`], as it came or in its parts ([`RowsAnswer::kept`]), in one
 /// request of the index actor. An answer that is no actor's rows is left out, so a failed or refused ask feeds nothing.
+/// It is [`feed_from`] over answers as they came.
 #[must_use]
 pub fn feed_of(answers: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let rows: Vec<&Vec<u8>> = answers.iter().filter(|answer| is_rows(answer)).collect();
-    if rows.is_empty() {
+    let answers: Vec<FeedAnswer<'_>> = answers.iter().map(|answer| FeedAnswer::AsItCame(answer)).collect();
+    feed_from(&answers)
+}
+
+/// How many answers a feed of these takes, and how many bytes the feed is: its first byte, its count, and each answer
+/// it takes framed by its length. Only an actor's rows are taken ([`feed_of`]).
+fn feed_size<'a, 'b: 'a>(answers: impl IntoIterator<Item = &'a FeedAnswer<'b>>) -> (usize, usize) {
+    answers
+        .into_iter()
+        .filter(|answer| answer.is_rows())
+        .fold((0, FEED_HEAD), |(taken, bytes), answer| {
+            let framed = COUNT_BYTES.saturating_add(answer.encoded_len());
+            (taken.saturating_add(1), bytes.saturating_add(framed))
+        })
+}
+
+/// How many bytes the feed of these answers is ([`feed_from`]), found without writing it; None when it takes none.
+#[must_use]
+pub fn feed_len<'a, 'b: 'a>(answers: impl IntoIterator<Item = &'a FeedAnswer<'b>>) -> Option<usize> {
+    let (taken, bytes) = feed_size(answers);
+    (taken > 0).then_some(bytes)
+}
+
+/// The feed of these answers, the same bytes [`feed_of`] gives for them as they came, written once into as many bytes
+/// as it is ([`feed_len`]), so a batch holds its rows as the actors answered them and builds each feed only to send it.
+#[must_use]
+pub fn feed_from<'a, 'b: 'a>(answers: impl IntoIterator<Item = &'a FeedAnswer<'b>> + Clone) -> Option<Vec<u8>> {
+    let (taken, bytes) = feed_size(answers.clone());
+    if taken == 0 {
         return None;
     }
-    let mut out = vec![Said::Feed.byte()];
-    put_list(rows, &mut out, |answer, out| put_bytes(answer, out)).ok()?;
+    let mut out = Vec::with_capacity(bytes);
+    out.push(Said::Feed.byte());
+    put_count(taken, &mut out);
+    for answer in answers.into_iter().filter(|answer| answer.is_rows()) {
+        put_count(answer.encoded_len(), &mut out);
+        answer.put(&mut out);
+    }
     Some(out)
 }
+
+/// How many bytes a feed's first byte and its count of answers are.
+const FEED_HEAD: usize = COUNT_BYTES.saturating_add(1);
+
+/// How many bytes a count is, or a length that frames bytes: always a `u64`'s eight (`put_count`, `put_bytes`).
+const COUNT_BYTES: usize = size_of::<u64>();
 
 /// Where an actor's files stood in the store when a pass listed them: its holder's epoch and its newest transaction, as
 /// the name of its newest file says (`actors/<actor>/e<epoch>/<txid>`). Each commit an actor confirms is a newer file
@@ -311,6 +399,25 @@ pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>)
     (entries, named)
 }
 
+/// What an index says to a feed: what it did with it (`done`), or, if it refused any actor's rows since a position it
+/// does not reflect that actor at, those actors, in the form of an answer to [`behind_ask`], so the node asks each for
+/// its whole rows ([`refused_of`]).
+fn fed_reply(done: u8, refused: &[String]) -> Result<Vec<u8>, MachineError> {
+    if refused.is_empty() {
+        return Ok(vec![done]);
+    }
+    let mut out = vec![Said::Behind.byte()];
+    put_list(refused, &mut out, |actor, out| put_text(actor, out))?;
+    Ok(out)
+}
+
+/// The actors whose rows since a position an index refused, by its answer to a feed ([`fed_reply`]): none for an answer
+/// that took every one.
+#[must_use]
+pub fn refused_of(reply: &[u8]) -> Vec<String> {
+    behind_of(reply).unwrap_or_default()
+}
+
 /// Whether this answer to [`rows_ask`] is an actor's rows, or a part of them.
 fn is_rows(answer: &[u8]) -> bool {
     matches!(
@@ -320,12 +427,12 @@ fn is_rows(answer: &[u8]) -> bool {
 }
 
 /// An actor's answer to [`rows_ask`] as ranges of its own bytes, read once and then kept to a record type and split into
-/// parts by copying those ranges, never by writing its records again ([`Self::kept`]). Rows have one form, which
-/// reading them checks, so what this copies is what writing them again would give.
+/// parts that borrow those ranges, never by writing its records again ([`Self::parts`]). Rows have one form, which
+/// reading them checks, so what a part writes is what writing them again would give.
 pub struct RowsAnswer<'a> {
     /// Whether it ends the actor's rows: its whole rows, or the last of their parts.
     ends: bool,
-    /// Its actor, position, epoch and head, as they came.
+    /// Its actor, position, epoch, head and since when, as they came.
     header: &'a [u8],
     /// Each record's type, and the record's whole form: its type, id, fields and bundle.
     records: Vec<(Name, &'a [u8])>,
@@ -346,6 +453,7 @@ impl<'a> RowsAnswer<'a> {
         reader.number().ok()?;
         reader.number().ok()?;
         reader.bytes().ok()?;
+        read_position(&mut reader).ok()?;
         let header = answer.get(from..reader.at())?;
         let records = reader
             .many(|reader| {
@@ -364,83 +472,235 @@ impl<'a> RowsAnswer<'a> {
         Some(Self { ends, header, records })
     }
 
-    /// This answer kept to the records of `only` (all of them when None), in the parts a feed carries. An answer that
-    /// ends the actor's rows and is past `ROWS_PART` under `caps` is split into parts within it: each the same actor at
-    /// the same position, epoch and head with a run of its records in their order, every part but the last a part of
-    /// rows, so the index moves the actor's place only on the last (`MoveMachine::run_feed`). An answer that is a part
-    /// already stays whole, as does one of whose records alone with the header is past a part, which no split can carry.
+    /// This answer kept to the records of `only` (all of them when None), in the parts a feed carries, each borrowing
+    /// this answer's bytes until its feed writes it. An answer that ends the actor's rows and is past `ROWS_PART` under
+    /// `caps` is split into parts within it: each the same actor at the same position, epoch and head with a run of its
+    /// records in their order, every part but the last a part of rows, so the index moves the actor's place only on the
+    /// last (`MoveMachine::run_feed`). An answer that is a part already stays whole, as does one of whose records alone
+    /// with the header is past a part, which no split can carry.
     #[must_use]
-    pub fn kept(&self, only: Option<&Name>, caps: Caps) -> Vec<Vec<u8>> {
-        let records: Vec<&[u8]> = self
+    pub fn parts(&self, only: Option<&Name>, caps: Caps) -> Vec<RowsPart<'a>> {
+        let records: Vec<&'a [u8]> = self
             .records
             .iter()
             .filter(|(record, _)| only.is_none_or(|only| record == only))
             .map(|(_, form)| *form)
             .collect();
         let budget = usize::try_from(ROWS_PART.under(caps).value().0).unwrap_or(usize::MAX);
-        let mut count = Vec::new();
-        put_count(0, &mut count);
-        // What each part holds besides its records: its first byte, the header, and its count of records.
-        let header_bytes = self.header.len().saturating_add(1).saturating_add(count.len());
+        let header_bytes = part_head(self.header);
         let whole = records
             .iter()
             .map(|form| form.len())
             .fold(header_bytes, usize::saturating_add);
+        let part = |ends, records| RowsPart {
+            ends,
+            header: self.header,
+            records,
+        };
         if !self.ends || whole <= budget {
-            return vec![self.put(self.ends, &records)];
+            return vec![part(self.ends, records)];
         }
-        let mut parts = Vec::new();
+        let mut runs = Vec::new();
         let (mut from, mut held) = (0, header_bytes);
         for (at, form) in records.iter().enumerate() {
             if at > from && held.saturating_add(form.len()) > budget {
-                parts.push(records.get(from..at).unwrap_or_default());
+                runs.push(from..at);
                 (from, held) = (at, header_bytes);
             }
             held = held.saturating_add(form.len());
             if held > budget {
-                return vec![self.put(true, &records)];
+                return vec![part(true, records)];
             }
         }
-        parts.push(records.get(from..).unwrap_or_default());
-        let last = parts.len().saturating_sub(1);
-        parts
-            .iter()
+        runs.push(from..records.len());
+        let last = runs.len().saturating_sub(1);
+        runs.into_iter()
             .enumerate()
-            .map(|(at, part)| self.put(at == last, part))
+            .map(|(at, run)| part(at == last, records.get(run).unwrap_or_default().to_vec()))
             .collect()
     }
 
-    /// These records under this answer's header, as rows that end the actor's or as a part of them.
-    fn put(&self, ends: bool, records: &[&[u8]]) -> Vec<u8> {
-        let mut out = vec![if ends { Said::Rows } else { Said::RowsPart }.byte()];
+    /// This answer's parts ([`Self::parts`]), each written out.
+    #[must_use]
+    pub fn kept(&self, only: Option<&Name>, caps: Caps) -> Vec<Vec<u8>> {
+        self.parts(only, caps).iter().map(RowsPart::to_bytes).collect()
+    }
+}
+
+/// How many bytes a part of rows holds besides its records: its first byte, the header, and its count of records.
+fn part_head(header: &[u8]) -> usize {
+    header.len().saturating_add(1).saturating_add(COUNT_BYTES)
+}
+
+/// Some of an actor's rows under its answer's header, as one feed carries them ([`RowsAnswer::parts`]): the actor's
+/// whole rows, or one part of them. It borrows the answer's own bytes, so a batch holds an actor's rows once, as the
+/// actor answered them, however many feeds and indexes it feeds them to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowsPart<'a> {
+    /// Whether it ends the actor's rows: its whole rows, or the last of their parts.
+    ends: bool,
+    /// Its actor, position, epoch, head and since when, as they came.
+    header: &'a [u8],
+    /// The whole form of each record it holds, in their order.
+    records: Vec<&'a [u8]>,
+}
+
+impl RowsPart<'_> {
+    /// How many bytes it is written as ([`Self::put`]), found without writing it.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        self.records
+            .iter()
+            .map(|form| form.len())
+            .fold(part_head(self.header), usize::saturating_add)
+    }
+
+    /// Appends it: rows that end the actor's or a part of them, its header, its count of records and each record.
+    pub fn put(&self, out: &mut Vec<u8>) {
+        out.push(if self.ends { Said::Rows } else { Said::RowsPart }.byte());
         out.extend_from_slice(self.header);
-        put_count(records.len(), &mut out);
-        records.iter().for_each(|form| out.extend_from_slice(form));
+        put_count(self.records.len(), out);
+        self.records.iter().for_each(|form| out.extend_from_slice(form));
+    }
+
+    /// It written out, in as many bytes as it is.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_len());
+        self.put(&mut out);
         out
+    }
+
+    /// The position it reflects, if it ends the actor's rows: what [`rows_reached`] reads of it written out.
+    #[must_use]
+    pub fn reached(&self) -> Option<u64> {
+        self.ends.then(|| reached_in(self.header)).flatten()
+    }
+}
+
+/// An actor's answer to [`rows_ask`] as a feed carries it, borrowed from the answer as it came: some of its rows
+/// ([`RowsAnswer::parts`]), or the answer as it came when it is not rows in their one form, such as an actor's word that
+/// its log holds nothing. A feed takes it, or leaves it out, by what it would be written as ([`feed_of`],
+/// [`pass_feed_of`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedAnswer<'a> {
+    Rows(RowsPart<'a>),
+    AsItCame(&'a [u8]),
+}
+
+impl FeedAnswer<'_> {
+    /// How many bytes it is written as, found without writing it.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        match self {
+            Self::Rows(part) => part.encoded_len(),
+            Self::AsItCame(answer) => answer.len(),
+        }
+    }
+
+    /// Appends it.
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Rows(part) => part.put(out),
+            Self::AsItCame(answer) => out.extend_from_slice(answer),
+        }
+    }
+
+    /// Whether it is an actor's rows or a part of them, by its first byte as it is written.
+    fn is_rows(&self) -> bool {
+        match self {
+            Self::Rows(_) => true,
+            Self::AsItCame(answer) => is_rows(answer),
+        }
+    }
+
+    /// Whether it is an actor's word that its log holds nothing.
+    fn is_refused(&self) -> bool {
+        matches!(self, Self::AsItCame(answer) if *answer == [Said::Refused.byte()])
+    }
+
+    /// The position it reflects, if it is rows that end the actor's answer ([`rows_reached`]).
+    #[must_use]
+    pub fn reached(&self) -> Option<u64> {
+        match self {
+            Self::Rows(part) => part.reached(),
+            Self::AsItCame(answer) => rows_reached(answer),
+        }
     }
 }
 
 /// A pass's feed: each actor it asked, where its files stood when it was listed, and its answer to [`rows_ask`] as it
 /// came or in its parts ([`RowsAnswer::kept`]), in one request of the index actor. An answer that is neither an actor's
 /// rows nor its word that its log holds nothing is left out; an ask that failed is asked again by the pass, on the
-/// feed's rule (`temper_host::node_task`).
+/// feed's rule (`temper_host::node_task`). It is [`pass_feed_from`] over answers as they came.
 #[must_use]
 pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> {
-    let taken: Vec<&(String, StoredAt, Vec<u8>)> = answers
+    let answers: Vec<(&str, StoredAt, FeedAnswer<'_>)> = answers
         .iter()
-        .filter(|(_, _, answer)| is_rows(answer) || answer.as_slice() == [Said::Refused.byte()])
+        .map(|(actor, at, answer)| (actor.as_str(), *at, FeedAnswer::AsItCame(answer)))
         .collect();
-    if taken.is_empty() {
+    pass_feed_from(answers.iter().map(|(actor, at, answer)| (*actor, *at, answer)))
+}
+
+/// How many answers a pass's feed of these takes, and how many bytes the feed is: its first byte, its count, and for
+/// each answer it takes its actor framed by its length, where its files stood, and the answer framed by its length.
+/// Only an actor's rows, or its word that its log holds nothing, are taken ([`pass_feed_of`]).
+fn pass_feed_size<'a, 'b: 'a>(
+    answers: impl IntoIterator<Item = (&'a str, StoredAt, &'a FeedAnswer<'b>)>,
+) -> (usize, usize) {
+    answers
+        .into_iter()
+        .filter(|(_, _, answer)| answer.is_rows() || answer.is_refused())
+        .fold((0, FEED_HEAD), |(taken, bytes), (actor, _, answer)| {
+            let framed = [
+                COUNT_BYTES,
+                actor.len(),
+                COUNT_BYTES,
+                COUNT_BYTES,
+                COUNT_BYTES,
+                answer.encoded_len(),
+            ]
+            .into_iter()
+            .fold(0, usize::saturating_add);
+            (taken.saturating_add(1), bytes.saturating_add(framed))
+        })
+}
+
+/// How many bytes a pass's feed of these answers is ([`pass_feed_from`]), found without writing it; None when it takes
+/// none.
+#[must_use]
+pub fn pass_feed_len<'a, 'b: 'a>(
+    answers: impl IntoIterator<Item = (&'a str, StoredAt, &'a FeedAnswer<'b>)>,
+) -> Option<usize> {
+    let (taken, bytes) = pass_feed_size(answers);
+    (taken > 0).then_some(bytes)
+}
+
+/// A pass's feed of these answers, each with its actor and where its files stood: the same bytes [`pass_feed_of`]
+/// gives for them as they came, written once into as many bytes as it is ([`pass_feed_len`]), so a pass's batch holds
+/// its rows as the actors answered them and builds each feed only to send it.
+#[must_use]
+pub fn pass_feed_from<'a, 'b: 'a>(
+    answers: impl IntoIterator<Item = (&'a str, StoredAt, &'a FeedAnswer<'b>)> + Clone,
+) -> Option<Vec<u8>> {
+    let (taken, bytes) = pass_feed_size(answers.clone());
+    if taken == 0 {
         return None;
     }
-    let mut out = vec![Said::PassFeed.byte()];
-    put_list(taken, &mut out, |(actor, at, answer), out| {
-        put_text(actor, out)?;
-        write_u64(at.epoch, out);
-        write_u64(at.txid, out);
-        put_bytes(answer, out)
-    })
-    .ok()?;
+    let mut out = Vec::with_capacity(bytes);
+    out.push(Said::PassFeed.byte());
+    put_count(taken, &mut out);
+    let taken = answers
+        .into_iter()
+        .filter(|(_, _, answer)| answer.is_rows() || answer.is_refused());
+    for (actor, at, answer) in taken {
+        put_count(actor.len(), &mut out);
+        out.extend_from_slice(actor.as_bytes());
+        write_u64(at.epoch, &mut out);
+        write_u64(at.txid, &mut out);
+        put_count(answer.encoded_len(), &mut out);
+        answer.put(&mut out);
+    }
     Some(out)
 }
 
@@ -455,6 +715,9 @@ struct ActorRows {
     epoch: u64,
     head: Vec<u8>,
     records: Vec<Copied>,
+    /// The position after which these are every record its actor last wrote, when they are only those
+    /// ([`rows_ask_of`]); none when they are all its records. An index takes them only if it reflects the actor there.
+    since: Option<u64>,
     /// Whether this ends the actor's answer: its whole rows, or the last of their parts ([`RowsAnswer::kept`]). Only an
     /// answer that ends it moves the actor's place in the index.
     ends: bool,
@@ -556,36 +819,6 @@ pub struct ListedRow {
     pub omitted: Vec<Name>,
 }
 
-impl ListedRow {
-    /// Whether this row carries at least one out-of-line field that the caller's `$select` requests (or any
-    /// out-of-line field when `select` is empty, or when `fields` is empty because policy/converter evolution forced
-    /// full record-actor hydration).
-    #[must_use]
-    pub fn needs_hydration(&self, select: &[String]) -> bool {
-        if self.omitted.is_empty() {
-            return false;
-        }
-        if select.is_empty() || self.fields.is_empty() {
-            return true;
-        }
-        self.omitted
-            .iter()
-            .any(|field| select.iter().any(|wanted| wanted == field.as_str()))
-    }
-
-    /// Only the inline fields the caller's `$select` names, once the row's filter has matched on all of them and
-    /// whether it needs hydration is decided: the door keeps only those (`temper-api`'s `row_form`), so each other one
-    /// was encoded here, read back, sent and decoded at the door to be dropped. A page of short fields carried the
-    /// type's whole inline records: 402 ms at the index and 136 ms at the door for 112 KB of answer (Task
-    /// a Forum post).
-    fn keep_selected(&mut self, select: &[String]) {
-        if !select.is_empty() {
-            self.fields
-                .retain(|name, _| select.iter().any(|wanted| wanted == name.as_str()));
-        }
-    }
-}
-
 /// An index's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListReply {
@@ -607,6 +840,35 @@ pub enum ListReply {
 }
 
 /*@ } @*/
+
+impl ListedRow {
+    /// Whether this row carries at least one out-of-line field that the caller's `$select` requests (or any
+    /// out-of-line field when `select` is empty, or when `fields` is empty because policy/converter evolution forced
+    /// full record-actor hydration).
+    #[must_use]
+    pub fn needs_hydration(&self, select: &[String]) -> bool {
+        if self.omitted.is_empty() {
+            return false;
+        }
+        if select.is_empty() || self.fields.is_empty() {
+            return true;
+        }
+        self.omitted
+            .iter()
+            .any(|field| select.iter().any(|wanted| wanted == field.as_str()))
+    }
+
+    /// Only the inline fields the caller's `$select` names, once the row's filter has matched on all of them and
+    /// whether it needs hydration is decided: the authorizer keeps only those (`temper-api`'s `row_form`), so each other one
+    /// was encoded here, read back, sent and decoded at the authorizer to be dropped. A page of short fields carried the
+    /// type's whole inline records: 402 ms at the index and 136 ms at the authorizer for 112 KB of answer.
+    fn keep_selected(&mut self, select: &[String]) {
+        if !select.is_empty() {
+            self.fields
+                .retain(|name, _| select.iter().any(|wanted| wanted == name.as_str()));
+        }
+    }
+}
 
 impl ListReply {
     pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
@@ -977,7 +1239,7 @@ impl Filter {
     }
 
     /// Whether a row with these fields and this id meets it. A field the row doesn't hold (or an `Opt[T]` holding
-    /// `None`) meets no comparison but `eq null`, so a field the door withheld never matches as anything.
+    /// `None`) meets no comparison but `eq null`, so a field the authorizer withheld never matches as anything.
     fn holds(&self, record: &Record, id: &str, fields: &BTreeMap<Name, Value>) -> bool {
         self.match_with_omitted(record, id, fields, &[]) == FilterMatch::Yes
     }
@@ -1428,6 +1690,7 @@ impl ActorRows {
         write_u64(self.position, out);
         write_u64(self.epoch, out);
         put_bytes(&self.head, out)?;
+        put_position(self.since, out);
         put_list(&self.records, out, put_copied)?;
         Ok(())
     }
@@ -1446,6 +1709,7 @@ impl ActorRows {
         let position = reader.number()?;
         let epoch = reader.number()?;
         let head = reader.bytes()?;
+        let since = read_position(&mut reader)?;
         let records = reader.many(|reader| {
             let record = reader.name()?;
             let id = reader.id()?;
@@ -1462,6 +1726,7 @@ impl ActorRows {
             epoch,
             head,
             records,
+            since,
             ends,
         })
     }
@@ -2042,21 +2307,15 @@ enum OwnEntry {
 /// reads as copies with no place and no checkpoint: the fold reads it whole, and the next pass asks every actor and
 /// writes a checkpoint of the new form.
 fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
-    if written.record == Name::parse(word::CHECKPOINT).ok()? {
-        return number_in(&written.fields, word::AT).map(OwnEntry::Checkpoint);
+    let number = |name| number_in(&written.fields, name);
+    let actor = || written.id.as_str().to_string();
+    let place = || Some(StoredAt::of(number(word::EPOCH)?, number(word::TXID)?));
+    match written.record.as_str() {
+        word::CHECKPOINT => Some(OwnEntry::Checkpoint(number(word::AT)?)),
+        word::REACHED => Some(OwnEntry::Reached(actor(), number(word::AT)?)),
+        word::PLACE => Some(OwnEntry::StoredAt(actor(), place()?)),
+        _ => None,
     }
-    if written.record == Name::parse(word::REACHED).ok()? {
-        return number_in(&written.fields, word::AT)
-            .map(|position| OwnEntry::Reached(written.id.as_str().to_string(), position));
-    }
-    if written.record != Name::parse(word::PLACE).ok()? {
-        return None;
-    }
-    let at = StoredAt::of(
-        number_in(&written.fields, word::EPOCH)?,
-        number_in(&written.fields, word::TXID)?,
-    );
-    Some(OwnEntry::StoredAt(written.id.as_str().to_string(), at))
 }
 
 /// Whether this record of an index's commit is a place or a checkpoint as the index wrote them before they were facts: a
@@ -2479,12 +2738,21 @@ impl IndexView {
     /// commit names one. A checkpoint holds every copy and every actor's place as the index stood there, so folding it
     /// and the commits after it gives what folding every commit would.
     fn read(txn: &mut impl Txn) -> Result<Self, MachineError> {
-        let tail = super::commits_of_the_tail(txn)?;
-        let named = tail.last().and_then(|last| entries_of(last).1);
+        // A checkpoint atomically removes earlier rows (run_feed). Read the retained log once: every
+        // queued list waits for this fold. Still honor the last commit's checkpoint on older stores.
+        let mut rows = commit_rows_from(0, txn)?;
         let mut view = Self::default();
-        for (_, row) in commit_rows_from(named.unwrap_or(0), txn)? {
-            view.fold_on(&CommitRecord::from_row(&row)?, row_bytes(&row))?;
+        let Some((_, row)) = rows.pop() else { return Ok(view) };
+        let last = CommitRecord::from_row(&row)?;
+        let named = last.written.iter().rev().find_map(|written| match own_entry(written) {
+            Some(OwnEntry::Checkpoint(at)) => Some(at),
+            _ => None,
+        });
+        let start = log_key(named.unwrap_or(0));
+        for (_, prior) in rows.into_iter().filter(|(key, _)| *key >= start) {
+            view.fold_on(&CommitRecord::from_row(&prior)?, row_bytes(&prior))?;
         }
+        view.fold_on(&last, row_bytes(&row))?;
         Ok(view)
     }
 
@@ -2496,10 +2764,7 @@ impl IndexView {
             .checked_add(1)
             .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
         self.last_time = Some(commit.commit_time.clone());
-        let is_a_checkpoint = commit
-            .written
-            .iter()
-            .any(|written| matches!(own_entry(written), Some(OwnEntry::Checkpoint(at)) if at == commit.position));
+        let mut is_a_checkpoint = false;
         let mut entries_written = 0_u64;
         for written in &commit.written {
             if let Some((record, id, mut fields)) = copied(written) {
@@ -2547,7 +2812,7 @@ impl IndexView {
                         .or_insert(position);
                     entries_written = entries_written.saturating_add(1);
                 }
-                Some(OwnEntry::Checkpoint(_)) => {}
+                Some(OwnEntry::Checkpoint(at)) => is_a_checkpoint |= at == commit.position,
                 None if written_before_facts(written)? => {}
                 None => {
                     return Err(MachineError(format!(
@@ -2775,7 +3040,7 @@ impl core::fmt::Debug for IndexView {
     }
 }
 
-/// A copy read from [`IndexView::stored`]: either ready for the index read door, or requiring full record-actor
+/// A copy read from [`IndexView::stored`]: either ready for the index read authorization, or requiring full record-actor
 /// hydration because policy/converter evolution reads a field an earlier bundle already stripped out-of-line.
 enum StoredCopy<'a> {
     Ready {
@@ -2891,10 +3156,16 @@ impl MoveMachine {
     /// Each record with the fields its last commit wrote and no start a bundle gave the rest, as a checkpoint keeps it:
     /// the index fills those under the bundle it reads them under (`IndexView::as_read`), so a later bundle's start
     /// reaches a copy no commit has moved since (S-READ-02, S-EVOLVE-02).
-    pub(super) fn run_rows_ask(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+    ///
+    /// An ask that names a record type gets only its records, and one that names a position only those whose last commit
+    /// is after it ([`rows_ask_of`]), each read only once chosen; its rows say since when, so no index takes them for the
+    /// actor's whole rows. A position past the log's end is no position this log reached, so it gets the type's whole
+    /// rows.
+    pub(super) fn run_rows_ask(&self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let Some(actor) = self.own_name.clone().filter(|_| !self.runs_the_index()) else {
             return Ok(vec![Said::Refused.byte()]);
         };
+        let (only, since) = rows_asked(request)?;
         let log = self.log_so_far(txn)?;
         // An actor with no commit holds no rows, and says so with its epoch: a pass that took it up then holds it caught
         // up to that take-up's first snapshot, where a refusal left it behind, taken up again by every pass (a production app,
@@ -2907,17 +3178,18 @@ impl MoveMachine {
                 epoch: txn.epoch(),
                 head: Vec::new(),
                 records: Vec::new(),
+                since: None,
                 ends: true,
             };
             let mut out = Vec::new();
             rows.put(&mut out)?;
             return Ok(out);
         };
-        let kernel = kernel_set()?;
-        let none = OpaqueId::new(String::new());
+        let since = since.filter(|since| *since <= position);
         let mut records = Vec::new();
-        for record in &self.table.app().records {
-            for mut stored in log.others_of_type(&record.name, &kernel, &none) {
+        let declared = self.table.app().records.iter();
+        for record in declared.filter(|record| only.as_ref().is_none_or(|only| *only == record.name)) {
+            for mut stored in log.of_type_since(&record.name, since) {
                 let key = (stored.record, stored.id);
                 let Some((bundle, named)) = log.wrote_as.get(&key) else {
                     return Err(MachineError(format!(
@@ -2937,6 +3209,7 @@ impl MoveMachine {
             epoch: txn.epoch(),
             head,
             records,
+            since,
             ends: true,
         };
         let mut out = Vec::new();
@@ -2995,6 +3268,7 @@ impl MoveMachine {
         let mut newest: BTreeMap<(Name, OpaqueId), (BTreeMap<Name, Value>, Source)> = BTreeMap::new();
         let mut places: BTreeMap<String, StoredAt> = BTreeMap::new();
         let mut reached_updates: BTreeMap<String, u64> = BTreeMap::new();
+        let mut refused: Vec<String> = Vec::new();
         for (listed, rows) in fed {
             // A part of an actor's rows but the last moves no place: the index holds the actor caught up only once
             // every part has come, and a part not taken is asked again with the rest, each copy kept by its own source.
@@ -3018,6 +3292,17 @@ impl MoveMachine {
             let Some(rows) = rows else {
                 continue;
             };
+            // Rows since a position hold only what their actor wrote after it, so they leave this index reflecting the
+            // actor at their position only where it reflected it at that one already (S-LOG-03). Elsewhere they are
+            // refused, and the feed's answer names the actor for its node to ask its whole rows (`rows_ask_of`).
+            if let Some(since) = rows.since
+                && view
+                    .actor_reached(own_name.as_deref(), &rows.actor)
+                    .is_none_or(|at| at < since)
+            {
+                refused.push(rows.actor);
+                continue;
+            }
             let mut matched_any = false;
             for (record, id, mut fields, bundle) in rows.records {
                 if only_record.as_ref().is_some_and(|wanted| *wanted != record) {
@@ -3049,14 +3334,19 @@ impl MoveMachine {
                 };
                 newest.insert(key, (fields, source));
             }
-            // On a per-record index, record the reached log position for same-root actors whose complete feed carries
-            // zero matching child rows so `X-Temper-Min-Position` on a parent-only commit does not stall. An actor with no
-            // commit answers no head, and has reached no position: its first commit's is 0.
-            if only_record.is_some()
+            // Record the reached log position for an actor this index keeps whose complete feed carries no row it keeps, so
+            // `X-Temper-Min-Position` on a commit that wrote none does not stall: a per-record index's same-root actor
+            // with no child of its type, or rows since a position that hold nothing new, on any index, since the next
+            // rows since a position are taken only from where it reached. An actor with no commit answers no head, and
+            // has reached no position: its first commit's is 0.
+            let keeps_actor = match only_root {
+                Some(root) => of_root_type(root, &rows.actor),
+                None => only_record.is_none() && rows.since.is_some() && of_a_record_type(app, &rows.actor),
+            };
+            if keeps_actor
                 && !matched_any
                 && rows.ends
                 && !rows.head.is_empty()
-                && only_root.is_some_and(|root| of_root_type(root, &rows.actor))
                 && view
                     .actor_reached(own_name.as_deref(), &rows.actor)
                     .is_none_or(|at| at < rows.position)
@@ -3068,7 +3358,7 @@ impl MoveMachine {
             }
         }
         if newest.is_empty() && places.is_empty() && reached_updates.is_empty() {
-            return Ok(vec![b'n']);
+            return fed_reply(b'n', &refused);
         }
         let checkpoint = view.checkpoint_due(app, &pinned, caps);
         let mut written: BTreeMap<(Name, OpaqueId), WrittenRecord> = BTreeMap::new();
@@ -3126,12 +3416,13 @@ impl MoveMachine {
         // whole index at each checkpoint until its database reached the runtime's cap on one actor's, where every feed
         // failed (DST-FINDINGS 255). Only a checkpoint: a commit after one finds nothing before it, since that
         // checkpoint took it all out, and looking read every commit since it and the checkpoint's whole index, a fifth
-        // of a node's CPU with each list of the index waiting behind it (Task a Forum post). Reading the previous
+        // of a node's CPU with each list of the index waiting behind it. Reading the previous
         // commit's chain head first lets a checkpoint delete the prior checkpoint row before writing its own, so SQLite
         // reuses the freed pages in place within the same atomic transaction instead of doubling peak database pages.
         let previous_hash = head_before(position, txn)?;
         if checkpoint {
-            taken_out_before(position, txn)?;
+            taken_out_before(LOG_PREFIX, &log_key(position), txn)?;
+            taken_out_before(CHECKPOINT_PREFIX, &checkpoint_key(position), txn)?;
         }
         self.append_own_after(&request, cause, position, stored, previous_hash, txn)?;
         let row = commit_row_at(position, txn)?
@@ -3141,7 +3432,7 @@ impl MoveMachine {
         if let Some(view) = self.index_view.as_mut() {
             view.fold_on(&commit, row_bytes(&row))?;
         }
-        Ok(vec![b'w'])
+        fed_reply(b'w', &refused)
     }
 
     /// Which of the actors a pass listed, each with where its files stand, this index has not caught up with: an actor of
@@ -3265,7 +3556,7 @@ impl MoveMachine {
         let toast_rows = usize::try_from(INDEX_HYDRATE_ACTORS.under(caps).value().0).unwrap_or(usize::MAX);
 
         // Single-pass count-only path (`$top=0`): avoids materializing `Vec<Candidate>`, duplicate `as_read` clones,
-        // `OpaqueId::parse`, and `ListedRow` allocations while enforcing the exact same read door and post-door filter.
+        // `OpaqueId::parse`, and `ListedRow` allocations while enforcing the exact same read authorization and post-authorization filter.
         if top == 0 {
             let count = if asked.count {
                 let list_under = if of_type_len > 1 {
@@ -3444,7 +3735,7 @@ impl MoveMachine {
             }
             let included_in_page = past_cursor && rows.len() < top && !hit_toast_limit;
             // Fail closed when `$count=true` encounters a `ForceHydrate` or `FilterMatch::NeedsHydration` row outside
-            // this page's hydration budget (`INDEX_HYDRATE_ACTORS`, grounded in `READ_LOADS_AT_ONCE = 64`): never leak
+            // this page's hydration budget (`INDEX_HYDRATE_ACTORS`): never leak
             // unauthorized existence across policy/converter evolution (S-READ-01) and never report an unverified
             // upper bound as exact `@odata.count` (S-READ-02). Rows included on this page are hydrated by `temper-api`,
             // which runs Cedar + `filter.matches` and decrements `count` for every dropped row.
@@ -3899,7 +4190,7 @@ fn narrow_or_unconverted(unconverted: &BTreeSet<OpaqueId>, total: usize) -> Opti
 /// Uses [`IndexView::by_field`] (and [`IndexView::copies`] for `id`) to narrow a filter to a guaranteed superset of
 /// matching record ids in O(log N + M), or returns `None` when the filter is non-selective (`contains`, `ne`, `not`,
 /// `eq null`, `in (null, ...)`, matches at least half the set, or matches missing records). Exact [`Filter::holds`]
-/// still runs post-door on every row (S-READ-02).
+/// still runs post-authorization on every row (S-READ-02).
 fn plan_filter_ids(
     view: &IndexView,
     record: &Record,
@@ -4377,7 +4668,7 @@ fn bucket_range<'a>(
     }
 }
 
-/// Single-pass count of records matching `filter` through the read door for `$top=0&$count=true`, avoiding
+/// Single-pass count of records matching `filter` through the read authorization for `$top=0&$count=true`, avoiding
 /// `Vec<Candidate>`, duplicate `as_read` passes, and `ListedRow` allocations while reading every record through
 /// [`IndexView::stored`] and [`AuthorizedRead::mint`].
 fn count_matching(
@@ -4700,38 +4991,32 @@ fn row_bytes(row: &[u8]) -> u64 {
     u64::try_from(row.len()).unwrap_or(u64::MAX)
 }
 
-/// Every commit of this actor's log before this position, and every checkpoint before it, taken out a page at a time
-/// from the first: what a commit that is a checkpoint does before its own row goes in, so the rows it takes out give it
-/// their room in a database at its cap. It takes out a record actor's log and checkpoint rows, and an app's index, whose
-/// checkpoints are its commits.
+/// Every row under `prefix` whose key is below `end`, taken out a page at a time from the first: the kernel's one call of
+/// the store's delete. A checkpoint takes out the log and checkpoints before it with it before its own row goes in, so
+/// the rows it takes out give it their room in a database at its cap: an app's index at once, whose checkpoints are its
+/// commits, and a record actor's as its trim says (`trim::at_checkpoint`, `trim::when_held`).
 ///
 /// A page, not a row: the store checks each list against every row the prefix holds, so a list per row made taking out
-/// a long log quadratic. y2qt's MemberActivityDay, due its first checkpoint after 51,747 commits on 4 Dec, spent minutes
+/// a long log quadratic. A record due its first checkpoint after 51,747 commits on 4 Dec, spent minutes
 /// of one core and 160 GB of reads in this loop.
-pub(super) fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+pub(super) fn taken_out_before(prefix: &[u8], end: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
     // Rows read at once: enough that a long log takes few lists, few enough that a page stays small in memory.
     const PAGE: usize = 1024;
-    for (prefix, end) in [
-        (LOG_PREFIX, log_key(position)),
-        (CHECKPOINT_PREFIX, checkpoint_key(position)),
-    ] {
-        loop {
-            let before: Vec<Vec<u8>> = txn
-                .list(prefix, b"", PAGE)?
-                .into_iter()
-                .map(|(key, _)| key)
-                .take_while(|key| *key < end)
-                .collect();
-            for key in &before {
-                txn.delete(key)?;
-            }
-            // A page short of full, by the prefix's end or by `end`, is the last.
-            if before.len() < PAGE {
-                break;
-            }
+    loop {
+        let before: Vec<Vec<u8>> = txn
+            .list(prefix, b"", PAGE)?
+            .into_iter()
+            .map(|(key, _)| key)
+            .take_while(|key| key.as_slice() < end)
+            .collect();
+        for key in &before {
+            txn.delete(key)?;
+        }
+        // A page short of full, by the prefix's end or by `end`, is the last.
+        if before.len() < PAGE {
+            return Ok(());
         }
     }
-    Ok(())
 }
 
 /// What a feed holds: each actor's answer, read as its rows or a part of them if it is either, and, from a pass, that

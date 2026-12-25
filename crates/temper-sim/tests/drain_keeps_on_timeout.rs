@@ -155,7 +155,6 @@ fn answers(unanswered: Unanswered) -> Result<(BTreeMap<u64, u64>, Option<u64>), 
         while let Some(work) = turns.next_work() {
             match work {
                 NodeWork::Ask { .. } => turns.heard(Some(reply(position)?)),
-                NodeWork::LoadToRead { .. } => {}
                 NodeWork::Put { key, value } => {
                     if key == format!("barrier:{APP}").into_bytes() {
                         let at = value.as_slice().try_into().map(u64::from_be_bytes).ok();

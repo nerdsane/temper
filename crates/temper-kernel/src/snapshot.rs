@@ -92,10 +92,8 @@ impl ActorSnapshot {
     pub(crate) fn of(position: Option<u64>, app: &App, records: &ActorRecords) -> Self {
         let mut each = Vec::new();
         for declared in &app.records {
-            for id in records.ids_of(&declared.name) {
-                if let Some(fields) = records.record(&declared.name, id) {
-                    each.push((declared.name.clone(), id.clone(), fields));
-                }
+            for (id, fields) in records.records_of(&declared.name, |_| true) {
+                each.push((declared.name.clone(), id.clone(), fields));
             }
         }
         Self {

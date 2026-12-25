@@ -1,6 +1,6 @@
 // A gauge whose quarter-hourly timer asks a module for its bar on the level it holds, and whose answer takes the bar as its
 // level: each fire hands the module what the last one wrote, so with the outside held the same on every fire the level
-// still doubles, and on the tenth fire its own rule refuses the answer (Axia v200's bar, t-temper-v2-steady-input-dst).
+// still doubles, and on the tenth fire its own rule refuses the answer (a deployed app's bar, t-temper-v2-steady-input-dst).
 // The explorer stands each module answer in by a value of its pools, which reads nothing the module does, so only a run
 // of the real module finds it. The module is doubles (docs/first-run/modules/doubles.rs). Refused at admission, by the
 // rule, the timer and the fire. bar-steady.qnt is the gauge fixed. For checks/85-vacuity-and-seeds. It says nothing of

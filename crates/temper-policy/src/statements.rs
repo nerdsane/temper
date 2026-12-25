@@ -508,7 +508,7 @@ pub fn policy_of(
         .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION)), DepthLeft::of(RECURSION)));
     let principal = match &statement.who {
         // The app itself, and no other app of its tenant or another (S-AUTH-07): another app is named by its import.
-        // A door that serves no app's scope knows no app as itself, so its permit lets no one in and its forbid holds
+        // An authorizer that serves no app's scope knows no app as itself, so its permit lets no one in and its forbid holds
         // for every app.
         Who::Caller(CallerKind::App) => match (itself, statement.decision) {
             (Some(itself), _) => cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, itself).into()),

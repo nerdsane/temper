@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_admission::gate::{STEPS, verdict_on};
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
 use temper_ir::limits::Milliseconds;
 use temper_quint::{Reason, Refusal};
@@ -157,10 +157,9 @@ fn main() -> ExitCode {
     let record = spec
         .replace("CustomerId", "ItemId")
         .replacen("{ name: \"Customer\", status: \"status\" }", "{ name: \"Item\", status: \"status\" }", 1);
-    match generate_marked_part(&record).map(|written| load(&spec_is(written), &CEILINGS)) {
-        Ok(Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::Repeated(name), .. }))) if name.as_str() == "Item" => {}
-        Ok(other) => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
-        Err(refusal) => broken.push(format!("a pasted record has no marked part to write: {refusal:?}")),
+    match load(&spec_is(record), &CEILINGS) {
+        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::Repeated(name), .. })) if name.as_str() == "Item" => {}
+        other => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
     }
 
     // A field under the name of the kernel's index source metadata, which collides with FED_FROM on copies.
@@ -243,10 +242,7 @@ fn admission_reads_through_the_loader(shop: &str, broken: &mut Vec<String>) {
             broken.push(format!("admission on {what} names as not run: {:?}", verdict.basis.steps_not_run));
         }
     };
-    let Ok(small) = generate_marked_part(A_SMALL_APP) else {
-        broken.push("the small app has no marked part to write".to_string());
-        return;
-    };
+    let small = A_SMALL_APP;
     let past_the_loader = verdict_on(small.as_bytes(), Vec::new()).refused_at.unwrap_or_default();
     if !past_the_loader.starts_with(second) {
         broken.push(format!("admission stops at this before its second step on a bundle the one loader takes: {past_the_loader}"));
@@ -257,10 +253,7 @@ fn admission_reads_through_the_loader(shop: &str, broken: &mut Vec<String>) {
         "type Row = { status: Status, kernel_commit: int }",
         1,
     );
-    match generate_marked_part(&kernel_name) {
-        Ok(kernel_name) => stops_at_the_loader("an app declaring a field named kernel_commit", &kernel_name, "FieldTakesKernelName", broken),
-        Err(refusal) => broken.push(format!("the app declaring a field named kernel_commit has no marked part to write: {refusal:?}")),
-    }
+    stops_at_the_loader("an app declaring a field named kernel_commit", &kernel_name, "FieldTakesKernelName", broken);
     // Quint takes `all { }` in a guard, and the skin keeps it for the wrapper: the refusal says what to write instead.
     let joined = small.replacen(
         "pure def flip_guard(t: Row, i: NoInput, c: Ctx): bool = true",

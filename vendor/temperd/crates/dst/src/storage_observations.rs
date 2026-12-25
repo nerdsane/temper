@@ -327,7 +327,9 @@ impl StorageJournal {
                         },
                     );
                 }
-                Notice::Durable { activation, txid } => self.add(
+                Notice::Durable {
+                    activation, txid, ..
+                } => self.add(
                     *n,
                     Fact::Ack {
                         epoch: activation.epoch,

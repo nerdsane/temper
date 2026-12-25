@@ -352,6 +352,18 @@ impl<K: PartialEq, V> SortedMap<K, V> {
     }
 }
 
+impl<K: Canonical + Clone, V> SortedMap<K, V> {
+    /// Its keys, as the set inserting them in turn leaves ([`SortedSet::insert`]), from the map's own order, in which they
+    /// already ascend by form, each once, so no key but those at its front is formed again: the keys with no form, which
+    /// go first in both, each the later first, so that a set holds those of a map the other way round.
+    pub fn key_set(&self) -> SortedSet<K> {
+        let formless = self.keys().take_while(|key| form_of(*key).is_empty()).count();
+        let (front, rest) = self.entries.split_at(formless);
+        let keys = front.iter().rev().chain(rest).map(|entry| entry.0.clone()).collect();
+        SortedSet { items: Arc::new(keys) }
+    }
+}
+
 impl<K: PartialEq + Clone, V: Clone> SortedMap<K, V> {
     /// Takes a key out, and gives back its value.
     pub fn remove(&mut self, key: &K) -> Option<V> {
@@ -486,6 +498,40 @@ impl<T: Canonical + PartialEq> SortedSet<T> {
                 let at = set.partition_point(|held| form_within(held, below.child()) < form);
                 set.insert(at, item);
             }
+        }
+        Self { items: Arc::new(set) }
+    }
+
+    /// The set [`Self::insert`] leaves of these items inserted in turn: ascending by form, the later first among items of
+    /// one form (only items with none share one, and they go first), and an item equal to one before it left out. Each
+    /// item's form is taken once and an item is compared only with those of its own form, where inserting one at a time
+    /// takes forms at every step of its search and compares each item with every one before it: a step that read a
+    /// table's ids (`keys`) took that in its rows squared, every time it read them (t-v2-authorize-held-fold).
+    pub(crate) fn of_inserted(items: Vec<T>) -> Self {
+        let mut formed: Vec<(Vec<u8>, T)> = items.into_iter().rev().map(|item| (form_of(&item), item)).collect();
+        // A stable sort, so among items of one form the later stays first, as an insertion puts it before those of its
+        // form.
+        formed.sort_by(|one, other| one.0.cmp(&other.0));
+        let mut set: Vec<T> = Vec::with_capacity(formed.len());
+        let mut formed = formed.into_iter().peekable();
+        while let Some((form, item)) = formed.next() {
+            if formed.peek().is_none_or(|(next, _)| *next != form) {
+                set.push(item);
+                continue;
+            }
+            let mut run = alloc::vec![item];
+            while let Some((_, item)) = formed.next_if(|(next, _)| *next == form) {
+                run.push(item);
+            }
+            // Equal items have one form, so they are in one run, and of them an insertion keeps the first to come, which
+            // is last here.
+            let mut kept: Vec<T> = Vec::with_capacity(run.len());
+            for item in run.into_iter().rev() {
+                if !kept.contains(&item) {
+                    kept.push(item);
+                }
+            }
+            set.extend(kept.into_iter().rev());
         }
         Self { items: Arc::new(set) }
     }

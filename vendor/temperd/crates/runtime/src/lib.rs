@@ -20,6 +20,7 @@
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
 pub mod node;
+pub mod old_epochs;
 pub mod said;
 pub mod spawn;
 pub mod store_choice;
@@ -44,13 +45,21 @@ use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router}
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::{ObjectStore, Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
-use temperd_storage::db::LocalDisk;
+use temperd_storage::db::{LocalDisk, Pages};
 use temperd_storage::local::{LocalActors, Slot};
 use temperd_storage::node::{IoId, Notice};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
 use tokio::task::AbortHandle;
 
-pub use net::{MessagingOptions, TLS_NAME, Tls};
+pub use net::{MessagingOptions, PeerTransport, TLS_NAME, Tls};
+pub use temperd_storage::Vacuum;
+
+/// Optional runtime behavior, separate from the original settings literals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuntimeFeatures {
+    pub peer_transport: PeerTransport,
+    pub vacuum: Vacuum,
+}
 
 /// The core thread keeps the time of its longest step here.
 pub type LongestStep = Arc<AtomicU64>;
@@ -153,6 +162,8 @@ pub enum Event {
         notes: Vec<Vec<u8>>,
         /// Where its time went, for telemetry.
         times: temperd_execution::core::CommitTimes,
+        /// Its database's pages and cap after its last commit here, for telemetry.
+        pages: Option<Pages>,
     },
     /// This actor's activation here, under this epoch, is ready to run, and its wake went so, for telemetry.
     Woke {
@@ -340,6 +351,7 @@ impl<A: Actor> Runtime<A> {
             Brain::Engine(Box::new(engine)),
             None,
             given,
+            RuntimeFeatures::default(),
         )
     }
     /// A node on `store` that takes part in Messaging, whose actors' code starts with this, for every
@@ -350,6 +362,17 @@ impl<A: Actor> Runtime<A> {
         store: S,
         given: Arc<A::Given>,
         messaging: MessagingOptions,
+    ) -> io::Result<Self> {
+        Self::start_configured(options, store, given, messaging, RuntimeFeatures::default())
+    }
+
+    /// Start a messaging node with explicit peer transport and disk options.
+    pub fn start_configured<S: ObjectStore + 'static>(
+        options: Options,
+        store: S,
+        given: Arc<A::Given>,
+        messaging: MessagingOptions,
+        features: RuntimeFeatures,
     ) -> io::Result<Self> {
         let mut router = Router::new(
             options.process,
@@ -367,6 +390,7 @@ impl<A: Actor> Runtime<A> {
             Brain::Router(Box::new(router)),
             Some(messaging),
             given,
+            features,
         )
     }
     fn run(
@@ -375,6 +399,7 @@ impl<A: Actor> Runtime<A> {
         brain: Brain,
         messaging: Option<MessagingOptions>,
         given: Arc<A::Given>,
+        features: RuntimeFeatures,
     ) -> io::Result<Self> {
         let (to_core, from_all) = mpsc::channel();
         let (to_owner, events) = mpsc::channel();
@@ -389,6 +414,7 @@ impl<A: Actor> Runtime<A> {
                 Some(net::Transport::start(
                     options.process.node,
                     messaging,
+                    features.peer_transport,
                     report,
                     queued.clone(),
                     QUEUED_MESSAGE_LIMIT,
@@ -404,7 +430,7 @@ impl<A: Actor> Runtime<A> {
             to_core.clone(),
             to_owner.clone(),
             transport,
-            (given, board.clone()),
+            (given, board.clone(), features.vacuum),
             wakes.clone(),
         )?;
         let control = executor.control();
@@ -450,11 +476,6 @@ impl<A: Actor> Runtime<A> {
     /// Load this actor with no message, as a timer's wake does.
     pub fn load(&self, actor: String) {
         let _ = self.to_core.send(Msg::Input(Input::Load { actor }));
-    }
-    /// Load this actor only to read it: the engine's own `Input::LoadToRead`, which lets it go once idle if this load is
-    /// what activated it and nothing but reads has reached it since.
-    pub fn load_to_read(&self, actor: String) {
-        let _ = self.to_core.send(Msg::Input(Input::LoadToRead { actor }));
     }
     /// Keep this loaded actor loaded however long it is idle, or stop doing so, its idle time starting now: the engine's
     /// own `Input::Pin` and `Input::Unpin`.
@@ -758,16 +779,15 @@ impl<A: Actor> Executor<A> {
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
-        (given, board): (Arc<A::Given>, Arc<NodeBoard>),
+        (given, board, vacuum): (Arc<A::Given>, Arc<NodeBoard>, Vacuum),
         wakes: Arc<Mutex<WakeCounts>>,
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
-            local: Arc::new(LocalActors::new(
-                LocalDisk::real(),
-                options.root.clone(),
-                options.storage,
-            )),
+            local: Arc::new(
+                LocalActors::new(LocalDisk::real(), options.root.clone(), options.storage)
+                    .with_vacuum(vacuum),
+            ),
             store,
             control: Some(pool(
                 &format!("temperd-control-{node}"),
@@ -1002,6 +1022,11 @@ impl<A: Actor> Executor<A> {
                     ended,
                 });
             }
+            // What the bucket holds, told to the actor's slot, so its handlers take out only rows a stored file holds
+            // (S-LOG-10; v2's own patch, t-v2-delete-starts-a-file).
+            Output::Notice(Notice::Durable {
+                activation, seq, ..
+            }) => self.local.stored_through(&activation, seq),
             Output::Notice(Notice::Failed { activation, reason }) => {
                 let _ = self.to_owner.send(Event::StoreFailed {
                     actor: activation.actor,
@@ -1013,6 +1038,7 @@ impl<A: Actor> Executor<A> {
                 activation,
                 notes,
                 times,
+                pages,
                 ..
             } => {
                 let _ = self.to_owner.send(Event::Confirmed {
@@ -1020,6 +1046,7 @@ impl<A: Actor> Executor<A> {
                     epoch: activation.epoch,
                     notes,
                     times,
+                    pages,
                 });
             }
             Output::Woke { activation, times } => {
@@ -1029,14 +1056,6 @@ impl<A: Actor> Executor<A> {
                     times,
                 });
             }
-            // Said once for each run that failed there, never for each message it refuses or wait that starts again.
-            Output::AtItsCap {
-                activation,
-                wait_ms,
-            } => said::line(format_args!(
-                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms, and for longer after each thing it lets through, until a commit writes",
-                activation.actor, activation.epoch
-            )),
             Output::Owner(temperd_ownership::Effect::CheckAskedAgain { step, failure }) => {
                 said::line(format_args!(
                     "startup check: the {step} failed ({failure}), so it is asked again"
@@ -1186,6 +1205,7 @@ impl<A: Actor> Executor<A> {
                             work,
                             seq: saved.seq,
                             log_frames: saved.log_frames,
+                            pages: saved.pages,
                         },
                         Err(error) => Done::CommitFailed { work, error },
                     };
@@ -1198,15 +1218,8 @@ impl<A: Actor> Executor<A> {
                 };
                 let to_core = self.to_core.clone();
                 self.commit.run(move || {
-                    let rolled_back = slot
-                        .rollback()
-                        .and_then(|seq| Ok((seq, slot.at_its_cap()?)));
-                    let done = match rolled_back {
-                        Ok((seq, at_its_cap)) => Done::RolledBack {
-                            work,
-                            seq,
-                            at_its_cap,
-                        },
+                    let done = match slot.rollback() {
+                        Ok(seq) => Done::RolledBack { work, seq },
                         Err(error) => Done::RollbackFailed {
                             work,
                             error: error.into(),

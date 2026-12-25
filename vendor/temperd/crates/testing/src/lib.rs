@@ -498,6 +498,7 @@ impl TestCluster {
                     wait_ms: None,
                     has_caller: true,
                     retry_ms: Some(budget_ms),
+                    live: false,
                 };
                 if self.park_responses {
                     let label = read_response(body_of(&step))?.label;
@@ -775,6 +776,7 @@ impl TestCluster {
             wait_ms: waits.timeout.map(millis),
             has_caller: true,
             retry_ms: waits.retrying.then_some(self.budget_ms),
+            live: false,
         };
         Ok((
             step,

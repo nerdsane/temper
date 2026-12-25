@@ -39,7 +39,12 @@ const REACHED: [&str; 19] = [
     "a node with an empty disk found the same",
 ];
 /// The probes these seeds never take. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 27] = [
+const NEVER_TAKEN: [&str; 30] = [
+    // A start asks a failed store request again, so these stops need a store that answers wrongly or refuses for good:
+    // crates/dst/tests/storage.rs reaches them, as wakes_storm.rs says of the same three.
+    "ownership: startup probe failed",
+    "ownership: lease read failed at startup",
+    "ownership: the store refused the startup check for good",
     "execution: commit failed",
     "execution: handler returned OK past its limit",
     "execution: hook ran past its limit",
@@ -83,14 +88,15 @@ fn run(seed: u64) -> storm::Outcome {
 fn release_storms_keep_the_audit_clean_and_reach_every_required_path() {
     let mut reached: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut postponed = 0;
-    for seed in 0..SEEDS {
+    // Seed 1200 races a give-up write with another claimant, and 648 ends a send on its third refusal.
+    for seed in (0..SEEDS).chain([648, 1_200]) {
         let outcome = run(seed);
         postponed += outcome.timers_postponed;
         for path in outcome.coverage {
             *reached.entry(path).or_default() += 1;
         }
     }
-    println!("runs reaching each path, of {SEEDS}: {reached:#?}");
+    println!("runs reaching each path, of {SEEDS} plus seeds 648 and 1200: {reached:#?}");
     let missing: Vec<_> = REACHED
         .iter()
         .filter(|r| !reached.contains_key(*r))

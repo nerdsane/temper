@@ -18,7 +18,6 @@ use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
 use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
-use temper_check::loader::generate_marked_part;
 use temper_io::{
     RELEASE_SUMS, SIMULATION_PROGRAM, SimulationProgram, files_in, find_on_path, read_text, run_verus_driver, run_with_input,
 };
@@ -41,19 +40,22 @@ use temper_quint::library::TEXT as LIBRARY;
 /// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, which re-admits every app (S-EVOLVE-12),
 /// and a new row here, so a new hash under an old version fails. A checker whose code moved with its table
 /// unchanged takes a new version too, under the same hash.
-const CHECKER_RELEASES: [(u64, &str); 6] = [
+const CHECKER_RELEASES: [(u64, &str); 7] = [
     (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (3, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (5, "fe9f90dd8cee07771ba78ef20f6b554fc84025300e942d4ba97e2d10e4e6401c"),
     (6, "363e1314370811d4779b3235f60ddb65f7e7cf2c2d549899ee579cf5a389122b"),
     (7, "7c2ba60acd52e35f33315badf2463079e9b8d7a07d781f858fe0cff45a11aee6"),
+    (8, "f33762a5aa882d9f7ee9f7c12ad861b27615ecc388556cec0776d38ade5e4e96"),
 ];
-const BUDGET_RELEASES: [(u64, &str); 4] = [
+const BUDGET_RELEASES: [(u64, &str); 5] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
+    // The same values, scaled with an app's rules (calibration.txt, version 5).
+    (5, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
 const LIBRARY_RELEASES: [(u64, &str); 21] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
@@ -76,7 +78,9 @@ const LIBRARY_RELEASES: [(u64, &str); 21] = [
     (18, "12ecd0c6dded51ee67b5e3ebeee27b7279fec2aaf3d26a3d2a6785b9fbab605f"),
     (19, "6cb7ee472a3c66938c368c5978f483bb17aa36867053f60116bf7e1113195d12"),
     (20, "2ac706c6494130d3ab6eeb5aa1211df91a397890aabd89253744aeea3570fd63"),
-    (21, "75a9270a9489b336cfd6c0b4adf9ce27cffa951c9ebb0d6b9679b8458a5aca78"),
+    // Decision 234 renamed the library inside version 21, meaning unchanged: a node rolled back could not read a 22. The
+    // loader still skips the text before it, 75a9270a9489b336cfd6c0b4adf9ce27cffa951c9ebb0d6b9679b8458a5aca78.
+    (21, "cd8a84376771f59caeae71cf3e77378eebc5424e6e59504d787903bf4947a36e"),
 ];
 
 /// An app the one loader takes, before the one generator writes its marked part.
@@ -140,11 +144,10 @@ fn is_past_the_first_step(record: &VerdictRecord) -> bool {
     !refused_there && !not_run
 }
 
-/// Writes an app's marked part with the one generator, as its author would before proposing it.
+/// Copies an app's authored spec to the bundle path.
 fn write_app(app: &str, bundle: &str) -> ! {
     let written = fs::read_to_string(app).map_err(|e| format!("{e:?}")).and_then(|text| {
-        let written = generate_marked_part(&text).map_err(|refusal| format!("{refusal:?}"))?;
-        fs::write(bundle, written).map_err(|e| format!("{e:?}"))
+        fs::write(bundle, text).map_err(|e| format!("{e:?}"))
     });
     if let Err(why) = written {
         eprintln!("could not write {app} to {bundle}: {why}");
@@ -671,14 +674,7 @@ fn another_bundles_verdict(own: Versions, findings: &mut Vec<String>) {
 /// What the install checks themselves are run on: a bundle the loader refuses and the app it takes, where only
 /// steps that can't run stop them.
 fn gate_bundles() -> [Vec<u8>; 2] {
-    let app = match generate_marked_part(APP) {
-        Ok(app) => app,
-        Err(refusal) => {
-            eprintln!("could not write the app's marked part: {refusal:?}");
-            exit(2);
-        }
-    };
-    [b"module fixture { }\n".to_vec(), app.into_bytes()]
+    [b"module fixture { }\n".to_vec(), APP.as_bytes().to_vec()]
 }
 
 /// What the install checks themselves write for a bundle does not load while it names a step that did not run: a
